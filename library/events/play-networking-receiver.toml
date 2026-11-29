@@ -4,10 +4,13 @@ class = "net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking"
 member = "registerGlobalReceiver"
 
 [to]
-hook = "client_packet"
+api = "PayloadRegistrar::play_to_client_typed"
 
 [info]
 status = "partial"
-notes = "client_packet hears every play packet: check event.packet.custom_payload for your channel and decode its data yourself (raw bytes, no payload codecs). Read-only."
+notes = "Declare the payload in the register hook, r.payload_handlers().registrar(\"1\").play_to_client_typed::<MyPayload>(PayloadId(\"mymod:name\".into()), |value, context| { ...; Ok(()) }), where MyPayload is a struct with #[derive(PayloadCodec)]. The handler runs on the main thread; context.client_host() gives the host. A typed payload only talks to a server running the same mod on the mod API; for a plugin channel of a server that isn't, read client_packet's event.packet.custom_payload and send with host.send_packet(ServerboundPlayPacket::new(id, bytes))."
 since_api = "0.2"
 seen_in = ["https://github.com/selfmonoraque5/earshot"]
+
+[sunrise]
+notes = "Declare the payload in the register hook, r.payload_handlers().registrar(\"1\").play_to_client_typed::<MyPayload>(PayloadId(\"mymod:name\".into()), |value, context| { ...; Ok(()) }), where MyPayload is a struct with #[derive(Wire)]. The handler runs on the main thread; context.client_host() gives the host. A typed payload only talks to a server running the same mod on the mod API; for a plugin channel of a server that isn't, read client_packet's event.packet.custom_payload and send with host.send_packet(ServerboundPlayPacket::new(id, bytes))."
