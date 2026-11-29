@@ -36,6 +36,8 @@ const NAV: &str = include_str!("../static/nav.html");
 const FOOTER: &str = include_str!("../static/footer.html");
 const STYLE: &str = include_str!("../static/site.css");
 const LOGO: &[u8] = include_bytes!("../../assets/logo.png");
+/// Where to report a security problem (RFC 9116). Renew Expires before it passes.
+const SECURITY_TXT: &str = include_str!("../static/security.txt");
 
 /// Downloads and checks running at once; the rest wait their turn.
 const AT_ONCE: usize = 4;
@@ -294,6 +296,11 @@ async fn style() -> Response {
     ([(header::CONTENT_TYPE, "text/css; charset=utf-8"), (header::CACHE_CONTROL, "public, max-age=3600")], STYLE).into_response()
 }
 
+async fn security_txt() -> Response {
+    ([(header::CONTENT_TYPE, "text/plain; charset=utf-8"), (header::CACHE_CONTROL, "public, max-age=86400")], SECURITY_TXT)
+        .into_response()
+}
+
 async fn logo() -> Response {
     ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "public, max-age=86400")], LOGO).into_response()
 }
@@ -366,6 +373,7 @@ async fn main() -> Result<(), String> {
         .route("/roadmap", get(roadmap_page))
         .route("/site.css", get(style))
         .route("/logo.png", get(logo))
+        .route("/.well-known/security.txt", get(security_txt))
         .route("/api/check", get(check))
         .route("/api/port", get(port))
         .route("/api/library", get(library_stats))
@@ -380,4 +388,17 @@ async fn main() -> Result<(), String> {
         })
         .await
         .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn security_txt_has_what_rfc_9116_requires() {
+        let lines: Vec<&str> = super::SECURITY_TXT.lines().collect();
+        assert!(lines.iter().any(|l| l.starts_with("Contact: https://")));
+        let expires = lines.iter().filter_map(|l| l.strip_prefix("Expires: ")).collect::<Vec<_>>();
+        assert_eq!(expires.len(), 1, "exactly one Expires");
+        assert!(expires[0].ends_with('Z') && expires[0].len() == 24, "an RFC 3339 UTC time: {}", expires[0]);
+        assert!(lines.iter().any(|l| l == &"Canonical: https://usehopper.dev/.well-known/security.txt"));
+    }
 }
