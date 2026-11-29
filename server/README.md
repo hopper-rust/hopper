@@ -2,7 +2,7 @@
 
 Hopper's website: the page, and a small JSON API.
 
-- `GET /`, `/docs`, `/ports`: the check page, the docs and the finished ports. They share the menu (`static/nav.html`), footer (`static/footer.html`) and `/site.css`, filled in at start.
+- `GET /`, `/docs`, `/ports`, `/roadmap`: the check page, the docs, the finished ports and the roadmap (made from `ROADMAP.md` at start). They share the menu (`static/nav.html`), footer (`static/footer.html`) and `/site.css`, filled in at start.
 - `GET /api/ports`: the finished ports in `--ports <dir>` (default `./ports`).
 - `www.<site>` redirects to `<site>`.
 - `GET /api/check?mod=<Modrinth link or slug>&game=<Minecraft version>`: the checker's report, as JSON. `game` is optional; without it the newest version is checked. Hopper takes the Fabric file when the mod has one for that Minecraft version, and the NeoForge file otherwise.

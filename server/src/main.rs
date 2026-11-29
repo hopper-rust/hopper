@@ -5,6 +5,7 @@
 //! proxy that adds HTTPS (see `server/README.md`).
 
 mod cache;
+mod roadmap;
 
 use axum::extract::Request;
 use axum::extract::{Query, State};
@@ -28,6 +29,9 @@ use tokio::sync::Semaphore;
 const CHECK_PAGE: &str = include_str!("../static/index.html");
 const DOCS_PAGE: &str = include_str!("../static/docs.html");
 const PORTS_PAGE: &str = include_str!("../static/ports.html");
+const ROADMAP_PAGE: &str = include_str!("../static/roadmap.html");
+/// The roadmap's text: the page is made from it, so ROADMAP.md stays the one place to edit.
+const ROADMAP: &str = include_str!("../../ROADMAP.md");
 const NAV: &str = include_str!("../static/nav.html");
 const FOOTER: &str = include_str!("../static/footer.html");
 const STYLE: &str = include_str!("../static/site.css");
@@ -246,6 +250,7 @@ struct Pages {
     check: String,
     docs: String,
     ports: String,
+    roadmap: String,
 }
 
 /// A page with the shared menu (its own link marked as the current page) and footer.
@@ -268,6 +273,10 @@ async fn docs_page(State(app): State<Arc<App>>) -> Response {
 
 async fn ports_page(State(app): State<Arc<App>>) -> Response {
     html(&app.pages.ports)
+}
+
+async fn roadmap_page(State(app): State<Arc<App>>) -> Response {
+    html(&app.pages.roadmap)
 }
 
 async fn style() -> Response {
@@ -325,7 +334,12 @@ async fn main() -> Result<(), String> {
         ports.ports.len(),
         a.listen
     );
-    let pages = Pages { check: layout(CHECK_PAGE, "check"), docs: layout(DOCS_PAGE, "docs"), ports: layout(PORTS_PAGE, "ports") };
+    let pages = Pages {
+        check: layout(CHECK_PAGE, "check"),
+        docs: layout(DOCS_PAGE, "docs"),
+        ports: layout(PORTS_PAGE, "ports"),
+        roadmap: layout(&roadmap::render(ROADMAP).fill(ROADMAP_PAGE), "roadmap"),
+    };
     let app = Arc::new(App {
         pages,
         library,
@@ -338,6 +352,7 @@ async fn main() -> Result<(), String> {
         .route("/", get(check_page))
         .route("/docs", get(docs_page))
         .route("/ports", get(ports_page))
+        .route("/roadmap", get(roadmap_page))
         .route("/site.css", get(style))
         .route("/logo.png", get(logo))
         .route("/api/check", get(check))
