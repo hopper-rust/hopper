@@ -1,4 +1,4 @@
-//! Hopper on the command line: `hopper check` reports what of a Fabric mod maps to Horizon;
+//! Hopper on the command line: `hopper check` reports what of a Fabric or NeoForge mod maps to Horizon;
 //! `hopper port` also writes a starting Horizon project for it.
 
 use hopper_core::library::{Library, Status};
@@ -18,7 +18,7 @@ Usage: hopper check <modrinth link | slug | file.jar> [options]
 Options:
   --out <folder>      where `port` writes the project (must not exist yet)
   --license <SPDX>    the license of a local jar (required for a jar)
-  --game <version>    check the newest Fabric file for this Minecraft version
+  --game <version>    check the newest Fabric (else NeoForge) file for this Minecraft version
   --build <commit>    the Horizon build `port` targets (default: the newest; `builds` lists them)
   --library <dir>     the library folder (default: ./library, or the repo's)
   --json              print the report as JSON
@@ -102,6 +102,7 @@ fn print(title: &str, file: Option<&str>, report: &Report, all: bool) {
     println!("  {}", l.reason);
     if let Some(s) = &report.scan {
         println!();
+        println!("Loader: {}", s.loader.name());
         println!("Size: {} classes, {} mixins, side: {}", s.classes, s.mixins, s.environment);
         if !s.bundled.is_empty() {
             println!("  bundles (not checked): {}", s.bundled.join(", "));

@@ -22,6 +22,9 @@ pub struct ClassInfo {
     pub refs: Vec<Ref>,
     /// Set when the class carries `@Mixin`.
     pub mixin: Option<MixinInfo>,
+    /// Set when the class carries NeoForge's `@Mod`: the sides its `dist` names (`CLIENT`,
+    /// `DEDICATED_SERVER`), empty for both.
+    pub neoforge_mod: Option<Vec<String>>,
 }
 
 #[derive(Debug)]
@@ -65,6 +68,8 @@ impl<'a> Reader<'a> {
 enum Value {
     Str(String),
     Class(String),
+    /// An enum constant's name (`CLIENT`).
+    Enum(String),
     Array(Vec<Value>),
     Other,
 }
@@ -88,13 +93,24 @@ impl Annotation {
 
 fn flatten(v: &Value, out: &mut Vec<String>) {
     match v {
-        Value::Str(s) | Value::Class(s) => out.push(s.clone()),
+        Value::Str(s) | Value::Class(s) | Value::Enum(s) => out.push(s.clone()),
         Value::Array(items) => items.iter().for_each(|i| flatten(i, out)),
         Value::Other => {}
     }
 }
 
 const MIXIN: &str = "Lorg/spongepowered/asm/mixin/Mixin;";
+const NEOFORGE_MOD: &str = "Lnet/neoforged/fml/common/Mod;";
+
+/// The NeoForge classes among a method descriptor's parameters (`(Lnet/neoforged/...;)V`). A
+/// NeoForge listener names its event only there: `void onTick(ClientTickEvent.Post event)`.
+fn neoforge_params(desc: &str) -> impl Iterator<Item = String> + '_ {
+    let params = desc.strip_prefix('(').and_then(|d| d.split_once(')')).map_or("", |(p, _)| p);
+    params.split(';').filter_map(|p| {
+        let class = p.trim_start_matches(|c: char| c == '[' || "BCDFIJSZ".contains(c)).strip_prefix('L')?;
+        class.starts_with("net/neoforged/").then(|| class.replace('/', "."))
+    })
+}
 
 /// The injector and accessor annotations whose `method` (or `value`) names target methods.
 fn names_target_method(ty: &str) -> Option<&'static str> {
@@ -214,11 +230,18 @@ pub fn parse(data: &[u8]) -> Result<ClassInfo, ParseError> {
     r.bytes(interfaces as usize * 2)?;
 
     let mut injected = Vec::new();
-    for _ in 0..2 {
-        // Fields, then methods: only their annotations matter.
+    for pass in 0..2 {
+        // Fields, then methods: their annotations, and the NeoForge types methods take.
         let n = r.u2()?;
         for _ in 0..n {
-            r.bytes(6)?;
+            r.u2()?;
+            r.u2()?;
+            let desc = r.u2()?;
+            if pass == 1 {
+                for class in neoforge_params(utf8(desc).unwrap_or_default()) {
+                    info.refs.push(Ref { class, member: None });
+                }
+            }
             for a in attributes(&mut r, &utf8)? {
                 if let Some(key) = names_target_method(&a.ty) {
                     injected.extend(a.strings(key));
@@ -235,6 +258,8 @@ pub fn parse(data: &[u8]) -> Result<ClassInfo, ParseError> {
                 .map(|t| t.strip_prefix('L').and_then(|t| t.strip_suffix(';')).unwrap_or(&t).replace('/', "."))
                 .collect();
             info.mixin = Some(MixinInfo { targets, methods: Vec::new() });
+        } else if a.ty == NEOFORGE_MOD {
+            info.neoforge_mod = Some(a.strings("dist"));
         }
     }
     if let Some(m) = &mut info.mixin {
@@ -293,8 +318,7 @@ fn value<'a>(r: &mut Reader<'a>, utf8: &dyn Fn(u16) -> Option<&'a str>) -> Resul
         }
         b'e' => {
             r.u2()?;
-            r.u2()?;
-            Value::Other
+            Value::Enum(utf8(r.u2()?).unwrap_or_default().to_string())
         }
         b'@' => {
             annotation(r, utf8)?;
@@ -310,4 +334,21 @@ fn value<'a>(r: &mut Reader<'a>, utf8: &dyn Fn(u16) -> Option<&'a str>) -> Resul
         }
         _ => return Err(ParseError("unknown annotation value")),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::neoforge_params;
+
+    #[test]
+    fn reads_neoforge_listener_params() {
+        let p: Vec<String> = neoforge_params("(Lnet/neoforged/neoforge/client/event/ClientTickEvent$Post;)V").collect();
+        assert_eq!(p, ["net.neoforged.neoforge.client.event.ClientTickEvent$Post"]);
+        let p: Vec<String> =
+            neoforge_params("(IZ[Lnet/neoforged/bus/api/IEventBus;Ljava/lang/String;Lnet/neoforged/fml/ModContainer;)V")
+                .collect();
+        assert_eq!(p, ["net.neoforged.bus.api.IEventBus", "net.neoforged.fml.ModContainer"]);
+        assert_eq!(neoforge_params("(Lnet/minecraft/client/Minecraft;)Lnet/neoforged/X;").count(), 0);
+        assert_eq!(neoforge_params("bad").count(), 0);
+    }
 }

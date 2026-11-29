@@ -1,7 +1,7 @@
-//! The generator: a starting Horizon mod project for a Fabric mod the license lets Hopper port.
+//! The generator: a starting Horizon mod project for a Fabric or NeoForge mod the license lets Hopper port.
 //!
 //! It writes the manifest, the crate, a `Hooks` impl with one method per hook the library maps
-//! the mod's Fabric code to (each with TODOs saying what went there), the key mappings its lang
+//! the mod's Fabric or NeoForge code to (each with TODOs saying what went there), the key mappings its lang
 //! file names, the original's lang file and license, and a README listing what wasn't ported.
 //! It ports no logic: the project builds, but does nothing until the TODOs are done.
 
@@ -61,14 +61,6 @@ pub fn key_id(lang_key: &str) -> String {
 pub struct Project {
     pub id: String,
     pub files: Vec<(String, Vec<u8>)>,
-}
-
-struct Meta {
-    id: String,
-    name: String,
-    description: String,
-    authors: Vec<String>,
-    environment: String,
 }
 
 fn hook_signatures() -> BTreeMap<&'static str, &'static str> {
@@ -150,28 +142,6 @@ fn comment_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn read_meta(json: &str) -> Meta {
-    let json: String = json.trim_start_matches('\u{feff}').chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-    let v: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
-    let text = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
-    let authors = v
-        .get("authors")
-        .and_then(|a| a.as_array())
-        .map(|a| {
-            a.iter()
-                .filter_map(|x| x.as_str().map(str::to_string).or_else(|| x.get("name")?.as_str().map(str::to_string)))
-                .collect()
-        })
-        .unwrap_or_default();
-    Meta {
-        id: text("id"),
-        name: text("name"),
-        description: text("description"),
-        authors,
-        environment: v.get("environment").and_then(|x| x.as_str()).unwrap_or("*").to_string(),
-    }
-}
-
 /// Generates the project. Refuses a license that stops porting, and an obfuscated mod.
 pub fn generate(library: &Library, source: &Source, jar: &[u8]) -> Result<Project, String> {
     let license = crate::license::check(source.license);
@@ -190,7 +160,15 @@ pub fn generate(library: &Library, source: &Source, jar: &[u8]) -> Result<Projec
         f.read_to_end(&mut out).ok()?;
         Some(out)
     };
-    let meta = read_meta(&String::from_utf8_lossy(&read("fabric.mod.json").unwrap_or_default()));
+    let mut meta_files = crate::meta::Files::default();
+    for name in ["fabric.mod.json", "META-INF/neoforge.mods.toml", "META-INF/MANIFEST.MF"] {
+        if let Some(bytes) = read(name) {
+            meta_files.add(name, String::from_utf8_lossy(&bytes).into_owned());
+        }
+    }
+    // The scan already read it, so this succeeds; its environment also knows NeoForge's `@Mod(dist)`.
+    let mut meta = crate::meta::read(&meta_files)?;
+    meta.environment = scan.environment.clone();
     let lang = read(&format!("assets/{}/lang/en_us.json", meta.id));
     let license_text = ["LICENSE", "LICENSE.txt", "LICENSE.md", "COPYING", "COPYING.txt"]
         .iter()
@@ -356,7 +334,7 @@ fn lib_rs(id: &str, name: &str, source: &Source, scan: &Scan, entries: &BTreeMap
     let mut s = String::new();
     let _ = writeln!(s, "//! {name} for Horizon: a port of {} ({}), started with Hopper.", source.title, source.url);
     let _ = writeln!(s, "//!");
-    let _ = writeln!(s, "//! Hopper wrote the hooks the original's Fabric code maps to, with a TODO in each");
+    let _ = writeln!(s, "//! Hopper wrote the hooks the original's {} code maps to, with a TODO in each", scan.loader.name());
     let _ = writeln!(s, "//! saying what the original did there. No logic is ported yet: see README.md for");
     let _ = writeln!(s, "//! what has no mapping, and test the mod in game before publishing it.");
     if !elsewhere.is_empty() {
@@ -496,8 +474,10 @@ fn readme(
     let _ = writeln!(s, "{credits}\n");
     let _ = writeln!(
         s,
-        "> **Not finished.** Hopper made this project from [{}]({})'s Fabric jar: the hooks are in place, but no logic is ported yet. Do the TODOs in `src/lib.rs`, port what is listed below, and test the mod in game before publishing it.\n",
-        source.title, source.url
+        "> **Not finished.** Hopper made this project from [{}]({})'s {} jar: the hooks are in place, but no logic is ported yet. Do the TODOs in `src/lib.rs`, port what is listed below, and test the mod in game before publishing it.\n",
+        source.title,
+        source.url,
+        scan.loader.name()
     );
     let _ = writeln!(s, "## License\n");
     if has_license {

@@ -2,7 +2,7 @@
 
 # Hopper
 
-Hopper helps port Fabric client mods (Java/Kotlin) to [Horizon](https://github.com/horizon-rust/horizon) native mods (Rust).
+Hopper helps port Fabric and NeoForge client mods (Java/Kotlin) to [Horizon](https://github.com/horizon-rust/horizon) native mods (Rust).
 
 **Try it: [usehopper.dev](https://usehopper.dev)** · **Chat: [Discord](https://discord.gg/kKqTbptz2T)**
 
@@ -10,12 +10,13 @@ Hopper helps port Fabric client mods (Java/Kotlin) to [Horizon](https://github.c
 
 ## What it does
 
-Hopper keeps a **library** of mappings, each one saying "this Fabric thing is this Horizon thing":
+Hopper keeps a **library** of mappings, each one saying "this Fabric or NeoForge thing is this Horizon thing":
 
-| Fabric | Horizon |
+| Fabric or NeoForge | Horizon |
 | --- | --- |
 | `HudRenderCallback.EVENT` | `render_gui_post` hook |
 | `ClientTickEvents.END_CLIENT_TICK` | `client_tick_post` hook |
+| `ClientTickEvent.Post` (NeoForge) | `client_tick_post` hook |
 | `KeyBindingHelper.registerKeyBinding` | `register_key_mapping` |
 | `DrawContext.fill` | `draw.fill` |
 | drawing your own body in first person | no Horizon API yet |
@@ -30,12 +31,12 @@ On top of the library, Hopper has:
 
 **Status:** early, and working.
 
-- The library has about 170 mappings, each checked against Horizon's SDK and Minecraft 26.3.
-- The checker works on the command line and as a website: [usehopper.dev](https://usehopper.dev) (`server/`).
+- The library has about 230 mappings (Fabric, NeoForge and Minecraft), each checked against Horizon's SDK and Minecraft 26.3.
+- The checker reads Fabric and NeoForge jars, and works on the command line and as a website: [usehopper.dev](https://usehopper.dev) (`server/`).
 - The generator writes a starting project that builds against Horizon's SDK, with TODOs where the logic goes.
 - The converter reads the mod's public source code (GitHub, open licenses only) and turns the code inside the Fabric events it knows (client tick, HUD drawing and HUD elements, chat messages, client commands with their arguments, joining and leaving a server, game start and close) into Rust, one statement at a time. What it can't convert stays as a `// TODO (Java):` comment.
 
-**What's next:** NeoForge mods, Sunrise as a second target, then Forge mods on 26.x. See the [roadmap](ROADMAP.md).
+**What's next:** converting NeoForge code, Sunrise as a second target, then Forge mods on 26.x. See the [roadmap](ROADMAP.md).
 
 ```sh
 cargo run -q -p hopper-cli -- check https://modrinth.com/mod/commandkeys

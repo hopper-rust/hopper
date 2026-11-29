@@ -4,7 +4,7 @@ One TOML file per mapping. The folder says what kind of thing it maps:
 
 | Folder | What goes there |
 | --- | --- |
-| `events/` | Fabric API events → Horizon hooks |
+| `events/` | Fabric API and NeoForge events → Horizon hooks |
 | `mixins/` | common mixin targets → Horizon hooks |
 | `keys/` | key bindings |
 | `config/` | config screens (Cloth Config, YACL, ModMenu) → Horizon settings |
@@ -13,7 +13,7 @@ One TOML file per mapping. The folder says what kind of thing it maps:
 | `gui/` | buttons, text boxes and other screen widgets |
 | `missing/` | things Horizon has no API for yet |
 
-Name the file after the Fabric side, in kebab case: `events/hud-render-callback.toml`.
+Name the file after the Fabric side, in kebab case: `events/hud-render-callback.toml`. NeoForge entries start with `neoforge-`: `events/neoforge-client-tick-post.toml`. Minecraft's own classes are the same on both loaders since 26.1, so they need one entry, not one per loader.
 
 ## Entry format
 
@@ -41,7 +41,8 @@ seen_in = ["https://github.com/selfmonoraque5/skyblock-hud"]   # a tested port t
 
 ### Fields
 
-- `from.loader`: `fabric` for now.
+- `from.loader`: `fabric` or `neoforge`: where the name comes from. Entries for Minecraft's own classes say `fabric`, and answer for NeoForge mods too.
+- NeoForge events are nested classes: write them with `$`, like `net.neoforged.neoforge.client.event.ClientTickEvent$Post`. Check names against [NeoForge's source](https://github.com/neoforged/NeoForge) for the Minecraft version (`src/client/java/net/neoforged/neoforge/client/event/`).
 - `from.class`: the fully qualified class name. For Minecraft classes, use the **Mojang name** (mods for 26.1 and later ship with these). Put the older Yarn names in `aliases`, as `Class` or `Class#member`.
 - `from.member`: the field or method, without arguments. Leave it out when the whole class maps.
 - `to`: exactly one of

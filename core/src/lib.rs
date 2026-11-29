@@ -1,4 +1,4 @@
-//! Hopper's checker: reads a Fabric mod's jar and says what of it maps to Horizon.
+//! Hopper's checker: reads a Fabric or NeoForge mod's jar and says what of it maps to Horizon.
 //!
 //! [`check`] takes the mod's license and its jar's bytes. The license is checked first; the
 //! jar is only read for a license that allows porting.
@@ -10,6 +10,7 @@ pub mod convert;
 pub mod generate;
 pub mod library;
 pub mod license;
+pub mod meta;
 #[cfg(feature = "modrinth")]
 pub mod modrinth;
 #[cfg(all(feature = "modrinth", feature = "convert"))]
@@ -29,6 +30,9 @@ const MAPPED_PACKAGES: &[&str] = &[
     "net.minecraft.",
     "com.mojang.",
     "net.fabricmc.fabric.api.",
+    "net.neoforged.neoforge.",
+    "net.neoforged.bus.api.",
+    "net.neoforged.fml.",
     "me.shedaniel.clothconfig2.",
     "me.shedaniel.autoconfig.",
     "dev.isxander.yacl3.",
@@ -56,10 +60,12 @@ pub enum Overall {
 
 #[derive(Debug, Default, Serialize)]
 pub struct Scan {
+    /// The loader the jar is made for.
+    pub loader: meta::Loader,
     pub mod_id: String,
     pub name: String,
     pub version: String,
-    /// `client`, `server` or `*` (both), from `fabric.mod.json`.
+    /// `client`, `server` or `*` (both): from `fabric.mod.json`, or a NeoForge mod's `@Mod(dist = ...)`.
     pub environment: String,
     pub classes: usize,
     pub mixins: usize,
@@ -78,6 +84,8 @@ pub struct Scan {
 #[derive(Debug, Serialize)]
 pub struct Mapped {
     pub entry: String,
+    /// The name the mod uses (`Class#member`), Fabric, NeoForge or Minecraft. Called `fabric` in
+    /// the JSON the website reads, from when Hopper read Fabric mods only.
     pub fabric: String,
     pub horizon: String,
     pub status: Status,
@@ -95,7 +103,7 @@ pub struct Unknown {
 #[derive(Debug)]
 pub struct CheckError(pub String);
 
-/// Checks a mod: `license` is its SPDX id (as Modrinth gives it), `jar` its Fabric jar. Pass no
+/// Checks a mod: `license` is its SPDX id (as Modrinth gives it), `jar` its Fabric or NeoForge jar. Pass no
 /// jar to check only the license (Hopper downloads the jar only when the license allows it).
 pub fn check(library: &Library, license: &str, jar: Option<&[u8]>) -> Result<Report, CheckError> {
     let license = license::check(license);
@@ -120,15 +128,16 @@ pub fn scan(library: &Library, jar: &[u8]) -> Result<Scan, CheckError> {
     let mut refs: BTreeSet<Ref> = BTreeSet::new();
     let mut mixin_uses: BTreeSet<(String, String)> = BTreeSet::new();
     let mut own_names = Vec::new();
-    let mut fabric_json = None;
+    let mut files = meta::Files::default();
+    let mut neoforge_dist: Option<Vec<String>> = None;
 
     for i in 0..zip.len() {
         let mut file = zip.by_index(i).map_err(|e| CheckError(e.to_string()))?;
         let name = file.name().to_string();
-        if name == "fabric.mod.json" {
-            let mut s = String::new();
-            file.read_to_string(&mut s).map_err(|e| CheckError(format!("fabric.mod.json: {e}")))?;
-            fabric_json = Some(s);
+        if meta::Files::wants(&name) {
+            let mut bytes = Vec::new();
+            file.read_to_end(&mut bytes).map_err(|e| CheckError(format!("{name}: {e}")))?;
+            files.add(&name, String::from_utf8_lossy(&bytes).into_owned());
         } else if name.starts_with("META-INF/jars/") && name.ends_with(".jar") {
             scan.bundled.push(name.rsplit('/').next().unwrap_or(&name).to_string());
         } else if name.ends_with(".class") && !name.starts_with("META-INF/") {
@@ -137,6 +146,9 @@ pub fn scan(library: &Library, jar: &[u8]) -> Result<Scan, CheckError> {
             let Ok(class) = classfile::parse(&data) else { continue };
             scan.classes += 1;
             own_names.push(class.name.clone());
+            if let Some(dist) = class.neoforge_mod {
+                neoforge_dist.get_or_insert(dist);
+            }
             if let Some(m) = &class.mixin {
                 scan.mixins += 1;
                 for t in &m.targets {
@@ -152,18 +164,15 @@ pub fn scan(library: &Library, jar: &[u8]) -> Result<Scan, CheckError> {
         }
     }
 
-    let Some(json) = fabric_json else {
-        return Err(CheckError("no fabric.mod.json: this isn't a Fabric mod".into()));
-    };
-    // Fabric Loader accepts line breaks and tabs inside strings; strict JSON doesn't. Outside
-    // strings they are whitespace either way, so spaces keep the file's meaning.
-    let json: String = json.trim_start_matches('\u{feff}').chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-    let meta: serde_json::Value = serde_json::from_str(&json).map_err(|e| CheckError(format!("fabric.mod.json: {e}")))?;
-    let text = |k: &str| meta.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
-    scan.mod_id = text("id");
-    scan.name = text("name");
-    scan.version = text("version");
-    scan.environment = meta.get("environment").and_then(|v| v.as_str()).unwrap_or("*").to_string();
+    let mut meta = meta::read(&files).map_err(CheckError)?;
+    if meta.loader == meta::Loader::NeoForge {
+        meta.environment = neoforge_environment(neoforge_dist.as_deref().unwrap_or_default()).into();
+    }
+    scan.loader = meta.loader;
+    scan.mod_id = meta.id;
+    scan.name = meta.name;
+    scan.version = meta.version;
+    scan.environment = meta.environment;
     scan.obfuscated = obfuscated(&own_names);
 
     // Code references: one row per entry; a class reference alone counts only when no member of it matched.
@@ -212,6 +221,15 @@ fn row(e: &library::Entry, r: &Ref, via: &'static str) -> Mapped {
         None => r.class.clone(),
     };
     Mapped { entry: e.id.clone(), fabric, horizon: e.target(), status: e.info.status, notes: e.info.notes.clone(), via }
+}
+
+/// `@Mod(dist = ...)` as an environment: `client` or `server` when it names one side only.
+pub(crate) fn neoforge_environment(dist: &[String]) -> &'static str {
+    match dist {
+        [d] if d == "CLIENT" => "client",
+        [d] if d == "DEDICATED_SERVER" => "server",
+        _ => "*",
+    }
 }
 
 /// Most of the mod's own classes named with one or two letters (`a`, `b`, `ab`): an obfuscator ran.

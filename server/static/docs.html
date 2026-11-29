@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hopper docs</title>
-<meta name="description" content="How Hopper works: checking a Fabric mod, what the verdicts mean, the starter project, finished ports, and contributing.">
+<meta name="description" content="How Hopper works: checking a Fabric or NeoForge mod, what the verdicts mean, the starter project, finished ports, and contributing.">
 <link rel="icon" href="/logo.png">
 <link rel="stylesheet" href="/site.css">
 <style>
@@ -63,12 +63,12 @@
 
   <article>
     <h1>Hopper docs</h1>
-    <p class="lead">Everything about porting a Fabric mod to Horizon with Hopper, in plain words.</p>
+    <p class="lead">Everything about porting a Fabric or NeoForge mod to Horizon with Hopper, in plain words.</p>
 
     <h2 id="what">What Hopper is</h2>
-    <p>Hopper helps move Fabric client mods (Java or Kotlin) to <a href="https://github.com/horizon-rust/horizon">Horizon</a> native mods (Rust). It has four parts:</p>
+    <p>Hopper helps move Fabric and NeoForge client mods (Java or Kotlin) to <a href="https://github.com/horizon-rust/horizon">Horizon</a> native mods (Rust). It has four parts:</p>
     <ul>
-      <li><strong>The library:</strong> a list of "this Fabric thing is this Horizon thing", one small file per mapping, written by people.</li>
+      <li><strong>The library:</strong> a list of "this Fabric or NeoForge thing is this Horizon thing", one small file per mapping, written by people.</li>
       <li><strong>The checker:</strong> reads a mod and tells you whether it can be ported, and how much of it Hopper understands.</li>
       <li><strong>The generator and converter:</strong> write a Horizon project that builds, with the code Hopper could translate and TODOs for the rest.</li>
       <li><strong>Finished ports:</strong> mods someone already ported, tested and published, so nobody ports the same mod twice.</li>
@@ -79,7 +79,7 @@
     <ol>
       <li>Paste a Modrinth link (or just the project's name, like <code>commandkeys</code>) on the <a href="/">check page</a>.</li>
       <li>Keep the Minecraft version at <code>26.3</code>, or change it to check another version's file.</li>
-      <li>Press <strong>Check</strong>. Hopper reads the license first. If it allows porting, Hopper downloads the mod's file from Modrinth and reads the names it uses.</li>
+      <li>Press <strong>Check</strong>. Hopper reads the license first. If it allows porting, Hopper downloads the mod's file from Modrinth and reads the names it uses. It takes the Fabric file when there is one, and the NeoForge file otherwise.</li>
     </ol>
     <p>Hopper only reads names (which classes, methods and events the mod uses). It never decompiles a mod. Results are kept per mod version, so checking a popular mod again is instant.</p>
 
@@ -112,7 +112,7 @@
     <ul>
       <li><code>horizon-mod.toml</code> and <code>Cargo.toml</code>, pinned to the Horizon build you pick, with the original's license and credits.</li>
       <li><code>src/lib.rs</code> with the Horizon hooks the mod needs. Each hook has a TODO saying what the original did there.</li>
-      <li>Code Hopper could convert from the mod's public source code (only when the license allows it). Lines it couldn't convert stay as <code>// TODO (Java):</code> with the original line.</li>
+      <li>Code Hopper could convert from the mod's public source code (only when the license allows it). Lines it couldn't convert stay as <code>// TODO (Java):</code> with the original line. For now the converter knows Fabric code only.</li>
       <li>Key bindings with the original's default keys, the original's language file and its license.</li>
       <li>A <code>README.md</code> listing what wasn't ported. Start there.</li>
     </ul>
@@ -120,7 +120,7 @@
 
     <h2 id="finish">Finishing a port</h2>
     <ol>
-      <li>Read the project's <code>README.md</code>, then fill in each TODO in <code>src/lib.rs</code>. The notes from the check say what each Fabric thing becomes.</li>
+      <li>Read the project's <code>README.md</code>, then fill in each TODO in <code>src/lib.rs</code>. The notes from the check say what each Fabric or NeoForge thing becomes.</li>
       <li>Build it with Horizon's mod tools and fix any errors.</li>
       <li><strong>Test it in game</strong>, on the Horizon build it's pinned to.</li>
       <li>Publish it on the <a href="https://github.com/horizon-rust/horizon-mods">Horizon mod registry</a>, credited to the original mod.</li>
@@ -135,7 +135,7 @@
     <p>The switch at the top of every page changes how much the check shows:</p>
     <ul>
       <li><strong>Normal:</strong> the verdict in plain words, the license, and the download. For players and anyone curious.</li>
-      <li><strong>Expert:</strong> everything: each mapping with its Fabric and Horizon names, the classes and mixin targets Hopper doesn't know yet, and the mod's stats. For modders and contributors.</li>
+      <li><strong>Expert:</strong> everything: each mapping with its Fabric or NeoForge and Horizon names, the classes and mixin targets Hopper doesn't know yet, and the mod's stats. For modders and contributors.</li>
     </ul>
     <p>Your choice is remembered in this browser.</p>
 
@@ -156,7 +156,7 @@ cargo run -q -p hopper-cli -- convert path/to/mod/src</code></pre>
     <h2 id="contribute">Contributing</h2>
     <p>Hopper gets better one mapping, one rule and one port at a time. From easiest to hardest:</p>
     <ul>
-      <li><strong>Add a library entry:</strong> one small TOML file saying what a Fabric thing becomes on Horizon.</li>
+      <li><strong>Add a library entry:</strong> one small TOML file saying what a Fabric or NeoForge thing becomes on Horizon.</li>
       <li><strong>List a finished port:</strong> one small TOML file.</li>
       <li><strong>Add a converter rule:</strong> Rust, with a test.</li>
     </ul>
@@ -169,7 +169,7 @@ cargo run -q -p hopper-cli -- convert path/to/mod/src</code></pre>
     </details>
     <details>
       <summary>Why doesn't it just give me an .hmod?</summary>
-      <p>Most Fabric mods work by changing Minecraft's own Java code. Horizon is a different game engine written in Rust, so that code doesn't exist there. Hopper can't translate it all automatically, and a mod that builds but does nothing would be worse than no mod. So it gives a modder a head start instead, and points to finished ports when someone has already done the work.</p>
+      <p>Most Fabric and NeoForge mods work by changing Minecraft's own Java code. Horizon is a different game engine written in Rust, so that code doesn't exist there. Hopper can't translate it all automatically, and a mod that builds but does nothing would be worse than no mod. So it gives a modder a head start instead, and points to finished ports when someone has already done the work.</p>
     </details>
     <details>
       <summary>Which Horizon version do the projects target?</summary>

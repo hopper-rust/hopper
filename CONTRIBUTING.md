@@ -30,7 +30,7 @@ CI runs the same checks on every pull request. A PR is only merged when they pas
 
 ## 1. Library entries
 
-An entry says "this Fabric thing is this Horizon thing". The format and the folders are in
+An entry says "this Fabric or NeoForge thing is this Horizon thing". The format and the folders are in
 [library/README.md](library/README.md).
 
 1. Find the Fabric thing (event, class, method, mixin target) and what it becomes on Horizon.
@@ -44,6 +44,8 @@ Good entries:
 - **Real names only.** Check every name, on both sides:
   - Fabric API: its source for the Minecraft version (Fabric renames things between versions: keep
     the old name as an alias).
+  - NeoForge: its source for the Minecraft version (the `26.3.x` branch of neoforged/NeoForge).
+    Events are nested classes, written with `$`: `ClientTickEvent$Post`. Start the file name with `neoforge-`.
   - Minecraft: the game's jar, with `javap -cp 26.3.jar <class>` (26.x jars aren't obfuscated). Old
     Yarn or intermediary names go in `aliases`.
   - Horizon: the hook must be in [core/data/hooks.txt](core/data/hooks.txt) (the check fails

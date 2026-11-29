@@ -1,5 +1,6 @@
-//! Checking a mod straight from Modrinth: its license first, then its newest Fabric jar
-//! when the license allows porting. Behind the `modrinth` feature (it needs the network).
+//! Checking a mod straight from Modrinth: its license first, then its newest Fabric jar (or
+//! NeoForge jar, for a mod with no Fabric one) when the license allows porting. Behind the
+//! `modrinth` feature (it needs the network).
 
 use crate::Report;
 use crate::library::Library;
@@ -98,7 +99,7 @@ pub struct Project {
     pub source_url: Option<String>,
 }
 
-/// The Fabric file of one version of a project.
+/// The Fabric or NeoForge file of one version of a project.
 #[derive(Clone, Debug)]
 pub struct Version {
     /// Modrinth's id of the version: letters and digits, the same for as long as it exists.
@@ -113,12 +114,25 @@ pub struct Version {
 pub enum Resolved {
     /// The license stops the check: the report says why, and nothing is downloaded.
     Stopped(Checked, Project),
-    /// The license allows porting: the newest Fabric version to check.
+    /// The license allows porting: the version to check.
     Ready(Project, Version),
 }
 
+/// The version to check, from Modrinth's list of Fabric and NeoForge versions (newest first):
+/// the newest Fabric one for the Minecraft version of the newest file, else the newest file.
+/// Fabric first, because the library knows the most about Fabric; but not an old Fabric file
+/// over a current NeoForge one.
+fn pick(versions: &[serde_json::Value]) -> Option<&serde_json::Value> {
+    let newest = versions.first()?;
+    let has = |v: &serde_json::Value, loader: &str| v["loaders"].as_array().is_some_and(|l| l.iter().any(|x| x == loader));
+    let games = |v: &serde_json::Value| v["game_versions"].as_array().cloned().unwrap_or_default();
+    let newest_games = games(newest);
+    let same_game = |v: &serde_json::Value| games(v).iter().any(|g| newest_games.contains(g));
+    versions.iter().find(|v| has(v, "fabric") && same_game(v)).or(Some(newest))
+}
+
 /// Looks `target` up on Modrinth: its project, and (when the license allows porting) its newest
-/// Fabric version for Minecraft `game`. Two small requests; nothing is downloaded.
+/// Fabric or NeoForge version for Minecraft `game`. Two small requests; nothing is downloaded.
 pub fn resolve(target: &str, game: Option<&str>, max_jar: u64) -> Result<Resolved, String> {
     let slug = slug(target).ok_or("that isn't a Modrinth link or project name")?;
     if game.is_some_and(|g| !game_ok(g)) {
@@ -147,14 +161,18 @@ pub fn resolve(target: &str, game: Option<&str>, max_jar: u64) -> Result<Resolve
         };
         return Ok(Resolved::Stopped(checked, project));
     }
-    let mut url = format!("{API}/project/{}/version?loaders=%5B%22fabric%22%5D", project.slug);
+    let mut url = format!("{API}/project/{}/version?loaders=%5B%22fabric%22,%22neoforge%22%5D", project.slug);
     if let Some(g) = game {
         url += &format!("&game_versions=%5B%22{g}%22%5D");
     }
     let versions = json(&url)?;
-    let v = versions.as_array().and_then(|v| v.first()).ok_or(match game {
-        Some(g) => format!("{} has no Fabric version for {g} on Modrinth", project.title),
-        None => format!("{} has no Fabric version on Modrinth", project.title),
+    let v = versions.as_array().and_then(|v| pick(v)).ok_or_else(|| {
+        let has_forge = p["loaders"].as_array().is_some_and(|l| l.iter().any(|x| x == "forge"));
+        let also = if has_forge { " (it has Forge versions: Forge on 26.x is on Hopper's roadmap)" } else { "" };
+        match game {
+            Some(g) => format!("{} has no Fabric or NeoForge version for {g} on Modrinth{also}", project.title),
+            None => format!("{} has no Fabric or NeoForge version on Modrinth{also}", project.title),
+        }
     })?;
     let files = v["files"].as_array().ok_or("the version has no files")?;
     let file = files.iter().find(|f| f["primary"].as_bool() == Some(true)).or(files.first()).ok_or("the version has no files")?;
@@ -242,7 +260,22 @@ pub fn java_sources(source_url: &str, max: u64) -> Result<Vec<(String, String)>,
 
 #[cfg(test)]
 mod tests {
-    use super::{github_repo, slug};
+    use super::{github_repo, pick, slug};
+
+    #[test]
+    fn picks_fabric_then_neoforge() {
+        let v: Vec<serde_json::Value> = serde_json::from_str(
+            r#"[{"id":"n3","loaders":["neoforge"],"game_versions":["26.3"]},
+                {"id":"f3","loaders":["fabric","quilt"],"game_versions":["26.2","26.3"]},
+                {"id":"f1","loaders":["fabric"],"game_versions":["1.21.1"]}]"#,
+        )
+        .unwrap();
+        // A Fabric file for the same Minecraft version wins over the newer NeoForge one...
+        assert_eq!(pick(&v).unwrap()["id"], "f3");
+        // ...but an old Fabric file doesn't.
+        assert_eq!(pick(&[v[0].clone(), v[2].clone()]).unwrap()["id"], "n3");
+        assert!(pick(&[]).is_none());
+    }
 
     #[test]
     fn reads_github_links() {
