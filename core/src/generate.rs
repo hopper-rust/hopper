@@ -131,9 +131,9 @@ fn needed(scan: &Scan, entries: &BTreeMap<&str, &Entry>, converted: Option<&Conv
     let mut names = BTreeSet::new();
     for m in &scan.mapped {
         let Some(e) = entries.get(m.entry.as_str()) else { continue };
-        let (hook, host, _, _) = e.on(target);
-        names.extend(hook.map(str::to_string));
-        names.extend(host.into_iter().flat_map(calls).map(str::to_string));
+        let on = e.on(target);
+        names.extend(on.hook.map(str::to_string));
+        names.extend(on.host.into_iter().flat_map(calls).map(str::to_string));
     }
     if let Some(c) = converted {
         names.extend(c.hooks.keys().cloned());
@@ -265,7 +265,10 @@ pub fn generate(library: &Library, source: &Source, jar: &[u8]) -> Result<Projec
         files.push(("LICENSE".to_string(), text));
     }
     let needs = needed(&scan, &entries, source.converted.map(|(c, _)| c), target);
-    files.push(("README.md".to_string(), readme(&name, source, &license.id, &credits, &scan, has_license, &needs).into_bytes()));
+    files.push((
+        "README.md".to_string(),
+        readme(&name, source, &license.id, &credits, &scan, has_license, &needs, &entries).into_bytes(),
+    ));
     files.push((".gitignore".to_string(), format!("/target\n/.{}\n", target.id()).into_bytes()));
     Ok(Project { id, files })
 }
@@ -326,11 +329,25 @@ mixins = {mixins}
     )
 }
 
-/// Library text (written for Horizon) as it reads for the target: Sunrise's macro.
+/// Library text (written for Horizon) as it reads for the target: Sunrise's macro and name.
+/// Entries where Sunrise differs have their own `[sunrise]` note; the others say the same of
+/// both games (checked against Sunrise's mod API), so only the name changes.
 fn for_target(text: &str, build: &Build) -> String {
     match build.target {
         Target::Horizon => text.to_string(),
-        Target::Sunrise => text.replace("#[mod_api::horizon_mod]", "#[mod_api::sunrise_mod]"),
+        Target::Sunrise => text.replace("#[mod_api::horizon_mod]", "#[mod_api::sunrise_mod]").replace("Horizon", "Sunrise"),
+    }
+}
+
+/// What the library says of a name the mod uses, on the target: what it becomes, the note, and
+/// the status there.
+fn said(m: &Mapped, entries: &BTreeMap<&str, &Entry>, build: &Build) -> (String, String, Status) {
+    match entries.get(m.entry.as_str()) {
+        Some(e) => {
+            let on = e.on(build.target);
+            (for_target(&on.shown, build), for_target(on.notes, build), on.status)
+        }
+        None => (for_target(&m.horizon, build), for_target(&m.notes, build), m.status),
     }
 }
 
@@ -342,6 +359,30 @@ fn key_read(build: &Build, action: &str) -> String {
         Target::Horizon => horizon,
         Target::Sunrise => sunrise_keys(&horizon),
     }
+}
+
+/// The parameter names of a hook signature, after `&self`: `fn x(&self, host: &dyn ClientHost, event: &mut E<'_>)`
+/// gives `host`, `event`.
+fn params(sig: &str) -> Vec<String> {
+    let Some(inner) = sig.split_once('(').and_then(|(_, rest)| rest.rsplit_once(')')).map(|(p, _)| p) else {
+        return Vec::new();
+    };
+    let mut names = Vec::new();
+    let (mut depth, mut start) = (0i32, 0);
+    for (i, c) in inner.char_indices().chain(std::iter::once((inner.len(), ','))) {
+        match c {
+            '<' | '(' | '[' => depth += 1,
+            '>' | ')' | ']' => depth -= 1,
+            ',' if depth == 0 => {
+                if let Some((name, _)) = inner[start..i].split_once(':') {
+                    names.push(name.trim().to_string());
+                }
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    names
 }
 
 fn status(s: Status) -> &'static str {
@@ -375,7 +416,7 @@ fn lib_rs(id: &str, name: &str, source: &Source, scan: &Scan, entries: &BTreeMap
     let mut by_hook: BTreeMap<&str, Vec<&Mapped>> = BTreeMap::new();
     let mut elsewhere: Vec<&Mapped> = Vec::new();
     for m in &scan.mapped {
-        match entries.get(m.entry.as_str()).and_then(|e| e.on(build.target).0) {
+        match entries.get(m.entry.as_str()).and_then(|e| e.on(build.target).hook) {
             Some(h) if sigs.contains_key(h) && h != "register" => by_hook.entry(h).or_default().push(m),
             _ => elsewhere.push(m),
         }
@@ -405,14 +446,7 @@ fn lib_rs(id: &str, name: &str, source: &Source, scan: &Scan, entries: &BTreeMap
     if any_code("CommandArgumentValue::") {
         extra.push("CommandArgumentValue");
     }
-    // What the library says of each name on this target: Sunrise's own note where it has one.
-    let said = |m: &Mapped| match entries.get(m.entry.as_str()) {
-        Some(e) => {
-            let (_, _, shown, notes) = e.on(build.target);
-            (for_target(&shown, build), for_target(notes, build))
-        }
-        None => (for_target(&m.horizon, build), for_target(&m.notes, build)),
-    };
+    let said = |m: &Mapped| said(m, entries, build);
 
     let mut s = String::new();
     let _ =
@@ -427,15 +461,16 @@ fn lib_rs(id: &str, name: &str, source: &Source, scan: &Scan, entries: &BTreeMap
         for m in &elsewhere {
             // A hook or host function the target build doesn't have.
             let newer = entries.get(m.entry.as_str()).is_some_and(|e| {
-                let (hook, host, _, _) = e.on(build.target);
-                hook.is_some_and(|h| !build.has(h)) || host.is_some_and(|h| calls(h).any(|n| !build.has(n)))
+                let on = e.on(build.target);
+                on.hook.is_some_and(|h| !build.has(h)) || on.host.is_some_and(|h| calls(h).any(|n| !build.has(n)))
             });
             let note = match (newer, build.target) {
                 (false, _) => String::new(),
                 (true, Target::Horizon) => ", needs a newer Horizon build".to_string(),
                 (true, t) => format!(", not in {}", t.name()),
             };
-            let _ = writeln!(s, "//! - `{}` -> {} ({}{note})", m.fabric, said(m).0, status(m.status));
+            let (shown, _, st) = said(m);
+            let _ = writeln!(s, "//! - `{}` -> {shown} ({}{note})", m.fabric, status(st));
         }
     }
     s.push('\n');
@@ -495,13 +530,28 @@ fn lib_rs(id: &str, name: &str, source: &Source, scan: &Scan, entries: &BTreeMap
         if !uses("event.") {
             sig = sig.replace("event:", "_event:");
         }
+        // Any other parameter (Sunrise's `context: &RegistrationContext`) the code doesn't name.
+        for name in params(&sig) {
+            let name = name.as_str();
+            let named = blocks.iter().filter(|b| too_new(b, build).is_empty()).flat_map(|b| &b.lines).any(|l| {
+                !l.trim_start().starts_with("//")
+                    && l.match_indices(name).any(|(i, _)| {
+                        let edge = |c: Option<char>| c.is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'));
+                        edge(l[..i].chars().next_back()) && edge(l[i + name.len()..].chars().next())
+                    })
+            });
+            if !named && !matches!(name, "host" | "event") && !name.starts_with('_') {
+                sig = sig.replacen(&format!("{name}:"), &format!("_{name}:"), 1);
+            }
+        }
         s.push('\n');
         let _ = writeln!(s, "    {sig} {{");
         for m in rows {
             let via = if m.via == "mixin" { "a mixin on " } else { "" };
-            let _ = writeln!(s, "        // TODO: port {via}`{}` ({}).", m.fabric, status(m.status));
-            if m.status != Status::Direct {
-                let _ = writeln!(s, "        //   {}", comment_line(&said(m).1));
+            let (_, notes, st) = said(m);
+            let _ = writeln!(s, "        // TODO: port {via}`{}` ({}).", m.fabric, status(st));
+            if st != Status::Direct {
+                let _ = writeln!(s, "        //   {}", comment_line(&notes));
             }
         }
         let flow = sig.ends_with("-> Flow");
@@ -561,6 +611,7 @@ fn readme(
     scan: &Scan,
     has_license: bool,
     needs: &BTreeSet<String>,
+    entries: &BTreeMap<&str, &Entry>,
 ) -> String {
     let build = source.build;
     let target = build.target;
@@ -594,7 +645,7 @@ fn readme(
     if target == Target::Sunrise {
         let _ = writeln!(
             s,
-            "Sunrise is a fork of Horizon with the same kind of mod API: the same hooks and event fields for most of what Hopper maps. Hopper's library notes were checked on Horizon, so check each one against [Sunrise's modding book](https://playsunrise.net/docs/) as you port.\n"
+            "Sunrise is a fork of Horizon with the same kind of mod API: the same hooks and event fields for most of what Hopper maps. Hopper's library notes were checked against Sunrise's mod API, and say the Sunrise way where it differs; [Sunrise's modding book](https://playsunrise.net/docs/) has the details.\n"
         );
         if !lacking.is_empty() {
             let _ = writeln!(
@@ -638,15 +689,21 @@ fn readme(
             );
         }
     }
-    let missing: Vec<&Mapped> = scan.mapped.iter().filter(|m| m.status == Status::Missing).collect();
+    let missing: Vec<(&Mapped, String)> = scan
+        .mapped
+        .iter()
+        .map(|m| (m, said(m, entries, build)))
+        .filter(|(_, (_, _, st))| *st == Status::Missing)
+        .map(|(m, (_, notes, _))| (m, notes))
+        .collect();
     let _ = writeln!(s, "## Not ported\n");
     if missing.is_empty() && scan.unknown.is_empty() && scan.unknown_mixins.is_empty() {
         let _ = writeln!(s, "Hopper found a mapping for everything the original uses.\n");
     }
     if !missing.is_empty() {
-        let _ = writeln!(s, "No Horizon API yet (as far as Hopper's library knows):\n");
-        for m in &missing {
-            let _ = writeln!(s, "- `{}`: {}", m.fabric, comment_line(&m.notes));
+        let _ = writeln!(s, "No {} API yet (as far as Hopper's library knows):\n", target.name());
+        for (m, notes) in &missing {
+            let _ = writeln!(s, "- `{}`: {}", m.fabric, comment_line(notes));
         }
         s.push('\n');
     }
@@ -806,6 +863,23 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn hook_parameters() {
+        assert_eq!(params("fn x(&self, host: &dyn ClientHost, event: &mut E<'_, A>) -> Flow"), ["host", "event"]);
+        assert_eq!(
+            params("fn register_gui_layers(&self, context: &RegistrationContext, event: &mut R<'_>)"),
+            ["context", "event"]
+        );
+        assert!(params("fn client_setup(&self)").is_empty());
+    }
+
+    #[test]
+    fn library_text_names_the_target() {
+        let text = "Horizon saves it; Hooks (#[mod_api::horizon_mod]).";
+        assert_eq!(for_target(text, builds::newest(Target::Horizon)), text);
+        assert_eq!(for_target(text, builds::newest(Target::Sunrise)), "Sunrise saves it; Hooks (#[mod_api::sunrise_mod]).");
     }
 
     #[test]

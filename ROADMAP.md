@@ -10,17 +10,18 @@ What Hopper can do today, what comes next, and what it won't do. The order can c
 - **Converter:** turns the code inside common Fabric and NeoForge events (client tick, HUD, chat, join and leave, start and stop, and Fabric client commands) into Rust.
 - **Finished ports list:** checking a mod someone already ported points you to the finished one.
 - **NeoForge mods:** read, mapped and converted like Fabric ones: `@SubscribeEvent` and `addListener` listeners, HUD layers, chat, ticks, and the event's getters.
+- **Sunrise as a second target:** [Sunrise](https://playsunrise.net), a fork of Horizon, gets starter projects too (`hopper port --target sunrise`, or pick Sunrise next to *Download starter project*). They do it the Sunrise way where it differs (key presses, client commands, clipping, config files, HUD layers, toasts), and every library note was checked against Sunrise's SDK.
 
 ## Next
 
-### 1. Sunrise as a second target
+### 1. Grow the library from real mods
 
-[Sunrise](https://playsunrise.net) is a fork of Horizon with its own mod format (`.smod`, `sunrise-mod.toml`, the `sunrise-mod-api` crate). It doesn't run Java mods either, so the same porting work applies.
+Every *needs a person* report lists names Hopper doesn't know yet. Instead of waiting for them one by one, run the checker on the mods people use most and map what comes up most often, so many more mods come out *easy* or *partial*, for Horizon and Sunrise.
 
-- [x] compare its mod API with Horizon's: the same hooks for nearly everything Hopper maps, with the same event fields,
-- [x] the generator and the website make a Sunrise project (`hopper port --target sunrise`, or pick Sunrise next to *Download starter project*); what Sunrise lacks is kept as comments,
-- [x] write the Sunrise way of what it does differently: reading key presses (`mod_key_mapping`), client commands (`executes_client`), clipping (`with_scissor`), config files (`config_dir`),
-- [ ] check the library's notes against Sunrise.
+- [ ] a script that runs the checker on the most downloaded Fabric and NeoForge client mods for Minecraft 26.x on Modrinth, and counts the names Hopper doesn't know,
+- [ ] library entries for the names that come up most often, checked against Horizon's and Sunrise's SDKs,
+- [ ] converter rules for the event code those mods use most that the converter can't turn into Rust yet,
+- [ ] the before and after: how many of those mods are *easy*, *partial* and *needs a person*.
 
 ## All the time
 

@@ -18,13 +18,15 @@ pub struct Entry {
 }
 
 /// An entry on Sunrise, where Sunrise does it another way than Horizon: what it becomes there
-/// (one of `hook`, `host`, `api`), and the note to read instead of `info.notes`.
+/// (one of `hook`, `host`, `api`, or none to keep `[to]`), the note to read instead of
+/// `info.notes`, and its status there when it differs (Sunrise has an API Horizon lacks).
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Sunrise {
     pub hook: Option<String>,
     pub host: Option<String>,
     pub api: Option<String>,
     pub notes: String,
+    pub status: Option<Status>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -91,20 +93,40 @@ impl Entry {
         }
     }
 
-    /// The hook, host function or API it becomes on `target`, and what to read about it there.
-    pub fn on(&self, target: Target) -> (Option<&str>, Option<&str>, String, &str) {
+    /// What it becomes on `target`, and what to read about it there. A `[sunrise]` table with
+    /// only `notes` (and `status`) keeps the mapping of `[to]`.
+    pub fn on(&self, target: Target) -> On<'_> {
+        let horizon = On {
+            hook: self.to.hook.as_deref(),
+            host: self.to.host.as_deref().or(self.to.api.as_deref()),
+            shown: self.target(),
+            notes: &self.info.notes,
+            status: self.info.status,
+        };
         match (target, &self.sunrise) {
             (Target::Sunrise, Some(s)) => {
-                let shown = match (&s.hook, s.host.as_ref().or(s.api.as_ref())) {
-                    (Some(h), _) => format!("hook {h}"),
-                    (None, Some(h)) => h.clone(),
-                    (None, None) => self.target(),
-                };
-                (s.hook.as_deref(), s.host.as_deref().or(s.api.as_deref()), shown, &s.notes)
+                let notes = &s.notes;
+                let status = s.status.unwrap_or(self.info.status);
+                match (&s.hook, s.host.as_ref().or(s.api.as_ref())) {
+                    (Some(h), _) => On { hook: Some(h), host: None, shown: format!("hook {h}"), notes, status },
+                    (None, Some(h)) => On { hook: None, host: Some(h), shown: h.clone(), notes, status },
+                    (None, None) => On { notes, status, ..horizon },
+                }
             }
-            _ => (self.to.hook.as_deref(), self.to.host.as_deref().or(self.to.api.as_deref()), self.target(), &self.info.notes),
+            _ => horizon,
         }
     }
+}
+
+/// An entry as it reads on one target: see [`Entry::on`].
+pub struct On<'a> {
+    pub hook: Option<&'a str>,
+    /// The host function or API.
+    pub host: Option<&'a str>,
+    /// What it becomes, in a few words.
+    pub shown: String,
+    pub notes: &'a str,
+    pub status: Status,
 }
 
 #[derive(Debug, Default)]
@@ -138,5 +160,42 @@ impl Library {
     /// Every entry for `class` (and `member`): an entry with no member answers for the whole class.
     pub fn find(&self, class: &str, member: Option<&str>) -> Vec<&Entry> {
         self.entries.iter().filter(|e| e.keys().any(|(c, m)| c == class && (m.is_none() || m == member))).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn library() -> Library {
+        Library::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../library")).unwrap()
+    }
+
+    #[test]
+    fn entries_read_per_target() {
+        let lib = library();
+        let entry = |id: &str| lib.entries.iter().find(|e| e.id == id).unwrap();
+
+        // Sunrise has an API Horizon lacks: another mapping and status there.
+        let toast = entry("missing/system-toast-add");
+        assert_eq!(toast.on(Target::Horizon).status, Status::Missing);
+        let on = toast.on(Target::Sunrise);
+        assert_eq!((on.host, on.status), (Some("host.add_toast"), Status::Partial));
+
+        // A table with only notes and status keeps the mapping.
+        let category = entry("keys/key-mapping-category");
+        let (h, s) = (category.on(Target::Horizon), category.on(Target::Sunrise));
+        assert_eq!((h.host, h.status), (s.host, Status::Partial));
+        assert_eq!(s.status, Status::Direct);
+        assert!(s.notes.contains(".category(") && h.notes.contains("No categories"));
+
+        // Sunrise's own way of a hook.
+        assert_eq!(entry("events/brigadier-command-context").on(Target::Sunrise).hook, Some("register_client_commands"));
+        assert_eq!(entry("events/brigadier-command-context").on(Target::Horizon).hook, Some("command"));
+
+        // No Sunrise note talks about Horizon.
+        for e in lib.entries.iter().filter_map(|e| e.sunrise.as_ref()) {
+            assert!(!e.notes.contains("Horizon"), "{}", e.notes);
+        }
     }
 }

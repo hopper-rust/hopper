@@ -1,5 +1,5 @@
 """Checks every library entry: valid TOML, matches the schema, a kebab-case
-file name, a hook the Horizon SDK has, and no two entries mapping the same
+file name, a hook the Horizon SDK has (and the Sunrise SDK, for a [sunrise] hook), and no two entries mapping the same
 Fabric or NeoForge thing the same way. Also checks the finished ports in ports/."""
 import json
 import pathlib
@@ -11,11 +11,12 @@ from jsonschema import Draft202012Validator
 
 root = pathlib.Path(__file__).resolve().parent.parent
 validator = Draft202012Validator(json.loads((root / "schema" / "entry.schema.json").read_text(encoding="utf-8")))
-hooks = {
-    line.split("	")[0]
-    for line in (root / "core" / "data" / "hooks.txt").read_text(encoding="utf-8").splitlines()
-    if line and not line.startswith("#")
-}
+def hook_names(path):
+    return {line.split("\t")[0] for line in path.read_text(encoding="utf-8").splitlines() if line and not line.startswith("#")}
+
+
+hooks = hook_names(root / "core" / "data" / "hooks.txt")
+sunrise_hooks = hook_names(root / "core" / "data" / "sunrise" / "hooks.txt")
 seen = {}
 errors = []
 files = sorted((root / "library").rglob("*.toml"))
@@ -34,6 +35,9 @@ for path in files:
     hook = entry.get("to", {}).get("hook")
     if hook and hook not in hooks:
         errors.append(f"{name}: no hook {hook} in core/data/hooks.txt (the Horizon SDK's hooks)")
+    sunrise_hook = entry.get("sunrise", {}).get("hook")
+    if sunrise_hook and sunrise_hook not in sunrise_hooks:
+        errors.append(f"{name}: no hook {sunrise_hook} in core/data/sunrise/hooks.txt (the Sunrise SDK's hooks)")
     key = (entry.get("from", {}).get("class"), entry.get("from", {}).get("member"), json.dumps(entry.get("to"), sort_keys=True))
     if key in seen:
         errors.append(f"{name}: same mapping as {seen[key]}")

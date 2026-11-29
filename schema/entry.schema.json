@@ -117,7 +117,6 @@
         "notes"
       ],
       "additionalProperties": false,
-      "maxProperties": 2,
       "properties": {
         "hook": {
           "type": "string",
@@ -134,7 +133,22 @@
         "notes": {
           "type": "string",
           "minLength": 1
+        },
+        "status": {
+          "description": "Only when it differs from info.status on Sunrise.",
+          "enum": [
+            "direct",
+            "partial",
+            "missing"
+          ]
         }
+      },
+      "not": {
+        "anyOf": [
+          { "required": ["hook", "host"] },
+          { "required": ["hook", "api"] },
+          { "required": ["host", "api"] }
+        ]
       }
     }
   },

@@ -61,7 +61,13 @@ seen_in = ["https://github.com/selfmonoraque5/skyblock-hud"]   # a tested port t
 
 ### Sunrise
 
-Sunrise is a fork of Horizon, and most entries read the same on both. Where Sunrise does it another way, add a `[sunrise]` table: one of `hook`, `host` or `api` for what it becomes on Sunrise, and `notes` to read there instead of `info.notes`. Sunrise projects use it, and Horizon projects ignore it.
+Sunrise is a fork of Horizon, and most entries read the same on both: a Sunrise project shows the same note with "Horizon" changed to "Sunrise", so write notes that are true of both where you can. Where Sunrise does it another way, add a `[sunrise]` table:
+
+- `notes`: what to read on Sunrise instead of `info.notes`,
+- at most one of `hook`, `host` or `api`: what it becomes on Sunrise (leave them out to keep `[to]`),
+- `status`: only when it differs on Sunrise, like an API Sunrise has and Horizon lacks.
+
+Sunrise projects use the table, and Horizon projects ignore it. Every entry was checked against Sunrise's SDK (`sdk-ba1f24e`).
 
 ```toml
 [sunrise]
@@ -69,6 +75,6 @@ host = "host.mod_key_mapping"
 notes = "host.mod_key_mapping(mod_id, key_id) gives the key mapping; call .consume_click(host) on it in client_tick_post."
 ```
 
-Check Sunrise names against its mod API (`sunrise-mod-vocab` in the SDK's `api-source.tar.xz`), or [Sunrise's modding book](https://playsunrise.net/docs/).
+`check_library.py` checks that a `[sunrise]` hook is one of Sunrise's (`core/data/sunrise/hooks.txt`). Check other Sunrise names against its mod API (`sunrise-mod-vocab` in the SDK's `api-source.tar.xz`), or [Sunrise's modding book](https://playsunrise.net/docs/).
 
 Entries are checked against [`schema/entry.schema.json`](../schema/entry.schema.json) on every push and pull request. Run the same check locally with `pip install jsonschema` and `python scripts/check_library.py`.
