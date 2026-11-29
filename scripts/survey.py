@@ -87,7 +87,7 @@ def main():
         if path.exists() and not a.fresh:
             continue
         report = check(exe, m["slug"])
-        path.write_text(json.dumps(report, indent=1), encoding="utf-8")
+        path.write_text(json.dumps(report, indent=1), encoding="utf-8", newline="\n")
         print(f"[{i}/{len(mods)}] {m['slug']}: {report.get('verdict', report.get('error'))}")
         time.sleep(1)
 
@@ -130,7 +130,7 @@ def main():
         "unknown_mixins": ranked(mixins)[:300],
         "missing_apis": ranked(missing)[:300],
     }
-    (out / "survey.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    (out / "survey.json").write_text(json.dumps(summary, indent=1), encoding="utf-8", newline="\n")
 
     names = {"easy": "easy", "partial": "partial", "needs_a_person": "needs a person", "cant_port": "can't port (license)", "error": "error"}
     lines = [
@@ -185,7 +185,7 @@ def main():
     for r in rows:
         verdict = names.get(r["verdict"], r["verdict"]) + (f": {r['error']}" if r["error"] else "")
         lines.append(f"| [{r['title']}](https://modrinth.com/mod/{r['slug']}) | {r['downloads']:,} | {r['loader'] or ''} | {verdict} | {r['unknown']} |")
-    (out / "README.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (out / "README.md").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     print(f"Wrote {out / 'README.md'}: " + ", ".join(f"{v} {names.get(k, k)}" for k, v in verdicts.items()))
 
 
