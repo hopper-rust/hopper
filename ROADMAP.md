@@ -9,27 +9,13 @@ What Hopper can do today, what comes next, and what it won't do. The order can c
 - **Generator:** a starting Horizon project that builds, pinned to the Horizon build you pick.
 - **Converter:** turns the code inside common Fabric and NeoForge events (client tick, HUD, chat, join and leave, start and stop, and Fabric client commands) into Rust.
 - **Finished ports list:** checking a mod someone already ported points you to the finished one.
+- **NeoForge mods:** read, mapped and converted like Fabric ones: `@SubscribeEvent` and `addListener` listeners, HUD layers, chat, ticks, and the event's getters.
 
 ## Next
 
-In this order.
-
-### 1. NeoForge mods
-
-NeoForge is the second-biggest loader on Minecraft 26.x, and since 26.1 it uses the same Minecraft names as Fabric, so most of the library already fits. Hopper needs to:
-
-- [x] read NeoForge jars (`META-INF/neoforge.mods.toml`),
-- [x] pick a mod's NeoForge version on Modrinth when it has no Fabric one,
-- [x] learn NeoForge's own client API: tick, HUD layers, key mappings, chat, client commands, config (first entries),
-- [x] convert NeoForge event listeners (`@SubscribeEvent` and `addListener`) the way it converts Fabric ones.
-
-### 2. Sunrise as a second target
+### 1. Sunrise as a second target
 
 [Sunrise](https://playsunrise.net) is a fork of Horizon with its own mod format (`.smod`, `sunrise-mod.toml`, the `sunrise-mod-api` crate). It doesn't run Java mods either, so the same porting work applies. First we compare its mod API with Horizon's, then the generator and the website let you pick Horizon or Sunrise.
-
-### 3. Forge mods on 26.x
-
-Forge is close to NeoForge, so this reuses most of step 1: read `META-INF/mods.toml` and map the Forge names that differ.
 
 ## All the time
 
@@ -44,6 +30,7 @@ Forge is close to NeoForge, so this reuses most of step 1: read `META-INF/mods.t
 
 ## Not planned
 
+- **Forge mods.** Most Forge modders moved to NeoForge, Forge's fork, and almost every Forge mod on 26.x also has a NeoForge or Fabric version, which Hopper checks instead.
 - **Forge and NeoForge before Minecraft 26.1** (1.20.1, 1.21.1...). Their jars use scrambled names that Hopper can't read without extra mapping files, and they're for older versions than Horizon plays.
 - **Closed licenses.** Hopper stops at the license for mods that are all rights reserved, have a custom or no license, or are obfuscated. That won't change.
 - **AI.** Hopper stays rule-based: a dictionary written by people and a rulebook.

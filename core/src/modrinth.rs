@@ -168,7 +168,7 @@ pub fn resolve(target: &str, game: Option<&str>, max_jar: u64) -> Result<Resolve
     let versions = json(&url)?;
     let v = versions.as_array().and_then(|v| pick(v)).ok_or_else(|| {
         let has_forge = p["loaders"].as_array().is_some_and(|l| l.iter().any(|x| x == "forge"));
-        let also = if has_forge { " (it has Forge versions: Forge on 26.x is on Hopper's roadmap)" } else { "" };
+        let also = if has_forge { " (it has Forge versions only: Hopper reads Fabric and NeoForge mods)" } else { "" };
         match game {
             Some(g) => format!("{} has no Fabric or NeoForge version for {g} on Modrinth{also}", project.title),
             None => format!("{} has no Fabric or NeoForge version on Modrinth{also}", project.title),

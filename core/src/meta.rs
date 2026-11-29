@@ -85,7 +85,7 @@ pub fn read(files: &Files) -> Result<Meta, String> {
         return neoforge(toml, files.manifest.as_deref());
     }
     if files.forge {
-        return Err("this is a Forge mod: Hopper reads Fabric and NeoForge mods for now (Forge on 26.x is on the roadmap)".into());
+        return Err("this is a Forge mod: Hopper reads Fabric and NeoForge mods. Most Forge mods also have a NeoForge or Fabric version: check that one".into());
     }
     Err("no fabric.mod.json or neoforge.mods.toml: Hopper reads Fabric and NeoForge mods".into())
 }
