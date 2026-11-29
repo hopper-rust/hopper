@@ -1,16 +1,16 @@
 # Finished ports
 
-Fabric mods someone has ported to Horizon, **tested in game** and published on the
+Fabric and NeoForge mods someone has ported to Horizon, **tested in game** and published on the
 [Horizon registry](https://github.com/horizon-rust/horizon-mods). When someone checks one of
-these Fabric mods, Hopper shows "Already ported" and points to the finished mod instead of
+these mods, Hopper shows "Already ported" and points to the finished mod instead of
 starting a new port.
 
 One file per port, named after its registry id: `ports/<registry-id>.toml`.
 
 ```toml
-[fabric]
-modrinth = "showfps"          # the Fabric mod it replaces (its Modrinth slug)
-versions = ["1.4.0"]          # optional: the Fabric versions it covers
+[original]
+modrinth = "showfps"          # the mod it replaces (its Modrinth slug), Fabric or NeoForge
+versions = ["1.4.0"]          # optional: the original's versions it covers
 
 [horizon]
 registry = "showfps"          # its id on the Horizon registry

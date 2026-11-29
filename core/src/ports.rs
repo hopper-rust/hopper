@@ -1,4 +1,4 @@
-//! Finished ports: Fabric mods someone ported to Horizon, tested in game and published on the
+//! Finished ports: Fabric and NeoForge mods someone ported to Horizon, tested in game and published on the
 //! Horizon registry. One TOML file per port in `ports/` (see `ports/README.md`); Hopper points
 //! to the finished mod instead of starting a new port.
 
@@ -10,17 +10,17 @@ pub struct Port {
     /// The file name without `.toml`.
     #[serde(default, skip_deserializing)]
     pub id: String,
-    pub fabric: Fabric,
+    pub original: Original,
     pub horizon: Horizon,
     pub info: PortInfo,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct Fabric {
-    /// The Fabric mod's Modrinth slug.
+pub struct Original {
+    /// The original mod's Modrinth slug, whatever its loader.
     pub modrinth: String,
-    /// The Fabric versions the port covers; empty means all.
+    /// The original's versions the port covers; empty means all.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub versions: Vec<String>,
 }
@@ -68,9 +68,9 @@ impl Ports {
         Ok(Self { ports })
     }
 
-    /// The ports of the Fabric mod with this Modrinth slug.
+    /// The ports of the mod with this Modrinth slug.
     pub fn find(&self, slug: &str) -> Vec<&Port> {
-        self.ports.iter().filter(|p| p.fabric.modrinth.eq_ignore_ascii_case(slug)).collect()
+        self.ports.iter().filter(|p| p.original.modrinth.eq_ignore_ascii_case(slug)).collect()
     }
 }
 
@@ -82,7 +82,7 @@ mod tests {
     fn reads_a_port() {
         let port: Port = toml::from_str(
             r#"
-[fabric]
+[original]
 modrinth = "showfps"
 [horizon]
 registry = "showfps"

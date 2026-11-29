@@ -4,7 +4,7 @@
 
 ## How I checked it
 
-<!-- Library entries: where you checked each name (Fabric API source, javap on the 26.3 jar,
+<!-- Library entries: where you checked each name (Fabric API or NeoForge source, javap on the 26.3 jar,
      core/data/hooks.txt / the SDK). Converter rules: the test, and a port that compiles.
      Ports: the registry entry, and when you tested it in game. -->
 

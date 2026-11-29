@@ -1,6 +1,6 @@
 """Checks every library entry: valid TOML, matches the schema, a kebab-case
 file name, a hook the Horizon SDK has, and no two entries mapping the same
-Fabric thing the same way. Also checks the finished ports in ports/."""
+Fabric or NeoForge thing the same way. Also checks the finished ports in ports/."""
 import json
 import pathlib
 import re

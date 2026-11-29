@@ -33,14 +33,14 @@ CI runs the same checks on every pull request. A PR is only merged when they pas
 An entry says "this Fabric or NeoForge thing is this Horizon thing". The format and the folders are in
 [library/README.md](library/README.md).
 
-1. Find the Fabric thing (event, class, method, mixin target) and what it becomes on Horizon.
-2. Add one TOML file in the right folder of `library/`, named after the Fabric side in kebab case.
+1. Find the Fabric or NeoForge thing (event, class, method, mixin target) and what it becomes on Horizon.
+2. Add one TOML file in the right folder of `library/`, named after the Fabric or NeoForge side in kebab case (NeoForge ones start with `neoforge-`).
 3. Run `python scripts/check_library.py`.
 4. Open a pull request and say **how you checked** the mapping (see below).
 
 Good entries:
 
-- **One mapping per file.** Two Fabric events that both map to `client_tick_post` are two files.
+- **One mapping per file.** Two events that both map to `client_tick_post` are two files.
 - **Real names only.** Check every name, on both sides:
   - Fabric API: its source for the Minecraft version (Fabric renames things between versions: keep
     the old name as an alias).
@@ -57,7 +57,7 @@ Good entries:
 
 ## 2. Finished ports
 
-When you've ported a Fabric mod, tested it in game and published it on the
+When you've ported a Fabric or NeoForge mod, tested it in game and published it on the
 [Horizon registry](https://github.com/horizon-rust/horizon-mods), add it to `ports/` so Hopper
 points people to it. Format and rules: [ports/README.md](ports/README.md).
 
@@ -100,7 +100,7 @@ When a new Horizon build comes out:
 - **Using AI to write a PR is up to you, but you are responsible for it.** Check every name and
   claim yourself, as above, and say how you checked. Made-up class names, hooks or methods get the
   PR closed. Keep PRs small and focused: one topic per PR.
-- **Licenses.** Knowledge may come from your own ports, the Horizon mod API and docs, the Fabric API,
+- **Licenses.** Knowledge may come from your own ports, the Horizon mod API and docs, the Fabric API and NeoForge,
   Minecraft's class and method names, and mods whose license allows reading and reusing them. Never
   from mods that are all rights reserved or whose license forbids it: don't copy their code into
   entries, notes, tests or examples, and don't decompile mods.

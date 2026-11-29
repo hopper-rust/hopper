@@ -27,7 +27,7 @@ On top of the library, Hopper has:
 2. **Generator:** makes the Horizon mod project (`Cargo.toml`, `horizon-mod.toml`, hooks, settings, key binds, lang file, credits), with TODOs where the logic goes.
 3. **Converter:** turns common Java patterns inside those hooks into Rust, from the mod's public source code. It only converts what it has a rule for, and grows rule by rule.
 
-4. **Finished ports:** a list of Fabric mods someone already ported, tested and published on the Horizon registry. Checking one of them points you to the finished mod ([ports/](ports/README.md)).
+4. **Finished ports:** a list of Fabric and NeoForge mods someone already ported, tested and published on the Horizon registry. Checking one of them points you to the finished mod ([ports/](ports/README.md)).
 
 **Status:** early, and working.
 
