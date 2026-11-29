@@ -63,13 +63,15 @@ points people to it. Format and rules: [ports/README.md](ports/README.md).
 
 ## 3. Converter rules
 
-The converter (`core/src/convert/`) turns Java inside Fabric event listeners into Rust, one
+The converter (`core/src/convert/`) turns Java inside Fabric and NeoForge event listeners into Rust, one
 statement at a time. A statement is only converted when **every** part of it has a rule; anything
 else stays as a `// TODO (Java):` line. Keep it that way: a wrong conversion that compiles is
 worse than a TODO.
 
-- `mod.rs`: which Fabric events it knows (`HookShape`: the hook, its parameters, what `return`
-  becomes), key mappings, HUD elements.
+- `mod.rs`: which events it knows (`HookShape`: the hook, its parameters, what `return`
+  becomes), key mappings, HUD elements. Fabric events are in `shape`; NeoForge ones in
+  `neoforge_shape`, with the getters of the event (`getGuiGraphics` is the draw context) and
+  whether `setCanceled(true)` becomes `return Flow::Cancel` (only as the listener's last step).
 - `java.rs`: the statements and expressions (`Translator::call` for method calls, `expr` for the
   rest).
 - `commands.rs`: Brigadier client commands.

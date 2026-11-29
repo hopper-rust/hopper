@@ -7,7 +7,7 @@ What Hopper can do today, what comes next, and what it won't do. The order can c
 - **Library:** about 230 mappings from Fabric, NeoForge and Minecraft names to Horizon, each checked against Horizon's SDK and Minecraft 26.3.
 - **Checker:** reads Fabric and NeoForge mods. Paste a Modrinth link, get *easy*, *partial* or *needs a person*, on the command line and on [usehopper.dev](https://usehopper.dev). The license is checked first.
 - **Generator:** a starting Horizon project that builds, pinned to the Horizon build you pick.
-- **Converter:** turns the code inside common Fabric events (client tick, HUD, chat, client commands, join and leave, start and stop) into Rust.
+- **Converter:** turns the code inside common Fabric and NeoForge events (client tick, HUD, chat, join and leave, start and stop, and Fabric client commands) into Rust.
 - **Finished ports list:** checking a mod someone already ported points you to the finished one.
 
 ## Next
@@ -21,7 +21,7 @@ NeoForge is the second-biggest loader on Minecraft 26.x, and since 26.1 it uses 
 - [x] read NeoForge jars (`META-INF/neoforge.mods.toml`),
 - [x] pick a mod's NeoForge version on Modrinth when it has no Fabric one,
 - [x] learn NeoForge's own client API: tick, HUD layers, key mappings, chat, client commands, config (first entries),
-- [ ] convert NeoForge event listeners (`@SubscribeEvent`) the way it converts Fabric ones.
+- [x] convert NeoForge event listeners (`@SubscribeEvent` and `addListener`) the way it converts Fabric ones.
 
 ### 2. Sunrise as a second target
 

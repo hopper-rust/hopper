@@ -20,6 +20,10 @@ pub struct Translator<'a> {
     lets: Vec<(String, String)>,
     /// A command's arguments: Java name → the Rust value bound for it.
     args: BTreeMap<String, String>,
+    /// The listener's body block, for knowing when a statement is the last thing it does.
+    body: Option<usize>,
+    /// Statements already written as part of the one before (`return;` after `setCanceled`).
+    skip: BTreeSet<usize>,
     /// Statements seen, and converted.
     pub seen: usize,
     pub done: usize,
@@ -64,6 +68,8 @@ impl<'a> Translator<'a> {
             reassigned: BTreeSet::new(),
             lets: Vec::new(),
             args: BTreeMap::new(),
+            body: None,
+            skip: BTreeSet::new(),
             seen: 0,
             done: 0,
         }
@@ -82,11 +88,16 @@ impl<'a> Translator<'a> {
     /// The listener's body: a block, or a lambda's single expression.
     pub fn body(&mut self, body: Node) -> Vec<String> {
         self.find_reassigned(body);
+        self.body = Some(body.id());
         if body.kind() == "block" {
             let lines = self.block(body, 0);
             self.tidy_lets(lines)
         } else {
             self.seen += 1;
+            if self.shape.cancel && self.is_cancel(body) {
+                self.done += 1;
+                return vec!["return Flow::Cancel;".to_string()];
+            }
             match self.statement_expr(body) {
                 Some(s) => {
                     self.done += 1;
@@ -201,6 +212,9 @@ impl<'a> Translator<'a> {
 
     fn statement(&mut self, s: Node, depth: usize) -> Vec<String> {
         let pad = "    ".repeat(depth);
+        if self.skip.contains(&s.id()) {
+            return Vec::new();
+        }
         match s.kind() {
             "if_statement" => {
                 self.seen += 1;
@@ -274,9 +288,15 @@ impl<'a> Translator<'a> {
                     let (Some(name), Some(value)) = (d.child_by_field_name("name"), d.child_by_field_name("value")) else {
                         return self.keep_java(s, depth);
                     };
-                    // `Minecraft client = Minecraft.getInstance();`: the host stands for it.
-                    if self.is_client(value) && !self.reassigned.contains(self.t(name)) {
-                        self.roles.insert(self.t(name).to_string(), Role::Client);
+                    // `Minecraft client = Minecraft.getInstance();`: the host stands for it. And
+                    // `GuiGraphics g = event.getGuiGraphics();`: `event.draw` stands for it.
+                    let role = if self.is_client(value) {
+                        Some(Role::Client)
+                    } else {
+                        self.role(value).filter(|r| !matches!(r, Role::Other | Role::Event))
+                    };
+                    if let Some(role) = role.filter(|_| !self.reassigned.contains(self.t(name))) {
+                        self.roles.insert(self.t(name).to_string(), role);
                         continue;
                     }
                     let Some(v) = self.expr(value) else { return self.keep_java(s, depth) };
@@ -298,6 +318,22 @@ impl<'a> Translator<'a> {
             "expression_statement" => {
                 self.seen += 1;
                 let Some(e) = named(s).into_iter().next() else { return Vec::new() };
+                // `event.setCanceled(true)`: Java goes on after it, so it becomes `return
+                // Flow::Cancel` only where nothing follows (or a plain `return;` does).
+                if self.shape.cancel && self.is_cancel(e) {
+                    let next = Self::next_code(s);
+                    if let Some(ret) = next.filter(|n| n.kind() == "return_statement" && named(*n).is_empty()) {
+                        self.skip.insert(ret.id());
+                        self.seen += 1;
+                        self.done += 2;
+                        return vec![format!("{pad}return Flow::Cancel;")];
+                    }
+                    if self.at_end(s) {
+                        self.done += 1;
+                        return vec![format!("{pad}return Flow::Cancel;")];
+                    }
+                    return self.keep_java(s, depth);
+                }
                 if let Some(body) = self.client_execute(e) {
                     self.done += 1;
                     let mut out = vec![format!("{pad}{{")];
@@ -419,7 +455,57 @@ impl<'a> Translator<'a> {
     }
 
     fn role(&self, e: Node) -> Option<Role> {
-        (e.kind() == "identifier").then(|| self.roles.get(self.t(e)).copied()).flatten()
+        match e.kind() {
+            "identifier" => self.roles.get(self.t(e)).copied(),
+            // `event.getGuiGraphics()`: what that getter of the NeoForge event stands for.
+            "method_invocation" if self.arg_nodes(e).is_empty() => {
+                if self.role(e.child_by_field_name("object")?) != Some(Role::Event) {
+                    return None;
+                }
+                let name = self.t(e.child_by_field_name("name")?);
+                self.shape.getters.iter().find(|(g, _)| *g == name).map(|(_, r)| *r)
+            }
+            _ => None,
+        }
+    }
+
+    /// `event.setCanceled(true)` on the listener's NeoForge event.
+    fn is_cancel(&self, e: Node) -> bool {
+        e.kind() == "method_invocation"
+            && e.child_by_field_name("name").map(|n| self.t(n)) == Some("setCanceled")
+            && e.child_by_field_name("object").and_then(|o| self.role(o)) == Some(Role::Event)
+            && matches!(self.arg_nodes(e).as_slice(), [a] if self.t(*a) == "true")
+    }
+
+    /// The next statement after `s` in its block, comments left out.
+    fn next_code(s: Node) -> Option<Node> {
+        let mut next = s.next_named_sibling();
+        while let Some(n) = next.filter(|n| n.kind().ends_with("comment")) {
+            next = n.next_named_sibling();
+        }
+        next
+    }
+
+    /// Nothing runs after `s` in the listener: it ends its block, and each `if` around it ends
+    /// its own block, up to the listener's body.
+    fn at_end(&self, s: Node) -> bool {
+        let mut n = s;
+        while let Some(p) = n.parent() {
+            match p.kind() {
+                "block" => {
+                    if Self::next_code(n).is_some() {
+                        return false;
+                    }
+                    if Some(p.id()) == self.body {
+                        return true;
+                    }
+                }
+                "if_statement" => {}
+                _ => return false,
+            }
+            n = p;
+        }
+        false
     }
 
     fn args(&mut self, call: Node) -> Option<Vec<String>> {
@@ -431,11 +517,15 @@ impl<'a> Translator<'a> {
         call.child_by_field_name("arguments").map(named).unwrap_or_default()
     }
 
-    /// A key mapping variable: `OPEN_CONFIG`, `Keys.OPEN_CONFIG`, `this.zoomKey`.
+    /// A key mapping variable: `OPEN_CONFIG`, `Keys.OPEN_CONFIG`, `this.zoomKey`, or NeoForge's
+    /// `Lazy<KeyMapping>` read with `OPEN_CONFIG.get()`.
     fn key_var(&self, e: Node) -> Option<String> {
         let name = match e.kind() {
             "identifier" => self.t(e),
             "field_access" => self.t(e.child_by_field_name("field")?),
+            "method_invocation" if self.t(e.child_by_field_name("name")?) == "get" && self.arg_nodes(e).is_empty() => {
+                return self.key_var(e.child_by_field_name("object")?);
+            }
             _ => return None,
         };
         self.keys.get(name).map(|lang| (self.key_id)(lang))
@@ -547,6 +637,23 @@ impl<'a> Translator<'a> {
             let now = "std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)";
             return Some((now.to_string(), false));
         }
+        // NeoForge's HUD layers: `event.getName().equals(VanillaGuiLayers.CHAT)`, either way round.
+        if name == "equals" && args.len() == 1 {
+            let layer = |n: Node| {
+                let t = self.t(n);
+                let (class, constant) = t.rsplit_once('.')?;
+                (class.rsplit('.').next() == Some("VanillaGuiLayers")).then(|| super::neoforge_layer(constant))?
+            };
+            let is_layer = |n: Node| self.role(n) == Some(Role::Layer);
+            let found = match object {
+                Some(o) if is_layer(o) => layer(args[0]),
+                Some(o) if is_layer(args[0]) => layer(o),
+                _ => None,
+            };
+            if let Some(l) = found {
+                return Some((format!("event.layer.ends_with(\"{l}\")"), false));
+            }
+        }
         // `Objects.equals(a, b)`.
         if name == "equals" && object.map(|o| self.t(o)) == Some("Objects") {
             let [a, b] = args.as_slice() else { return None };
@@ -644,7 +751,13 @@ impl<'a> Translator<'a> {
                 matches!(op, "!" | "-").then(|| format!("{op}{x}"))
             }
             "binary_expression" => self.binary(e),
-            "method_invocation" => self.call(e).filter(|(_, result)| !result).map(|(r, _)| r),
+            "method_invocation" => match self.role(e) {
+                // `event.getMessage()`, `event.isOverlay()` on a NeoForge chat event.
+                Some(Role::Message) => Some("event.message".into()),
+                Some(Role::Overlay) => Some("event.overlay".into()),
+                Some(_) => None,
+                None => self.call(e).filter(|(_, result)| !result).map(|(r, _)| r),
+            },
             _ => None,
         }
     }

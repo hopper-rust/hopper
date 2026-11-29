@@ -225,9 +225,20 @@ pub fn github_repo(url: &str) -> Option<(&str, &str)> {
     (ok(owner) && ok(repo)).then_some((owner, repo))
 }
 
+/// The folders of a multi-loader project that hold another loader's code than `loader`'s: a
+/// Fabric port reads `common/` and `fabric/`, a NeoForge port `common/` and `neoforge/`.
+fn other_loader_folder(segment: &str, loader: crate::meta::Loader) -> bool {
+    use crate::meta::Loader;
+    match loader {
+        Loader::Fabric => matches!(segment, "forge" | "neoforge"),
+        Loader::NeoForge => matches!(segment, "forge" | "fabric" | "quilt"),
+    }
+}
+
 /// The Java files of a GitHub repository's default branch: path and text, without tests and
-/// without Forge or NeoForge folders of a multi-loader project. At most `max` bytes are downloaded.
-pub fn java_sources(source_url: &str, max: u64) -> Result<Vec<(String, String)>, String> {
+/// without the folders of other loaders than `loader` in a multi-loader project. At most `max`
+/// bytes are downloaded.
+pub fn java_sources(source_url: &str, loader: crate::meta::Loader, max: u64) -> Result<Vec<(String, String)>, String> {
     let (owner, repo) = github_repo(source_url).ok_or("Hopper reads source code from GitHub only, for now")?;
     let url = format!("https://codeload.github.com/{owner}/{repo}/zip/HEAD");
     let mut bytes = Vec::new();
@@ -246,7 +257,7 @@ pub fn java_sources(source_url: &str, max: u64) -> Result<Vec<(String, String)>,
         let mut f = zip.by_index(i).map_err(|e| e.to_string())?;
         // Paths start with the `<repo>-<branch>/` folder.
         let name = f.name().split_once('/').map_or("", |(_, rest)| rest).to_string();
-        let skip = name.split('/').any(|seg| matches!(seg, "test" | "tests" | "forge" | "neoforge"));
+        let skip = name.split('/').any(|seg| matches!(seg, "test" | "tests") || other_loader_folder(seg, loader));
         if !name.ends_with(".java") || skip || f.size() > 1 << 20 {
             continue;
         }
@@ -261,6 +272,14 @@ pub fn java_sources(source_url: &str, max: u64) -> Result<Vec<(String, String)>,
 #[cfg(test)]
 mod tests {
     use super::{github_repo, pick, slug};
+
+    #[test]
+    fn reads_the_ported_loaders_folders() {
+        use crate::meta::Loader::*;
+        assert!(super::other_loader_folder("neoforge", Fabric) && !super::other_loader_folder("fabric", Fabric));
+        assert!(super::other_loader_folder("fabric", NeoForge) && !super::other_loader_folder("neoforge", NeoForge));
+        assert!(!super::other_loader_folder("common", Fabric) && !super::other_loader_folder("common", NeoForge));
+    }
 
     #[test]
     fn picks_fabric_then_neoforge() {

@@ -155,7 +155,8 @@ pub fn commands(body: Node, root: Node, src: &str, keys: &BTreeMap<String, Strin
                 Part::Word(_) => None,
             })
             .collect();
-        let shape = HookShape { hook: "command", params: &[Role::Command], flow: true, allow: false };
+        let shape =
+            HookShape { hook: "command", params: &[Role::Command], flow: true, allow: false, getters: &[], cancel: false };
         let roles = params.iter().map(|p| (p.clone(), Role::Command)).collect();
         let mut t = Translator::new(src, roles, keys, key_id, shape).with_args(args);
         let mut code_lines = t.body(code);

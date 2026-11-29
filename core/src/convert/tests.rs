@@ -235,3 +235,157 @@ class G {
     assert!(lines.contains("    if now == 0 {\n        return;"), "{lines}");
     assert_eq!(c.statements, c.converted, "{lines}");
 }
+
+// NeoForge listeners: `@SubscribeEvent` methods and `addListener(...)`.
+
+#[test]
+fn neoforge_subscribed_tick() {
+    let c = run(r#"
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.minecraft.client.KeyMapping;
+public class Events {
+    public static final KeyMapping OPEN = new KeyMapping("key.nf.open", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_O, KeyMapping.Category.MISC);
+    @SubscribeEvent
+    public static void onTick(ClientTickEvent.Post event) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null) return;
+        while (OPEN.consumeClick()) {
+            mc.player.sendSystemMessage(Component.literal("Open"));
+        }
+    }
+    public static void notAListener(ClientTickEvent.Post event) {
+        int x = 1;
+    }
+}"#);
+    let lines = &c.hooks["client_tick_post"];
+    assert_eq!(lines.len(), 1, "only the @SubscribeEvent method");
+    assert_eq!(
+        lines[0].lines,
+        &[
+            "if host.local_player().is_none() {",
+            "    return;",
+            "}",
+            "while host.consume_click(ID, \"open\") {",
+            "    let _ = host.chat_line(Text::literal(\"Open\"));",
+            "}",
+        ]
+    );
+    assert_eq!(c.statements, c.converted);
+}
+
+#[test]
+fn neoforge_add_listener_draws() {
+    let c = run(r#"
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.client.event.RenderGuiEvent;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+class Hud {
+    Hud() {
+        NeoForge.EVENT_BUS.addListener((RenderGuiEvent.Post e) -> {
+            e.getGuiGraphics().fill(0, 0, 10, 10, 0xFF000000);
+            GuiGraphicsExtractor g = e.getGuiGraphics();
+            g.text(font, "Hi", 2, 2, 0xFFFFFFFF, false);
+        });
+        NeoForge.EVENT_BUS.addListener(this::tick);
+        NeoForge.EVENT_BUS.addListener(ClientTickEvent.Post.class, e -> count++);
+    }
+    @SubscribeEvent
+    void tick(ClientTickEvent.Pre event) {
+        return;
+    }
+}"#);
+    let hud = &c.hooks["render_gui_post"][0].lines;
+    assert_eq!(
+        hud[0],
+        "event.draw.fill([(0) as f32, (0) as f32, (10) as f32 - (0) as f32, (10) as f32 - (0) as f32], 0xFF000000);"
+    );
+    assert_eq!(hud[1], "event.draw.text(\"Hi\", [(2) as f32, (2) as f32], 0xFFFFFFFF, false);");
+    // Subscribed and given to addListener: converted once.
+    assert_eq!(c.hooks["client_tick_pre"].len(), 1);
+    assert!(c.hooks.contains_key("client_tick_post"));
+}
+
+#[test]
+fn neoforge_chat_cancel_and_guard() {
+    let c = run(r#"
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.neoforge.client.event.ClientChatReceivedEvent;
+class Chat {
+    @SubscribeEvent
+    void onSystem(ClientChatReceivedEvent.System event) {
+        if (event.isOverlay()) {
+            event.setCanceled(true);
+        }
+    }
+    @SubscribeEvent
+    void onAny(ClientChatReceivedEvent event) {
+        boolean hide = true;
+        if (hide) {
+            event.setCanceled(true);
+            return;
+        }
+        event.setCanceled(true);
+        System.out.println("still runs in Java");
+    }
+}"#);
+    let blocks = &c.hooks["client_chat_received"];
+    assert_eq!(blocks[0].lines, &["if event.system {", "    if event.overlay {", "        return Flow::Cancel;", "    }", "}"]);
+    let any = blocks[1].lines.join("\n");
+    // `setCanceled(true); return;` is one cancel; one with code after it stays Java.
+    assert!(any.contains("    return Flow::Cancel;\n}"), "{any}");
+    assert!(any.contains("// TODO (Java): event.setCanceled(true);"), "{any}");
+}
+
+#[test]
+fn neoforge_hud_layers() {
+    let c = run(r#"
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.neoforge.client.event.RenderGuiLayerEvent;
+import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
+class Layers {
+    @SubscribeEvent
+    void hide(RenderGuiLayerEvent.Pre event) {
+        if (event.getName().equals(VanillaGuiLayers.CHAT)) event.setCanceled(true);
+    }
+    @SubscribeEvent
+    void armor(RenderGuiLayerEvent.Pre event) {
+        if (VanillaGuiLayers.ARMOR_LEVEL.equals(event.getName())) event.setCanceled(true);
+    }
+}"#);
+    let blocks = &c.hooks["gui_layer_pre"];
+    assert_eq!(blocks[0].lines, &["if event.layer.ends_with(\"chat\") {", "    return Flow::Cancel;", "}"]);
+    // Armour is part of Horizon's one player_health layer: hiding it would hide the hearts too.
+    assert!(blocks[1].lines[0].starts_with("// TODO (Java): if (VanillaGuiLayers.ARMOR_LEVEL"), "{:?}", blocks[1].lines);
+}
+
+#[test]
+fn neoforge_unknown_events_and_widgets_are_left_alone() {
+    let c = run(r#"
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.neoforge.client.event.ScreenEvent;
+class Screens {
+    @SubscribeEvent
+    void init(ScreenEvent.Init.Post event) {
+        event.addListener(button);
+    }
+}"#);
+    assert!(c.hooks.is_empty(), "{:?}", c.hooks.keys().collect::<Vec<_>>());
+}
+#[test]
+fn neoforge_lazy_key_mapping() {
+    let c = run(r#"
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+public class Keys {
+    public static final Lazy<KeyMapping> OPEN = Lazy.of(() -> new KeyMapping("key.lazy.open", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_K, KeyMapping.Category.MISC));
+    @SubscribeEvent
+    public static void onTick(ClientTickEvent.Post event) {
+        while (OPEN.get().consumeClick()) {
+            return;
+        }
+    }
+}"#);
+    assert_eq!(c.key_defaults["key.lazy.open"], "key.keyboard.k");
+    assert_eq!(c.hooks["client_tick_post"][0].lines[0], "while host.consume_click(ID, \"open\") {");
+}

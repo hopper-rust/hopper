@@ -63,6 +63,19 @@ impl Files {
     }
 }
 
+/// The loader a jar is made for, from its metadata files alone. None when it is neither.
+pub fn loader_of(jar: &[u8]) -> Option<Loader> {
+    let zip = zip::ZipArchive::new(std::io::Cursor::new(jar)).ok()?;
+    let has = |name: &str| zip.file_names().any(|n| n == name);
+    if has("fabric.mod.json") {
+        Some(Loader::Fabric)
+    } else if has("META-INF/neoforge.mods.toml") {
+        Some(Loader::NeoForge)
+    } else {
+        None
+    }
+}
+
 /// Reads the jar's metadata: Fabric's when the jar has both.
 pub fn read(files: &Files) -> Result<Meta, String> {
     if let Some(json) = &files.fabric {

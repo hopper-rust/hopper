@@ -45,7 +45,7 @@ pub fn generate_for(
     let url = format!("https://modrinth.com/mod/{}", p.slug);
     let (converted, source_note) = match p.source_url.as_deref() {
         None => (None, Some("The mod links no source code on Modrinth, so nothing was converted.".to_string())),
-        Some(src) => match modrinth::java_sources(src, MAX_SOURCE) {
+        Some(src) => match modrinth::java_sources(src, crate::meta::loader_of(jar).unwrap_or_default(), MAX_SOURCE) {
             Ok(files) => {
                 let files: Vec<JavaFile> = files.into_iter().map(|(path, text)| JavaFile { path, text }).collect();
                 (Some((convert::convert(library, &files, &generate::key_id), src.to_string())), None)
