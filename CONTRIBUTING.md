@@ -96,6 +96,12 @@ When a new Horizon build comes out:
    (`%APPDATA%/horizon-launcher/native` on Windows). Each build is written as the newest one minus
    the hooks and host functions it doesn't have yet.
 
+When a new Sunrise SDK comes out (a release `sdk-<commit>` of sunrise-org/sunrise): download its
+`sdk.json` and `api-source.tar.xz`, unpack the archive next to `sdk.json`, and run
+`scripts/update_sunrise.py <that folder>`. It refreshes `core/data/sunrise/hooks.txt` (from the SDK's
+`mod_api_generated.rs`) and `core/data/sunrise/builds.toml`, with what Sunrise lacks of what Hopper
+writes for Horizon: a Sunrise project keeps that code as comments.
+
 ## Rules for every contribution
 
 - **No AI inside Hopper.** Nothing in Hopper may call an AI model: it is plain rules and files.

@@ -1,0 +1,71 @@
+"""Refreshes Hopper's Sunrise data from a Sunrise SDK release (`sdk-<commit>` in
+sunrise-org/sunrise): its `sdk.json`, and its `api-source.tar.xz` unpacked next to it.
+
+    python scripts/update_sunrise.py <folder with sdk.json and the unpacked crates/>
+
+Writes core/data/sunrise/hooks.txt, the hook signatures as Sunrise's `Hooks` trait declares
+them (from crates/sunrise-mod-vocab/generated/mod_api_generated.rs, the same layout as
+Horizon's), and core/data/sunrise/builds.toml, the SDK a starter project pins, with what it
+`lacks`: the hooks and host functions Hopper writes (Horizon's hooks, and `host.x` / `draw.x` in
+the library and converter) whose `fn` the SDK's source doesn't have."""
+import json
+import pathlib
+import re
+import sys
+
+root = pathlib.Path(__file__).resolve().parent.parent
+sdk = pathlib.Path(sys.argv[1])
+facts = json.loads((sdk / "sdk.json").read_text(encoding="utf-8"))
+crates = sdk / "crates"
+
+# The hook signatures, as scripts/update_hooks.py reads Horizon's.
+source = (crates / "sunrise-mod-vocab" / "generated" / "mod_api_generated.rs").read_text(encoding="utf-8")
+body = source[source.index("pub trait Hooks"):]
+signatures = {}
+for m in re.finditer(r"^fn ([a-z_0-9]+)(\(&self[^{]*?)\s*\{", body, re.M):
+    name, rest = m.group(1), m.group(2)
+    if name not in ("subscribed", "listeners"):
+        signatures[name] = " ".join(f"fn {name}{rest}".split())
+
+# The methods the SDK's source defines on `&self` / `&mut self`: what `host.x(...)` and
+# `draw.x(...)` need. A same-named function of another shape doesn't count (Sunrise's
+# `consume_click` is `ModKeyMappingRef::consume_click(self, host)`, not a host method).
+method = re.compile(r"\bfn\s+([a-z_][a-z0-9_]*)\s*(?:<[^>]*>)?\s*\(\s*&\s*(?:'\w+\s+)?(?:mut\s+)?self\b")
+defined = set(signatures)
+for path in crates.rglob("*.rs"):
+    defined.update(method.findall(path.read_text(encoding="utf-8", errors="replace")))
+
+horizon_hooks = [
+    line.split("\t")[0]
+    for line in (root / "core" / "data" / "hooks.txt").read_text(encoding="utf-8").splitlines()
+    if line and not line.startswith("#")
+]
+used = set()
+for path in [*(root / "library").rglob("*.toml"), *(root / "core" / "src").rglob("*.rs")]:
+    used.update(n for n in re.findall(r"\b(?:host|draw)\.([a-z_][a-z0-9_]*)\b", path.read_text(encoding="utf-8")) if len(n) > 1)
+lacks = sorted(n for n in set(horizon_hooks) | used if n not in (signatures if n in horizon_hooks else defined))
+# Horizon's client commands are `Command::new(...)` pushed in register_client_commands; an SDK
+# whose event holds other values (Sunrise's `ClientCommandRegistration`) lacks that.
+if not re.search(r"pub struct RegisterClientCommandsEvent[^}]*Vec\s*<\s*mod_api\s*::\s*Command\s*>", source):
+    lacks.append("Command::new")
+
+build = facts["build"]
+out = root / "core" / "data" / "sunrise"
+out.mkdir(parents=True, exist_ok=True)
+header = f"# Hook signatures from Sunrise SDK {build['commit']}, written by scripts/update_sunrise.py.\n"
+(out / "hooks.txt").write_text(header + "\n".join(f"{n}\t{s}" for n, s in sorted(signatures.items())) + "\n", encoding="utf-8", newline="\n")
+q = json.dumps
+toml = [
+    "# The Sunrise SDK a starter project can target; written by scripts/update_sunrise.py.",
+    "# `lacks`: hooks and host functions Hopper writes (for Horizon) that this SDK doesn't have.",
+    "",
+    "[[build]]",
+    f"sunrise = {q(build['commit'])}",
+    f"date = {q(build['date'])}",
+    f"game = {q(build['game'])}",
+    f"mixins = {q(facts['mixins']['rev'])}",
+    "lacks = [" + ", ".join(q(n) for n in lacks) + "]",
+    "",
+]
+(out / "builds.toml").write_text("\n".join(toml), encoding="utf-8", newline="\n")
+print(f"{len(signatures)} hooks, {len(lacks)} names Sunrise lacks -> {out}")

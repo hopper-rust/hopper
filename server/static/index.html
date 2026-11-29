@@ -189,24 +189,44 @@ function portedBanner(p) {
   return box;
 }
 
-// The Horizon builds a starter project can target, newest first.
-let BUILDS = [];
-const buildsLoaded = fetch("/api/builds").then((r) => r.json()).then((l) => { BUILDS = l.builds || []; }).catch(() => {});
+// The games a starter project can be for, and each one's builds, newest first.
+const GAMES = { horizon: "Horizon", sunrise: "Sunrise" };
+let BUILDS = {};
+const buildsLoaded = fetch("/api/builds").then((r) => r.json()).then((l) => { BUILDS = l || {}; }).catch(() => {});
+function remember(key, value) { try { localStorage.setItem(key, value); } catch (e) {} }
+function recall(key) { try { return localStorage.getItem(key) || ""; } catch (e) { return ""; } }
+// The game picker, and the build picker it fills: each remembered per browser.
 function buildPicker() {
-  const label = el("label", "", "Horizon build");
-  const pick = el("select");
-  pick.title = "The Horizon build the project is pinned to. Pick the one you play on.";
-  let saved = "";
-  try { saved = localStorage.getItem("hopper-build") || ""; } catch (e) {}
-  for (const b of BUILDS) {
-    const o = el("option", "", b.label + (b.newest ? ", newest" : ""));
-    o.value = b.short;
-    if (b.short === saved) o.selected = true;
-    pick.append(o);
+  const gameLabel = el("label", "", "For");
+  const game = el("select");
+  game.title = "The game the project is for. Sunrise is a fork of Horizon with the same kind of mod API.";
+  for (const [id, name] of Object.entries(GAMES)) {
+    if (!(BUILDS[id] || []).length) continue;
+    const o = el("option", "", name);
+    o.value = id;
+    if (id === recall("hopper-game")) o.selected = true;
+    game.append(o);
   }
-  pick.addEventListener("change", () => { try { localStorage.setItem("hopper-build", pick.value); } catch (e) {} });
+  gameLabel.append(game);
+  const label = el("label", "", "Build");
+  const pick = el("select");
+  function fill() {
+    const t = game.value;
+    pick.title = "The " + GAMES[t] + " build the project is pinned to. Pick the one you play on.";
+    const saved = recall("hopper-build-" + t);
+    pick.replaceChildren();
+    for (const b of BUILDS[t] || []) {
+      const o = el("option", "", b.label + (b.newest ? ", newest" : ""));
+      o.value = b.short;
+      if (b.short === saved) o.selected = true;
+      pick.append(o);
+    }
+  }
+  fill();
+  game.addEventListener("change", () => { remember("hopper-game", game.value); fill(); });
+  pick.addEventListener("change", () => remember("hopper-build-" + game.value, pick.value));
   label.append(pick);
-  return { label, pick };
+  return { gameLabel, game, label, pick };
 }
 
 // The starting project: fetched first, so an error shows here instead of downloading as a file.
@@ -214,14 +234,17 @@ function portButton(c) {
   const box = el("div", "port");
   const b = el("button", "", "Download starter project");
   b.type = "button";
-  const { label, pick } = buildPicker();
-  const msg = el("span", "msg", "A Horizon project with the hooks in place and TODOs for the logic, pinned to the build you pick.");
+  const { gameLabel, game, label, pick } = buildPicker();
+  const hint = () => "A " + GAMES[game.value] + " project with the hooks in place and TODOs for the logic, pinned to the build you pick.";
+  const msg = el("span", "msg", hint());
+  game.addEventListener("change", () => { msg.className = "msg"; msg.textContent = hint(); });
   b.addEventListener("click", async () => {
     b.disabled = true; msg.className = "msg"; msg.textContent = "Writing the project…";
     try {
       const q = new URLSearchParams({ mod: c.slug });
       const game = $("game").value.trim();
       if (game) q.set("game", game);
+      if (game.value && game.value !== "horizon") q.set("target", game.value);
       if (pick.value) q.set("build", pick.value);
       const res = await fetch("/api/port?" + q);
       if (!res.ok) {
@@ -229,7 +252,7 @@ function portButton(c) {
         throw new Error(body.error || "The port failed.");
       }
       const blob = await res.blob();
-      const name = (/filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "") || [])[1] || c.slug + "-horizon.zip";
+      const name = (/filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "") || [])[1] || c.slug + "-" + game.value + ".zip";
       const a = el("a"); a.href = URL.createObjectURL(blob); a.download = name;
       document.body.append(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 10000);
@@ -241,7 +264,7 @@ function portButton(c) {
     }
   });
   box.append(b);
-  if (BUILDS.length) box.append(label);
+  if ((BUILDS.horizon || []).length) box.append(gameLabel, label);
   box.append(msg);
   return box;
 }

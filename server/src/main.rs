@@ -58,8 +58,11 @@ struct CheckQuery {
     #[serde(rename = "mod")]
     target: String,
     game: Option<String>,
-    /// The Horizon build a port targets (a commit); the newest when left out.
+    /// The build a port targets (a commit); the newest when left out.
     build: Option<String>,
+    /// The game a port is for: `horizon` (the default) or `sunrise`.
+    #[serde(rename = "target")]
+    for_game: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -72,8 +75,9 @@ fn error(code: StatusCode, message: impl Into<String>) -> Response {
     (code, Json(serde_json::json!({ "error": message.into() }))).into_response()
 }
 
-/// A result, saying whether it was kept from before (`X-Hopper-Cache: hit`) or made now.
-fn answer(kind: Kind, body: &[u8], hit: bool) -> Response {
+/// A result, saying whether it was kept from before (`X-Hopper-Cache: hit`) or made now. A
+/// project zip is named after the mod and the game it is for (`mymod-sunrise.zip`).
+fn answer(kind: Kind, body: &[u8], hit: bool, game: &str) -> Response {
     let cached = ("x-hopper-cache", if hit { "hit" } else { "miss" }.to_string());
     match kind {
         Kind::Check => ([(header::CONTENT_TYPE.as_str(), "application/json".to_string()), cached], body.to_vec()).into_response(),
@@ -86,7 +90,7 @@ fn answer(kind: Kind, body: &[u8], hit: bool) -> Response {
             (
                 [
                     (header::CONTENT_TYPE.as_str(), "application/zip".to_string()),
-                    (header::CONTENT_DISPOSITION.as_str(), format!("attachment; filename=\"{id}-horizon.zip\"")),
+                    (header::CONTENT_DISPOSITION.as_str(), format!("attachment; filename=\"{id}-{game}.zip\"")),
                     cached,
                 ],
                 body.to_vec(),
@@ -124,8 +128,11 @@ async fn result(app: Arc<App>, q: CheckQuery, kind: Kind) -> Response {
     let Some(slug) = modrinth::slug(&q.target) else {
         return error(StatusCode::BAD_REQUEST, "That isn't a Modrinth link or project name.");
     };
-    let Some(build) = hopper_core::builds::find(q.build.as_deref().unwrap_or("")) else {
-        return error(StatusCode::BAD_REQUEST, "That isn't a Horizon build Hopper knows.");
+    let Some(for_game) = hopper_core::builds::Target::parse(q.for_game.as_deref().unwrap_or("")) else {
+        return error(StatusCode::BAD_REQUEST, "Hopper writes projects for Horizon or Sunrise.");
+    };
+    let Some(build) = hopper_core::builds::find(for_game, q.build.as_deref().unwrap_or("")) else {
+        return error(StatusCode::BAD_REQUEST, format!("That isn't a {} build Hopper knows.", for_game.name()));
     };
     let game = q.game.filter(|g| !g.trim().is_empty());
     let resolved = match lookup(&app, slug, game).await {
@@ -135,7 +142,7 @@ async fn result(app: Arc<App>, q: CheckQuery, kind: Kind) -> Response {
     let (project, version) = match &*resolved {
         Resolved::Stopped(checked, _) => {
             return match kind {
-                Kind::Check => answer(kind, &serde_json::to_vec(checked).unwrap_or_default(), true),
+                Kind::Check => answer(kind, &serde_json::to_vec(checked).unwrap_or_default(), true, for_game.id()),
                 Kind::Port => error(StatusCode::UNPROCESSABLE_ENTITY, checked.report.summary.clone()),
             };
         }
@@ -143,17 +150,17 @@ async fn result(app: Arc<App>, q: CheckQuery, kind: Kind) -> Response {
     };
     let (check_key, port_key) = (
         format!("{}/{}/check.json", project.slug, version.id),
-        format!("{}/{}/port-{}.zip", project.slug, version.id, build.short()),
+        format!("{}/{}/port-{}-{}.zip", project.slug, version.id, for_game.id(), build.short()),
     );
     let key = if kind == Kind::Check { check_key.clone() } else { port_key.clone() };
     if let Some(body) = app.cache.get(&key) {
-        return answer(kind, &body, true);
+        return answer(kind, &body, true, for_game.id());
     }
     // One request does the work; the others wait for it, then find it kept.
     let lock = app.cache.once(&key);
     let _working = lock.lock().await;
     if let Some(body) = app.cache.get(&key) {
-        return answer(kind, &body, true);
+        return answer(kind, &body, true, for_game.id());
     }
     let Ok(_turn) = app.turns.acquire().await else {
         return error(StatusCode::SERVICE_UNAVAILABLE, "Hopper is shutting down.");
@@ -173,7 +180,7 @@ async fn result(app: Arc<App>, q: CheckQuery, kind: Kind) -> Response {
     })
     .await;
     match done {
-        Ok(Ok(body)) => answer(kind, &body, false),
+        Ok(Ok(body)) => answer(kind, &body, false, for_game.id()),
         Ok(Err(message)) => error(StatusCode::BAD_GATEWAY, message),
         Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "The check failed."),
     }
@@ -211,23 +218,27 @@ async fn library_stats(State(app): State<Arc<App>>) -> Response {
     .into_response()
 }
 
-/// The Horizon builds a port can target, newest first.
+/// The builds a port can target, per game, newest first: `{"horizon": [...], "sunrise": [...]}`.
 async fn build_list() -> Response {
-    let newest = hopper_core::builds::newest();
-    let list: Vec<_> = hopper_core::builds::all()
-        .iter()
-        .rev()
-        .map(|b| {
-            serde_json::json!({
-                "horizon": b.horizon,
-                "short": b.short(),
-                "label": b.label(),
-                "date": b.date,
-                "newest": std::ptr::eq(b, newest),
+    let mut out = serde_json::Map::new();
+    for t in hopper_core::builds::Target::ALL {
+        let newest = hopper_core::builds::newest(t);
+        let list: Vec<_> = hopper_core::builds::all(t)
+            .iter()
+            .rev()
+            .map(|b| {
+                serde_json::json!({
+                    "commit": b.commit,
+                    "short": b.short(),
+                    "label": b.label(),
+                    "date": b.date,
+                    "newest": std::ptr::eq(b, newest),
+                })
             })
-        })
-        .collect();
-    Json(serde_json::json!({ "builds": list })).into_response()
+            .collect();
+        out.insert(t.id().to_string(), serde_json::Value::Array(list));
+    }
+    Json(out).into_response()
 }
 
 /// Every finished port, for the page's "already ported" banner.

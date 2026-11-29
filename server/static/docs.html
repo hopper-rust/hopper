@@ -108,15 +108,15 @@
     </dl>
 
     <h2 id="starter">The starter project</h2>
-    <p>For mods that may be ported, <strong>Download starter project</strong> gives you a zip with a Horizon mod that builds:</p>
+    <p>For mods that may be ported, <strong>Download starter project</strong> gives you a zip with a Horizon mod that builds. Pick <strong>Sunrise</strong> next to it for a <a href="https://playsunrise.net">Sunrise</a> mod instead: Sunrise is a fork of Horizon with the same kind of mod API, and what it does differently (reading key presses, client commands) is kept as comments with a note.</p>
     <ul>
-      <li><code>horizon-mod.toml</code> and <code>Cargo.toml</code>, pinned to the Horizon build you pick, with the original's license and credits.</li>
-      <li><code>src/lib.rs</code> with the Horizon hooks the mod needs. Each hook has a TODO saying what the original did there.</li>
+      <li><code>horizon-mod.toml</code> (or <code>sunrise-mod.toml</code>) and <code>Cargo.toml</code>, pinned to the build you pick, with the original's license and credits.</li>
+      <li><code>src/lib.rs</code> with the hooks the mod needs. Each hook has a TODO saying what the original did there.</li>
       <li>Code Hopper could convert from the mod's public source code (only when the license allows it). Lines it couldn't convert stay as <code>// TODO (Java):</code> with the original line. It knows Fabric and NeoForge listeners, in Java (not Kotlin yet).</li>
       <li>Key bindings with the original's default keys, the original's language file and its license.</li>
       <li>A <code>README.md</code> listing what wasn't ported. Start there.</li>
     </ul>
-    <div class="box">The starter project is a starting point, not a finished mod. Hopper never builds an <code>.hmod</code> from it, because a mod with empty hooks would load and do nothing.</div>
+    <div class="box">The starter project is a starting point, not a finished mod. Hopper never builds an <code>.hmod</code> (or <code>.smod</code>) from it, because a mod with empty hooks would load and do nothing.</div>
 
     <h2 id="finish">Finishing a port</h2>
     <ol>
@@ -146,12 +146,13 @@ cd hopper
 cargo run -q -p hopper-cli -- check https://modrinth.com/mod/commandkeys
 cargo run -q -p hopper-cli -- port https://modrinth.com/mod/commandkeys --out commandkeys-horizon
 cargo run -q -p hopper-cli -- port https://modrinth.com/mod/commandkeys --build 8f83e5c --out old-build
+cargo run -q -p hopper-cli -- port https://modrinth.com/mod/commandkeys --target sunrise --out commandkeys-sunrise
 cargo run -q -p hopper-cli -- builds
 cargo run -q -p hopper-cli -- convert path/to/mod/src</code></pre>
     <p><code>check</code> also takes a <code>.jar</code> file. <code>convert</code> shows what the converter makes of Java source, for trying out rules.</p>
 
     <h3>API</h3>
-    <p>The site has a small JSON API: <code>/api/check?mod=&lt;link or slug&gt;&amp;game=26.3</code> (the report), <code>/api/port?mod=…&amp;build=f1bb66f</code> (the starter project zip; <code>build</code> is optional), <code>/api/builds</code> (the Horizon builds), <code>/api/ports</code> (finished ports) and <code>/api/library</code> (library size). Please be gentle with it.</p>
+    <p>The site has a small JSON API: <code>/api/check?mod=&lt;link or slug&gt;&amp;game=26.3</code> (the report), <code>/api/port?mod=…&amp;target=sunrise&amp;build=ba1f24e</code> (the starter project zip; <code>target</code> and <code>build</code> are optional), <code>/api/builds</code> (the Horizon and Sunrise builds), <code>/api/ports</code> (finished ports) and <code>/api/library</code> (library size). Please be gentle with it.</p>
 
     <h2 id="contribute">Contributing</h2>
     <p>Hopper gets better one mapping, one rule and one port at a time. From easiest to hardest:</p>
@@ -172,8 +173,8 @@ cargo run -q -p hopper-cli -- convert path/to/mod/src</code></pre>
       <p>Most Fabric and NeoForge mods work by changing Minecraft's own Java code. Horizon is a different game engine written in Rust, so that code doesn't exist there. Hopper can't translate it all automatically, and a mod that builds but does nothing would be worse than no mod. So it gives a modder a head start instead, and points to finished ports when someone has already done the work.</p>
     </details>
     <details>
-      <summary>Which Horizon version do the projects target?</summary>
-      <p>You pick it: next to <strong>Download starter project</strong>, choose the Horizon build you play on (the newest is the default). The project is pinned to that build in its <code>horizon-mod.toml</code>, so it builds against that build's mod API. Its <code>README.md</code> also says the oldest build that has everything the port needs, and warns you if the build you picked is too old for part of it. Horizon's API only grows, so a port usually keeps working on newer builds.</p>
+      <summary>Which Horizon (or Sunrise) version do the projects target?</summary>
+      <p>You pick it: next to <strong>Download starter project</strong>, choose the Horizon build you play on (the newest is the default). The project is pinned to that build in its <code>horizon-mod.toml</code>, so it builds against that build's mod API. Its <code>README.md</code> also says the oldest build that has everything the port needs, and warns you if the build you picked is too old for part of it. Horizon's API only grows, so a port usually keeps working on newer builds. For Sunrise, pick <strong>Sunrise</strong> first: the project is pinned to a Sunrise SDK in its <code>sunrise-mod.toml</code>.</p>
     </details>
     <details>
       <summary>Can I port a mod with an "All rights reserved" license?</summary>

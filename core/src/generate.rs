@@ -1,19 +1,17 @@
-//! The generator: a starting Horizon mod project for a Fabric or NeoForge mod the license lets Hopper port.
+//! The generator: a starting Horizon or Sunrise mod project for a Fabric or NeoForge mod the license lets Hopper port.
 //!
 //! It writes the manifest, the crate, a `Hooks` impl with one method per hook the library maps
 //! the mod's Fabric or NeoForge code to (each with TODOs saying what went there), the key mappings its lang
 //! file names, the original's lang file and license, and a README listing what wasn't ported.
 //! It ports no logic: the project builds, but does nothing until the TODOs are done.
 
-use crate::builds::{self, Build};
+use crate::builds::{self, Build, Target};
 use crate::library::{Entry, Library, Status};
 use crate::license::Verdict;
 use crate::{Mapped, Scan};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::{Cursor, Read};
-
-const HOOKS: &str = include_str!("../data/hooks.txt");
 
 /// Where the project's files come from, besides the jar.
 pub struct Source<'a> {
@@ -24,7 +22,7 @@ pub struct Source<'a> {
     pub license: &'a str,
     /// What the converter made of the mod's source code, and where that code is.
     pub converted: Option<(&'a Converted, &'a str)>,
-    /// The Horizon build the project targets.
+    /// The build the project targets: a Horizon build or a Sunrise SDK (`build.target`).
     pub build: &'a Build,
 }
 
@@ -63,19 +61,24 @@ pub struct Project {
     pub files: Vec<(String, Vec<u8>)>,
 }
 
-fn hook_signatures() -> BTreeMap<&'static str, &'static str> {
-    HOOKS.lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.split_once('\t')).collect()
+fn hook_signatures(target: Target) -> BTreeMap<&'static str, &'static str> {
+    target.hooks().iter().map(|(n, s)| (n.as_str(), s.as_str())).collect()
 }
 
-/// The `host.x` and `draw.x` functions a line of Rust calls.
+/// The `host.x` and `draw.x` functions a line of Rust calls, and the API constructors Hopper
+/// writes that a target may not have (`Command::new`: Sunrise registers client commands otherwise).
 fn calls(line: &str) -> impl Iterator<Item = &str> {
-    ["host.", "draw."].into_iter().flat_map(move |prefix| {
-        line.match_indices(prefix).filter_map(move |(i, _)| {
-            let rest = &line[i + prefix.len()..];
-            let end = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(rest.len());
-            (end > 0).then(|| &rest[..end])
+    let api = ["Command::new"].into_iter().filter(move |n| line.contains(&format!("{n}(")));
+    ["host.", "draw."]
+        .into_iter()
+        .flat_map(move |prefix| {
+            line.match_indices(prefix).filter_map(move |(i, _)| {
+                let rest = &line[i + prefix.len()..];
+                let end = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(rest.len());
+                (end > 0).then(|| &rest[..end])
+            })
         })
-    })
+        .chain(api)
 }
 
 /// The hooks and host functions the finished port needs: the ones the library maps the
@@ -200,9 +203,10 @@ pub fn generate(library: &Library, source: &Source, jar: &[u8]) -> Result<Projec
 
     let entries: BTreeMap<&str, &Entry> = library.entries.iter().map(|e| (e.id.as_str(), e)).collect();
     let mut files = Vec::new();
-    files.push(("Cargo.toml".to_string(), cargo_toml(&id, &name, &license.id).into_bytes()));
+    let target = source.build.target;
+    files.push(("Cargo.toml".to_string(), cargo_toml(&id, &name, &license.id, target).into_bytes()));
     files.push((
-        "horizon-mod.toml".to_string(),
+        format!("{}-mod.toml", target.id()),
         manifest(&id, &name, &meta.description, &license.id, &credits, side, source.build).into_bytes(),
     ));
     files.push(("src/lib.rs".to_string(), lib_rs(&id, &name, source, &scan, &entries, &keys).into_bytes()));
@@ -215,11 +219,11 @@ pub fn generate(library: &Library, source: &Source, jar: &[u8]) -> Result<Projec
     }
     let needs = needed(&scan, &entries, source.converted.map(|(c, _)| c));
     files.push(("README.md".to_string(), readme(&name, source, &license.id, &credits, &scan, has_license, &needs).into_bytes()));
-    files.push((".gitignore".to_string(), b"/target\n/.horizon\n".to_vec()));
+    files.push((".gitignore".to_string(), format!("/target\n/.{}\n", target.id()).into_bytes()));
     Ok(Project { id, files })
 }
 
-fn cargo_toml(id: &str, name: &str, license: &str) -> String {
+fn cargo_toml(id: &str, name: &str, license: &str, target: Target) -> String {
     format!(
         r#"[package]
 name = "mod-{crate_name}"
@@ -230,12 +234,13 @@ publish = false
 description = {description}
 
 [dependencies]
-# The pinned SDK's API crate, fetched into .horizon/sdk/ by any `cargo horizon-mod` command.
-horizon-mod-api = {{ path = ".horizon/sdk/api/crates/horizon-mod-api" }}
+# The pinned SDK's API crate, fetched into .{t}/sdk/ by any `cargo {t}-mod` command.
+{t}-mod-api = {{ path = ".{t}/sdk/api/crates/{t}-mod-api" }}
 "#,
         crate_name = id.replace('_', "-"),
         license = toml_str(license),
-        description = toml_str(&format!("{name} for Horizon, started with Hopper.")),
+        description = toml_str(&format!("{name} for {}, started with Hopper.", target.name())),
+        t = target.id(),
     )
 }
 
@@ -253,10 +258,10 @@ api = "0.2"
 side = {side}
 capabilities = ["registries"]
 
-# The Horizon build this project targets: {label}. Pin the build you test on.
+# The {target} build this project targets: {label}. Pin the build you test on.
 [native]
 game = {game}
-horizon = {horizon}
+{key} = {commit}
 mixins = {mixins}
 "#,
         id = toml_str(id),
@@ -265,11 +270,31 @@ mixins = {mixins}
         license = toml_str(license),
         credits = toml_str(credits),
         side = toml_str(side),
+        target = build.target.name(),
+        key = build.target.id(),
         label = build.label(),
         game = toml_str(&build.game),
-        horizon = toml_str(&build.horizon),
+        commit = toml_str(&build.commit),
         mixins = toml_str(&build.mixins),
     )
+}
+
+/// Library text (written for Horizon) as it reads for the target: Sunrise's macro.
+fn for_target(text: &str, build: &Build) -> String {
+    match build.target {
+        Target::Horizon => text.to_string(),
+        Target::Sunrise => text.replace("#[mod_api::horizon_mod]", "#[mod_api::sunrise_mod]"),
+    }
+}
+
+/// How a mod reads its key mapping `action` on the target: Horizon asks the host; Sunrise gives
+/// a reference to the mapping, which counts its own clicks.
+fn key_read(build: &Build, action: &str) -> String {
+    if build.has("consume_click") {
+        format!("host.consume_click(ID, {})", toml_str(action))
+    } else {
+        format!("host.mod_key_mapping(ID, {}), then .consume_click(host) on it", toml_str(action))
+    }
 }
 
 fn status(s: Status) -> &'static str {
@@ -298,7 +323,7 @@ fn imports(signatures: &[&str], extra: &[&str]) -> String {
 fn lib_rs(id: &str, name: &str, source: &Source, scan: &Scan, entries: &BTreeMap<&str, &Entry>, keys: &[String]) -> String {
     let build = source.build;
     // Only the hooks the targeted build has.
-    let sigs: BTreeMap<&str, &str> = hook_signatures().into_iter().filter(|(h, _)| build.has(h)).collect();
+    let sigs: BTreeMap<&str, &str> = hook_signatures(build.target).into_iter().filter(|(h, _)| build.has(h)).collect();
     // Each hook, with what of the original lands there.
     let mut by_hook: BTreeMap<&str, Vec<&Mapped>> = BTreeMap::new();
     let mut elsewhere: Vec<&Mapped> = Vec::new();
@@ -332,7 +357,8 @@ fn lib_rs(id: &str, name: &str, source: &Source, scan: &Scan, entries: &BTreeMap
     }
 
     let mut s = String::new();
-    let _ = writeln!(s, "//! {name} for Horizon: a port of {} ({}), started with Hopper.", source.title, source.url);
+    let _ =
+        writeln!(s, "//! {name} for {}: a port of {} ({}), started with Hopper.", build.target.name(), source.title, source.url);
     let _ = writeln!(s, "//!");
     let _ = writeln!(s, "//! Hopper wrote the hooks the original's {} code maps to, with a TODO in each", scan.loader.name());
     let _ = writeln!(s, "//! saying what the original did there. No logic is ported yet: see README.md for");
@@ -341,9 +367,17 @@ fn lib_rs(id: &str, name: &str, source: &Source, scan: &Scan, entries: &BTreeMap
         let _ = writeln!(s, "//!");
         let _ = writeln!(s, "//! Calls the original makes that become host calls or plain Rust:");
         for m in &elsewhere {
-            let newer = entries.get(m.entry.as_str()).and_then(|e| e.to.hook.as_deref()).is_some_and(|h| !build.has(h));
-            let note = if newer { ", needs a newer Horizon build" } else { "" };
-            let _ = writeln!(s, "//! - `{}` -> {} ({}{note})", m.fabric, m.horizon, status(m.status));
+            // A hook or host function the target build doesn't have.
+            let newer = entries.get(m.entry.as_str()).is_some_and(|e| {
+                e.to.hook.as_deref().is_some_and(|h| !build.has(h))
+                    || e.to.host.iter().chain(&e.to.api).any(|h| calls(h).any(|n| !build.has(n)))
+            });
+            let note = match (newer, build.target) {
+                (false, _) => String::new(),
+                (true, Target::Horizon) => ", needs a newer Horizon build".to_string(),
+                (true, t) => format!(", not in {}", t.name()),
+            };
+            let _ = writeln!(s, "//! - `{}` -> {} ({}{note})", m.fabric, for_target(&m.horizon, build), status(m.status));
         }
     }
     s.push('\n');
@@ -353,7 +387,7 @@ fn lib_rs(id: &str, name: &str, source: &Source, scan: &Scan, entries: &BTreeMap
     s.push('\n');
     let ty = pascal(id);
     let _ = writeln!(s, "#[derive(Default)]\nstruct {ty};\n");
-    let _ = writeln!(s, "#[mod_api::horizon_mod]\nimpl Hooks for {ty} {{");
+    let _ = writeln!(s, "#[mod_api::{}_mod]\nimpl Hooks for {ty} {{", build.target.id());
 
     // register: the key mappings, and a TODO for settings.
     let config = scan.mapped.iter().any(|m| m.entry.starts_with("config/"));
@@ -366,8 +400,8 @@ fn lib_rs(id: &str, name: &str, source: &Source, scan: &Scan, entries: &BTreeMap
         if default.is_none() {
             let _ = writeln!(
                 s,
-                "        // TODO: pick a default key (\"key.keyboard.k\"); read it with host.consume_click(ID, {}).",
-                toml_str(action)
+                "        // TODO: pick a default key (\"key.keyboard.k\"); read it with {}.",
+                key_read(build, action)
             );
         }
         let key = default.map_or("key.keyboard.unknown", String::as_str);
@@ -409,7 +443,7 @@ fn lib_rs(id: &str, name: &str, source: &Source, scan: &Scan, entries: &BTreeMap
             let via = if m.via == "mixin" { "a mixin on " } else { "" };
             let _ = writeln!(s, "        // TODO: port {via}`{}` ({}).", m.fabric, status(m.status));
             if m.status != Status::Direct {
-                let _ = writeln!(s, "        //   {}", comment_line(&m.notes));
+                let _ = writeln!(s, "        //   {}", comment_line(&for_target(&m.notes, build)));
             }
         }
         let flow = sig.ends_with("-> Flow");
@@ -424,8 +458,9 @@ fn lib_rs(id: &str, name: &str, source: &Source, scan: &Scan, entries: &BTreeMap
                 let names = newer.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ");
                 let _ = writeln!(
                     s,
-                    "        // TODO: converted from {}, but it calls {names}, which build {} doesn't have.",
+                    "        // TODO: converted from {}, but it calls {names}, which {} {} doesn't have.",
                     b.file,
+                    build.target.name(),
                     build.label()
                 );
                 for l in &b.lines {
@@ -469,8 +504,10 @@ fn readme(
     has_license: bool,
     needs: &BTreeSet<String>,
 ) -> String {
+    let build = source.build;
+    let target = build.target;
     let mut s = String::new();
-    let _ = writeln!(s, "# {name} for Horizon\n");
+    let _ = writeln!(s, "# {name} for {}\n", target.name());
     let _ = writeln!(s, "{credits}\n");
     let _ = writeln!(
         s,
@@ -491,18 +528,30 @@ fn readme(
             "{license}, as the original. **TODO:** the jar had no license file; add the original's license text as `LICENSE`.\n"
         );
     }
-    let build = source.build;
-    let _ = writeln!(s, "## Horizon build\n");
-    let _ = writeln!(s, "Pinned to the Horizon build {} in `horizon-mod.toml`.", build.label());
-    let oldest = builds::oldest_with(needs.iter().map(String::as_str));
+    let _ = writeln!(s, "## {} build\n", target.name());
+    let _ = writeln!(s, "Pinned to the {} build {} in `{}-mod.toml`.", target.name(), build.label(), target.id());
+    let oldest = builds::oldest_with(target, needs.iter().map(String::as_str));
     let lacking: Vec<&str> = needs.iter().map(String::as_str).filter(|n| !build.has(n)).collect();
-    if lacking.is_empty() {
+    let names = |l: &[&str]| l.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ");
+    if target == Target::Sunrise {
+        let _ = writeln!(
+            s,
+            "Sunrise is a fork of Horizon with the same kind of mod API: the same hooks and event fields for most of what Hopper maps. Hopper's library notes were checked on Horizon, so check each one against [Sunrise's modding book](https://playsunrise.net/docs/) as you port.\n"
+        );
+        if !lacking.is_empty() {
+            let _ = writeln!(
+                s,
+                "**Sunrise does part of this differently:** it has no {}, which the port would use on Horizon. Hopper kept that code as comments in `src/lib.rs`: port it the Sunrise way.\n",
+                names(&lacking)
+            );
+        }
+    } else if lacking.is_empty() {
         let _ = writeln!(s, "Everything this port needs is in Horizon builds from {} on.\n", oldest.label());
     } else {
         let _ = writeln!(
             s,
             "**This build is too old for part of the port:** it doesn't have {} yet, which the port needs. Build {} or newer has everything: pin that one, or work around it.\n",
-            lacking.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", "),
+            names(&lacking),
             oldest.label()
         );
     }
@@ -517,6 +566,19 @@ fn readme(
                 c.converted, c.statements
             );
         }
+        // Code converted for a hook this build doesn't have has no method to go in: say so.
+        let sigs = hook_signatures(target);
+        let dropped: Vec<String> =
+            c.hooks.keys().filter(|h| !sigs.contains_key(h.as_str()) || !build.has(h)).map(|h| format!("`{h}`")).collect();
+        if !dropped.is_empty() {
+            let _ = writeln!(
+                s,
+                "Code Hopper converted for {} isn't in `src/lib.rs`: {} {} has no such hook. Port that part of the original by hand.\n",
+                dropped.join(", "),
+                target.name(),
+                build.label()
+            );
+        }
     }
     let missing: Vec<&Mapped> = scan.mapped.iter().filter(|m| m.status == Status::Missing).collect();
     let _ = writeln!(s, "## Not ported\n");
@@ -524,14 +586,15 @@ fn readme(
         let _ = writeln!(s, "Hopper found a mapping for everything the original uses.\n");
     }
     if !missing.is_empty() {
-        let _ = writeln!(s, "No Horizon API yet:\n");
+        let _ = writeln!(s, "No Horizon API yet (as far as Hopper's library knows):\n");
         for m in &missing {
             let _ = writeln!(s, "- `{}`: {}", m.fabric, comment_line(&m.notes));
         }
         s.push('\n');
     }
     if !scan.unknown.is_empty() {
-        let _ = writeln!(s, "Not in Hopper's library yet (find the Horizon way by hand, and consider adding a mapping):\n");
+        let _ =
+            writeln!(s, "Not in Hopper's library yet (find the {} way by hand, and consider adding a mapping):\n", target.name());
         for u in &scan.unknown {
             if u.members.is_empty() {
                 let _ = writeln!(s, "- `{}`", u.class);
@@ -569,10 +632,69 @@ mod tests {
 
     #[test]
     fn hook_data_is_there() {
-        let sigs = hook_signatures();
-        assert!(sigs["client_tick_post"].starts_with("fn client_tick_post(&self"));
-        assert!(sigs.contains_key("register"));
-        assert_eq!(builds::newest().game, "26.3");
+        for t in Target::ALL {
+            let sigs = hook_signatures(t);
+            assert!(sigs["client_tick_post"].starts_with("fn client_tick_post(&self"), "{}", t.name());
+            assert!(sigs.contains_key("register"), "{}", t.name());
+            assert_eq!(builds::newest(t).game, "26.3");
+        }
+    }
+
+    /// A jar with only a `fabric.mod.json`: enough for the generator.
+    fn jar() -> Vec<u8> {
+        use std::io::Write;
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let o = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        z.start_file("fabric.mod.json", o).unwrap();
+        z.write_all(br#"{"id":"keys","name":"Keys","environment":"client"}"#).unwrap();
+        z.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn sunrise_projects_keep_what_sunrise_lacks_as_comments() {
+        let block =
+            |lines: &[&str]| vec![Block { file: "Keys.java".into(), lines: lines.iter().map(|l| l.to_string()).collect() }];
+        let mut c = Converted::default();
+        c.hooks.insert("client_tick_post".into(), block(&["while host.consume_click(ID, \"open\") {", "}"]));
+        c.hooks.insert("register_client_commands".into(), block(&["event.commands.push(Command::new(\"hi\"));"]));
+        c.hooks.insert("command".into(), block(&["return Flow::Cancel;"]));
+        for target in Target::ALL {
+            let source = Source {
+                title: "Keys",
+                url: "https://modrinth.com/mod/keys",
+                license: "MIT",
+                converted: Some((&c, "https://github.com/a/keys")),
+                build: builds::newest(target),
+            };
+            let p = generate(&Library::default(), &source, &jar()).unwrap();
+            let file = |name: &str| p.files.iter().find(|(n, _)| n == name).map(|(_, b)| String::from_utf8_lossy(b).into_owned());
+            let (lib, readme) = (file("src/lib.rs").unwrap(), file("README.md").unwrap());
+            match target {
+                Target::Horizon => {
+                    assert!(file("horizon-mod.toml").is_some() && file("sunrise-mod.toml").is_none());
+                    assert!(lib.contains("#[mod_api::horizon_mod]"), "{lib}");
+                    assert!(lib.contains("        while host.consume_click(ID, \"open\") {"), "{lib}");
+                    assert!(lib.contains("fn command("), "{lib}");
+                }
+                Target::Sunrise => {
+                    let manifest = file("sunrise-mod.toml").unwrap();
+                    assert!(manifest.contains("\nsunrise = \"") && !manifest.contains("horizon ="), "{manifest}");
+                    assert!(
+                        file("Cargo.toml")
+                            .unwrap()
+                            .contains("sunrise-mod-api = { path = \".sunrise/sdk/api/crates/sunrise-mod-api\" }")
+                    );
+                    assert_eq!(file(".gitignore").unwrap(), "/target\n/.sunrise\n");
+                    assert!(lib.contains("#[mod_api::sunrise_mod]"), "{lib}");
+                    // What Sunrise doesn't have stays, as comments that say why.
+                    assert!(lib.contains("which Sunrise") && lib.contains("        // while host.consume_click"), "{lib}");
+                    assert!(lib.contains("        // event.commands.push(Command::new"), "{lib}");
+                    assert!(!lib.contains("fn command("), "{lib}");
+                    assert!(readme.contains("Code Hopper converted for `command` isn't in `src/lib.rs`"), "{readme}");
+                    assert!(readme.contains("# Keys for Sunrise") && readme.contains("## Sunrise build"), "{readme}");
+                }
+            }
+        }
     }
 
     #[test]

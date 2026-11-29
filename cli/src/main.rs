@@ -1,5 +1,5 @@
 //! Hopper on the command line: `hopper check` reports what of a Fabric or NeoForge mod maps to Horizon;
-//! `hopper port` also writes a starting Horizon project for it.
+//! `hopper port` also writes a starting Horizon (or Sunrise) project for it.
 
 use hopper_core::library::{Library, Status};
 use hopper_core::{Overall, Report};
@@ -13,13 +13,14 @@ const USAGE: &str = "\
 Usage: hopper check <modrinth link | slug | file.jar> [options]
        hopper port <modrinth link | slug> --out <folder> [options]
        hopper convert <folder of Java source> [--json]
-       hopper builds                    the Horizon builds `port --build` can target
+       hopper builds                    the Horizon builds and Sunrise SDKs `port --build` can target
 
 Options:
   --out <folder>      where `port` writes the project (must not exist yet)
   --license <SPDX>    the license of a local jar (required for a jar)
   --game <version>    check the newest Fabric (else NeoForge) file for this Minecraft version
-  --build <commit>    the Horizon build `port` targets (default: the newest; `builds` lists them)
+  --target <game>     what `port` writes a project for: horizon (the default) or sunrise
+  --build <commit>    the build `port` targets (default: the newest; `builds` lists them)
   --library <dir>     the library folder (default: ./library, or the repo's)
   --json              print the report as JSON
   --all               list every unknown class, not just the first 15";
@@ -32,6 +33,8 @@ struct Args {
     license: Option<String>,
     game: Option<String>,
     build: Option<String>,
+    /// The game port writes a project for.
+    for_game: hopper_core::builds::Target,
     library: Option<PathBuf>,
     json: bool,
     all: bool,
@@ -53,6 +56,7 @@ fn args() -> Result<Args, String> {
         license: None,
         game: None,
         build: None,
+        for_game: hopper_core::builds::Target::Horizon,
         library: None,
         json: false,
         all: false,
@@ -63,6 +67,10 @@ fn args() -> Result<Args, String> {
             "--license" => a.license = Some(value()?),
             "--game" => a.game = Some(value()?),
             "--build" => a.build = Some(value()?),
+            "--target" => {
+                let v = value()?;
+                a.for_game = hopper_core::builds::Target::parse(&v).ok_or(format!("--target: {v} isn't horizon or sunrise"))?;
+            }
             "--out" => a.out = Some(value()?.into()),
             "--library" => a.library = Some(value()?.into()),
             "--json" => a.json = true,
@@ -157,9 +165,12 @@ fn print(title: &str, file: Option<&str>, report: &Report, all: bool) {
 
 fn run() -> Result<(), String> {
     if std::env::args().nth(1).as_deref() == Some("builds") {
-        for b in hopper_core::builds::all().iter().rev() {
-            let newest = if std::ptr::eq(b, hopper_core::builds::newest()) { "  (newest, the default)" } else { "" };
-            println!("{}  {}{newest}", b.short(), b.label());
+        for t in hopper_core::builds::Target::ALL {
+            println!("{} (--target {}):", t.name(), t.id());
+            for b in hopper_core::builds::all(t).iter().rev() {
+                let newest = if std::ptr::eq(b, hopper_core::builds::newest(t)) { "  (newest, the default)" } else { "" };
+                println!("  {}  {}{newest}", b.short(), b.label());
+            }
         }
         return Ok(());
     }
@@ -239,8 +250,8 @@ fn port(library: &Library, a: &Args) -> Result<(), String> {
     if out.exists() {
         return Err(format!("{} already exists", out.display()));
     }
-    let build = hopper_core::builds::find(a.build.as_deref().unwrap_or(""))
-        .ok_or("--build: not a Horizon build Hopper knows (run `hopper builds`)")?;
+    let build = hopper_core::builds::find(a.for_game, a.build.as_deref().unwrap_or(""))
+        .ok_or(format!("--build: not a {} build Hopper knows (run `hopper builds`)", a.for_game.name()))?;
     let ported = hopper_core::port::port(library, &a.target, a.game.as_deref(), build, MAX_JAR)?;
     let (c, project) = (&ported.checked, &ported.project);
     for (path, bytes) in &project.files {

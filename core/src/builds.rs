@@ -1,16 +1,81 @@
-//! The Horizon builds a starter project can target (`data/builds.toml`, written by
-//! `scripts/update_builds.py`). Horizon's mod API only grows, so each build is the newest one
-//! minus what it `lacks`: the hooks and host functions Hopper writes that came later.
+//! The game builds a starter project can target, per target game: Horizon's
+//! (`data/builds.toml`, written by `scripts/update_builds.py`) and Sunrise's
+//! (`data/sunrise/builds.toml`, written by `scripts/update_sunrise.py`). A mod API only grows,
+//! so each build is the newest one minus what it `lacks`: the hooks and host functions Hopper
+//! writes that came later, or that the target doesn't have.
 
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
-const BUILDS: &str = include_str!("../data/builds.toml");
+const HORIZON_BUILDS: &str = include_str!("../data/builds.toml");
+const HORIZON_HOOKS: &str = include_str!("../data/hooks.txt");
+const SUNRISE_BUILDS: &str = include_str!("../data/sunrise/builds.toml");
+const SUNRISE_HOOKS: &str = include_str!("../data/sunrise/hooks.txt");
+
+/// The game a starter project is for. Sunrise is a fork of Horizon with the same kind of mod
+/// API; its own crate, manifest and tool.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Target {
+    #[default]
+    Horizon,
+    Sunrise,
+}
+
+impl Target {
+    pub const ALL: [Target; 2] = [Target::Horizon, Target::Sunrise];
+
+    /// As people write it: `Horizon`, `Sunrise`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Target::Horizon => "Horizon",
+            Target::Sunrise => "Sunrise",
+        }
+    }
+
+    /// `horizon` or `sunrise` (any case); empty is Horizon.
+    pub fn parse(s: &str) -> Option<Target> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "" | "horizon" => Some(Target::Horizon),
+            "sunrise" => Some(Target::Sunrise),
+            _ => None,
+        }
+    }
+
+    /// Lower case, for files and URLs: `horizon`, `sunrise`.
+    pub fn id(self) -> &'static str {
+        match self {
+            Target::Horizon => "horizon",
+            Target::Sunrise => "sunrise",
+        }
+    }
+
+    /// The hook signatures of the target's newest build: name → `fn name(&self, ...)`.
+    pub fn hooks(self) -> &'static [(String, String)] {
+        static HORIZON: OnceLock<Vec<(String, String)>> = OnceLock::new();
+        static SUNRISE: OnceLock<Vec<(String, String)>> = OnceLock::new();
+        let (cell, text) = match self {
+            Target::Horizon => (&HORIZON, HORIZON_HOOKS),
+            Target::Sunrise => (&SUNRISE, SUNRISE_HOOKS),
+        };
+        cell.get_or_init(|| {
+            text.lines()
+                .filter(|l| !l.starts_with('#'))
+                .filter_map(|l| l.split_once('\t'))
+                .map(|(n, s)| (n.to_string(), s.to_string()))
+                .collect()
+        })
+    }
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Build {
-    /// The Horizon commit, as pinned in `horizon-mod.toml`.
-    pub horizon: String,
+    /// The game's commit, as the manifest pins it (`horizon = ...` or `sunrise = ...`).
+    #[serde(alias = "horizon", alias = "sunrise")]
+    pub commit: String,
+    /// Which game it is a build of.
+    #[serde(skip_deserializing, default)]
+    pub target: Target,
     /// When it was built (YYYY-MM-DD).
     pub date: String,
     pub game: String,
@@ -22,7 +87,7 @@ pub struct Build {
 impl Build {
     /// The short commit: `f1bb66f`.
     pub fn short(&self) -> &str {
-        &self.horizon[..self.horizon.len().min(7)]
+        &self.commit[..self.commit.len().min(7)]
     }
 
     /// "Nov 22 (f1bb66f)".
@@ -48,31 +113,41 @@ struct File {
     build: Vec<Build>,
 }
 
-/// Every build, oldest first.
-pub fn all() -> &'static [Build] {
-    static ALL: OnceLock<Vec<Build>> = OnceLock::new();
-    ALL.get_or_init(|| toml::from_str::<File>(BUILDS).map(|f| f.build).unwrap_or_default())
+fn load(text: &str, target: Target) -> Vec<Build> {
+    let mut builds = toml::from_str::<File>(text).map(|f| f.build).unwrap_or_default();
+    builds.iter_mut().for_each(|b| b.target = target);
+    builds
 }
 
-pub fn newest() -> &'static Build {
-    all().last().expect("data/builds.toml lists at least one build")
+/// Every build of `target`, oldest first.
+pub fn all(target: Target) -> &'static [Build] {
+    static HORIZON: OnceLock<Vec<Build>> = OnceLock::new();
+    static SUNRISE: OnceLock<Vec<Build>> = OnceLock::new();
+    match target {
+        Target::Horizon => HORIZON.get_or_init(|| load(HORIZON_BUILDS, target)),
+        Target::Sunrise => SUNRISE.get_or_init(|| load(SUNRISE_BUILDS, target)),
+    }
 }
 
-/// The build a commit names (7 or more characters of it); empty or `newest` is the newest.
-pub fn find(name: &str) -> Option<&'static Build> {
+pub fn newest(target: Target) -> &'static Build {
+    all(target).last().expect("each target's builds.toml lists at least one build")
+}
+
+/// The build of `target` a commit names (7 or more characters of it); empty or `newest` is the newest.
+pub fn find(target: Target, name: &str) -> Option<&'static Build> {
     let name = name.trim().to_ascii_lowercase();
     if name.is_empty() || name == "newest" {
-        return Some(newest());
+        return Some(newest(target));
     }
     if name.len() < 7 {
         return None;
     }
-    all().iter().find(|b| b.horizon.starts_with(&name))
+    all(target).iter().find(|b| b.commit.starts_with(&name))
 }
 
-/// The oldest build that has every one of `names`.
-pub fn oldest_with<'a>(names: impl IntoIterator<Item = &'a str> + Clone) -> &'static Build {
-    all().iter().find(|b| names.clone().into_iter().all(|n| b.has(n))).unwrap_or_else(newest)
+/// The oldest build of `target` that has every one of `names`.
+pub fn oldest_with<'a>(target: Target, names: impl IntoIterator<Item = &'a str> + Clone) -> &'static Build {
+    all(target).iter().find(|b| names.clone().into_iter().all(|n| b.has(n))).unwrap_or_else(|| newest(target))
 }
 
 #[cfg(test)]
@@ -81,20 +156,38 @@ mod tests {
 
     #[test]
     fn reads_the_builds() {
-        let newest = newest();
-        assert!(newest.lacks.is_empty(), "the newest build lacks nothing");
+        let newest = newest(Target::Horizon);
+        assert!(newest.lacks.is_empty(), "Horizon's newest build lacks nothing");
         let sdk = include_str!("../data/sdk.toml");
-        assert!(sdk.contains(&newest.horizon), "data/sdk.toml pins the newest build");
-        assert_eq!(find("").map(|b| &b.horizon), Some(&newest.horizon));
-        assert_eq!(find(newest.short()).map(|b| &b.horizon), Some(&newest.horizon));
-        assert!(find("abc").is_none());
-        assert!(all().windows(2).all(|w| w[0].date <= w[1].date));
+        assert!(sdk.contains(&newest.commit), "data/sdk.toml pins the newest build");
+        assert_eq!(find(Target::Horizon, "").map(|b| &b.commit), Some(&newest.commit));
+        assert_eq!(find(Target::Horizon, newest.short()).map(|b| &b.commit), Some(&newest.commit));
+        assert!(find(Target::Horizon, "abc").is_none());
+        for t in Target::ALL {
+            assert!(all(t).windows(2).all(|w| w[0].date <= w[1].date));
+            assert!(all(t).iter().all(|b| b.target == t && b.commit.len() == 40));
+            assert!(!t.hooks().is_empty(), "{} has hook signatures", t.name());
+        }
+    }
+
+    #[test]
+    fn sunrise_is_a_target() {
+        let s = newest(Target::Sunrise);
+        assert_eq!(s.game, "26.3");
+        // What Hopper writes for Horizon and Sunrise doesn't have: commented out in a Sunrise project.
+        assert!(!s.has("command") && !s.has("consume_click"));
+        assert!(s.has("client_tick_post") && s.has("render_gui_post"));
+        assert!(Target::Sunrise.hooks().iter().any(|(n, _)| n == "client_tick_post"));
+        assert_eq!(Target::parse("Sunrise"), Some(Target::Sunrise));
+        assert_eq!(Target::parse(""), Some(Target::Horizon));
+        assert_eq!(Target::parse("forge"), None);
     }
 
     #[test]
     fn labels() {
         let b = Build {
-            horizon: "f1bb66f353".into(),
+            commit: "f1bb66f353".into(),
+            target: Target::Horizon,
             date: "2026-11-22".into(),
             game: "26.3".into(),
             mixins: String::new(),

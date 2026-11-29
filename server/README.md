@@ -6,7 +6,8 @@ Hopper's website: the page, and a small JSON API.
 - `GET /api/ports`: the finished ports in `--ports <dir>` (default `./ports`).
 - `www.<site>` redirects to `<site>`.
 - `GET /api/check?mod=<Modrinth link or slug>&game=<Minecraft version>`: the checker's report, as JSON. `game` is optional; without it the newest version is checked. Hopper takes the Fabric file when the mod has one for that Minecraft version, and the NeoForge file otherwise.
-- `GET /api/port?mod=...&game=...`: a zip of the starting Horizon project the generator writes (the page's Download starter project button). Refused for licenses that stop porting.
+- `GET /api/port?mod=...&game=...&target=...&build=...`: a zip of the starting project the generator writes (the page's Download starter project button). `target` is `horizon` (the default) or `sunrise`; `build` a commit of that game's builds, the newest when left out. Refused for licenses that stop porting.
+- `GET /api/builds`: the builds a project can be pinned to, per game: `{"horizon": [...], "sunrise": [...]}`, newest first.
 - `GET /api/library`: how many mappings the library has.
 
 ## Caching
