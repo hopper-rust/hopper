@@ -2,11 +2,11 @@
 
 # Hopper
 
-Hopper helps port Fabric and NeoForge client mods (Java/Kotlin) to [Horizon](https://github.com/horizon-rust/horizon) native mods (Rust).
+Hopper helps port Fabric and NeoForge client mods (Java/Kotlin) to [Horizon](https://github.com/horizon-rust/horizon) and [Sunrise](https://playsunrise.net) native mods (Rust).
 
 **Try it: [usehopper.dev](https://usehopper.dev)** · **Chat: [Discord](https://discord.gg/kKqTbptz2T)**
 
-> **Hopper is not an official Horizon project.** It is made by mod authors, for mod authors, and is not endorsed by the Horizon team.
+> **Hopper is not an official Horizon or Sunrise project.** It is made by mod authors, for mod authors, and is not endorsed by the Horizon or Sunrise teams.
 
 ## What it does
 
@@ -23,7 +23,7 @@ Hopper keeps a **library** of mappings, each one saying "this Fabric or NeoForge
 
 On top of the library, Hopper has:
 
-1. **Checker:** paste a Modrinth link. Hopper checks the license, looks at what the mod uses, and says which parts map to Horizon and which don't: *easy*, *partial* or *needs a person*.
+1. **Checker:** paste a Modrinth link. Hopper checks the license, looks at what the mod uses, and says which parts map to Horizon and Sunrise and which don't: *easy*, *partial* or *needs a person*.
 2. **Generator:** makes the Horizon mod project (`Cargo.toml`, `horizon-mod.toml`, hooks, settings, key binds, lang file, credits), with TODOs where the logic goes. It can also make a [Sunrise](https://playsunrise.net) project (`sunrise-mod.toml`), Sunrise being a fork of Horizon with the same kind of mod API.
 3. **Converter:** turns common Java patterns inside those hooks into Rust, from the mod's public source code. It only converts what it has a rule for, and grows rule by rule.
 
