@@ -35,6 +35,8 @@ On top of the library, Hopper has:
 - The generator writes a starting project that builds against Horizon's SDK, with TODOs where the logic goes.
 - The converter reads the mod's public source code (GitHub, open licenses only) and turns the code inside the Fabric events it knows (client tick, HUD drawing and HUD elements, chat messages, client commands with their arguments, joining and leaving a server, game start and close) into Rust, one statement at a time. What it can't convert stays as a `// TODO (Java):` comment.
 
+**What's next:** NeoForge mods, Sunrise as a second target, then Forge mods on 26.x. See the [roadmap](ROADMAP.md).
+
 ```sh
 cargo run -q -p hopper-cli -- check https://modrinth.com/mod/commandkeys
 cargo run -q -p hopper-cli -- port https://modrinth.com/mod/commandkeys --out commandkeys-horizon
