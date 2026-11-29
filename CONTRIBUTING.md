@@ -100,7 +100,8 @@ When a new Sunrise SDK comes out (a release `sdk-<commit>` of sunrise-org/sunris
 `sdk.json` and `api-source.tar.xz`, unpack the archive next to `sdk.json`, and run
 `scripts/update_sunrise.py <that folder>`. It refreshes `core/data/sunrise/hooks.txt` (from the SDK's
 `mod_api_generated.rs`) and `core/data/sunrise/builds.toml`, with what Sunrise lacks of what Hopper
-writes for Horizon: a Sunrise project keeps that code as comments.
+writes for Horizon. Where Sunrise has its own way, the library entry's `[sunrise]` table and the
+generator write it; what Sunrise has no way for is kept as comments in a Sunrise project.
 
 ## Rules for every contribution
 

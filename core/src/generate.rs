@@ -36,10 +36,13 @@ pub struct Block {
 }
 
 /// What the converter made of a mod's Java source (see `convert`).
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Converted {
     /// Hook name → the code converted for it.
     pub hooks: BTreeMap<String, Vec<Block>>,
+    /// Hook name → the code a Sunrise project has there instead, where Sunrise does it another
+    /// way (client commands carry their code); an empty list: no such hook on Sunrise.
+    pub sunrise: BTreeMap<String, Vec<Block>>,
     /// Lang key of a key mapping (`key.showfps.open_config`) → its default key (`key.keyboard.n`).
     pub key_defaults: BTreeMap<String, String>,
     /// Java statements seen inside listeners, and how many became Rust.
@@ -66,9 +69,11 @@ fn hook_signatures(target: Target) -> BTreeMap<&'static str, &'static str> {
 }
 
 /// The `host.x` and `draw.x` functions a line of Rust calls, and the API constructors Hopper
-/// writes that a target may not have (`Command::new`: Sunrise registers client commands otherwise).
+/// writes that a target may not have (`Command::new` alone, Horizon's way: Sunrise's commands
+/// carry their code, `Command::new(...).executes_client(...)`).
 fn calls(line: &str) -> impl Iterator<Item = &str> {
-    let api = ["Command::new"].into_iter().filter(move |n| line.contains(&format!("{n}(")));
+    let api =
+        ["Command::new"].into_iter().filter(move |n| line.contains(&format!("{n}(")) && !line.contains(".executes_client("));
     ["host.", "draw."]
         .into_iter()
         .flat_map(move |prefix| {
@@ -81,14 +86,54 @@ fn calls(line: &str) -> impl Iterator<Item = &str> {
         .chain(api)
 }
 
+/// The converted code as it is written for `target`: on Sunrise, its own code where it does it
+/// another way, and key mappings read through the mapping's reference.
+fn for_build(c: &Converted, target: Target) -> Converted {
+    let mut out = Converted { sunrise: BTreeMap::new(), ..c.clone() };
+    if target == Target::Sunrise {
+        for (hook, blocks) in &c.sunrise {
+            if blocks.is_empty() {
+                out.hooks.remove(hook);
+            } else {
+                out.hooks.insert(hook.clone(), blocks.clone());
+            }
+        }
+        for line in out.hooks.values_mut().flatten().flat_map(|b| &mut b.lines) {
+            *line = sunrise_keys(line);
+        }
+    }
+    out
+}
+
+/// Horizon's `host.consume_click(ID, "x")` and `host.is_down(ID, "x")`, the Sunrise way: the
+/// host gives a reference to the mapping, which answers for itself.
+fn sunrise_keys(line: &str) -> String {
+    let mut out = line.to_string();
+    for method in ["consume_click", "is_down"] {
+        let from = format!("host.{method}(ID, ");
+        while let Some(i) = out.find(&from) {
+            let rest = &out[i + from.len()..];
+            let Some(end) = rest.find(')') else { break };
+            out = format!(
+                "{}host.mod_key_mapping(ID, {}).and_then(|k| k.{method}(host)).unwrap_or(false){}",
+                &out[..i],
+                &rest[..end],
+                &rest[end + 1..]
+            );
+        }
+    }
+    out
+}
+
 /// The hooks and host functions the finished port needs: the ones the library maps the
 /// original to, and the ones the converted code calls.
-fn needed(scan: &Scan, entries: &BTreeMap<&str, &Entry>, converted: Option<&Converted>) -> BTreeSet<String> {
+fn needed(scan: &Scan, entries: &BTreeMap<&str, &Entry>, converted: Option<&Converted>, target: Target) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
     for m in &scan.mapped {
         let Some(e) = entries.get(m.entry.as_str()) else { continue };
-        names.extend(e.to.hook.iter().cloned());
-        names.extend(e.to.host.iter().flat_map(|h| calls(h).map(str::to_string).collect::<Vec<_>>()));
+        let (hook, host, _, _) = e.on(target);
+        names.extend(hook.map(str::to_string));
+        names.extend(host.into_iter().flat_map(calls).map(str::to_string));
     }
     if let Some(c) = converted {
         names.extend(c.hooks.keys().cloned());
@@ -147,6 +192,8 @@ fn comment_line(s: &str) -> String {
 
 /// Generates the project. Refuses a license that stops porting, and an obfuscated mod.
 pub fn generate(library: &Library, source: &Source, jar: &[u8]) -> Result<Project, String> {
+    let converted = source.converted.map(|(c, from)| (for_build(c, source.build.target), from));
+    let source = &Source { converted: converted.as_ref().map(|(c, from)| (c, *from)), ..*source };
     let license = crate::license::check(source.license);
     if license.verdict == Verdict::Stop {
         return Err(license.reason);
@@ -217,7 +264,7 @@ pub fn generate(library: &Library, source: &Source, jar: &[u8]) -> Result<Projec
     if let Some(text) = license_text {
         files.push(("LICENSE".to_string(), text));
     }
-    let needs = needed(&scan, &entries, source.converted.map(|(c, _)| c));
+    let needs = needed(&scan, &entries, source.converted.map(|(c, _)| c), target);
     files.push(("README.md".to_string(), readme(&name, source, &license.id, &credits, &scan, has_license, &needs).into_bytes()));
     files.push((".gitignore".to_string(), format!("/target\n/.{}\n", target.id()).into_bytes()));
     Ok(Project { id, files })
@@ -290,10 +337,10 @@ fn for_target(text: &str, build: &Build) -> String {
 /// How a mod reads its key mapping `action` on the target: Horizon asks the host; Sunrise gives
 /// a reference to the mapping, which counts its own clicks.
 fn key_read(build: &Build, action: &str) -> String {
-    if build.has("consume_click") {
-        format!("host.consume_click(ID, {})", toml_str(action))
-    } else {
-        format!("host.mod_key_mapping(ID, {}), then .consume_click(host) on it", toml_str(action))
+    let horizon = format!("host.consume_click(ID, {})", toml_str(action));
+    match build.target {
+        Target::Horizon => horizon,
+        Target::Sunrise => sunrise_keys(&horizon),
     }
 }
 
@@ -328,7 +375,7 @@ fn lib_rs(id: &str, name: &str, source: &Source, scan: &Scan, entries: &BTreeMap
     let mut by_hook: BTreeMap<&str, Vec<&Mapped>> = BTreeMap::new();
     let mut elsewhere: Vec<&Mapped> = Vec::new();
     for m in &scan.mapped {
-        match entries.get(m.entry.as_str()).and_then(|e| e.to.hook.as_deref()) {
+        match entries.get(m.entry.as_str()).and_then(|e| e.on(build.target).0) {
             Some(h) if sigs.contains_key(h) && h != "register" => by_hook.entry(h).or_default().push(m),
             _ => elsewhere.push(m),
         }
@@ -355,6 +402,17 @@ fn lib_rs(id: &str, name: &str, source: &Source, scan: &Scan, entries: &BTreeMap
     if any_code("Command::new") {
         extra.push("Command");
     }
+    if any_code("CommandArgumentValue::") {
+        extra.push("CommandArgumentValue");
+    }
+    // What the library says of each name on this target: Sunrise's own note where it has one.
+    let said = |m: &Mapped| match entries.get(m.entry.as_str()) {
+        Some(e) => {
+            let (_, _, shown, notes) = e.on(build.target);
+            (for_target(&shown, build), for_target(notes, build))
+        }
+        None => (for_target(&m.horizon, build), for_target(&m.notes, build)),
+    };
 
     let mut s = String::new();
     let _ =
@@ -369,15 +427,15 @@ fn lib_rs(id: &str, name: &str, source: &Source, scan: &Scan, entries: &BTreeMap
         for m in &elsewhere {
             // A hook or host function the target build doesn't have.
             let newer = entries.get(m.entry.as_str()).is_some_and(|e| {
-                e.to.hook.as_deref().is_some_and(|h| !build.has(h))
-                    || e.to.host.iter().chain(&e.to.api).any(|h| calls(h).any(|n| !build.has(n)))
+                let (hook, host, _, _) = e.on(build.target);
+                hook.is_some_and(|h| !build.has(h)) || host.is_some_and(|h| calls(h).any(|n| !build.has(n)))
             });
             let note = match (newer, build.target) {
                 (false, _) => String::new(),
                 (true, Target::Horizon) => ", needs a newer Horizon build".to_string(),
                 (true, t) => format!(", not in {}", t.name()),
             };
-            let _ = writeln!(s, "//! - `{}` -> {} ({}{note})", m.fabric, for_target(&m.horizon, build), status(m.status));
+            let _ = writeln!(s, "//! - `{}` -> {} ({}{note})", m.fabric, said(m).0, status(m.status));
         }
     }
     s.push('\n');
@@ -443,7 +501,7 @@ fn lib_rs(id: &str, name: &str, source: &Source, scan: &Scan, entries: &BTreeMap
             let via = if m.via == "mixin" { "a mixin on " } else { "" };
             let _ = writeln!(s, "        // TODO: port {via}`{}` ({}).", m.fabric, status(m.status));
             if m.status != Status::Direct {
-                let _ = writeln!(s, "        //   {}", comment_line(&for_target(&m.notes, build)));
+                let _ = writeln!(s, "        //   {}", comment_line(&said(m).1));
             }
         }
         let flow = sig.ends_with("-> Flow");
@@ -651,11 +709,64 @@ mod tests {
     }
 
     #[test]
-    fn sunrise_projects_keep_what_sunrise_lacks_as_comments() {
-        let block =
-            |lines: &[&str]| vec![Block { file: "Keys.java".into(), lines: lines.iter().map(|l| l.to_string()).collect() }];
+    fn sunrise_keys_read_through_the_mapping() {
+        assert_eq!(
+            sunrise_keys("while host.consume_click(ID, \"open\") && !host.is_down(ID, \"b\") {"),
+            "while host.mod_key_mapping(ID, \"open\").and_then(|k| k.consume_click(host)).unwrap_or(false) \
+             && !host.mod_key_mapping(ID, \"b\").and_then(|k| k.is_down(host)).unwrap_or(false) {"
+        );
+        assert_eq!(sunrise_keys("host.chat_line(x);"), "host.chat_line(x);");
+    }
+
+    fn block(lines: &[&str]) -> Vec<Block> {
+        vec![Block { file: "Keys.java".into(), lines: lines.iter().map(|l| l.to_string()).collect() }]
+    }
+
+    fn files(c: &Converted, target: Target) -> (String, String) {
+        let source = Source {
+            title: "Keys",
+            url: "https://modrinth.com/mod/keys",
+            license: "MIT",
+            converted: Some((c, "https://github.com/a/keys")),
+            build: builds::newest(target),
+        };
+        let p = generate(&Library::default(), &source, &jar()).unwrap();
+        let file = |name: &str| p.files.iter().find(|(n, _)| n == name).map(|(_, b)| String::from_utf8_lossy(b).into_owned());
+        (file("src/lib.rs").unwrap(), file("README.md").unwrap())
+    }
+
+    #[test]
+    fn sunrise_projects_get_the_sunrise_way() {
         let mut c = Converted::default();
         c.hooks.insert("client_tick_post".into(), block(&["while host.consume_click(ID, \"open\") {", "}"]));
+        c.hooks.insert("register_client_commands".into(), block(&["event.commands.push(Command::new(\"hi\"));"]));
+        c.hooks.insert("command".into(), block(&["if event.command == \"hi\" {", "    return Flow::Cancel;", "}"]));
+        c.sunrise.insert(
+            "register_client_commands".into(),
+            block(&["event.commands.push(Command::new(\"hi\").executes_client(|_host, _invocation| {", "    Some(1)", "}));"]),
+        );
+        c.sunrise.insert("command".into(), vec![]);
+        let (lib, readme) = files(&c, Target::Sunrise);
+        assert!(
+            lib.contains(
+                "        while host.mod_key_mapping(ID, \"open\").and_then(|k| k.consume_click(host)).unwrap_or(false) {"
+            ),
+            "{lib}"
+        );
+        assert!(lib.contains("        event.commands.push(Command::new(\"hi\").executes_client(|_host, _invocation| {"), "{lib}");
+        assert!(lib.contains("use mod_api::{self, ClientHost, ClientTickPostEvent, Command, Hooks,"), "{lib}");
+        assert!(!lib.contains("fn command(") && !lib.contains("which Sunrise"), "nothing kept as comments: {lib}");
+        assert!(!readme.contains("isn't in `src/lib.rs`") && !readme.contains("differently"), "{readme}");
+        // Horizon keeps its own way.
+        let (lib, _) = files(&c, Target::Horizon);
+        assert!(lib.contains("        while host.consume_click(ID, \"open\") {") && lib.contains("fn command("), "{lib}");
+        assert!(!lib.contains("executes_client"), "{lib}");
+    }
+
+    #[test]
+    fn sunrise_projects_keep_what_sunrise_lacks_as_comments() {
+        let mut c = Converted::default();
+        c.hooks.insert("client_tick_post".into(), block(&["while host.mod_key(ID, \"open\").is_some() {", "}"]));
         c.hooks.insert("register_client_commands".into(), block(&["event.commands.push(Command::new(\"hi\"));"]));
         c.hooks.insert("command".into(), block(&["return Flow::Cancel;"]));
         for target in Target::ALL {
@@ -673,7 +784,7 @@ mod tests {
                 Target::Horizon => {
                     assert!(file("horizon-mod.toml").is_some() && file("sunrise-mod.toml").is_none());
                     assert!(lib.contains("#[mod_api::horizon_mod]"), "{lib}");
-                    assert!(lib.contains("        while host.consume_click(ID, \"open\") {"), "{lib}");
+                    assert!(lib.contains("        while host.mod_key(ID, \"open\").is_some() {"), "{lib}");
                     assert!(lib.contains("fn command("), "{lib}");
                 }
                 Target::Sunrise => {
@@ -687,7 +798,7 @@ mod tests {
                     assert_eq!(file(".gitignore").unwrap(), "/target\n/.sunrise\n");
                     assert!(lib.contains("#[mod_api::sunrise_mod]"), "{lib}");
                     // What Sunrise doesn't have stays, as comments that say why.
-                    assert!(lib.contains("which Sunrise") && lib.contains("        // while host.consume_click"), "{lib}");
+                    assert!(lib.contains("which Sunrise") && lib.contains("        // while host.mod_key("), "{lib}");
                     assert!(lib.contains("        // event.commands.push(Command::new"), "{lib}");
                     assert!(!lib.contains("fn command("), "{lib}");
                     assert!(readme.contains("Code Hopper converted for `command` isn't in `src/lib.rs`"), "{readme}");

@@ -1,5 +1,6 @@
 //! The library: one TOML file per mapping (see `library/README.md`).
 
+use crate::builds::Target;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -11,6 +12,19 @@ pub struct Entry {
     pub from: From,
     pub to: To,
     pub info: Info,
+    /// What it becomes on Sunrise, when that differs from `to` and `info.notes`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sunrise: Option<Sunrise>,
+}
+
+/// An entry on Sunrise, where Sunrise does it another way than Horizon: what it becomes there
+/// (one of `hook`, `host`, `api`), and the note to read instead of `info.notes`.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Sunrise {
+    pub hook: Option<String>,
+    pub host: Option<String>,
+    pub api: Option<String>,
+    pub notes: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -74,6 +88,21 @@ impl Entry {
                 Some("unrequested") | None => "no Horizon API yet".to_string(),
                 Some(url) => format!("no Horizon API yet ({url})"),
             }
+        }
+    }
+
+    /// The hook, host function or API it becomes on `target`, and what to read about it there.
+    pub fn on(&self, target: Target) -> (Option<&str>, Option<&str>, String, &str) {
+        match (target, &self.sunrise) {
+            (Target::Sunrise, Some(s)) => {
+                let shown = match (&s.hook, s.host.as_ref().or(s.api.as_ref())) {
+                    (Some(h), _) => format!("hook {h}"),
+                    (None, Some(h)) => h.clone(),
+                    (None, None) => self.target(),
+                };
+                (s.hook.as_deref(), s.host.as_deref().or(s.api.as_deref()), shown, &s.notes)
+            }
+            _ => (self.to.hook.as_deref(), self.to.host.as_deref().or(self.to.api.as_deref()), self.target(), &self.info.notes),
         }
     }
 }

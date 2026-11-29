@@ -190,6 +190,27 @@ class E {
         "{run}"
     );
     assert_eq!(c.statements, c.converted);
+
+    // Sunrise: no `command` hook; each command carries its code, its arguments read from the invocation.
+    assert!(c.sunrise["command"].is_empty());
+    let sunrise = c.sunrise["register_client_commands"][0].lines.join("\n");
+    assert!(
+        sunrise.starts_with(
+            "event.commands.push(Command::new(\"hello\").executes_client(|host, _invocation| {\n    let _ = host.chat_line(Text::literal(\"Hi!\"));\n    Some(1)\n}));"
+        ),
+        "{sunrise}"
+    );
+    assert!(
+        sunrise.contains(
+            "event.commands.push(Command::new(\"hello times <count:integer>\").executes_client(|host, invocation| {\n    let Some(CommandArgumentValue::Integer(count)) = invocation.argument(\"count\") else { return None };\n    let count = i64::from(*count);\n"
+        ),
+        "{sunrise}"
+    );
+    assert!(
+        sunrise.contains("let Some(CommandArgumentValue::String(message)) = invocation.argument(\"message\") else { return None };\n    let message = message.as_str();\n    let _ = host.chat_line(Text::literal(message));"),
+        "{sunrise}"
+    );
+    assert!(!sunrise.contains("Flow::") && !sunrise.contains("event.command."), "{sunrise}");
 }
 
 #[test]

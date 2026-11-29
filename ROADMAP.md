@@ -19,7 +19,7 @@ What Hopper can do today, what comes next, and what it won't do. The order can c
 
 - [x] compare its mod API with Horizon's: the same hooks for nearly everything Hopper maps, with the same event fields,
 - [x] the generator and the website make a Sunrise project (`hopper port --target sunrise`, or pick Sunrise next to *Download starter project*); what Sunrise lacks is kept as comments,
-- [ ] write the Sunrise way of what it does differently: reading key presses (`mod_key_mapping`), client commands (`ClientCommandRegistration`), clipping, config files,
+- [x] write the Sunrise way of what it does differently: reading key presses (`mod_key_mapping`), client commands (`executes_client`), clipping (`with_scissor`), config files (`config_dir`),
 - [ ] check the library's notes against Sunrise.
 
 ## All the time

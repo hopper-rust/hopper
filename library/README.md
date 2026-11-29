@@ -59,4 +59,16 @@ seen_in = ["https://github.com/selfmonoraque5/skyblock-hud"]   # a tested port t
 - `info.since_api`: the mod API version you checked it on.
 - `info.seen_in`: optional, links to tested ports that use this mapping.
 
+### Sunrise
+
+Sunrise is a fork of Horizon, and most entries read the same on both. Where Sunrise does it another way, add a `[sunrise]` table: one of `hook`, `host` or `api` for what it becomes on Sunrise, and `notes` to read there instead of `info.notes`. Sunrise projects use it, and Horizon projects ignore it.
+
+```toml
+[sunrise]
+host = "host.mod_key_mapping"
+notes = "host.mod_key_mapping(mod_id, key_id) gives the key mapping; call .consume_click(host) on it in client_tick_post."
+```
+
+Check Sunrise names against its mod API (`sunrise-mod-vocab` in the SDK's `api-source.tar.xz`), or [Sunrise's modding book](https://playsunrise.net/docs/).
+
 Entries are checked against [`schema/entry.schema.json`](../schema/entry.schema.json) on every push and pull request. Run the same check locally with `pip install jsonschema` and `python scripts/check_library.py`.

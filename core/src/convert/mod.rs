@@ -407,6 +407,12 @@ pub fn convert(_library: &Library, files: &[JavaFile], key_id: &dyn Fn(&str) -> 
                     }
                     if !found.run.is_empty() {
                         out.hooks.entry("command".into()).or_default().push(Block { file: path.clone(), lines: found.run });
+                        // Sunrise has no `command` hook: each command carries its code.
+                        out.sunrise.entry("command".into()).or_default();
+                    }
+                    if !found.sunrise.is_empty() {
+                        let block = Block { file: path.clone(), lines: found.sunrise };
+                        out.sunrise.entry("register_client_commands".into()).or_default().push(block);
                     }
                     continue;
                 }

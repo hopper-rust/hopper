@@ -114,18 +114,60 @@ fn usage_text(parts: &[Part]) -> String {
         .join(" ")
 }
 
+/// A command the Sunrise way: the usage and its code together,
+/// `Command::new("a <n:integer>").executes_client(|host, invocation| { ... })`, with each argument
+/// read from the invocation and given the type the code has on Horizon.
+fn sunrise(line: &str, parts: &[Part], code: &[String], bound: &dyn Fn(&str) -> String) -> Vec<String> {
+    let mut body = Vec::new();
+    for p in parts {
+        let Part::Arg { name, kind } = p else { continue };
+        let v = bound(name);
+        if v.starts_with('_') {
+            continue;
+        }
+        let (variant, then) = match *kind {
+            "integer" => ("Integer", format!("let {v} = i64::from(*{v});")),
+            "number" => ("Number", format!("let {v} = *{v};")),
+            "boolean" => ("Boolean", format!("let {v} = *{v};")),
+            _ => ("String", format!("let {v} = {v}.as_str();")),
+        };
+        body.push(format!(
+            "let Some(CommandArgumentValue::{variant}({v})) = invocation.argument({:?}) else {{ return None }};",
+            snake(name)
+        ));
+        body.push(then);
+    }
+    let n = code.len();
+    for (i, l) in code.iter().enumerate() {
+        let l = l.replace("return Flow::Cancel;", "return Some(1);").replace("return Flow::Continue;", "return Some(1);");
+        body.push(if i + 1 == n && l == "return Some(1);" { "Some(1)".to_string() } else { l });
+    }
+    if !body.last().is_some_and(|l| l == "Some(1)" || l.starts_with("return")) {
+        body.push("Some(1)".into());
+    }
+    let real = |word: &str| body.iter().filter(|l| !l.trim_start().starts_with("//")).any(|l| l.contains(word));
+    let host = if real("host.") || real("(host") { "host" } else { "_host" };
+    let invocation = if real("invocation.") { "invocation" } else { "_invocation" };
+    let mut out = vec![format!("event.commands.push(Command::new({line:?}).executes_client(|{host}, {invocation}| {{")];
+    out.extend(body.into_iter().map(|l| format!("    {l}")));
+    out.push("}));".into());
+    out
+}
+
 pub struct Commands {
     /// `register_client_commands` lines.
     pub register: Vec<String>,
     /// `command` hook lines.
     pub run: Vec<String>,
+    /// `register_client_commands` lines for Sunrise, where each command carries its code.
+    pub sunrise: Vec<String>,
     pub seen: usize,
     pub done: usize,
 }
 
 /// The commands a `ClientCommandRegistrationCallback` listener registers.
 pub fn commands(body: Node, root: Node, src: &str, keys: &BTreeMap<String, String>, key_id: &dyn Fn(&str) -> String) -> Commands {
-    let mut out = Commands { register: Vec::new(), run: Vec::new(), seen: 0, done: 0 };
+    let mut out = Commands { register: Vec::new(), run: Vec::new(), sunrise: Vec::new(), seen: 0, done: 0 };
     let mut stack = vec![body];
     let mut found = Vec::new();
     while let Some(n) = stack.pop() {
@@ -179,6 +221,8 @@ pub fn commands(body: Node, root: Node, src: &str, keys: &BTreeMap<String, Strin
             if used(&v) { v } else { format!("_{v}") }
         };
 
+        let sunrise_lines = sunrise(&line, &parts, &code_lines, &bound);
+
         // `if let ["a", "b", n] = <words>[..] { if let Ok(n) = n.parse::<i64>() { ... } }`
         out.run.push(format!("// /{line}"));
         let mut depth = 0;
@@ -220,6 +264,7 @@ pub fn commands(body: Node, root: Node, src: &str, keys: &BTreeMap<String, Strin
                 &mut out.run,
             ),
         }
+        out.sunrise.extend(sunrise_lines);
         for p in &parts {
             if let Part::Arg { name, kind } = p {
                 if let Some(ty) = parse(kind) {
