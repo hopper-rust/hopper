@@ -119,13 +119,21 @@ pub enum Resolved {
 }
 
 /// The version to check, from Modrinth's list of Fabric and NeoForge versions (newest first):
-/// the newest Fabric one for the Minecraft version of the newest file, else the newest file.
-/// Fabric first, because the library knows the most about Fabric; but not an old Fabric file
-/// over a current NeoForge one.
+/// the newest Fabric one for the newest Minecraft version the mod has a file for, else the
+/// newest file for it. Fabric first, because the library knows the most about Fabric; but not
+/// an old Fabric file over a current NeoForge one. The newest Minecraft version, not the newest
+/// upload: a backport for 1.21.1 published after the 26.3 file is not the one to check.
 fn pick(versions: &[serde_json::Value]) -> Option<&serde_json::Value> {
-    let newest = versions.first()?;
     let has = |v: &serde_json::Value, loader: &str| v["loaders"].as_array().is_some_and(|l| l.iter().any(|x| x == loader));
     let games = |v: &serde_json::Value| v["game_versions"].as_array().cloned().unwrap_or_default();
+    // A release's numbers (`26.1.2` → [26, 1, 2]); snapshots and other names don't count.
+    let release = |g: &serde_json::Value| g.as_str()?.split('.').map(|n| n.parse::<u32>().ok()).collect::<Option<Vec<_>>>();
+    let best = |v: &serde_json::Value| games(v).iter().filter_map(release).max().unwrap_or_default();
+    // The first (newest uploaded) of the versions for the newest Minecraft.
+    let newest = versions.iter().fold(None::<&serde_json::Value>, |top, v| match top {
+        Some(t) if best(t) >= best(v) => Some(t),
+        _ => Some(v),
+    })?;
     let newest_games = games(newest);
     let same_game = |v: &serde_json::Value| games(v).iter().any(|g| newest_games.contains(g));
     versions.iter().find(|v| has(v, "fabric") && same_game(v)).or(Some(newest))
@@ -294,6 +302,22 @@ mod tests {
         // ...but an old Fabric file doesn't.
         assert_eq!(pick(&[v[0].clone(), v[2].clone()]).unwrap()["id"], "n3");
         assert!(pick(&[]).is_none());
+    }
+
+    #[test]
+    fn picks_the_newest_minecraft_not_the_newest_upload() {
+        let v: Vec<serde_json::Value> = serde_json::from_str(
+            r#"[{"id":"back","loaders":["fabric"],"game_versions":["1.21.1"]},
+                {"id":"snap","loaders":["fabric"],"game_versions":["26.4-snapshot-2"]},
+                {"id":"new","loaders":["fabric"],"game_versions":["26.1.2","26.3"]},
+                {"id":"old","loaders":["fabric"],"game_versions":["26.3"]},
+                {"id":"n10","loaders":["neoforge"],"game_versions":["26.10"]}]"#,
+        )
+        .unwrap();
+        // A backport uploaded last isn't the one to check; 26.3 beats 1.21.1, the newest upload for it wins.
+        assert_eq!(pick(&v[..4]).unwrap()["id"], "new");
+        // 26.10 is newer than 26.3 (numbers, not text).
+        assert_eq!(pick(&v).unwrap()["id"], "n10");
     }
 
     #[test]

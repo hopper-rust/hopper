@@ -55,6 +55,14 @@ Good entries:
   asking for it (or `"unrequested"`).
 - **Notes for a modder:** short, plain words, what to write on the Horizon side.
 
+### Which entries to write first
+
+[survey/README.md](survey/README.md) lists the names the library doesn't know yet, by how many of the
+most downloaded client mods use them. `scripts/survey.py` makes it: it runs the checker on the top mods
+on Modrinth (build the CLI with `cargo build --release -p hopper-cli` first) and keeps each mod's report
+in `survey/reports/`, so a second run only checks new mods. After adding entries, run it with `--fresh
+--compare survey/baseline.json` to see which mods moved from *needs a person* to *partial* or *easy*.
+
 ## 2. Finished ports
 
 When you've ported a Fabric or NeoForge mod, tested it in game and published it on the

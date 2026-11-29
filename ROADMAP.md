@@ -4,7 +4,7 @@ What Hopper can do today, what comes next, and what it won't do. The order can c
 
 ## Done
 
-- **Library:** about 230 mappings from Fabric, NeoForge and Minecraft names to Horizon, each checked against Horizon's SDK and Minecraft 26.3.
+- **Library:** about 270 mappings from Fabric, NeoForge and Minecraft names to Horizon, each checked against Horizon's SDK and Minecraft 26.3.
 - **Checker:** reads Fabric and NeoForge mods. Paste a Modrinth link, get *easy*, *partial* or *needs a person*, on the command line and on [usehopper.dev](https://usehopper.dev). The license is checked first.
 - **Generator:** a starting Horizon project that builds, pinned to the Horizon build you pick.
 - **Converter:** turns the code inside common Fabric and NeoForge events (client tick, HUD, chat, join and leave, start and stop, and Fabric client commands) into Rust.
@@ -18,7 +18,7 @@ What Hopper can do today, what comes next, and what it won't do. The order can c
 
 Every *needs a person* report lists names Hopper doesn't know yet. Instead of waiting for them one by one, run the checker on the mods people use most and map what comes up most often, so many more mods come out *easy* or *partial*, for Horizon and Sunrise.
 
-- [ ] a script that runs the checker on the most downloaded Fabric and NeoForge client mods for Minecraft 26.x on Modrinth, and counts the names Hopper doesn't know,
+- [x] a script that runs the checker on the most downloaded Fabric and NeoForge client mods for Minecraft 26.x on Modrinth, and counts the names Hopper doesn't know (`scripts/survey.py`; the results are in [survey/README.md](https://github.com/hopper-rust/hopper/blob/main/survey/README.md)),
 - [ ] library entries for the names that come up most often, checked against Horizon's and Sunrise's SDKs,
 - [ ] converter rules for the event code those mods use most that the converter can't turn into Rust yet,
 - [ ] the before and after: how many of those mods are *easy*, *partial* and *needs a person*.

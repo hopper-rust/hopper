@@ -31,7 +31,7 @@ On top of the library, Hopper has:
 
 **Status:** early, and working.
 
-- The library has about 230 mappings (Fabric, NeoForge and Minecraft), each checked against Horizon's SDK and Minecraft 26.3.
+- The library has about 270 mappings (Fabric, NeoForge and Minecraft), each checked against Horizon's SDK and Minecraft 26.3.
 - The checker reads Fabric and NeoForge jars, and works on the command line and as a website: [usehopper.dev](https://usehopper.dev) (`server/`).
 - The generator writes a starting project that builds against Horizon's SDK, or Sunrise's (`--target sunrise`), with TODOs where the logic goes. Where Sunrise does it differently from Horizon (reading key presses, client commands, clipping, config files), a Sunrise project gets the Sunrise way.
 - The converter reads the mod's public source code (GitHub, open licenses only) and turns the code inside the Fabric and NeoForge events it knows (client tick, HUD drawing and HUD layers, chat messages, Fabric client commands with their arguments, joining and leaving a server, game start and close) into Rust, one statement at a time. What it can't convert stays as a `// TODO (Java):` comment.
