@@ -77,11 +77,15 @@ fn shape(class: &str, field: &str) -> Option<HookShape> {
 /// Fabric's HUD element registry: `addLast(id, element)`, `attachElementBefore(layer, id, element)`.
 const HUD_REGISTRY: &str = "net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry";
 
-/// A `VanillaHudElements` constant's Horizon HUD layer (`event.layer` in `gui_layer_pre`/`_post`).
-fn hud_layer(fabric: &str) -> Option<&'static str> {
+/// A `VanillaHudElements` constant's HUD layer (`event.layer` in `gui_layer_pre`/`_post`): Horizon
+/// draws health, armour, food and air as one layer, Sunrise each as its own.
+fn hud_layer(fabric: &str, sunrise: bool) -> Option<&'static str> {
     Some(match fabric {
         "CROSSHAIR" => "crosshair",
         "HOTBAR" => "hotbar",
+        "ARMOR_BAR" if sunrise => "armor_level",
+        "FOOD_BAR" if sunrise => "food_level",
+        "AIR_BAR" if sunrise => "air_level",
         "HEALTH_BAR" | "ARMOR_BAR" | "FOOD_BAR" | "AIR_BAR" => "player_health",
         "MOUNT_HEALTH" => "vehicle_health",
         "INFO_BAR" | "EXPERIENCE_LEVEL" | "INFO_BAR_FOREGROUND" => "contextual_info_bar",
@@ -99,19 +103,23 @@ fn hud_layer(fabric: &str) -> Option<&'static str> {
     })
 }
 
-/// A `HudElementRegistry` call: the hook its element draws in, the layer it is tied to, and the
-/// element (its last argument).
-fn hud_element<'t>(call: Node<'t>, name: &str, src: &str) -> Option<(HookShape, Option<&'static str>, Node<'t>)> {
+/// A `HudElementRegistry` call: the hook its element draws in, the layer it is tied to on Horizon
+/// and on Sunrise, and the element (its last argument).
+#[allow(clippy::type_complexity)]
+fn hud_element<'t>(call: Node<'t>, name: &str, src: &str) -> Option<(HookShape, Option<(&'static str, &'static str)>, Node<'t>)> {
     use Role::*;
     let args = call.child_by_field_name("arguments")?;
     let mut c = args.walk();
     let args: Vec<Node> = args.named_children(&mut c).collect();
     let element = *args.last()?;
-    let layer_of = |n: Option<&Node>| n.and_then(|n| hud_layer(text(*n, src).rsplit('.').next()?));
+    let layer_of = |n: Option<&Node>| {
+        let constant = text(*n?, src).rsplit('.').next()?;
+        Some((hud_layer(constant, false)?, hud_layer(constant, true)?))
+    };
     let shape = |hook, flow| HookShape { hook, params: &[Draw, Other], flow, allow: false, getters: &[], cancel: false };
     Some(match name {
         "addLast" => (shape("render_gui_post", false), None, element),
-        "addFirst" => (shape("gui_layer_pre", true), Some("crosshair"), element),
+        "addFirst" => (shape("gui_layer_pre", true), Some(("crosshair", "crosshair")), element),
         "attachElementBefore" => (shape("gui_layer_pre", true), Some(layer_of(args.first())?), element),
         "attachElementAfter" => (shape("gui_layer_post", false), Some(layer_of(args.first())?), element),
         _ => return None,
@@ -164,11 +172,16 @@ fn neoforge_shape(full: &str) -> Option<(HookShape, Option<&'static str>)> {
     }
 }
 
-/// A NeoForge `VanillaGuiLayers` constant's Horizon HUD layer, when it is one layer on both.
-/// Horizon draws health, armour, food and air as one layer (and the experience bar's parts as
-/// one): code about one of them stays Java, since it would act on all of them.
-pub(super) fn neoforge_layer(name: &str) -> Option<&'static str> {
+/// A NeoForge `VanillaGuiLayers` constant's HUD layer, when it is one layer on both sides.
+/// Horizon draws health, armour, food and air as one layer: code about one of them stays Java
+/// there, since it would act on all of them; Sunrise has them apart, as NeoForge does. Both draw
+/// the experience bar's parts as one layer.
+pub(super) fn neoforge_layer(name: &str, sunrise: bool) -> Option<&'static str> {
     Some(match name {
+        "PLAYER_HEALTH" if sunrise => "player_health",
+        "ARMOR_LEVEL" if sunrise => "armor_level",
+        "FOOD_LEVEL" if sunrise => "food_level",
+        "AIR_LEVEL" if sunrise => "air_level",
         "CROSSHAIR" => "crosshair",
         "HOTBAR" => "hotbar",
         "VEHICLE_HEALTH" => "vehicle_health",
@@ -373,14 +386,18 @@ pub fn convert(_library: &Library, files: &[JavaFile], key_id: &dyn Fn(&str) -> 
         files.iter().filter_map(|f| Some((f.path.clone(), f.text.as_str(), parser.parse(&f.text, None)?))).collect();
     let (key_vars, key_defaults) = key_mappings(&parsed);
     let mut out = Converted { key_defaults, ..Converted::default() };
+    // Each listener's code as Sunrise has it, and the hooks where that differs from Horizon's.
+    let mut sunrise_hooks: BTreeMap<String, Vec<Block>> = BTreeMap::new();
+    let mut sunrise_differs = std::collections::BTreeSet::new();
 
     for (path, src, tree) in &parsed {
         let root = tree.root_node();
         let imported = imports(root, src);
         let mut nodes = Vec::new();
         walk(root, &mut nodes);
-        // Every listener found, with its shape and the condition its code runs under.
-        let mut found: Vec<(HookShape, Option<String>, Node)> = Vec::new();
+        // Every listener found, with its shape and the condition its code runs under (on Horizon,
+        // and on Sunrise, whose HUD layers differ).
+        let mut found: Vec<(HookShape, Option<String>, Option<String>, Node)> = Vec::new();
         for call in nodes.iter().filter(|n| n.kind() == "method_invocation") {
             let Some(name) = call.child_by_field_name("name").map(|n| text(n, src)) else { continue };
             let Some(object) = call.child_by_field_name("object") else { continue };
@@ -434,32 +451,51 @@ pub fn convert(_library: &Library, files: &[JavaFile], key_id: &dyn Fn(&str) -> 
                 found
             };
             // Only around that layer: the hook fires for each.
-            found.push((shape, layer.map(|l| format!("event.layer.ends_with(\"{l}\")")), listener));
+            let guard = |l: &str| format!("event.layer.ends_with(\"{l}\")");
+            found.push((shape, layer.map(|(h, _)| guard(h)), layer.map(|(_, s)| guard(s)), listener));
         }
         for (event, listener) in neoforge_listeners(root, src, &imported) {
             if let Some((shape, guard)) = neoforge_shape(&event) {
-                found.push((shape, guard.map(str::to_string), listener));
+                found.push((shape, guard.map(str::to_string), guard.map(str::to_string), listener));
             }
         }
         // A method both subscribed and given to addListener is converted once.
         let mut done_bodies = std::collections::BTreeSet::new();
-        for (shape, guard, listener) in found {
+        for (shape, guard, sunrise_guard, listener) in found {
             let Some((params, body)) = listener_body(listener, root, src) else { continue };
             if !done_bodies.insert(body.start_byte()) {
                 continue;
             }
             let roles: BTreeMap<String, Role> = params.iter().zip(shape.params.iter()).map(|(p, r)| (p.clone(), *r)).collect();
-            let mut t = Translator::new(src, roles, &key_vars, key_id, shape);
-            let mut lines = t.body(body);
-            if let Some(guard) = guard {
-                lines = std::iter::once(format!("if {guard} {{"))
+            let guarded = |guard: Option<String>, lines: Vec<String>| match guard {
+                Some(guard) => std::iter::once(format!("if {guard} {{"))
                     .chain(lines.into_iter().map(|l| format!("    {l}")))
                     .chain(std::iter::once("}".to_string()))
-                    .collect();
-            }
+                    .collect(),
+                None => lines,
+            };
+            let mut t = Translator::new(src, roles.clone(), &key_vars, key_id, shape);
+            let lines = guarded(guard, t.body(body));
             out.statements += t.seen;
             out.converted += t.done;
-            out.hooks.entry(shape.hook.to_string()).or_default().push(Block { file: path.clone(), lines });
+            // Code about HUD layers again, as Sunrise has them.
+            let sunrise = if matches!(shape.hook, "gui_layer_pre" | "gui_layer_post") {
+                guarded(sunrise_guard, Translator::new(src, roles, &key_vars, key_id, shape).for_sunrise().body(body))
+            } else {
+                lines.clone()
+            };
+            let hook = shape.hook.to_string();
+            if sunrise != lines {
+                sunrise_differs.insert(hook.clone());
+            }
+            sunrise_hooks.entry(hook.clone()).or_default().push(Block { file: path.clone(), lines: sunrise });
+            out.hooks.entry(hook).or_default().push(Block { file: path.clone(), lines });
+        }
+    }
+    // A hook whose code reads otherwise on Sunrise gets all of its blocks, as Sunrise has them.
+    for hook in sunrise_differs {
+        if let Some(blocks) = sunrise_hooks.remove(&hook) {
+            out.sunrise.insert(hook, blocks);
         }
     }
     out

@@ -24,6 +24,8 @@ pub struct Translator<'a> {
     body: Option<usize>,
     /// Statements already written as part of the one before (`return;` after `setCanceled`).
     skip: BTreeSet<usize>,
+    /// Writing for Sunrise, whose HUD layers are NeoForge's own (armour, food and air apart).
+    sunrise: bool,
     /// Statements seen, and converted.
     pub seen: usize,
     pub done: usize,
@@ -70,9 +72,16 @@ impl<'a> Translator<'a> {
             args: BTreeMap::new(),
             body: None,
             skip: BTreeSet::new(),
+            sunrise: false,
             seen: 0,
             done: 0,
         }
+    }
+
+    /// The same, writing HUD layers as Sunrise has them.
+    pub fn for_sunrise(mut self) -> Self {
+        self.sunrise = true;
+        self
     }
 
     /// A command's arguments, bound before its code runs.
@@ -642,7 +651,7 @@ impl<'a> Translator<'a> {
             let layer = |n: Node| {
                 let t = self.t(n);
                 let (class, constant) = t.rsplit_once('.')?;
-                (class.rsplit('.').next() == Some("VanillaGuiLayers")).then(|| super::neoforge_layer(constant))?
+                (class.rsplit('.').next() == Some("VanillaGuiLayers")).then(|| super::neoforge_layer(constant, self.sunrise))?
             };
             let is_layer = |n: Node| self.role(n) == Some(Role::Layer);
             let found = match object {

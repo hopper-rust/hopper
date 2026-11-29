@@ -378,6 +378,28 @@ class Layers {
     assert_eq!(blocks[0].lines, &["if event.layer.ends_with(\"chat\") {", "    return Flow::Cancel;", "}"]);
     // Armour is part of Horizon's one player_health layer: hiding it would hide the hearts too.
     assert!(blocks[1].lines[0].starts_with("// TODO (Java): if (VanillaGuiLayers.ARMOR_LEVEL"), "{:?}", blocks[1].lines);
+    // Sunrise draws armour apart, as NeoForge does: there it converts, with the chat block kept as is.
+    let sunrise = &c.sunrise["gui_layer_pre"];
+    assert_eq!(sunrise[0].lines, blocks[0].lines);
+    assert_eq!(sunrise[1].lines, &["if event.layer.ends_with(\"armor_level\") {", "    return Flow::Cancel;", "}"]);
+}
+
+#[test]
+fn hud_layers_only_sunrise_has_apart() {
+    let c = run(r#"
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
+class Armor {
+    void init() {
+        HudElementRegistry.attachElementAfter(VanillaHudElements.ARMOR_BAR, Identifier.fromNamespaceAndPath("x", "a"), (g, d) -> g.fill(0, 0, 4, 4, 0xFF000000));
+        HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT, Identifier.fromNamespaceAndPath("x", "c"), (g, d) -> g.fill(0, 0, 4, 4, 0xFF000000));
+    }
+}"#);
+    // Horizon: armour is part of player_health; Sunrise: its own armor_level.
+    assert_eq!(c.hooks["gui_layer_post"][0].lines[0], "if event.layer.ends_with(\"player_health\") {");
+    assert_eq!(c.sunrise["gui_layer_post"][0].lines[0], "if event.layer.ends_with(\"armor_level\") {");
+    // A layer both draw the same needs nothing for Sunrise.
+    assert!(!c.sunrise.contains_key("gui_layer_pre"), "{:?}", c.sunrise.keys().collect::<Vec<_>>());
 }
 
 #[test]
