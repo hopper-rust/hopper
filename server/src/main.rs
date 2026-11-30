@@ -42,7 +42,9 @@ const SECURITY_TXT: &str = include_str!("../static/security.txt");
 /// Downloads and checks running at once; the rest wait their turn.
 const AT_ONCE: usize = 4;
 /// Jars larger than this aren't downloaded.
-const MAX_JAR: u64 = 50 << 20;
+/// The biggest mod the site checks. A jar is saved to a temporary file and only its classes and
+/// metadata are kept in memory (`modrinth::download`), so this guards download time, not memory.
+const MAX_JAR: u64 = 200 << 20;
 /// Why a mod couldn't be looked up or read ("no Fabric or NeoForge version for 26.3", "too
 /// big"): 422, not 502, since Cloudflare replaces a 502's body with its own page and the
 /// message would never reach the person.

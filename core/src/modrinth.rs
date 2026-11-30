@@ -217,14 +217,65 @@ pub fn resolve(target: &str, game: Option<&str>, max_jar: u64) -> Result<Resolve
     Ok(Resolved::Ready(project, Version { id, number, file_name, file_url }))
 }
 
-/// Downloads a version's jar: at most `max` bytes.
+/// Downloads a version's jar (at most `max` bytes) and keeps only what Hopper reads (see
+/// [`slim`]). The download goes to a temporary file, so a big mod full of textures and sounds
+/// never sits in memory whole.
 pub fn download(version: &Version, max: u64) -> Result<Vec<u8>, String> {
-    let mut bytes = Vec::new();
-    get(&version.file_url)?.into_reader().take(max + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-    if bytes.len() as u64 > max {
-        return Err(format!("{} is larger than Hopper downloads", version.file_name));
+    let temp = TempFile::new()?;
+    let mut file = std::fs::File::create(&temp.0).map_err(|e| format!("can't save the download: {e}"))?;
+    let written = std::io::copy(&mut get(&version.file_url)?.into_reader().take(max + 1), &mut file)
+        .map_err(|e| format!("the download failed: {e}"))?;
+    if written > max {
+        return Err(format!("{} is larger than Hopper downloads ({} MB)", version.file_name, max >> 20));
     }
-    Ok(bytes)
+    drop(file);
+    let file = std::fs::File::open(&temp.0).map_err(|e| e.to_string())?;
+    slim(std::io::BufReader::new(file))
+}
+
+/// A file in the temporary folder, deleted when dropped.
+struct TempFile(std::path::PathBuf);
+
+impl TempFile {
+    fn new() -> Result<Self, String> {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        Ok(Self(std::env::temp_dir().join(format!("hopper-{}-{nanos}-{n}.jar", std::process::id()))))
+    }
+}
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Whether Hopper reads this jar entry: classes, the loader's metadata, the license, the English
+/// language file. Textures, sounds, models and the rest are left out.
+fn kept(name: &str) -> bool {
+    (name.ends_with(".class") && !name.starts_with("META-INF/"))
+        || crate::meta::Files::wants(name)
+        || (!name.contains('/') && (name.starts_with("LICENSE") || name.starts_with("COPYING")))
+        || (name.starts_with("assets/") && name.ends_with("/lang/en_us.json"))
+}
+
+/// A copy of `jar` with only the entries Hopper reads, still compressed as they were (nothing
+/// is unpacked). Bundled jars (`META-INF/jars/*.jar`) are kept by name only, empty: the checker
+/// lists them, it doesn't read them.
+pub fn slim(jar: impl Read + std::io::Seek) -> Result<Vec<u8>, String> {
+    let mut zip = zip::ZipArchive::new(jar).map_err(|e| format!("not a jar: {e}"))?;
+    let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for i in 0..zip.len() {
+        let file = zip.by_index_raw(i).map_err(|e| e.to_string())?;
+        let name = file.name().to_string();
+        if kept(&name) {
+            out.raw_copy_file(file).map_err(|e| format!("{name}: {e}"))?;
+        } else if name.starts_with("META-INF/jars/") && name.ends_with(".jar") {
+            out.start_file(name, zip::write::SimpleFileOptions::default()).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(out.finish().map_err(|e| e.to_string())?.into_inner())
 }
 
 /// The report for a downloaded jar.
@@ -295,7 +346,7 @@ pub fn java_sources(source_url: &str, loader: crate::meta::Loader, max: u64) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::{github_repo, no_version, pick, slug};
+    use super::{github_repo, no_version, pick, slim, slug};
 
     #[test]
     fn reads_the_ported_loaders_folders() {
@@ -320,6 +371,40 @@ mod tests {
         assert!(pick(&[]).is_none());
     }
 
+    #[test]
+    fn slims_a_jar_to_what_hopper_reads() {
+        use std::io::{Read, Write};
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let deflate = zip::write::SimpleFileOptions::default();
+        for (name, body) in [
+            ("fabric.mod.json", &b"{\"id\":\"demo\"}"[..]),
+            ("com/demo/Demo.class", b"\xCA\xFE\xBA\xBE class bytes"),
+            ("LICENSE", b"MIT"),
+            ("assets/demo/lang/en_us.json", b"{}"),
+            ("assets/demo/textures/big.png", &[7u8; 4096][..]),
+            ("assets/demo/sounds/big.ogg", &[9u8; 4096][..]),
+            ("META-INF/jars/library.jar", &[1u8; 4096][..]),
+            ("META-INF/versions/9/module-info.class", b"skip"),
+        ] {
+            z.start_file(name, deflate).unwrap();
+            z.write_all(body).unwrap();
+        }
+        let jar = z.finish().unwrap().into_inner();
+
+        let small = slim(std::io::Cursor::new(&jar)).unwrap();
+        let mut out = zip::ZipArchive::new(std::io::Cursor::new(&small)).unwrap();
+        let mut names: Vec<String> = out.file_names().map(str::to_string).collect();
+        names.sort();
+        let want =
+            ["LICENSE", "META-INF/jars/library.jar", "assets/demo/lang/en_us.json", "com/demo/Demo.class", "fabric.mod.json"];
+        assert_eq!(names, want);
+        // Kept entries read back unchanged; a bundled jar is only its name.
+        let mut class = Vec::new();
+        out.by_name("com/demo/Demo.class").unwrap().read_to_end(&mut class).unwrap();
+        assert_eq!(class, b"\xCA\xFE\xBA\xBE class bytes");
+        assert_eq!(out.by_name("META-INF/jars/library.jar").unwrap().size(), 0);
+        assert!(small.len() < jar.len());
+    }
     #[test]
     fn says_why_there_is_no_version() {
         // Fabric and NeoForge versions for older Minecraft: not "Forge only" (Cobblemon on 26.3).

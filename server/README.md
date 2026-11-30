@@ -20,7 +20,7 @@ Each mod version is downloaded and checked once, not once per visitor:
 - When many people ask for the same new result at once, one request does the work and the others wait for it.
 - Every answer says `X-Hopper-Cache: hit` (kept) or `miss` (made now).
 
-`--no-cache` keeps results in memory only. At most 4 downloads run at once, and jars over 50 MB aren't downloaded.
+`--no-cache` keeps results in memory only. At most 4 downloads run at once, and jars over 200 MB aren't downloaded. A jar is saved to a temporary file while it downloads, and only its classes and metadata are kept in memory, so a big mod full of textures and sounds doesn't fill the memory.
 
 ## Running it
 
