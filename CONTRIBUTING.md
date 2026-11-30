@@ -63,6 +63,10 @@ on Modrinth (build the CLI with `cargo build --release -p hopper-cli` first) and
 in `survey/reports/`, so a second run only checks new mods. After adding entries, run it with `--fresh
 --compare survey/baseline.json` to see which mods moved from *needs a person* to *partial* or *easy*.
 
+Entries in `library/generated/` are written by `scripts/generate_library.py` from the SDKs (see
+[library/README.md](library/README.md#generated-entries)). Don't edit them: write a hand entry in the right
+folder instead, and the next run leaves that name alone.
+
 ## 2. Finished ports
 
 When you've ported a Fabric or NeoForge mod, tested it in game and published it on the
@@ -110,6 +114,9 @@ When a new Sunrise SDK comes out (a release `sdk-<commit>` of sunrise-org/sunris
 `mod_api_generated.rs`) and `core/data/sunrise/builds.toml`, with what Sunrise lacks of what Hopper
 writes for Horizon. Where Sunrise has its own way, the library entry's `[sunrise]` table and the
 generator write it; what Sunrise has no way for is kept as comments in a Sunrise project.
+
+After either update, run `scripts/generate_library.py` again with the new SDK sources, the Minecraft
+client jar and a NeoForge checkout (its `--help` says which folders). It rewrites `library/generated/`.
 
 ## Rules for every contribution
 

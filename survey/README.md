@@ -38,7 +38,7 @@ Mods whose verdict changed:
 - [Gamma Utils (Fullbright)](https://modrinth.com/mod/gamma-utils): needs a person → partial
 - [Boat Item View](https://modrinth.com/mod/boat-item-view): needs a person → partial
 
-Unknown classes across all mods: 6653 before, 5786 after (867 fewer).
+Unknown classes across all mods: 6653 before, 5742 after (911 fewer).
 
 ## Unknown Minecraft, Fabric and NeoForge classes
 
@@ -51,14 +51,14 @@ In how many mods each one comes up, with its members used most.
 | `net.minecraft.client.gui.GuiGraphicsExtractor` | 26 | `blit` (16), `requestCursor` (6), `textRendererForWidget` (3), `scissorStack` (3), `nextStratum` (3), `<init>` (3) |
 | `net.minecraft.client.renderer.RenderPipelines` | 26 | `GUI_TEXTURED` (22), `GUI` (6), `TEXT` (4), `TEXT_POLYGON_OFFSET` (3), `TEXT_SEE_THROUGH` (3), `register` (3) |
 | `net.minecraft.core.DefaultedRegistry` | 26 | `getKey` (18), `get` (7), `getValue` (7), `getOptional` (5), `wrapAsHolder` (4), `getTagOrEmpty` (3) |
-| `net.minecraft.world.level.block.state.BlockState` | 25 | `getBlock` (22), `getValue` (13), `isAir` (12), `is` (11), `hasProperty` (11), `getFluidState` (7) |
+| `net.minecraft.world.level.block.state.BlockState` | 25 | `getBlock` (22), `getValue` (13), `isAir` (12), `is` (11), `hasProperty` (11), `isSolidRender` (6) |
 | `net.minecraft.client.renderer.GameRenderer` | 24 | `mainCamera` (13), `mainRenderTarget` (10), `gameRenderState` (5), `lightmap` (3), `featureRenderDispatcher` (2), `getAppliedPostEffects` (2) |
-| `net.minecraft.world.level.Level` | 24 | `getBlockState` (11), `isClientSide` (8), `getBiome` (7), `getMinY` (7), `getSeaLevel` (6), `getGameTime` (6) |
 | `net.minecraft.core.Registry` | 22 | `getKey` (12), `register` (9), `get` (8), `keySet` (6), `getResourceKey` (5), `getValue` (5) |
+| `net.minecraft.world.level.Level` | 22 | `isClientSide` (8), `getMinY` (7), `OVERWORLD` (6), `registryAccess` (6), `dimensionTypeRegistration` (5), `getMaxY` (5) |
 | `net.minecraft.core.registries.Registries` | 20 | `BLOCK` (10), `BIOME` (8), `ITEM` (6), `DIMENSION_TYPE` (4), `FLUID` (2), `MOB_EFFECT` (2) |
-| `net.minecraft.world.level.block.Block` | 20 | `defaultBlockState` (15), `getStateDefinition` (7), `getName` (4), `asItem` (4), `<init>` (3), `getDescriptionId` (3) |
 | `net.minecraft.client.gui.components.AbstractWidget` | 17 | `getMessage` (7), `active` (6), `extractRenderState` (6), `<init>` (6), `setMessage` (5), `setWidth` (5) |
 | `net.minecraft.tags.TagKey` | 17 | `create` (12), `location` (10), `isFor` (2), `registry` (2), `codec` (2), `hashCode` (1) |
+| `net.minecraft.world.level.block.Block` | 17 | `getStateDefinition` (7), `getName` (4), `<init>` (3), `getDescriptionId` (3), `BLOCK_STATE_REGISTRY` (2), `box` (2) |
 | `net.minecraft.client.gui.Hud` | 16 | `getChat` (10), `setOverlayMessage` (6), `getBossOverlay` (3), `toggle` (3), `setTimes` (1), `resetTitleTimes` (1) |
 | `net.minecraft.core.Holder$Reference` | 16 | `value` (12), `key` (4), `is` (3), `unwrapKey` (2), `getRegisteredName` (2), `isBound` (2) |
 | `net.minecraft.world.level.block.Blocks` | 16 | `AIR` (10), `WATER` (5), `CHEST` (4), `VOID_AIR` (3), `DIRT` (3), `SNOW_BLOCK` (3) |
@@ -100,12 +100,12 @@ In how many mods each one comes up, with its members used most.
 | `net.minecraft.core.HolderLookup$Provider` | 11 | `lookup` (2), `lookupOrThrow` (2) |
 | `net.minecraft.server.packs.resources.PreparableReloadListener` | 11 | `getName` (1), `prepareSharedState` (1), `reload` (1) |
 | `net.minecraft.world.inventory.AbstractContainerMenu` | 11 | `slots` (8), `getCarried` (4), `containerId` (3), `getType` (3), `<init>` (1), `broadcastChanges` (1) |
-| `net.minecraft.world.item.BlockItem` | 11 | `getBlock` (9), `setBlockEntityData` (1) |
 | `com.mojang.blaze3d.vertex.PoseStack$Pose` | 10 | `pose` (6), `normal` (2), `set` (2), `transformNormal` (1), `translate` (1), `<init>` (1) |
 | `com.mojang.datafixers.Products$P2` | 10 | `apply` (10) |
 | `com.mojang.renderpearl.api.commands.CommandEncoder` | 10 | `createRenderPass` (7), `writeToBuffer` (4), `writeToTexture` (3), `clearColorAndDepthTextures` (3), `clearColorTexture` (3), `clearDepthTexture` (2) |
 | `com.mojang.renderpearl.api.pipeline.RenderPipeline$Builder` | 10 | `build` (10), `withLocation` (10), `withColorTargetState` (9), `withBindGroupLayout` (8), `withDepthStencilState` (8), `withFragmentShader` (8) |
 | `com.mojang.renderpearl.api.pipeline.RenderPipeline$Snippet` | 10 |  |
+| `com.mojang.renderpearl.api.vertex.VertexFormat` | 10 | `getVertexSize` (8), `builder` (3), `getElements` (3), `getElement` (2), `contains` (1), `equals` (1) |
 
 ## Unknown mixin targets
 
@@ -184,59 +184,59 @@ Classes from other mods (config libraries, APIs), by how many mods use them.
 | Mod | Downloads | Loader | Verdict | Unknown classes |
 | --- | --- | --- | --- | --- |
 | [Sodium](https://modrinth.com/mod/sodium) | 258,050,739 |  | can't port (license) | 0 |
-| [Iris Shaders](https://modrinth.com/mod/iris) | 198,503,149 | fabric | needs a person | 316 |
+| [Iris Shaders](https://modrinth.com/mod/iris) | 198,503,149 | fabric | needs a person | 314 |
 | [Entity Culling](https://modrinth.com/mod/entityculling) | 193,977,921 |  | can't port (license) | 0 |
 | [Mod Menu](https://modrinth.com/mod/modmenu) | 164,719,488 | fabric | needs a person | 134 |
 | [ImmediatelyFast](https://modrinth.com/mod/immediatelyfast) | 141,078,398 | fabric | needs a person | 71 |
 | [Xaero's Minimap](https://modrinth.com/mod/xaeros-minimap) | 122,643,701 |  | can't port (license) | 0 |
-| [[ETF] Entity Texture Features](https://modrinth.com/mod/entitytexturefeatures) | 113,776,700 | fabric | needs a person | 177 |
+| [[ETF] Entity Texture Features](https://modrinth.com/mod/entitytexturefeatures) | 113,776,700 | fabric | needs a person | 174 |
 | [Sodium Extra](https://modrinth.com/mod/sodium-extra) | 109,580,952 | fabric | needs a person | 91 |
-| [[EMF] Entity Model Features](https://modrinth.com/mod/entity-model-features) | 107,876,351 | fabric | needs a person | 133 |
+| [[EMF] Entity Model Features](https://modrinth.com/mod/entity-model-features) | 107,876,351 | fabric | needs a person | 132 |
 | [Xaero's World Map](https://modrinth.com/mod/xaeros-world-map) | 107,742,331 |  | can't port (license) | 0 |
 | [Not Enough Animations](https://modrinth.com/mod/not-enough-animations) | 96,328,054 |  | can't port (license) | 0 |
-| [Reese's Sodium Options](https://modrinth.com/mod/reeses-sodium-options) | 90,411,222 | fabric | needs a person | 34 |
+| [Reese's Sodium Options](https://modrinth.com/mod/reeses-sodium-options) | 90,411,222 | fabric | needs a person | 33 |
 | [3D Skin Layers](https://modrinth.com/mod/3dskinlayers) | 86,291,671 |  | can't port (license) | 0 |
 | [Continuity](https://modrinth.com/mod/continuity) | 81,535,030 | fabric | needs a person | 95 |
 | [VeinMiner Hotkey](https://modrinth.com/mod/veinminer-client) | 80,123,420 | fabric | partial | 2 |
-| [Geckolib](https://modrinth.com/mod/geckolib) | 79,375,144 | fabric | needs a person | 184 |
-| [More Culling](https://modrinth.com/mod/moreculling) | 77,025,471 | fabric | needs a person | 113 |
+| [Geckolib](https://modrinth.com/mod/geckolib) | 79,375,144 | fabric | needs a person | 179 |
+| [More Culling](https://modrinth.com/mod/moreculling) | 77,025,471 | fabric | needs a person | 112 |
 | [Zoomify (Zoom)](https://modrinth.com/mod/zoomify) | 74,085,035 | fabric | needs a person | 37 |
 | [Dynamic FPS](https://modrinth.com/mod/dynamic-fps) | 73,702,927 | fabric | easy | 0 |
 | [FancyMenu](https://modrinth.com/mod/fancymenu) | 71,392,371 |  | can't port (license) | 0 |
 | [Mouse Tweaks](https://modrinth.com/mod/mouse-tweaks) | 66,072,990 | fabric | partial | 14 |
 | [LambDynamicLights - Dynamic Lights](https://modrinth.com/mod/lambdynamiclights) | 65,209,213 |  | can't port (license) | 0 |
 | [Sound Physics Remastered](https://modrinth.com/mod/sound-physics-remastered) | 58,066,789 | fabric | needs a person | 51 |
-| [CreativeCore](https://modrinth.com/mod/creativecore) | 56,857,025 | fabric | needs a person | 243 |
+| [CreativeCore](https://modrinth.com/mod/creativecore) | 56,857,025 | fabric | needs a person | 241 |
 | [Melody](https://modrinth.com/mod/melody) | 54,254,570 | fabric | partial | 1 |
 | [Chat Heads](https://modrinth.com/mod/chat-heads) | 54,089,565 | fabric | needs a person | 45 |
 | [Essential Mod](https://modrinth.com/mod/essential) | 49,659,893 |  | can't port (license) | 0 |
 | [BadOptimizations](https://modrinth.com/mod/badoptimizations) | 49,379,392 | fabric | needs a person | 34 |
-| [Language Reload](https://modrinth.com/mod/language-reload) | 45,079,370 | fabric | needs a person | 51 |
+| [Language Reload](https://modrinth.com/mod/language-reload) | 45,079,370 | fabric | needs a person | 50 |
 | [Searchables](https://modrinth.com/mod/searchables) | 43,699,490 | fabric | easy | 2 |
 | [Controlling](https://modrinth.com/mod/controlling) | 43,507,325 | fabric | partial | 19 |
-| [Inventory Profiles Next](https://modrinth.com/mod/inventory-profiles-next) | 42,970,427 | fabric | needs a person | 143 |
-| [Shulker Box Tooltip](https://modrinth.com/mod/shulkerboxtooltip) | 42,347,895 | fabric | needs a person | 119 |
+| [Inventory Profiles Next](https://modrinth.com/mod/inventory-profiles-next) | 42,970,427 | fabric | needs a person | 141 |
+| [Shulker Box Tooltip](https://modrinth.com/mod/shulkerboxtooltip) | 42,347,895 | fabric | needs a person | 117 |
 | [Presence Footsteps](https://modrinth.com/mod/presence-footsteps) | 42,070,058 |  | can't port (license) | 0 |
 | [AmbientSounds](https://modrinth.com/mod/ambientsounds) | 42,031,562 | fabric | needs a person | 56 |
 | [Enchantment Descriptions](https://modrinth.com/mod/enchantment-descriptions) | 40,772,747 | fabric | partial | 8 |
 | [MaLiLib](https://modrinth.com/mod/malilib) | 39,910,964 | fabric | needs a person | 443 |
-| [libIPN](https://modrinth.com/mod/libipn) | 37,355,086 | fabric | needs a person | 108 |
-| [BetterF3](https://modrinth.com/mod/betterf3) | 37,037,355 | fabric | needs a person | 79 |
+| [libIPN](https://modrinth.com/mod/libipn) | 37,355,086 | fabric | needs a person | 106 |
+| [BetterF3](https://modrinth.com/mod/betterf3) | 37,037,355 | fabric | needs a person | 78 |
 | [Cherished Worlds](https://modrinth.com/mod/cherished-worlds) | 34,657,743 | fabric | needs a person | 45 |
 | [Visuality](https://modrinth.com/mod/visuality) | 31,478,648 | fabric | needs a person | 54 |
 | [More Chat History](https://modrinth.com/mod/morechathistory) | 30,780,379 | fabric | needs a person | 0 |
 | [Cubes Without Borders](https://modrinth.com/mod/cubes-without-borders) | 30,622,665 | fabric | partial | 12 |
 | [Euphoria Patches](https://modrinth.com/mod/euphoria-patches) | 30,474,191 | fabric | needs a person | 26 |
 | [Remove Reloading Screen](https://modrinth.com/mod/rrls) | 29,225,741 | fabric | needs a person | 81 |
-| [Litematica](https://modrinth.com/mod/litematica) | 28,635,982 | fabric | needs a person | 403 |
-| [Falling Leaves](https://modrinth.com/mod/fallingleaves) | 28,573,820 | fabric | needs a person | 65 |
-| [OptiGUI](https://modrinth.com/mod/optigui) | 28,381,807 | fabric | needs a person | 68 |
+| [Litematica](https://modrinth.com/mod/litematica) | 28,635,982 | fabric | needs a person | 401 |
+| [Falling Leaves](https://modrinth.com/mod/fallingleaves) | 28,573,820 | fabric | needs a person | 64 |
+| [OptiGUI](https://modrinth.com/mod/optigui) | 28,381,807 | fabric | needs a person | 64 |
 | [Better Advancements](https://modrinth.com/mod/better-advancements) | 28,221,945 |  | can't port (license) | 0 |
 | [Puzzle](https://modrinth.com/mod/puzzle) | 27,984,794 | fabric | needs a person | 24 |
 | [Fast IP Ping](https://modrinth.com/mod/fast-ip-ping) | 26,521,415 | fabric | needs a person | 2 |
 | [Sodium Shadowy Path Blocks (SSPB)](https://modrinth.com/mod/sodium-shadowy-path-blocks) | 26,002,407 | fabric | needs a person | 9 |
 | [Better Mount HUD](https://modrinth.com/mod/better-mount-hud) | 25,953,882 | fabric | partial | 1 |
-| [Controlify (Controller support)](https://modrinth.com/mod/controlify) | 25,930,693 | fabric | needs a person | 336 |
+| [Controlify (Controller support)](https://modrinth.com/mod/controlify) | 25,930,693 | fabric | needs a person | 328 |
 | [FastQuit](https://modrinth.com/mod/fastquit) | 25,601,097 | fabric | needs a person | 22 |
 | [CustomSkinLoader](https://modrinth.com/mod/customskinloader) | 25,477,206 | fabric | needs a person | 6 |
 | [Athena](https://modrinth.com/mod/athena-ctm) | 25,289,341 | fabric | needs a person | 82 |
@@ -248,23 +248,23 @@ Classes from other mods (config libraries, APIs), by how many mods use them.
 | [Freecam](https://modrinth.com/mod/freecam) | 23,707,063 | fabric | needs a person | 45 |
 | [Particle Rain](https://modrinth.com/mod/particle-rain) | 23,456,844 | fabric | needs a person | 98 |
 | [Modern UI](https://modrinth.com/mod/modern-ui) | 23,437,733 | fabric | needs a person | 180 |
-| [Dynamic Crosshair](https://modrinth.com/mod/dynamiccrosshair) | 22,546,149 | fabric | needs a person | 117 |
+| [Dynamic Crosshair](https://modrinth.com/mod/dynamiccrosshair) | 22,546,149 | fabric | needs a person | 115 |
 | [Bobby](https://modrinth.com/mod/bobby) | 22,270,492 | fabric | needs a person | 72 |
 | [Crash Assistant](https://modrinth.com/mod/crash-assistant) | 22,261,448 |  | can't port (license) | 0 |
 | [Better Statistics Screen](https://modrinth.com/mod/better-stats) | 20,933,343 |  | can't port (license) | 0 |
 | [Yeetus Experimentus](https://modrinth.com/mod/yeetus-experimentus) | 20,559,000 |  | can't port (license) | 0 |
 | [Sounds](https://modrinth.com/mod/sound) | 20,317,988 |  | can't port (license) | 0 |
 | [Fabrishot](https://modrinth.com/mod/fabrishot) | 20,164,371 | fabric | partial | 14 |
-| [Polytone](https://modrinth.com/mod/polytone) | 20,116,757 | fabric | needs a person | 440 |
+| [Polytone](https://modrinth.com/mod/polytone) | 20,116,757 | fabric | needs a person | 438 |
 | [ReplayMod](https://modrinth.com/mod/replaymod) | 19,682,304 | fabric | needs a person | 225 |
 | [(Sodium) Chloride](https://modrinth.com/mod/chloride) | 19,666,284 |  | can't port (license) | 0 |
 | [Default Options](https://modrinth.com/mod/default-options) | 19,654,625 |  | can't port (license) | 0 |
 | [Wavey Capes](https://modrinth.com/mod/wavey-capes) | 19,462,771 |  | can't port (license) | 0 |
 | [Cut Through](https://modrinth.com/mod/cut-through) | 19,426,596 | fabric | easy | 0 |
 | [Particle Core](https://modrinth.com/mod/particle-core) | 19,393,365 | fabric | needs a person | 37 |
-| [Paginated Advancements & Custom Frames](https://modrinth.com/mod/paginatedadvancements) | 19,218,798 | fabric | partial | 38 |
+| [Paginated Advancements & Custom Frames](https://modrinth.com/mod/paginatedadvancements) | 19,218,798 | fabric | partial | 37 |
 | [Prism](https://modrinth.com/mod/prism-lib) | 19,156,267 |  | can't port (license) | 0 |
-| [BetterGrassify](https://modrinth.com/mod/bettergrassify) | 19,057,505 | fabric | needs a person | 62 |
+| [BetterGrassify](https://modrinth.com/mod/bettergrassify) | 19,057,505 | fabric | needs a person | 61 |
 | [Advancement Plaques](https://modrinth.com/mod/advancement-plaques) | 18,723,659 |  | can't port (license) | 0 |
 | [Main Menu Credits](https://modrinth.com/mod/main-menu-credits) | 18,641,993 | fabric | partial | 2 |
 | [I18nUpdateMod](https://modrinth.com/mod/i18nupdatemod) | 18,368,189 | fabric | needs a person | 1 |

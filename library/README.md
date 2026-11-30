@@ -12,8 +12,15 @@ One TOML file per mapping. The folder says what kind of thing it maps:
 | `types/` | basic Minecraft types (text, ids, positions) → mod API types or plain Rust |
 | `gui/` | buttons, text boxes and other screen widgets |
 | `missing/` | things Horizon has no API for yet |
+| `generated/` | written by `scripts/generate_library.py` from the SDKs: don't edit by hand |
 
 Name the file after the Fabric side, in kebab case: `events/hud-render-callback.toml`. NeoForge entries start with `neoforge-`: `events/neoforge-client-tick-post.toml`. Minecraft's own classes are the same on both loaders since 26.1, so they need one entry, not one per loader.
+
+## Generated entries
+
+Most entries in `generated/` come from what Horizon's and Sunrise's SDKs say about themselves: each hook names the NeoForge event it matches, and many host functions cite the Minecraft method they stand for. `scripts/generate_library.py` turns those into entries, keeping only names it finds in the real Minecraft 26.x client jar or NeoForge's source, and only when the function is named after the method (a description that mentions a method in passing is no mapping). It only writes what the SDK says outright: a method no Horizon function cites gets no entry, since not mentioning it is no proof Horizon can't do it. Their notes are the SDK's own first sentence.
+
+A hand-written entry always wins: the generator skips any name the rest of the library already maps. To improve a generated entry, write it by hand in the right folder; the next run drops the generated one.
 
 ## Entry format
 
