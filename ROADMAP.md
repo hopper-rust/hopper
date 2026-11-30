@@ -10,19 +10,17 @@ What Hopper can do today, what comes next, and what it won't do. The order can c
 - **Converter:** turns the code inside common Fabric and NeoForge events (client tick, HUD, chat, join and leave, start and stop, and Fabric client commands) into Rust.
 - **Finished ports list:** checking a mod someone already ported points you to the finished one.
 - **NeoForge mods:** read, mapped and converted like Fabric ones: `@SubscribeEvent` and `addListener` listeners, HUD layers, chat, ticks, and the event's getters.
+- **Library from real mods:** a survey runs the checker on the 100 most downloaded Fabric and NeoForge client mods for 26.x and lists what Hopper doesn't know yet ([survey/README.md](https://github.com/hopper-rust/hopper/blob/main/survey/README.md)). Entries written from it, and about 660 generated from the SDKs by `scripts/generate_library.py`, took those mods from 0 *easy* and 5 *partial* to 4 *easy* and 13 *partial*, with *needs a person* down from 69 to 57 (26 can't be ported because of their license). As for converter rules: measured on the source of 72 of those mods, the event listeners the converter reads hold only about 100 statements in all, since mods keep their code in their own classes and in mixins. So the converter isn't where the next gains are.
 - **Sunrise as a second target:** [Sunrise](https://playsunrise.net), a fork of Horizon, gets starter projects too (`hopper port --target sunrise`, or pick Sunrise next to *Download starter project*). They do it the Sunrise way where it differs (key presses, client commands, clipping, config files, HUD layers, toasts), and every library note was checked against Sunrise's SDK.
 
 ## Next
 
-### 1. Grow the library from real mods
+### 1. Mixin targets
 
-Every *needs a person* report lists names Hopper doesn't know yet. Instead of waiting for them one by one, run the checker on the mods people use most and map what comes up most often, so many more mods come out *easy* or *partial*, for Horizon and Sunrise.
+Most client mods change the game with mixins: 60 of the 72 open-source mods in the survey use them, 1,641 mixin classes in all. A mixin target the library maps to a hook tells the porter where that code goes on Horizon and Sunrise. The survey lists the unknown mixin targets that come up most often.
 
-- [x] a script that runs the checker on the most downloaded Fabric and NeoForge client mods for Minecraft 26.x on Modrinth, and counts the names Hopper doesn't know (`scripts/survey.py`; the results are in [survey/README.md](https://github.com/hopper-rust/hopper/blob/main/survey/README.md)),
-- [ ] library entries for the names that come up most often, checked against Horizon's and Sunrise's SDKs,
-- [ ] converter rules for the event code those mods use most that the converter can't turn into Rust yet,
-- [ ] the before and after: how many of those mods are *easy*, *partial* and *needs a person*.
-
+- [ ] library entries for the most common mixin targets, checked against Horizon's and Sunrise's SDKs,
+- [ ] the survey's before and after for them.
 ## All the time
 
 - **Grow the library.** Every *needs a person* report lists names Hopper doesn't know yet: each one is a small library entry anyone can add.
@@ -39,4 +37,4 @@ Every *needs a person* report lists names Hopper doesn't know yet. Instead of wa
 - **Forge mods.** Most Forge modders moved to NeoForge, Forge's fork, and almost every Forge mod on 26.x also has a NeoForge or Fabric version, which Hopper checks instead.
 - **Forge and NeoForge before Minecraft 26.1** (1.20.1, 1.21.1...). Their jars use scrambled names that Hopper can't read without extra mapping files, and they're for older versions than Horizon plays.
 - **Closed licenses.** Hopper stops at the license for mods that are all rights reserved, have a custom or no license, or are obfuscated. That won't change.
-- **AI.** Hopper stays rule-based: a dictionary written by people and a rulebook.
+- **AI.** Hopper stays rule-based: a dictionary written by people or generated from the SDKs, and a rulebook.
