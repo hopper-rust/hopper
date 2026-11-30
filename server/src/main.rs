@@ -43,6 +43,10 @@ const SECURITY_TXT: &str = include_str!("../static/security.txt");
 const AT_ONCE: usize = 4;
 /// Jars larger than this aren't downloaded.
 const MAX_JAR: u64 = 50 << 20;
+/// Why a mod couldn't be looked up or read ("no Fabric or NeoForge version for 26.3", "too
+/// big"): 422, not 502, since Cloudflare replaces a 502's body with its own page and the
+/// message would never reach the person.
+const UNREADABLE_MOD: StatusCode = StatusCode::UNPROCESSABLE_ENTITY;
 
 struct App {
     /// The pages, with the menu and footer filled in.
@@ -120,7 +124,7 @@ async fn lookup(app: &Arc<App>, slug: &str, game: Option<String>) -> Result<Arc<
             app.lookups.lock().unwrap_or_else(|e| e.into_inner()).insert(key, (Instant::now(), r.clone()));
             Ok(r)
         }
-        Ok(Err(message)) => Err(error(StatusCode::BAD_GATEWAY, message)),
+        Ok(Err(message)) => Err(error(UNREADABLE_MOD, message)),
         Err(_) => Err(error(StatusCode::INTERNAL_SERVER_ERROR, "The lookup failed.")),
     }
 }
@@ -183,7 +187,7 @@ async fn result(app: Arc<App>, q: CheckQuery, kind: Kind) -> Response {
     .await;
     match done {
         Ok(Ok(body)) => answer(kind, &body, false, for_game.id()),
-        Ok(Err(message)) => error(StatusCode::BAD_GATEWAY, message),
+        Ok(Err(message)) => error(UNREADABLE_MOD, message),
         Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "The check failed."),
     }
 }

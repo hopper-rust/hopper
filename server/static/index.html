@@ -242,14 +242,15 @@ function portButton(c) {
     b.disabled = true; msg.className = "msg"; msg.textContent = "Writing the project…";
     try {
       const q = new URLSearchParams({ mod: c.slug });
-      const game = $("game").value.trim();
-      if (game) q.set("game", game);
+      // The Minecraft version box, not the game picker (`game`), which says Horizon or Sunrise.
+      const minecraft = $("game").value.trim();
+      if (minecraft) q.set("game", minecraft);
       if (game.value && game.value !== "horizon") q.set("target", game.value);
       if (pick.value) q.set("build", pick.value);
       const res = await fetch("/api/port?" + q);
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
-        throw new Error(body.error || "The port failed.");
+        throw new Error(body.error || unreadable(res));
       }
       const blob = await res.blob();
       const name = (/filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "") || [])[1] || c.slug + "-" + game.value + ".zip";
@@ -269,6 +270,11 @@ function portButton(c) {
   return box;
 }
 
+// An answer without Hopper's own message: a proxy's error page, or the server is down.
+function unreadable(res) {
+  return "Hopper's server didn't answer properly (HTTP " + res.status + "). Try again in a minute; if it keeps happening, tell us on Discord.";
+}
+
 async function check(target, game) {
   const go = $("go"), out = $("out");
   go.disabled = true; go.textContent = "Checking…";
@@ -277,8 +283,8 @@ async function check(target, game) {
     const q = new URLSearchParams({ mod: target });
     if (game) q.set("game", game);
     const res = await fetch("/api/check?" + q);
-    const body = await res.json();
-    if (!res.ok) throw new Error(body.error || "The check failed.");
+    const body = await res.json().catch(() => null);
+    if (!res.ok || !body) throw new Error((body && body.error) || unreadable(res));
     await portsLoaded;
     await buildsLoaded;
     render(body);

@@ -139,6 +139,26 @@ fn pick(versions: &[serde_json::Value]) -> Option<&serde_json::Value> {
     versions.iter().find(|v| has(v, "fabric") && same_game(v)).or(Some(newest))
 }
 
+/// Why a project has no version Hopper can read: `loaders` are the ones the project has across
+/// all its versions, so a Fabric mod for older Minecraft versions isn't called Forge-only.
+fn no_version(title: &str, game: Option<&str>, loaders: &[&str]) -> String {
+    let readable = loaders.iter().any(|l| matches!(*l, "fabric" | "neoforge"));
+    let why = if readable {
+        match game {
+            Some(_) => " (its Fabric and NeoForge versions are for other Minecraft versions)",
+            None => "",
+        }
+    } else if loaders.contains(&"forge") {
+        " (it has Forge versions only: Hopper reads Fabric and NeoForge mods)"
+    } else {
+        ""
+    };
+    match game {
+        Some(g) => format!("{title} has no Fabric or NeoForge version for {g} on Modrinth{why}"),
+        None => format!("{title} has no Fabric or NeoForge version on Modrinth{why}"),
+    }
+}
+
 /// Looks `target` up on Modrinth: its project, and (when the license allows porting) its newest
 /// Fabric or NeoForge version for Minecraft `game`. Two small requests; nothing is downloaded.
 pub fn resolve(target: &str, game: Option<&str>, max_jar: u64) -> Result<Resolved, String> {
@@ -175,12 +195,8 @@ pub fn resolve(target: &str, game: Option<&str>, max_jar: u64) -> Result<Resolve
     }
     let versions = json(&url)?;
     let v = versions.as_array().and_then(|v| pick(v)).ok_or_else(|| {
-        let has_forge = p["loaders"].as_array().is_some_and(|l| l.iter().any(|x| x == "forge"));
-        let also = if has_forge { " (it has Forge versions only: Hopper reads Fabric and NeoForge mods)" } else { "" };
-        match game {
-            Some(g) => format!("{} has no Fabric or NeoForge version for {g} on Modrinth{also}", project.title),
-            None => format!("{} has no Fabric or NeoForge version on Modrinth{also}", project.title),
-        }
+        let loaders: Vec<&str> = p["loaders"].as_array().into_iter().flatten().filter_map(|l| l.as_str()).collect();
+        no_version(&project.title, game, &loaders)
     })?;
     let files = v["files"].as_array().ok_or("the version has no files")?;
     let file = files.iter().find(|f| f["primary"].as_bool() == Some(true)).or(files.first()).ok_or("the version has no files")?;
@@ -279,7 +295,7 @@ pub fn java_sources(source_url: &str, loader: crate::meta::Loader, max: u64) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::{github_repo, pick, slug};
+    use super::{github_repo, no_version, pick, slug};
 
     #[test]
     fn reads_the_ported_loaders_folders() {
@@ -302,6 +318,19 @@ mod tests {
         // ...but an old Fabric file doesn't.
         assert_eq!(pick(&[v[0].clone(), v[2].clone()]).unwrap()["id"], "n3");
         assert!(pick(&[]).is_none());
+    }
+
+    #[test]
+    fn says_why_there_is_no_version() {
+        // Fabric and NeoForge versions for older Minecraft: not "Forge only" (Cobblemon on 26.3).
+        let other = no_version("Cobblemon", Some("26.3"), &["fabric", "forge", "neoforge"]);
+        assert_eq!(
+            other,
+            "Cobblemon has no Fabric or NeoForge version for 26.3 on Modrinth (its Fabric and NeoForge versions are for other Minecraft versions)"
+        );
+        let forge = no_version("Old Mod", Some("26.3"), &["forge"]);
+        assert!(forge.ends_with("(it has Forge versions only: Hopper reads Fabric and NeoForge mods)"), "{forge}");
+        assert_eq!(no_version("Pack", None, &["datapack"]), "Pack has no Fabric or NeoForge version on Modrinth");
     }
 
     #[test]
