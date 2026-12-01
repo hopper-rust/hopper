@@ -151,6 +151,13 @@ fn print(title: &str, file: Option<&str>, report: &Report, all: bool) {
                 println!("  {m}");
             }
         }
+        if !s.compat_mixins.is_empty() {
+            println!();
+            println!("Mixins into other mods (not counted; only needed next to those mods):");
+            for m in &s.compat_mixins {
+                println!("  {m}");
+            }
+        }
     }
     println!();
     let verdict = match report.verdict {

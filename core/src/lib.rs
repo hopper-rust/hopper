@@ -79,6 +79,9 @@ pub struct Scan {
     pub unknown: Vec<Unknown>,
     /// Mixin targets the library doesn't know: `Class#method`.
     pub unknown_mixins: Vec<String>,
+    /// Mixins into another mod's classes (or the mod's own): compatibility patches, needed only next to
+    /// that other mod, so they don't count towards the verdict. `Class#method`.
+    pub compat_mixins: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -120,6 +123,26 @@ pub fn check(library: &Library, license: &str, jar: Option<&[u8]>) -> Result<Rep
 
 fn mapped(class: &str) -> bool {
     MAPPED_PACKAGES.iter().any(|p| class.starts_with(p))
+}
+
+/// The game, its loaders, Java and its libraries: a mixin into these patches the game itself, so it counts.
+const GAME_PACKAGES: &[&str] = &[
+    "net.minecraft.",
+    "com.mojang.",
+    "net.fabricmc.",
+    "net.neoforged.",
+    "java.",
+    "javax.",
+    "jdk.",
+    "sun.",
+    "com.sun.",
+    "org.lwjgl.",
+];
+
+/// A mixin target outside the game: another mod's class (often an optional `@Pseudo` patch for when that
+/// mod is installed, or a config library's screen), or one of the mod's own.
+fn compat_target(class: &str) -> bool {
+    !GAME_PACKAGES.iter().any(|p| class.starts_with(p))
 }
 
 pub fn scan(library: &Library, jar: &[u8]) -> Result<Scan, CheckError> {
@@ -195,6 +218,10 @@ pub fn scan(library: &Library, jar: &[u8]) -> Result<Scan, CheckError> {
     unknown.retain(|class, members| !(members.is_empty() && rows.values().any(|m| m.fabric.starts_with(class.as_str()))));
 
     for (class, method) in &mixin_uses {
+        if compat_target(class) {
+            scan.compat_mixins.push(if method.is_empty() { class.clone() } else { format!("{class}#{method}") });
+            continue;
+        }
         let member = (!method.is_empty()).then_some(method.as_str());
         let found = library.find(class, member);
         if found.is_empty() {
@@ -265,6 +292,12 @@ fn judge(scan: &Scan) -> (Overall, String) {
         scan.unknown.len(),
         scan.unknown_mixins.len()
     );
+    if !scan.compat_mixins.is_empty() {
+        summary += &format!(
+            " {} mixins patch other mods (for when those are installed too); they aren't counted.",
+            scan.compat_mixins.len()
+        );
+    }
     let verdict = if total == 0 {
         summary = "This mod uses nothing Hopper maps: it may not need Minecraft at all, or it only bundles other mods.".into();
         Overall::NeedsAPerson
@@ -279,4 +312,20 @@ fn judge(scan: &Scan) -> (Overall, String) {
         Overall::NeedsAPerson
     };
     (verdict, summary)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mixins_into_other_mods_are_compatibility() {
+        assert!(compat_target("com.terraformersmc.modmenu.event.ModMenuEventHandler"));
+        assert!(compat_target("net.caffeinemc.mods.sodium.client.gui.SodiumOptionsGUI"));
+        assert!(compat_target("me.fallenbreath.fastipping.utils.DummyClass"));
+        assert!(!compat_target("net.minecraft.client.gui.Hud"));
+        assert!(!compat_target("com.mojang.blaze3d.systems.RenderSystem"));
+        assert!(!compat_target("org.lwjgl.glfw.GLFW"));
+        assert!(!compat_target("java.lang.Thread"));
+    }
 }

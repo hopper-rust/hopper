@@ -726,6 +726,13 @@ fn readme(
         }
         s.push('\n');
     }
+    if !scan.compat_mixins.is_empty() {
+        let _ = writeln!(s, "Mixins into other mods, for when those are installed too (port them only if that mod is ported):\n");
+        for m in &scan.compat_mixins {
+            let _ = writeln!(s, "- `{m}`");
+        }
+        s.push('\n');
+    }
     if !scan.bundled.is_empty() {
         let _ = writeln!(s, "Bundled jars Hopper didn't check: {}\n", scan.bundled.join(", "));
     }

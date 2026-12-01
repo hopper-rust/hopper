@@ -20,7 +20,9 @@ What Hopper can do today, what comes next, and what it won't do. The order can c
 Most client mods change the game with mixins: 60 of the 72 open-source mods in the survey use them, 1,641 mixin classes in all. A mixin target the library maps to a hook tells the porter where that code goes on Horizon and Sunrise. The survey lists the unknown mixin targets that come up most often.
 
 - [ ] library entries for the most common mixin targets, checked against Horizon's and Sunrise's SDKs,
-- [ ] the survey's before and after for them.
+- [ ] the survey's before and after for them,
+- [x] mixins into other mods' classes (patches for when that mod is installed too) are listed apart and no longer count against the verdict, just as references to other mods' code didn't.
+
 ## All the time
 
 - **Grow the library.** Every *needs a person* report lists names Hopper doesn't know yet: each one is a small library entry anyone can add.
