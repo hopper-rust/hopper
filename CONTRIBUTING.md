@@ -63,6 +63,10 @@ on Modrinth (build the CLI with `cargo build --release -p hopper-cli` first) and
 in `survey/reports/`, so a second run only checks new mods. After adding entries, run it with `--fresh
 --compare survey/baseline.json` to see which mods moved from *needs a person* to *partial* or *easy*.
 
+The big survey checks every mod instead of the top 100: `--mods all --scope client-only` (about 6,800
+mods) or `--scope client` (about 15,900, mods for both sides too). That takes many hours, so it's run on
+Hopper's server, from the `server-latest` release, which has the `hopper` command and the script.
+
 Entries in `library/generated/` are written by `scripts/generate_library.py` from the SDKs (see
 [library/README.md](library/README.md#generated-entries)). Don't edit them: write a hand entry in the right
 folder instead, and the next run leaves that name alone.

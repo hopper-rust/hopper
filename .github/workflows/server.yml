@@ -2,6 +2,7 @@ name: server
 
 # Builds the web server for 64-bit ARM Linux (Raspberry Pi, ARM VPS) and puts it, with the
 # library, in the `server-latest` release: the server downloads that instead of building.
+# The `hopper` command and scripts/survey.py come along, so the server can run the survey.
 on:
   push:
     branches: [main]
@@ -15,11 +16,12 @@ jobs:
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
-      - run: cargo build --release --locked -p hopper-server
+      - run: cargo build --release --locked -p hopper-server -p hopper-cli
       - run: |
-          mkdir -p hopper-server
-          cp target/release/hopper-server hopper-server/
+          mkdir -p hopper-server/scripts
+          cp target/release/hopper-server target/release/hopper hopper-server/
           cp -r library ports hopper-server/
+          cp scripts/survey.py hopper-server/scripts/
           tar czf hopper-server-aarch64-linux.tar.gz hopper-server
       - env:
           GH_TOKEN: ${{ github.token }}

@@ -3,11 +3,18 @@
 targets come up in the most mods. Those are the library entries worth writing first.
 
     cargo build --release -p hopper-cli
-    python scripts/survey.py [--mods 100] [--out survey] [--fresh]
+    python scripts/survey.py [--mods 100 | --mods all] [--scope client-only | client | all] [--out survey] [--fresh]
+
+--scope picks the mods: `client-only` (the default) runs on the client and not the server,
+`client` also takes mods for both sides, `all` every Fabric and NeoForge mod for 26.x.
+--mods all checks every one of them (thousands: hours, best left running on a server).
 
 Each mod's report is kept in <out>/reports/<slug>.json, so a second run only checks new mods
-(--fresh checks them all again). The summary goes to <out>/README.md and <out>/survey.json.
-It is gentle with Modrinth: one mod at a time, with a pause between them."""
+(--fresh checks them all again), and the list of mods in <out>/mods.json, so a stopped run
+resumes where it was. --summary-only writes the summary from the reports so far, without
+checking anything. The summary goes to <out>/README.md and <out>/survey.json.
+It is gentle with Modrinth: one mod at a time, with a pause between them, and it waits and
+tries again when Modrinth asks it to slow down."""
 import argparse
 import collections
 import datetime
@@ -16,6 +23,7 @@ import pathlib
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -25,71 +33,133 @@ USER_AGENT = "hopper-rust/hopper/survey (github.com/hopper-rust/hopper)"
 # Names from these packages can get a library entry; others belong to a library mod
 # (Cloth Config, Architectury...) the port would depend on.
 MAPPABLE = ("net.minecraft.", "com.mojang.", "net.fabricmc.", "net.neoforged.")
+SCOPE_WORDS = {"client-only": "client mods", "client": "mods that run on the client", "all": "mods"}
+
+
+# Which mods each --scope takes, as Modrinth search facets.
+SCOPES = {
+    "client-only": [["client_side:required"], ["server_side:optional", "server_side:unsupported"]],
+    "client": [["client_side:required", "client_side:optional"]],
+    "all": [],
+}
+# Modrinth's search pages stop this far in: bigger lists are fetched in smaller pieces.
+SEARCH_DEPTH = 9000
+SPLITS = [[f"{side}_side:{need}"] for side in ("client", "server") for need in ("required", "optional", "unsupported")]
 
 
 def get(path, **query):
+    """Modrinth's JSON answer, waiting and trying again when it asks to slow down or fails for a moment."""
     url = f"{API}{path}?{urllib.parse.urlencode(query)}" if query else f"{API}{path}"
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
+    for attempt in range(6):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code != 429 and e.code < 500 or attempt == 5:
+                raise
+            wait = int(e.headers.get("X-Ratelimit-Reset") or 0) or 30 * (attempt + 1)
+        except (urllib.error.URLError, TimeoutError):
+            if attempt == 5:
+                raise
+            wait = 30 * (attempt + 1)
+        print(f"  Modrinth: waiting {wait} s", flush=True)
+        time.sleep(wait)
 
 
-def top_mods(count):
-    """The most downloaded client mods for 26.x with a Fabric or NeoForge file, most downloaded first."""
-    versions = [v["version"] for v in get("/tag/game_version") if v["version"].startswith("26.") and v["version_type"] == "release"]
-    facets = [
-        ["project_type:mod"],
-        ["categories:fabric", "categories:neoforge"],
-        ["client_side:required"],
-        ["server_side:optional", "server_side:unsupported"],
-        [f"versions:{v}" for v in versions],
-    ]
+def search(facets, count):
+    """Up to `count` mods for these facets, most downloaded first."""
     mods = []
-    while len(mods) < count:
+    while len(mods) < count and len(mods) < SEARCH_DEPTH:
         page = get("/search", facets=json.dumps(facets), index="downloads", limit=min(100, count - len(mods)), offset=len(mods))
         hits = page["hits"]
         if not hits:
             break
         mods += [{"slug": h["slug"], "title": h["title"], "downloads": h["downloads"]} for h in hits]
-    return mods, versions
+    return mods
 
 
-def check(exe, slug):
-    """Hopper's report for a mod, or an error."""
-    try:
-        r = subprocess.run([str(exe), "check", slug, "--json", "--all"], capture_output=True, text=True, encoding="utf-8", timeout=300)
-    except subprocess.TimeoutExpired:
-        return {"error": "timed out"}
-    if r.returncode != 0:
-        return {"error": (r.stderr or r.stdout).strip().splitlines()[-1] if (r.stderr or r.stdout).strip() else f"exit {r.returncode}"}
-    return json.loads(r.stdout)
+def top_mods(count, scope):
+    """The most downloaded mods for 26.x with a Fabric or NeoForge file, most downloaded first."""
+    versions = [v["version"] for v in get("/tag/game_version") if v["version"].startswith("26.") and v["version_type"] == "release"]
+    base = [["project_type:mod"], *SCOPES[scope]]
+    loaders = ["categories:fabric", "categories:neoforge"]
+    whole = [*base, loaders, [f"versions:{v}" for v in versions]]
+    if count <= SEARCH_DEPTH:
+        return search(whole, count), versions
+    # Too many for one search: one per loader and version, and a piece still too big is split by
+    # where the mod runs, then put together.
+    found = {}
+    for loader in loaders:
+        for v in versions:
+            piece = [*base, [loader], [f"versions:{v}"]]
+            got = search(piece, count)
+            if len(got) >= SEARCH_DEPTH:
+                for split in SPLITS:
+                    got += search([*piece, split], count)
+            for m in got:
+                found[m["slug"]] = m
+    mods = sorted(found.values(), key=lambda m: -m["downloads"])
+    return mods[:count], versions
+
+
+def check(exe, slug, library=None):
+    """Hopper's report for a mod, or an error. Waits and tries again when Modrinth asks to slow down."""
+    cmd = [str(exe), "check", slug, "--json", "--all"] + (["--library", library] if library else [])
+    for attempt in range(3):
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", timeout=300)
+        except subprocess.TimeoutExpired:
+            return {"error": "timed out"}
+        if r.returncode == 0:
+            return json.loads(r.stdout)
+        text = (r.stderr or r.stdout).strip()
+        error = text.splitlines()[-1] if text else f"exit {r.returncode}"
+        if "429" not in error or attempt == 2:
+            return {"error": error}
+        print("  Modrinth: waiting 60 s", flush=True)
+        time.sleep(60)
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--mods", type=int, default=100)
+    ap.add_argument("--mods", default="100", help="how many mods, or `all`")
+    ap.add_argument("--scope", choices=list(SCOPES), default="client-only")
     ap.add_argument("--out", default="survey")
     ap.add_argument("--fresh", action="store_true")
+    ap.add_argument("--summary-only", action="store_true", help="write the summary from the reports so far")
+    ap.add_argument("--pause", type=float, default=1.0, help="seconds between two mods")
+    ap.add_argument("--library", help="the library folder (default: the one next to hopper, or ./library)")
     ap.add_argument("--compare", help="an earlier survey.json: the report shows the verdicts before and after")
     ap.add_argument("--hopper", default=str(root / "target" / "release" / ("hopper.exe" if sys.platform == "win32" else "hopper")))
     a = ap.parse_args()
     exe = pathlib.Path(a.hopper)
-    if not exe.exists():
+    if not exe.exists() and not a.summary_only:
         sys.exit(f"{exe} not found: run `cargo build --release -p hopper-cli` first")
+    count = sys.maxsize if a.mods == "all" else int(a.mods)
     out = pathlib.Path(a.out)
     reports = out / "reports"
     reports.mkdir(parents=True, exist_ok=True)
 
-    mods, versions = top_mods(a.mods)
-    print(f"{len(mods)} mods for Minecraft {', '.join(versions)}")
+    # The mod list is kept, so a stopped run resumes on the same list.
+    listed = out / "mods.json"
+    saved = json.loads(listed.read_text(encoding="utf-8")) if listed.exists() else None
+    if saved and (a.summary_only or (saved.get("scope") == a.scope and saved.get("asked") == a.mods and not a.fresh)):
+        mods, versions = saved["mods"], saved["game_versions"]
+    else:
+        mods, versions = top_mods(count, a.scope)
+        listed.write_text(json.dumps({"scope": a.scope, "asked": a.mods, "game_versions": versions, "mods": mods}), encoding="utf-8", newline="\n")
+    print(f"{len(mods)} mods ({a.scope}) for Minecraft {', '.join(versions)}", flush=True)
     for i, m in enumerate(mods, 1):
         path = reports / f"{m['slug']}.json"
-        if path.exists() and not a.fresh:
+        if a.summary_only or (path.exists() and not a.fresh):
             continue
-        report = check(exe, m["slug"])
+        report = check(exe, m["slug"], a.library)
         path.write_text(json.dumps(report, indent=1), encoding="utf-8", newline="\n")
-        print(f"[{i}/{len(mods)}] {m['slug']}: {report.get('verdict', report.get('error'))}")
-        time.sleep(1)
+        print(f"[{i}/{len(mods)}] {m['slug']}: {report.get('verdict', report.get('error'))}", flush=True)
+        time.sleep(a.pause)
+    # With --summary-only, only the mods checked so far.
+    mods = [m for m in mods if (reports / f"{m['slug']}.json").exists()]
 
     verdicts = collections.Counter()
     classes = collections.defaultdict(set)  # class -> mods using it
@@ -121,6 +191,7 @@ def main():
 
     summary = {
         "date": datetime.date.today().isoformat(),
+        "scope": a.scope,
         "game_versions": versions,
         "mods": rows,
         "verdicts": dict(verdicts),
@@ -136,7 +207,7 @@ def main():
     lines = [
         "# Library survey",
         "",
-        f"Hopper's checker run on the {len(mods)} most downloaded Fabric and NeoForge client mods for Minecraft 26.x on Modrinth, on {summary['date']}, by `scripts/survey.py`. It counts the names the library doesn't know yet in the mods Hopper may port, so the entries worth writing first are at the top.",
+        f"Hopper's checker run on the {len(mods)} most downloaded Fabric and NeoForge {SCOPE_WORDS[a.scope]} for Minecraft 26.x on Modrinth, on {summary['date']}, by `scripts/survey.py`. It counts the names the library doesn't know yet in the mods Hopper may port, so the entries worth writing first are at the top.",
         "",
         "## Verdicts",
         "",
