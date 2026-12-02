@@ -33,6 +33,8 @@ USER_AGENT = "hopper-rust/hopper/survey (github.com/hopper-rust/hopper)"
 # Names from these packages can get a library entry; others belong to a library mod
 # (Cloth Config, Architectury...) the port would depend on.
 MAPPABLE = ("net.minecraft.", "com.mojang.", "net.fabricmc.", "net.neoforged.")
+# README.md lists at most this many mods, so a big survey's page stays readable.
+MOD_TABLE = 500
 SCOPE_WORDS = {"client-only": "client mods", "client": "mods that run on the client", "all": "mods"}
 
 
@@ -133,7 +135,8 @@ def main():
     ap.add_argument("--compare", help="an earlier survey.json: the report shows the verdicts before and after")
     ap.add_argument("--hopper", default=str(root / "target" / "release" / ("hopper.exe" if sys.platform == "win32" else "hopper")))
     a = ap.parse_args()
-    exe = pathlib.Path(a.hopper)
+    # Absolute: a bare `./hopper` would be looked up on PATH when it's run.
+    exe = pathlib.Path(a.hopper).resolve()
     if not exe.exists() and not a.summary_only:
         sys.exit(f"{exe} not found: run `cargo build --release -p hopper-cli` first")
     count = sys.maxsize if a.mods == "all" else int(a.mods)
@@ -252,8 +255,11 @@ def main():
     lines += [f"| `{c}` | {n} |" for c, n in [(c, n) for c, n in ranked(classes) if not c.startswith(MAPPABLE)][:20]]
     lines += ["", "## Mapped, but no Horizon API yet", "", "| Library entry | Mods |", "| --- | --- |"]
     lines += [f"| `{e}` | {n} |" for e, n in ranked(missing)[:20]]
-    lines += ["", "## Mods", "", "| Mod | Downloads | Loader | Verdict | Unknown classes |", "| --- | --- | --- | --- | --- |"]
-    for r in rows:
+    lines += ["", "## Mods", ""]
+    if len(rows) > MOD_TABLE:
+        lines += [f"The {MOD_TABLE} most downloaded; all {len(rows):,} are in `survey.json`.", ""]
+    lines += ["| Mod | Downloads | Loader | Verdict | Unknown classes |", "| --- | --- | --- | --- | --- |"]
+    for r in rows[:MOD_TABLE]:
         verdict = names.get(r["verdict"], r["verdict"]) + (f": {r['error']}" if r["error"] else "")
         lines.append(f"| [{r['title']}](https://modrinth.com/mod/{r['slug']}) | {r['downloads']:,} | {r['loader'] or ''} | {verdict} | {r['unknown']} |")
     (out / "README.md").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
