@@ -129,7 +129,8 @@ client jar and a NeoForge checkout (its `--help` says which folders). It rewrite
 - **No AI inside Hopper.** Nothing in Hopper may call an AI model: it is plain rules and files.
 - **Using AI to write a PR is up to you, but you are responsible for it.** Check every name and
   claim yourself, as above, and say how you checked. Made-up class names, hooks or methods get the
-  PR closed. Keep PRs small and focused: one topic per PR.
+  PR closed. Keep PRs small and focused: one topic per PR. Coding agents read [AGENTS.md](AGENTS.md),
+  which sums up these rules for them.
 - **Licenses.** Knowledge may come from your own ports, the Horizon mod API and docs, the Fabric API and NeoForge,
   Minecraft's class and method names, and mods whose license allows reading and reusing them. Never
   from mods that are all rights reserved or whose license forbids it: don't copy their code into
