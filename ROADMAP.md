@@ -19,11 +19,12 @@ What Hopper can do today, what comes next, and what it won't do. The order can c
 
 ### 1. Mixin targets
 
-Most client mods change the game with mixins: 60 of the 72 open-source mods in the survey use them, 1,641 mixin classes in all. A mixin target the library maps to a hook tells the porter where that code goes on Horizon and Sunrise. The survey lists the unknown mixin targets that come up most often; the big survey's first batches cover the top ones (`MinecraftServer.loadLevel`, container screen clicks and keys, anvils, bone meal, experience orbs, typed commands).
+Most client mods change the game with mixins: 60 of the 72 open-source mods in the survey use them, 1,641 mixin classes in all. A mixin target the library maps to a hook tells the porter where that code goes on Horizon and Sunrise. The survey lists the unknown mixin targets that come up most often; the big survey's first batches cover the top ones (`MinecraftServer.loadLevel`, container screen clicks and keys, anvils, bone meal, experience orbs, typed commands), and a second batch adds 23 more (the HUD's food row and item name, the Tab list, player saving and leaving, mob spawns, menu clicks, view bobbing, glowing, the burning overlay and others).
 
-- [ ] library entries for the most common mixin targets, checked against Horizon's and Sunrise's SDKs,
-- [ ] the survey's before and after for them,
+- [x] library entries for the most common mixin targets, checked against Horizon's and Sunrise's SDKs,
+- [x] the survey's before and after for them: of the 7,577 mods the new survey had checked, the second batch moves 20 out of *needs a person* (16 to partial, 4 to easy) and 3 more from partial to easy,
 - [x] mixins into other mods' classes (patches for when that mod is installed too) are listed apart and no longer count against the verdict, just as references to other mods' code didn't.
+- [ ] the big survey run again with today's library, its results on the survey page, and the next batch picked from what still blocks the most mods.
 
 ## All the time
 
