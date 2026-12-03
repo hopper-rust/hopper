@@ -248,8 +248,14 @@ fn zip_project(project: &hopper_core::generate::Project) -> zip::result::ZipResu
 /// The library's size, for the page.
 async fn library_stats(State(app): State<Arc<App>>) -> Response {
     let count = |s: Status| app.library.entries.iter().filter(|e| e.info.status == s).count();
+    // How many mods the last big survey checked, for the footer.
+    let checked: u64 = serde_json::from_slice::<serde_json::Value>(&app.survey)
+        .ok()
+        .and_then(|d| d["verdicts"].as_object().map(|v| v.values().filter_map(|n| n.as_u64()).sum()))
+        .unwrap_or(0);
     Json(serde_json::json!({
         "entries": app.library.entries.len(),
+        "mods_checked": checked,
         "direct": count(Status::Direct),
         "partial": count(Status::Partial),
         "missing": count(Status::Missing),
@@ -360,7 +366,14 @@ struct Pages {
 /// A page with the shared menu (its own link marked as the current page) and footer.
 fn layout(page: &str, name: &str) -> String {
     let nav = NAV.replace(&format!("data-page=\"{name}\""), &format!("data-page=\"{name}\" aria-current=\"page\""));
-    page.replace("<!--NAV-->", &nav).replace("<!--FOOTER-->", FOOTER)
+    // The stylesheet's address changes with its content, so browsers don't keep an old one.
+    let style = format!("href=\"/site.css?v={:x}\"", {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        STYLE.hash(&mut h);
+        h.finish() & 0xffff_ffff
+    });
+    page.replace("<!--NAV-->", &nav).replace("<!--FOOTER-->", FOOTER).replace("href=\"/site.css\"", &style)
 }
 
 fn html(page: &str) -> Response {

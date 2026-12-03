@@ -9,7 +9,7 @@
 <nav class="site-nav" aria-label="Site">
   <div class="in">
     <a class="brand" href="/"><img src="/logo.png" alt="">Hopper</a>
-    <div class="links">
+    <div class="links" id="site-links">
       <a href="/" data-page="check">Check a mod</a>
       <a href="/library" data-page="library">Library</a>
       <a href="/survey" data-page="survey">Survey</a>
@@ -19,6 +19,7 @@
       <a href="https://github.com/hopper-rust/hopper">GitHub</a>
       <a href="https://discord.gg/kKqTbptz2T">Discord</a>
     </div>
+    <button type="button" class="menu" aria-expanded="false" aria-controls="site-links" aria-label="Menu"><span></span></button>
     <div class="mode" role="group" aria-label="Detail">
       <button type="button" data-mode="normal" title="Plain words, only what you need">Normal</button>
       <button type="button" data-mode="expert" title="Every class, mapping and mixin">Expert</button>
@@ -39,5 +40,12 @@
     });
   });
   show();
+  // The menu button, on phones: opens and closes the links.
+  var menu = document.querySelector(".site-nav .menu");
+  menu.addEventListener("click", function () {
+    var open = menu.getAttribute("aria-expanded") !== "true";
+    menu.setAttribute("aria-expanded", String(open));
+    document.querySelector(".site-nav").classList.toggle("open", open);
+  });
 })();
 </script>

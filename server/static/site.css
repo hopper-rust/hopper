@@ -34,9 +34,22 @@ h1 { margin: 0; font-size: 28px; line-height: 1.25; }
 .mode { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .mode button { font: inherit; font-size: 14px; font-weight: 600; padding: 5px 12px; border: 0; border-radius: 0; background: transparent; color: var(--muted); cursor: pointer; }
 .mode button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
-@media (max-width: 560px) {
-  .site-nav .in { gap: 6px 10px; }
-  .links { order: 3; flex-basis: 100%; margin: 0 -10px; }
+/* The menu button, only on phones: three bars, a cross when open. */
+.site-nav .menu { display: none; position: relative; width: 38px; height: 34px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: transparent; cursor: pointer; }
+.menu span, .menu span::before, .menu span::after { position: absolute; left: 10px; width: 16px; height: 2px; border-radius: 1px; background: var(--ink); transition: transform .15s; }
+.menu span { top: 15px; }
+.menu span::before, .menu span::after { content: ""; left: 0; }
+.menu span::before { top: -5px; } .menu span::after { top: 5px; }
+.site-nav.open .menu span { background: transparent; }
+.site-nav.open .menu span::before { transform: translateY(5px) rotate(45deg); }
+.site-nav.open .menu span::after { transform: translateY(-5px) rotate(-45deg); }
+@media (max-width: 640px) {
+  .site-nav .in { flex-wrap: wrap; gap: 8px; }
+  .mode { margin-left: auto; }
+  .site-nav .menu { display: block; order: 2; }
+  .links { display: none; order: 3; flex-basis: 100%; flex-direction: column; gap: 2px; padding: 4px 0 6px; }
+  .site-nav.open .links { display: flex; }
+  .links a { padding: 9px 10px; font-size: 16px; }
 }
 
 /* Normal mode hides the technical parts; Expert shows everything. */
@@ -44,15 +57,23 @@ html[data-mode="normal"] .expert { display: none !important; }
 html[data-mode="expert"] .normal { display: none !important; }
 
 /* The footer. */
-.site-foot { border-top: 1px solid var(--line); background: var(--card); color: var(--muted); font-size: 14px; }
-.site-foot .in { max-width: 1040px; margin: 0 auto; padding: 32px 16px 24px; display: grid; grid-template-columns: 2fr repeat(3, 1fr); gap: 24px; }
-.site-foot h2 { margin: 0 0 8px; font-size: 14px; color: var(--ink); }
+.site-foot { border-top: 1px solid var(--line); background: var(--card); color: var(--muted); font-size: 14px; margin-top: 24px; }
+.site-foot .in { max-width: 1040px; margin: 0 auto; padding: 36px 16px 20px; display: grid; grid-template-columns: 1.6fr repeat(3, 1fr); gap: 28px 24px; }
+.site-foot h2 { margin: 0 0 10px; font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--ink); }
 .site-foot ul { list-style: none; margin: 0; padding: 0; }
-.site-foot li { padding: 3px 0; border: 0; }
+.site-foot li { padding: 4px 0; border: 0; }
 .site-foot a { color: var(--muted); text-decoration: none; }
-.site-foot a:hover { color: var(--ink); text-decoration: underline; }
-.site-foot .about p { margin: 8px 0 0; }
-.site-foot .legal { grid-column: 1 / -1; border-top: 1px solid var(--line); padding-top: 16px; font-size: 13px; }
+.site-foot a:hover { color: var(--ink); }
+.site-foot .about p { margin: 10px 0 0; max-width: 300px; }
+.site-foot .numbers { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+.site-foot .numbers span { padding: 3px 10px; border: 1px solid var(--line); border-radius: 99px; font-size: 13px; }
+.site-foot .numbers b { color: var(--ink); font-weight: 600; }
+.site-foot .socials { display: flex; gap: 8px; margin-top: 14px; }
+.site-foot .socials a { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); font-weight: 600; font-size: 13px; }
+.site-foot .socials a:hover { background: var(--soft); }
+.site-foot .socials svg { width: 16px; height: 16px; fill: currentColor; }
+.site-foot .legal { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 24px; border-top: 1px solid var(--line); padding-top: 16px; font-size: 13px; }
+.site-foot .legal a { text-decoration: underline; }
 @media (max-width: 720px) {
   .site-foot .in { grid-template-columns: 1fr 1fr; }
   .site-foot .about { grid-column: 1 / -1; }
