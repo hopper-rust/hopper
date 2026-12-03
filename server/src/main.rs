@@ -377,16 +377,18 @@ fn layout(page: &str, name: &str) -> String {
         STYLE.hash(&mut h);
         h.finish() & 0xffff_ffff
     });
-    page.replace("<!--NAV-->", &nav)
-        .replace("<!--FOOTER-->", FOOTER)
-        .replace("href=\"/site.css\"", &style)
-        .replacen("</head>", &format!("{}</head>", preview_tags(page, name)), 1)
+    page.replace("<!--NAV-->", &nav).replace("<!--FOOTER-->", FOOTER).replace("href=\"/site.css\"", &style).replacen(
+        "</head>",
+        &format!("{}</head>", preview_tags(page, name)),
+        1,
+    )
 }
 
 /// What a link to the page shows in Discord, X and chat apps: its title, description, address and
 /// the preview picture, taken from the page's own `<title>` and description.
 fn preview_tags(page: &str, name: &str) -> String {
-    let between = |start: &str, end: &str| page.split_once(start).and_then(|(_, rest)| rest.split_once(end)).map_or("", |(v, _)| v);
+    let between =
+        |start: &str, end: &str| page.split_once(start).and_then(|(_, rest)| rest.split_once(end)).map_or("", |(v, _)| v);
     let title = between("<title>", "</title>");
     let title = if title.contains("Hopper") { title.to_string() } else { format!("{title} · Hopper") };
     let description = between("<meta name=\"description\" content=\"", "\"");
@@ -565,7 +567,13 @@ mod tests {
 
     #[test]
     fn every_page_has_a_link_preview() {
-        let pages = [(CHECK_PAGE, "check"), (DOCS_PAGE, "docs"), (PORTS_PAGE, "ports"), (LIBRARY_PAGE, "library"), (SURVEY_PAGE, "survey")];
+        let pages = [
+            (CHECK_PAGE, "check"),
+            (DOCS_PAGE, "docs"),
+            (PORTS_PAGE, "ports"),
+            (LIBRARY_PAGE, "library"),
+            (SURVEY_PAGE, "survey"),
+        ];
         for (page, name) in pages {
             let out = layout(page, name);
             assert!(out.contains("<meta property=\"og:image\" content=\"https://usehopper.dev/og.png\">"), "{name}");
