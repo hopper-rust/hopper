@@ -10,19 +10,66 @@ let checker;
 async function ready() {
   if (checker) return checker;
   await init({ module_or_path: "/web/hopper_web_bg.wasm" });
-  const lib = await fetch("/api/library/full");
+  const lib = await get("/api/library/full");
   if (!lib.ok) throw new Unreachable();
-  checker = new hopper.Checker(await lib.text());
+  checker = new hopper.Checker(await text(lib));
   return checker;
 }
 
 class Unreachable extends Error {}
 
+// How long a request may go without a word: no answer at all, or no new bytes of a download.
+// A big jar may take longer in all, as long as it keeps coming.
+const QUIET_MS = 30000;
+
+// `fetch`, given up (as Unreachable) after QUIET_MS without an answer. The body is read with
+// `bytes` or `text` below, which give up the same way when the download stalls.
+async function get(url) {
+  const stop = new AbortController();
+  let timer = setTimeout(() => stop.abort(), QUIET_MS);
+  const wait = () => { clearTimeout(timer); timer = setTimeout(() => stop.abort(), QUIET_MS); };
+  try {
+    const res = await fetch(url, { signal: stop.signal });
+    wait();
+    res.quiet = { wait, done: () => clearTimeout(timer) };
+    return res;
+  } catch (e) {
+    clearTimeout(timer);
+    throw new Unreachable();
+  }
+}
+
+async function bytes(res) {
+  const parts = [];
+  let size = 0;
+  try {
+    const reader = res.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      res.quiet.wait();
+      parts.push(value);
+      size += value.length;
+    }
+  } catch (e) {
+    throw new Unreachable();
+  } finally {
+    res.quiet.done();
+  }
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const p of parts) { out.set(p, at); at += p.length; }
+  return out;
+}
+
+async function text(res) {
+  return new TextDecoder().decode(await bytes(res));
+}
+
 async function modrinth(url) {
-  let res;
-  try { res = await fetch(url); } catch (e) { throw new Unreachable(); }
-  if (res.status === 404) throw new Error("not found on Modrinth");
-  if (!res.ok) throw new Unreachable();
+  const res = await get(url);
+  if (res.status === 404) { res.quiet.done(); throw new Error("not found on Modrinth"); }
+  if (!res.ok) { res.quiet.done(); throw new Unreachable(); }
   return res;
 }
 
@@ -32,16 +79,16 @@ async function check(target, game, port) {
   if (!slug) throw new Error("That isn't a Modrinth link or project name.");
   const g = game || undefined;
   postMessage({ say: "Asking Modrinth…" });
-  const project = await (await modrinth(hopper.project_url(slug))).text();
+  const project = await text(await modrinth(hopper.project_url(slug)));
   const step = JSON.parse(c.start(project, slug, g));
   if (step.report) {
     if (port) throw new Error(step.report.report.summary);
     return step.report;
   }
-  const versions = await (await modrinth(step.versions_url)).text();
+  const versions = await text(await modrinth(step.versions_url));
   const file = JSON.parse(c.pick(project, slug, versions, g));
   postMessage({ say: "Downloading " + file.file_name + " from Modrinth…" });
-  const jar = new Uint8Array(await (await modrinth(file.file_url)).arrayBuffer());
+  const jar = await bytes(await modrinth(file.file_url));
   if (port) {
     postMessage({ say: "Writing the project…" });
     const starter = c.port(project, slug, versions, g, jar, port.target, port.build || "");
