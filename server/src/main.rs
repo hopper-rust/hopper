@@ -40,6 +40,10 @@ const NAV: &str = include_str!("../static/nav.html");
 const FOOTER: &str = include_str!("../static/footer.html");
 const STYLE: &str = include_str!("../static/site.css");
 const LOGO: &[u8] = include_bytes!("../../assets/logo.png");
+/// The picture link previews show (Discord, X, chat apps): `assets/og.svg`, rendered at 1200x630.
+const PREVIEW_IMAGE: &[u8] = include_bytes!("../../assets/og.png");
+/// Where the site lives, for link previews, which need full addresses.
+const SITE: &str = "https://usehopper.dev";
 /// The browser checker (see `build.rs`): empty when it wasn't built.
 const WEB_JS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/hopper_web.js"));
 const WEB_WASM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/hopper_web_bg.wasm"));
@@ -373,7 +377,33 @@ fn layout(page: &str, name: &str) -> String {
         STYLE.hash(&mut h);
         h.finish() & 0xffff_ffff
     });
-    page.replace("<!--NAV-->", &nav).replace("<!--FOOTER-->", FOOTER).replace("href=\"/site.css\"", &style)
+    page.replace("<!--NAV-->", &nav)
+        .replace("<!--FOOTER-->", FOOTER)
+        .replace("href=\"/site.css\"", &style)
+        .replacen("</head>", &format!("{}</head>", preview_tags(page, name)), 1)
+}
+
+/// What a link to the page shows in Discord, X and chat apps: its title, description, address and
+/// the preview picture, taken from the page's own `<title>` and description.
+fn preview_tags(page: &str, name: &str) -> String {
+    let between = |start: &str, end: &str| page.split_once(start).and_then(|(_, rest)| rest.split_once(end)).map_or("", |(v, _)| v);
+    let title = between("<title>", "</title>");
+    let title = if title.contains("Hopper") { title.to_string() } else { format!("{title} · Hopper") };
+    let description = between("<meta name=\"description\" content=\"", "\"");
+    let path = if name == "check" { String::new() } else { name.to_string() };
+    format!(
+        "<meta property=\"og:type\" content=\"website\">\n\
+         <meta property=\"og:site_name\" content=\"Hopper\">\n\
+         <meta property=\"og:title\" content=\"{title}\">\n\
+         <meta property=\"og:description\" content=\"{description}\">\n\
+         <meta property=\"og:url\" content=\"{SITE}/{path}\">\n\
+         <meta property=\"og:image\" content=\"{SITE}/og.png\">\n\
+         <meta property=\"og:image:width\" content=\"1200\">\n\
+         <meta property=\"og:image:height\" content=\"630\">\n\
+         <meta property=\"og:image:alt\" content=\"Fabric and NeoForge flowing through Hopper into Horizon and Sunrise\">\n\
+         <meta name=\"twitter:card\" content=\"summary_large_image\">\n\
+         <meta name=\"theme-color\" content=\"#d2602a\">\n"
+    )
 }
 
 fn html(page: &str) -> Response {
@@ -416,6 +446,10 @@ async fn style() -> Response {
 async fn security_txt() -> Response {
     ([(header::CONTENT_TYPE, "text/plain; charset=utf-8"), (header::CACHE_CONTROL, "public, max-age=86400")], SECURITY_TXT)
         .into_response()
+}
+
+async fn preview_image() -> Response {
+    ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "public, max-age=86400")], PREVIEW_IMAGE).into_response()
 }
 
 async fn logo() -> Response {
@@ -499,6 +533,7 @@ async fn main() -> Result<(), String> {
         .route("/roadmap", get(roadmap_page))
         .route("/site.css", get(style))
         .route("/logo.png", get(logo))
+        .route("/og.png", get(preview_image))
         .route("/.well-known/security.txt", get(security_txt))
         .route("/api/check", get(check))
         .route("/api/port", get(port))
@@ -526,6 +561,22 @@ async fn main() -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn every_page_has_a_link_preview() {
+        let pages = [(CHECK_PAGE, "check"), (DOCS_PAGE, "docs"), (PORTS_PAGE, "ports"), (LIBRARY_PAGE, "library"), (SURVEY_PAGE, "survey")];
+        for (page, name) in pages {
+            let out = layout(page, name);
+            assert!(out.contains("<meta property=\"og:image\" content=\"https://usehopper.dev/og.png\">"), "{name}");
+            assert!(!out.contains("og:title\" content=\"\""), "{name}: no title");
+            assert!(!out.contains("og:description\" content=\"\""), "{name}: no description");
+            assert_eq!(out.matches("og:title").count(), 1, "{name}");
+        }
+        assert!(layout(SURVEY_PAGE, "survey").contains("content=\"The survey · Hopper\""));
+        assert!(layout(CHECK_PAGE, "check").contains("<meta property=\"og:url\" content=\"https://usehopper.dev/\">"));
+    }
+
     #[test]
     fn security_txt_has_what_rfc_9116_requires() {
         let lines: Vec<&str> = super::SECURITY_TXT.lines().collect();
