@@ -2,43 +2,14 @@
 //! NeoForge jar, for a mod with no Fabric one) when the license allows porting. Behind the
 //! `modrinth` feature (it needs the network).
 
-use crate::Report;
 use crate::library::Library;
-use serde::Serialize;
 use std::io::Read;
 
+pub use crate::mod_page::*;
+#[cfg(test)]
+use crate::mod_page::{no_version, pick};
+
 const USER_AGENT: &str = concat!("hopper-rust/hopper/", env!("CARGO_PKG_VERSION"), " (github.com/hopper-rust/hopper)");
-const API: &str = "https://api.modrinth.com/v2";
-
-/// What was checked, and the report.
-#[derive(Debug, Serialize)]
-pub struct Checked {
-    pub slug: String,
-    pub title: String,
-    pub icon_url: Option<String>,
-    /// The version and file checked; missing when the license stopped the check.
-    pub version: Option<String>,
-    pub file: Option<String>,
-    pub report: Report,
-}
-
-/// `https://modrinth.com/mod/sodium/versions` or `sodium`: the project's slug or id. None when
-/// it isn't one (only letters, digits, `-`, `_` and `.` can be).
-pub fn slug(target: &str) -> Option<&str> {
-    let t = target.trim().trim_end_matches('/');
-    let s = match t.split_once("modrinth.com/") {
-        Some((_, rest)) => rest.split('/').nth(1)?,
-        None => t,
-    };
-    let s = s.split(['?', '#']).next()?;
-    let ok = !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
-    ok.then_some(s)
-}
-
-/// A Minecraft version as Modrinth names them (`26.3`, `26.3-rc-2`).
-fn game_ok(g: &str) -> bool {
-    !g.is_empty() && g.len() <= 32 && g.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
-}
 
 fn get(url: &str) -> Result<ureq::Response, String> {
     static AGENT: std::sync::LazyLock<ureq::Agent> = std::sync::LazyLock::new(|| {
@@ -89,76 +60,6 @@ pub fn fetch(library: &Library, target: &str, game: Option<&str>, max_jar: u64) 
     }
 }
 
-/// A Modrinth project, as far as Hopper needs it.
-#[derive(Clone, Debug)]
-pub struct Project {
-    pub slug: String,
-    pub title: String,
-    pub icon_url: Option<String>,
-    pub license: String,
-    pub source_url: Option<String>,
-}
-
-/// The Fabric or NeoForge file of one version of a project.
-#[derive(Clone, Debug)]
-pub struct Version {
-    /// Modrinth's id of the version: letters and digits, the same for as long as it exists.
-    pub id: String,
-    pub number: String,
-    pub file_name: String,
-    pub file_url: String,
-}
-
-/// What the network says before anything is downloaded.
-#[derive(Debug)]
-pub enum Resolved {
-    /// The license stops the check: the report says why, and nothing is downloaded.
-    Stopped(Checked, Project),
-    /// The license allows porting: the version to check.
-    Ready(Project, Version),
-}
-
-/// The version to check, from Modrinth's list of Fabric and NeoForge versions (newest first):
-/// the newest Fabric one for the newest Minecraft version the mod has a file for, else the
-/// newest file for it. Fabric first, because the library knows the most about Fabric; but not
-/// an old Fabric file over a current NeoForge one. The newest Minecraft version, not the newest
-/// upload: a backport for 1.21.1 published after the 26.3 file is not the one to check.
-fn pick(versions: &[serde_json::Value]) -> Option<&serde_json::Value> {
-    let has = |v: &serde_json::Value, loader: &str| v["loaders"].as_array().is_some_and(|l| l.iter().any(|x| x == loader));
-    let games = |v: &serde_json::Value| v["game_versions"].as_array().cloned().unwrap_or_default();
-    // A release's numbers (`26.1.2` → [26, 1, 2]); snapshots and other names don't count.
-    let release = |g: &serde_json::Value| g.as_str()?.split('.').map(|n| n.parse::<u32>().ok()).collect::<Option<Vec<_>>>();
-    let best = |v: &serde_json::Value| games(v).iter().filter_map(release).max().unwrap_or_default();
-    // The first (newest uploaded) of the versions for the newest Minecraft.
-    let newest = versions.iter().fold(None::<&serde_json::Value>, |top, v| match top {
-        Some(t) if best(t) >= best(v) => Some(t),
-        _ => Some(v),
-    })?;
-    let newest_games = games(newest);
-    let same_game = |v: &serde_json::Value| games(v).iter().any(|g| newest_games.contains(g));
-    versions.iter().find(|v| has(v, "fabric") && same_game(v)).or(Some(newest))
-}
-
-/// Why a project has no version Hopper can read: `loaders` are the ones the project has across
-/// all its versions, so a Fabric mod for older Minecraft versions isn't called Forge-only.
-fn no_version(title: &str, game: Option<&str>, loaders: &[&str]) -> String {
-    let readable = loaders.iter().any(|l| matches!(*l, "fabric" | "neoforge"));
-    let why = if readable {
-        match game {
-            Some(_) => " (its Fabric and NeoForge versions are for other Minecraft versions)",
-            None => "",
-        }
-    } else if loaders.contains(&"forge") {
-        " (it has Forge versions only: Hopper reads Fabric and NeoForge mods)"
-    } else {
-        ""
-    };
-    match game {
-        Some(g) => format!("{title} has no Fabric or NeoForge version for {g} on Modrinth{why}"),
-        None => format!("{title} has no Fabric or NeoForge version on Modrinth{why}"),
-    }
-}
-
 /// Looks `target` up on Modrinth: its project, and (when the license allows porting) its newest
 /// Fabric or NeoForge version for Minecraft `game`. Two small requests; nothing is downloaded.
 pub fn resolve(target: &str, game: Option<&str>, max_jar: u64) -> Result<Resolved, String> {
@@ -166,55 +67,13 @@ pub fn resolve(target: &str, game: Option<&str>, max_jar: u64) -> Result<Resolve
     if game.is_some_and(|g| !game_ok(g)) {
         return Err("that isn't a Minecraft version".into());
     }
-    let p = json(&format!("{API}/project/{slug}"))?;
-    if p["project_type"].as_str() != Some("mod") {
-        return Err(format!("{slug} is a {}, not a mod", p["project_type"].as_str().unwrap_or("project")));
-    }
-    let slug = p["slug"].as_str().unwrap_or(slug).to_string();
-    let project = Project {
-        title: p["title"].as_str().unwrap_or(&slug).to_string(),
-        icon_url: p["icon_url"].as_str().map(str::to_string),
-        license: p["license"]["id"].as_str().unwrap_or_default().to_string(),
-        source_url: p["source_url"].as_str().map(str::to_string),
-        slug,
-    };
-    if let Ok(report) = crate::check(&Library::default(), &project.license, None) {
-        let checked = Checked {
-            slug: project.slug.clone(),
-            title: project.title.clone(),
-            icon_url: project.icon_url.clone(),
-            version: None,
-            file: None,
-            report,
-        };
+    let p = json(&project_url(slug))?;
+    let project = read_project(&p, slug)?;
+    if let Some(checked) = stopped(&project) {
         return Ok(Resolved::Stopped(checked, project));
     }
-    let mut url = format!("{API}/project/{}/version?loaders=%5B%22fabric%22,%22neoforge%22%5D", project.slug);
-    if let Some(g) = game {
-        url += &format!("&game_versions=%5B%22{g}%22%5D");
-    }
-    let versions = json(&url)?;
-    let v = versions.as_array().and_then(|v| pick(v)).ok_or_else(|| {
-        let loaders: Vec<&str> = p["loaders"].as_array().into_iter().flatten().filter_map(|l| l.as_str()).collect();
-        no_version(&project.title, game, &loaders)
-    })?;
-    let files = v["files"].as_array().ok_or("the version has no files")?;
-    let file = files.iter().find(|f| f["primary"].as_bool() == Some(true)).or(files.first()).ok_or("the version has no files")?;
-    let file_name = file["filename"].as_str().unwrap_or("mod.jar").to_string();
-    let size = file["size"].as_u64().unwrap_or(0);
-    if size > max_jar {
-        return Err(format!("{file_name} is {} MB, more than Hopper downloads ({} MB)", size >> 20, max_jar >> 20));
-    }
-    let file_url = file["url"].as_str().ok_or("no file url")?.to_string();
-    if !file_url.starts_with("https://cdn.modrinth.com/") {
-        return Err("the file isn't on Modrinth's CDN".into());
-    }
-    let id = v["id"].as_str().unwrap_or_default().to_string();
-    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
-        return Err("Modrinth gave a version without a usable id".into());
-    }
-    let number = v["version_number"].as_str().unwrap_or_default().to_string();
-    Ok(Resolved::Ready(project, Version { id, number, file_name, file_url }))
+    let versions = json(&versions_url(&project, game))?;
+    plan(&p, project, &versions, game, max_jar)
 }
 
 /// Downloads a version's jar (at most `max` bytes) and keeps only what Hopper reads (see
@@ -249,46 +108,6 @@ impl Drop for TempFile {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
     }
-}
-
-/// Whether Hopper reads this jar entry: classes, the loader's metadata, the license, the English
-/// language file. Textures, sounds, models and the rest are left out.
-fn kept(name: &str) -> bool {
-    (name.ends_with(".class") && !name.starts_with("META-INF/"))
-        || crate::meta::Files::wants(name)
-        || (!name.contains('/') && (name.starts_with("LICENSE") || name.starts_with("COPYING")))
-        || (name.starts_with("assets/") && name.ends_with("/lang/en_us.json"))
-}
-
-/// A copy of `jar` with only the entries Hopper reads, still compressed as they were (nothing
-/// is unpacked). Bundled jars (`META-INF/jars/*.jar`) are kept by name only, empty: the checker
-/// lists them, it doesn't read them.
-pub fn slim(jar: impl Read + std::io::Seek) -> Result<Vec<u8>, String> {
-    let mut zip = zip::ZipArchive::new(jar).map_err(|e| format!("not a jar: {e}"))?;
-    let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    for i in 0..zip.len() {
-        let file = zip.by_index_raw(i).map_err(|e| e.to_string())?;
-        let name = file.name().to_string();
-        if kept(&name) {
-            out.raw_copy_file(file).map_err(|e| format!("{name}: {e}"))?;
-        } else if name.starts_with("META-INF/jars/") && name.ends_with(".jar") {
-            out.start_file(name, zip::write::SimpleFileOptions::default()).map_err(|e| e.to_string())?;
-        }
-    }
-    Ok(out.finish().map_err(|e| e.to_string())?.into_inner())
-}
-
-/// The report for a downloaded jar.
-pub fn report(library: &Library, project: &Project, version: &Version, jar: &[u8]) -> Result<Checked, String> {
-    let report = crate::check(library, &project.license, Some(jar)).map_err(|e| e.0)?;
-    Ok(Checked {
-        slug: project.slug.clone(),
-        title: project.title.clone(),
-        icon_url: project.icon_url.clone(),
-        version: Some(version.number.clone()),
-        file: Some(version.file_name.clone()),
-        report,
-    })
 }
 
 /// `https://github.com/owner/repo` (maybe with `.git` or a `/tree/...` path): owner and repo.

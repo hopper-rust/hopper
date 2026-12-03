@@ -4,7 +4,7 @@ What Hopper can do today, what comes next, and what it won't do. The order can c
 
 ## Done
 
-- **Library:** about 1,100 mappings from Fabric, NeoForge and Minecraft names to Horizon and Sunrise, each checked against their SDKs and Minecraft 26.3.
+- **Library:** about 1,480 mappings, searchable on [usehopper.dev/library](https://usehopper.dev/library), from Fabric, NeoForge and Minecraft names to Horizon and Sunrise, each checked against their SDKs and Minecraft 26.3.
 - **Checker:** reads Fabric and NeoForge mods. Paste a Modrinth link, get *easy*, *partial* or *needs a person*, on the command line and on [usehopper.dev](https://usehopper.dev). The license is checked first.
 - **Generator:** a starting Horizon project that builds, pinned to the Horizon build you pick.
 - **Converter:** turns the code inside common Fabric and NeoForge events (client tick, HUD, chat, join and leave, start and stop, and Fabric client commands) into Rust.
@@ -12,6 +12,7 @@ What Hopper can do today, what comes next, and what it won't do. The order can c
 - **NeoForge mods:** read, mapped and converted like Fabric ones: `@SubscribeEvent` and `addListener` listeners, HUD layers, chat, ticks, and the event's getters.
 - **Library from real mods:** a survey runs the checker on the 100 most downloaded Fabric and NeoForge client mods for 26.x and lists what Hopper doesn't know yet ([survey/README.md](https://github.com/hopper-rust/hopper/blob/main/survey/README.md)). Entries written from it, and about 660 generated from the SDKs by `scripts/generate_library.py`, took those mods from 0 *easy* and 5 *partial* to 4 *easy* and 13 *partial*, with *needs a person* down from 69 to 57 (26 can't be ported because of their license). As for converter rules: measured on the source of 72 of those mods, the event listeners the converter reads hold only about 100 statements in all, since mods keep their code in their own classes and in mixins. So the converter isn't where the next gains are.
 - **The big survey:** the checker ran on all 15,901 Fabric and NeoForge mods for 26.x that run on the client, on Hopper's server ([survey/all/README.md](https://github.com/hopper-rust/hopper/blob/main/survey/all/README.md)): 453 *easy*, 2,739 *partial*, 6,975 *needs a person* and 5,711 stopped by their license. It ranks the names Hopper doesn't know by how many mods use them, and the first two batches written from it (items, blocks, creative tabs, `InteractionResult`, drawing, sounds, the level, players, server commands and the most common mixin targets) move about 690 mods up a verdict, by the saved reports.
+- **Checks in the browser:** on usehopper.dev the visitor's browser asks Modrinth and reads the jar itself, with the same code as the command line (built to WebAssembly from `web/`), so a check costs Hopper's server nothing. Starter projects are still made on the server, since they read the mod's source code with the converter.
 - **Sunrise as a second target:** [Sunrise](https://playsunrise.net), a fork of Horizon, gets starter projects too (`hopper port --target sunrise`, or pick Sunrise next to *Download starter project*). They do it the Sunrise way where it differs (key presses, client commands, clipping, config files, HUD layers, toasts), and every library note was checked against Sunrise's SDK.
 
 ## Next
@@ -32,7 +33,7 @@ Most client mods change the game with mixins: 60 of the 72 open-source mods in t
 
 ## Maybe later
 
-- Running the checker in the browser, so the website doesn't need a server.
+- Starter projects in the browser too, so the website needs no server at all.
 - Quilt mods, which are close to Fabric ones.
 
 ## Not planned

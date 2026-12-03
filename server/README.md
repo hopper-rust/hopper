@@ -9,6 +9,8 @@ Hopper's website: the page, and a small JSON API.
 - `GET /api/port?mod=...&game=...&target=...&build=...`: a zip of the starting project the generator writes (the page's Download starter project button). `target` is `horizon` (the default) or `sunrise`; `build` a commit of that game's builds, the newest when left out. Refused for licenses that stop porting.
 - `GET /api/builds`: the builds a project can be pinned to, per game: `{"horizon": [...], "sunrise": [...]}`, newest first.
 - `GET /api/library`: how many mappings the library has.
+- `GET /library` and `GET /api/library/entries`: the library search page and the list it searches.
+- `GET /api/library/full` and `/web/hopper_web.js`, `/web/hopper_web_bg.wasm`: the browser checker. The check page asks Modrinth from the visitor's browser and reads the jar there, with the same code (`web/`, built to WebAssembly by `scripts/build_web.sh` and embedded when the server is built). A server built without it answers 404 for `/web/`, and the page uses `/api/check` instead, as it also does when the browser can't reach Modrinth.
 
 ## Caching
 

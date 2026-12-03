@@ -157,6 +157,21 @@ impl Library {
         Ok(Self { entries })
     }
 
+    /// The library as `/api/library/full` sends it: a JSON list of entries, each with its `id`.
+    pub fn from_json(text: &str) -> Result<Self, String> {
+        let list: Vec<serde_json::Value> = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        let entries = list
+            .into_iter()
+            .map(|v| {
+                let id = v["id"].as_str().unwrap_or_default().to_string();
+                let mut entry: Entry = serde_json::from_value(v).map_err(|e| format!("{id}: {e}"))?;
+                entry.id = id;
+                Ok(entry)
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        Ok(Self { entries })
+    }
+
     /// Every entry for `class` (and `member`): an entry with no member answers for the whole class.
     pub fn find(&self, class: &str, member: Option<&str>) -> Vec<&Entry> {
         self.entries.iter().filter(|e| e.keys().any(|(c, m)| c == class && (m.is_none() || m == member))).collect()

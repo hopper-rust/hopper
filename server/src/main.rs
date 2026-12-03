@@ -38,6 +38,9 @@ const NAV: &str = include_str!("../static/nav.html");
 const FOOTER: &str = include_str!("../static/footer.html");
 const STYLE: &str = include_str!("../static/site.css");
 const LOGO: &[u8] = include_bytes!("../../assets/logo.png");
+/// The browser checker (see `build.rs`): empty when it wasn't built.
+const WEB_JS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/hopper_web.js"));
+const WEB_WASM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/hopper_web_bg.wasm"));
 /// Where to report a security problem (RFC 9116). Renew Expires before it passes.
 const SECURITY_TXT: &str = include_str!("../static/security.txt");
 
@@ -58,6 +61,8 @@ struct App {
     library: Library,
     /// Every mapping as the library page searches it, made once at startup.
     library_list: Vec<u8>,
+    /// Every entry in full, for the browser checker.
+    library_full: Vec<u8>,
     ports: Ports,
     cache: Cache,
     /// Link and Minecraft version → what Modrinth said, for [`cache::LOOKUP`].
@@ -273,6 +278,27 @@ async fn library_entries(State(app): State<Arc<App>>) -> Response {
         .into_response()
 }
 
+async fn full_library(State(app): State<Arc<App>>) -> Response {
+    ([(header::CONTENT_TYPE, "application/json"), (header::CACHE_CONTROL, "public, max-age=600")], app.library_full.clone())
+        .into_response()
+}
+
+/// A browser checker file, or 404 when the server was built without it.
+fn web_file(bytes: &'static [u8], kind: &'static str) -> Response {
+    if bytes.is_empty() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    ([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "public, max-age=600")], bytes).into_response()
+}
+
+async fn web_js() -> Response {
+    web_file(WEB_JS, "text/javascript; charset=utf-8")
+}
+
+async fn web_wasm() -> Response {
+    web_file(WEB_WASM, "application/wasm")
+}
+
 /// The builds a port can target, per game, newest first: `{"horizon": [...], "sunrise": [...]}`.
 async fn build_list() -> Response {
     let mut out = serde_json::Map::new();
@@ -418,10 +444,12 @@ async fn main() -> Result<(), String> {
         roadmap: layout(&roadmap::render(ROADMAP).fill(ROADMAP_PAGE), "roadmap"),
     };
     let library_list = library_list(&library);
+    let library_full = serde_json::to_vec(&library.entries).map_err(|e| e.to_string())?;
     let app = Arc::new(App {
         pages,
         library,
         library_list,
+        library_full,
         ports,
         cache: Cache::new(a.cache, stamp),
         lookups: Mutex::default(),
@@ -441,6 +469,9 @@ async fn main() -> Result<(), String> {
         .route("/library", get(library_page))
         .route("/api/library", get(library_stats))
         .route("/api/library/entries", get(library_entries))
+        .route("/api/library/full", get(full_library))
+        .route("/web/hopper_web.js", get(web_js))
+        .route("/web/hopper_web_bg.wasm", get(web_wasm))
         .route("/api/ports", get(port_list))
         .route("/api/builds", get(build_list))
         .layer(middleware::from_fn(no_www))

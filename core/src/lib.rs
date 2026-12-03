@@ -11,6 +11,7 @@ pub mod generate;
 pub mod library;
 pub mod license;
 pub mod meta;
+pub mod mod_page;
 #[cfg(feature = "modrinth")]
 pub mod modrinth;
 #[cfg(all(feature = "modrinth", feature = "convert"))]
