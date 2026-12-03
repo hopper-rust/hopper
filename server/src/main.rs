@@ -7,6 +7,7 @@
 mod cache;
 mod limit;
 mod roadmap;
+mod survey;
 
 use axum::extract::Request;
 use axum::extract::{Query, State};
@@ -31,6 +32,7 @@ const CHECK_PAGE: &str = include_str!("../static/index.html");
 const DOCS_PAGE: &str = include_str!("../static/docs.html");
 const PORTS_PAGE: &str = include_str!("../static/ports.html");
 const LIBRARY_PAGE: &str = include_str!("../static/library.html");
+const SURVEY_PAGE: &str = include_str!("../static/survey.html");
 const ROADMAP_PAGE: &str = include_str!("../static/roadmap.html");
 /// The roadmap's text: the page is made from it, so ROADMAP.md stays the one place to edit.
 const ROADMAP: &str = include_str!("../../ROADMAP.md");
@@ -41,6 +43,8 @@ const LOGO: &[u8] = include_bytes!("../../assets/logo.png");
 /// The browser checker (see `build.rs`): empty when it wasn't built.
 const WEB_JS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/hopper_web.js"));
 const WEB_WASM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/hopper_web_bg.wasm"));
+/// Runs the browser checker off the page.
+const CHECK_WORKER: &str = include_str!("../static/check-worker.js");
 /// Where to report a security problem (RFC 9116). Renew Expires before it passes.
 const SECURITY_TXT: &str = include_str!("../static/security.txt");
 
@@ -63,6 +67,8 @@ struct App {
     library_list: Vec<u8>,
     /// Every entry in full, for the browser checker.
     library_full: Vec<u8>,
+    /// The survey page's lists (`survey.rs`).
+    survey: Vec<u8>,
     ports: Ports,
     cache: Cache,
     /// Link and Minecraft version → what Modrinth said, for [`cache::LOOKUP`].
@@ -295,6 +301,10 @@ async fn web_js() -> Response {
     web_file(WEB_JS, "text/javascript; charset=utf-8")
 }
 
+async fn check_worker() -> Response {
+    web_file(if WEB_JS.is_empty() { &[] } else { CHECK_WORKER.as_bytes() }, "text/javascript; charset=utf-8")
+}
+
 async fn web_wasm() -> Response {
     web_file(WEB_WASM, "application/wasm")
 }
@@ -343,6 +353,7 @@ struct Pages {
     docs: String,
     ports: String,
     library: String,
+    survey: String,
     roadmap: String,
 }
 
@@ -370,6 +381,15 @@ async fn ports_page(State(app): State<Arc<App>>) -> Response {
 
 async fn library_page(State(app): State<Arc<App>>) -> Response {
     html(&app.pages.library)
+}
+
+async fn survey_page(State(app): State<Arc<App>>) -> Response {
+    html(&app.pages.survey)
+}
+
+async fn survey_data(State(app): State<Arc<App>>) -> Response {
+    ([(header::CONTENT_TYPE, "application/json"), (header::CACHE_CONTROL, "public, max-age=600")], app.survey.clone())
+        .into_response()
 }
 
 async fn roadmap_page(State(app): State<Arc<App>>) -> Response {
@@ -441,15 +461,18 @@ async fn main() -> Result<(), String> {
         docs: layout(DOCS_PAGE, "docs"),
         ports: layout(PORTS_PAGE, "ports"),
         library: layout(LIBRARY_PAGE, "library"),
+        survey: layout(SURVEY_PAGE, "survey"),
         roadmap: layout(&roadmap::render(ROADMAP).fill(ROADMAP_PAGE), "roadmap"),
     };
     let library_list = library_list(&library);
+    let survey = survey::page_data(&library);
     let library_full = serde_json::to_vec(&library.entries).map_err(|e| e.to_string())?;
     let app = Arc::new(App {
         pages,
         library,
         library_list,
         library_full,
+        survey,
         ports,
         cache: Cache::new(a.cache, stamp),
         lookups: Mutex::default(),
@@ -467,11 +490,14 @@ async fn main() -> Result<(), String> {
         .route("/api/check", get(check))
         .route("/api/port", get(port))
         .route("/library", get(library_page))
+        .route("/survey", get(survey_page))
+        .route("/api/survey", get(survey_data))
         .route("/api/library", get(library_stats))
         .route("/api/library/entries", get(library_entries))
         .route("/api/library/full", get(full_library))
         .route("/web/hopper_web.js", get(web_js))
         .route("/web/hopper_web_bg.wasm", get(web_wasm))
+        .route("/web/check-worker.js", get(check_worker))
         .route("/api/ports", get(port_list))
         .route("/api/builds", get(build_list))
         .layer(middleware::from_fn(no_www))

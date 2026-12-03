@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The survey</title>
+<meta name="description" content="Every Fabric and NeoForge client mod for Minecraft 26.x, checked by Hopper: the mods ready to port, and the mappings that would help the most mods.">
+<link rel="icon" href="/logo.png">
+<link rel="stylesheet" href="/site.css">
+<style>
+  .lead { color: var(--muted); margin: 8px 0 20px; }
+  h2 { margin: 36px 0 4px; font-size: 22px; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 16px 0 4px; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+  .stat b { display: block; font-size: 24px; line-height: 1.2; }
+  .stat span { color: var(--muted); font-size: 14px; }
+  .s-easy b { color: var(--direct); } .s-partial b { color: var(--partial); } .s-needs b { color: var(--accent); } .s-license b { color: var(--missing); }
+  @media (max-width: 560px) { .stats { grid-template-columns: 1fr 1fr; } }
+  .seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin: 10px 0 12px; }
+  .seg button { font: inherit; font-size: 14px; padding: 5px 12px; border: 0; background: var(--card); color: var(--muted); cursor: pointer; }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button[aria-pressed="true"] { background: var(--ink); color: var(--bg); font-weight: 600; }
+  .rows { background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .row { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-top: 1px solid var(--line); }
+  .row:first-child { border-top: 0; }
+  .row .n { color: var(--muted); font-size: 13px; width: 28px; text-align: right; flex: none; }
+  .row .main { flex: 1; min-width: 0; }
+  .row .title { font-weight: 600; overflow-wrap: anywhere; }
+  .row .sub { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+  .row .go { flex: none; font-size: 14px; }
+  .bar { height: 6px; border-radius: 3px; background: var(--soft); margin-top: 5px; }
+  .bar i { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
+  .show-more { margin: 12px auto 0; display: block; font: inherit; font-size: 15px; padding: 8px 18px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); cursor: pointer; }
+  .show-more[hidden] { display: none; }
+  .note { color: var(--muted); font-size: 14px; margin: 4px 0 0; }
+</style>
+</head>
+<body>
+<!--NAV-->
+<main>
+  <h1>The survey</h1>
+  <p class="lead" id="lead">Hopper checked every Fabric and NeoForge mod for Minecraft 26.x that runs on the client.</p>
+  <div class="stats" id="stats"></div>
+
+  <h2 id="ready">Ready to port</h2>
+  <p class="note">Mods whose license allows porting and that Hopper knows best, the most downloaded first. <strong>Easy</strong>: Hopper knows almost everything they use. <strong>Partial</strong>: a good part, the ones with the fewest unknown names first. Check one to get its starter project.</p>
+  <div class="seg" role="group" aria-label="Verdict" data-list="ready">
+    <button type="button" data-v="easy">Easy</button><button type="button" data-v="partial">Partial</button>
+  </div>
+  <div class="rows" id="ready-rows"></div>
+  <button class="show-more" type="button" id="ready-more" hidden>Show more</button>
+
+  <h2 id="wanted">Most wanted mappings</h2>
+  <p class="note">Names many mods use that Hopper doesn't know yet, by how many mods use them. Each mapping someone adds helps every one of those mods. Names mapped since the survey are left out. <a href="https://github.com/hopper-rust/hopper/blob/main/CONTRIBUTING.md">How to add a mapping</a>.</p>
+  <div class="seg" role="group" aria-label="Kind" data-list="wanted">
+    <button type="button" data-v="members">Methods and fields</button><button type="button" data-v="mixins">Mixin targets</button><button type="button" data-v="missing">No Horizon API yet</button>
+  </div>
+  <div class="rows" id="wanted-rows"></div>
+  <button class="show-more" type="button" id="wanted-more" hidden>Show more</button>
+</main>
+<!--FOOTER-->
+<script>
+const PAGE = 25;
+const state = { ready: "easy", wanted: "members", readyShown: PAGE, wantedShown: PAGE };
+let data = null;
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function link(text, href) { const a = el("a", "", text); a.href = href; return a; }
+function count(n) {
+  if (n >= 1e6) return (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + "M";
+  if (n >= 1e3) return Math.round(n / 1e3) + "k";
+  return String(n);
+}
+// `a.b.Item$Properties#<init>` reads as `Item.Properties` (its constructor).
+function short(name) {
+  const [cls, member] = name.split("#");
+  const simple = cls.slice(cls.lastIndexOf(".") + 1).replace(/\$/g, ".");
+  if (!member) return simple;
+  return member === "<init>" ? simple + " (new)" : simple + "." + member;
+}
+
+function stats() {
+  const v = data.verdicts, total = Object.values(v).reduce((a, b) => a + b, 0);
+  document.getElementById("lead").textContent = "On " + data.date + ", Hopper checked all " + total.toLocaleString() + " Fabric and NeoForge mods for Minecraft 26.x that run on the client.";
+  const box = document.getElementById("stats");
+  for (const [cls, n, label] of [["s-easy", v.easy, "easy"], ["s-partial", v.partial, "partial"], ["s-needs", v.needs_a_person, "need a person"], ["s-license", v.cant_port, "stopped by their license"]]) {
+    const s = el("div", "stat " + cls);
+    s.append(el("b", "", (n || 0).toLocaleString()), el("span", "", label));
+    box.append(s);
+  }
+}
+
+function drawReady() {
+  const list = data[state.ready] || [];
+  const rows = list.slice(0, state.readyShown).map((m, i) => {
+    const row = el("div", "row");
+    const main = el("div", "main");
+    main.append(link(m.title, "https://modrinth.com/mod/" + encodeURIComponent(m.slug)));
+    main.firstChild.className = "title";
+    const sub = [m.loader === "neoforge" ? "NeoForge" : "Fabric", count(m.downloads) + " downloads"];
+    if (state.ready === "partial") sub.push(m.unknown === 0 ? "every name known" : m.unknown + (m.unknown === 1 ? " unknown name" : " unknown names"));
+    main.append(el("div", "sub", sub.join(" · ")));
+    const go = link("Check", "/?mod=" + encodeURIComponent(m.slug));
+    go.className = "go";
+    row.append(el("span", "n", String(i + 1)), main, go);
+    return row;
+  });
+  document.getElementById("ready-rows").replaceChildren(...rows);
+  document.getElementById("ready-more").hidden = list.length <= state.readyShown;
+}
+
+function drawWanted() {
+  const list = data[state.wanted] || [];
+  const top = list.length ? list[0][1] : 1;
+  const rows = list.slice(0, state.wantedShown).map(([name, mods], i) => {
+    const row = el("div", "row");
+    const main = el("div", "main");
+    if (state.wanted === "missing") {
+      main.append(el("div", "title", name.replace(/^[^/]+\//, "").replace(/-/g, " ")));
+      main.append(el("div", "sub", mods.toLocaleString() + " mods need this from Horizon"));
+    } else {
+      main.append(el("div", "title", short(name)));
+      main.append(el("div", "sub expert", name));
+      main.append(el("div", "sub", mods.toLocaleString() + " mods"));
+    }
+    const bar = el("div", "bar"), fill = el("i");
+    fill.style.width = Math.max(2, Math.round((mods / top) * 100)) + "%";
+    bar.append(fill);
+    main.append(bar);
+    const go = state.wanted === "missing"
+      ? link("Details", "https://github.com/hopper-rust/hopper/blob/main/library/" + name + ".toml")
+      : link("Search", "/library?q=" + encodeURIComponent(short(name).replace(" (new)", "")));
+    go.className = "go";
+    row.append(el("span", "n", String(i + 1)), main, go);
+    return row;
+  });
+  document.getElementById("wanted-rows").replaceChildren(...rows);
+  document.getElementById("wanted-more").hidden = list.length <= state.wantedShown;
+}
+
+function draw() {
+  document.querySelectorAll(".seg").forEach((g) => g.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === state[g.dataset.list]))));
+  drawReady();
+  drawWanted();
+}
+
+document.querySelectorAll(".seg").forEach((g) => g.addEventListener("click", (ev) => {
+  const b = ev.target.closest("button");
+  if (!b) return;
+  state[g.dataset.list] = b.dataset.v;
+  state[g.dataset.list + "Shown"] = PAGE;
+  draw();
+}));
+document.getElementById("ready-more").addEventListener("click", () => { state.readyShown += PAGE; drawReady(); });
+document.getElementById("wanted-more").addEventListener("click", () => { state.wantedShown += PAGE; drawWanted(); });
+
+fetch("/api/survey").then((r) => r.json()).then((d) => {
+  if (!d.verdicts) throw new Error();
+  data = d;
+  stats();
+  draw();
+}).catch(() => {
+  document.getElementById("ready-rows").replaceChildren(el("div", "row", "Couldn't load the survey."));
+});
+</script>
+</body>
+</html>

@@ -10,7 +10,8 @@ Hopper's website: the page, and a small JSON API.
 - `GET /api/builds`: the builds a project can be pinned to, per game: `{"horizon": [...], "sunrise": [...]}`, newest first.
 - `GET /api/library`: how many mappings the library has.
 - `GET /library` and `GET /api/library/entries`: the library search page and the list it searches.
-- `GET /api/library/full` and `/web/hopper_web.js`, `/web/hopper_web_bg.wasm`: the browser checker. The check page asks Modrinth from the visitor's browser and reads the jar there, with the same code (`web/`, built to WebAssembly by `scripts/build_web.sh` and embedded when the server is built). A server built without it answers 404 for `/web/`, and the page uses `/api/check` instead, as it also does when the browser can't reach Modrinth.
+- `GET /survey` and `GET /api/survey`: the mods ready to port and the most wanted mappings, from `survey/all/survey.json` (embedded when the server is built), leaving out names the library maps by now.
+- `GET /api/library/full` and `/web/hopper_web.js`, `/web/hopper_web_bg.wasm`, `/web/check-worker.js`: the browser checker, which runs in a background worker. The check page asks Modrinth from the visitor's browser and reads the jar there, with the same code (`web/`, built to WebAssembly by `scripts/build_web.sh` and embedded when the server is built). A server built without it answers 404 for `/web/`, and the page uses `/api/check` instead, as it also does when the browser can't reach Modrinth.
 
 ## Caching
 

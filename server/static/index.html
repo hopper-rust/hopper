@@ -283,48 +283,36 @@ function unreadable(res) {
   return "Hopper's server didn't answer properly (HTTP " + res.status + "). Try again in a minute; if it keeps happening, tell us on Discord.";
 }
 
-// The checker in this browser (/web/, built from web/): the page asks Modrinth itself and reads
-// the jar here, so a check costs Hopper's server nothing. Null when it can't load (an old
-// browser, or a server built without it); checks then go to the server.
-let browserChecker;
-function loadBrowserChecker() {
-  browserChecker ??= (async () => {
-    if (typeof WebAssembly !== "object") return null;
-    const mod = await import("/web/hopper_web.js");
-    await mod.default({ module_or_path: "/web/hopper_web_bg.wasm" });
-    const lib = await fetch("/api/library/full");
-    if (!lib.ok) return null;
-    return { mod, checker: new mod.Checker(await lib.text()) };
-  })().catch(() => null);
-  return browserChecker;
-}
-
-// Thrown when Modrinth couldn't be reached from the browser: the server tries instead.
+// The checker in this browser (/web/check-worker.js, built from web/): it asks Modrinth itself
+// and reads the jar in a background worker, so a check costs Hopper's server nothing and the page
+// never freezes. When it can't run (an old browser, a server built without it) or can't reach
+// Modrinth, the server checks instead.
 class Unreachable extends Error {}
 
-async function modrinth(url) {
-  let res;
-  try { res = await fetch(url); } catch (e) { throw new Unreachable(); }
-  if (res.status === 404) throw new Error("not found on Modrinth");
-  if (!res.ok) throw new Unreachable();
-  return res;
-}
-
-async function checkHere(w, target, game, say) {
-  const slug = w.mod.slug(target);
-  if (!slug) throw new Error("That isn't a Modrinth link or project name.");
-  const g = game || undefined;
-  say("Asking Modrinth…");
-  const project = await (await modrinth(w.mod.project_url(slug))).text();
-  const step = JSON.parse(w.checker.start(project, slug, g));
-  if (step.report) return step.report;
-  const versions = await (await modrinth(step.versions_url)).text();
-  const file = JSON.parse(w.checker.pick(project, slug, versions, g));
-  say("Downloading " + file.file_name + " from Modrinth…");
-  const jar = new Uint8Array(await (await modrinth(file.file_url)).arrayBuffer());
-  say("Reading the mod…");
-  await new Promise((r) => setTimeout(r, 0)); // let the message show before the work starts
-  return JSON.parse(w.checker.check(project, slug, versions, g, jar));
+let worker = null;
+function checkHere(target, game, say) {
+  return new Promise((resolve, reject) => {
+    try {
+      worker ??= new Worker("/web/check-worker.js", { type: "module" });
+    } catch (e) {
+      return reject(new Unreachable());
+    }
+    const done = (fn, value) => { worker.onmessage = worker.onerror = null; fn(value); };
+    worker.onmessage = (ev) => {
+      const m = ev.data;
+      if (m.say) say(m.say);
+      else if (m.done) done(resolve, m.done);
+      else if (m.error) done(reject, new Error(m.error));
+      else done(reject, new Unreachable());
+    };
+    worker.onerror = (ev) => {
+      ev.preventDefault();
+      worker.terminate();
+      worker = null;
+      reject(new Unreachable());
+    };
+    worker.postMessage({ target, game });
+  });
 }
 
 async function checkOnServer(target, game) {
@@ -342,11 +330,9 @@ async function check(target, game) {
   const say = (text) => out.replaceChildren(el("div", "card small", text));
   say("Asking Modrinth and reading the mod…");
   try {
-    const w = await loadBrowserChecker();
     let body;
     try {
-      if (!w) throw new Unreachable();
-      body = await checkHere(w, target, game, say);
+      body = await checkHere(target, game, say);
     } catch (e) {
       if (!(e instanceof Unreachable)) throw e;
       say("Asking Modrinth and reading the mod…");
