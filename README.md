@@ -19,10 +19,8 @@
   <img src="https://img.shields.io/badge/AI-none%2C%20plain%20rules-3a3d42" alt="No AI: plain rules">
 </p>
 
-<h1 align="center">Hopper</h1>
-
 <p align="center">
-  <b>Port Fabric and NeoForge client mods to <a href="https://github.com/horizon-rust/horizon">Horizon</a> and <a href="https://playsunrise.net">Sunrise</a>.</b><br>
+  Hopper helps port Fabric and NeoForge client mods (Java, Kotlin) to <a href="https://github.com/horizon-rust/horizon">Horizon</a> and <a href="https://playsunrise.net">Sunrise</a> native mods (Rust).<br>
   Paste a Modrinth link: Hopper checks the license, says how much of the mod it knows,<br>
   and writes a Rust starter project with the hooks in place and TODOs for the rest.
 </p>
@@ -71,16 +69,12 @@
 
 <h2 align="center">On the command line</h2>
 
-<div align="center">
-
 ```sh
 cargo run -q -p hopper-cli -- check https://modrinth.com/mod/commandkeys
 cargo run -q -p hopper-cli -- port https://modrinth.com/mod/commandkeys --out commandkeys-horizon
 cargo run -q -p hopper-cli -- port https://modrinth.com/mod/commandkeys --out commandkeys-sunrise --target sunrise
 cargo run -q -p hopper-cli -- convert path/to/mod/src   # try the converter's rules on Java source
 ```
-
-</div>
 
 <p align="center">The website runs from <code>server/</code>; checks run in your browser, with Hopper's checker built to WebAssembly (<code>web/</code>).</p>
 
