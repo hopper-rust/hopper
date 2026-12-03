@@ -16,7 +16,8 @@
   form { display: flex; flex-wrap: wrap; gap: 8px; margin: 24px auto 8px; max-width: 640px; }
   input { font: inherit; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); }
   #mod { flex: 1 1 320px; min-width: 0; }
-  #game { width: 110px; }
+  select#game { font: inherit; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); cursor: pointer; }
+  @media (max-width: 640px) { select#game { flex: 1; } }
   button { font: inherit; font-weight: 600; padding: 10px 18px; border: 0; border-radius: 8px; background: var(--accent); color: var(--accent-ink); cursor: pointer; }
   button:disabled { opacity: .6; cursor: wait; }
   .port { margin-top: 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
@@ -114,7 +115,14 @@
 
   <form id="form">
     <input id="mod" name="mod" placeholder="https://modrinth.com/mod/..." autocomplete="off" required aria-label="Modrinth link or project name">
-    <input id="game" name="game" value="26.3" aria-label="Minecraft version" title="Minecraft version">
+    <select id="game" name="game" aria-label="Minecraft version" title="The Minecraft version whose file Hopper checks">
+      <option value="26.3" selected>Minecraft 26.3</option>
+      <option value="26.2">Minecraft 26.2</option>
+      <option value="26.1.2">Minecraft 26.1.2</option>
+      <option value="26.1.1">Minecraft 26.1.1</option>
+      <option value="26.1">Minecraft 26.1</option>
+      <option value="">Newest file</option>
+    </select>
     <button id="go">Check</button>
   </form>
   <div class="examples">Try <a href="?mod=no-mining-cooldown">No Mining Cooldown</a>, <a href="?mod=commandkeys">CommandKeys</a> or <a href="?mod=sodium">Sodium</a>.</div>
@@ -419,6 +427,23 @@ async function checkOnServer(target, game) {
   return body;
 }
 
+// The Minecraft version menu: the list above, plus any newer 26.x or later release Modrinth knows,
+// and a version from the address that isn't in it. Horizon and Sunrise play 26.3, the default.
+function versionOption(v) {
+  const sel = $("game");
+  if (![...sel.options].some((o) => o.value === v)) {
+    const o = el("option", "", "Minecraft " + v);
+    o.value = v;
+    const newer = [...sel.options].find((x) => x.value && x.value.localeCompare(v, undefined, { numeric: true }) < 0);
+    sel.insertBefore(o, newer || sel.lastElementChild);
+  }
+}
+fetch("https://api.modrinth.com/v2/tag/game_version").then((r) => r.json()).then((list) => {
+  for (const g of list) {
+    if (g.version_type === "release" && parseInt(g.version, 10) >= 26) versionOption(g.version);
+  }
+}).catch(() => {});
+
 // The survey's numbers and its most downloaded easy mods, under the form until a check runs.
 function count(n) {
   if (n >= 1e6) return (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + "M";
@@ -485,7 +510,11 @@ $("form").addEventListener("submit", (ev) => {
 const start = new URLSearchParams(location.search);
 if (start.get("mod")) {
   $("mod").value = start.get("mod");
-  if (start.get("game") !== null) $("game").value = start.get("game");
+  if (start.get("game") !== null) {
+    const g = start.get("game");
+    if (g) versionOption(g);
+    $("game").value = g;
+  }
   check($("mod").value, $("game").value.trim());
 }
 </script>
