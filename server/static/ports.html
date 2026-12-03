@@ -16,7 +16,21 @@
   .port .from { color: var(--muted); font-size: 14px; margin-top: 2px; }
   .port .meta { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 10px; font-size: 14px; color: var(--muted); }
   .port p { margin: 8px 0 0; font-size: 14px; }
-  .empty { background: var(--card); border: 1px dashed var(--line); border-radius: 12px; padding: 24px; text-align: center; color: var(--muted); }
+  .empty { background: var(--card); border: 1px dashed var(--line); border-radius: 12px; padding: 28px 20px; text-align: center; color: var(--muted); }
+  .empty strong { display: block; color: var(--ink); font-size: 17px; margin-bottom: 4px; }
+  .empty .icon { font-size: 30px; line-height: 1; margin-bottom: 10px; }
+  .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 16px; }
+  .btn { display: inline-block; padding: 9px 16px; border-radius: 8px; font-weight: 600; font-size: 15px; text-decoration: none; border: 1px solid var(--line); color: var(--ink); background: var(--bg); }
+  .btn:hover { border-color: var(--muted); }
+  .btn.main { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  h2.center { text-align: center; margin: 44px 0 4px; font-size: 20px; }
+  .sub-lead { text-align: center; color: var(--muted); font-size: 14px; margin: 0 0 14px; }
+  .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; counter-reset: step; }
+  .step { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; text-align: center; }
+  .step b { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-bottom: 4px; }
+  .step b::before { counter-increment: step; content: counter(step); display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 99px; background: var(--accent); color: var(--accent-ink); font-size: 13px; }
+  .step p { margin: 0; font-size: 14px; color: var(--muted); }
+  @media (max-width: 640px) { .steps { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
@@ -25,7 +39,14 @@
   <h1>Finished ports</h1>
   <p class="lead">Fabric and NeoForge mods someone already ported to Horizon, tested in game and published on the Horizon mod registry. Install them from the Horizon launcher.</p>
   <div id="list" class="list"><div class="empty">Loading…</div></div>
-  <p class="lead" style="margin-top:24px">Ported a mod? <a href="https://github.com/hopper-rust/hopper/blob/main/ports/README.md">Add it to the list</a>.</p>
+
+  <h2 class="center">How a mod gets here</h2>
+  <p class="sub-lead">Anyone can port a mod. Hopper does the first part for you.</p>
+  <div class="steps">
+    <div class="step"><b>Pick a mod</b><p>Check it on Hopper, or start from the <a href="/survey#ready">mods ready to port</a>.</p></div>
+    <div class="step"><b>Port and test</b><p>Download the starter project, fill in its TODOs, and test it in game.</p></div>
+    <div class="step"><b>Publish and add it</b><p>Publish it on the Horizon mod registry, then <a href="https://github.com/hopper-rust/hopper/blob/main/ports/README.md">add it to this list</a>.</p></div>
+  </div>
 </main>
 <!--FOOTER-->
 <script>
@@ -39,7 +60,16 @@ fetch("/api/ports").then((r) => r.json()).then((l) => {
   const list = document.getElementById("list");
   list.replaceChildren();
   if (!l.ports.length) {
-    list.append(el("div", "empty", "No finished ports yet. The first ones are being tested."));
+    const box = el("div", "empty");
+    box.append(el("div", "icon", "🛠️"), el("strong", "", "No finished ports yet"), "The first ones are being tested. Yours could be the first on the list.");
+    const actions = el("div", "actions");
+    const find = el("a", "btn main", "Find a mod to port");
+    find.href = "/survey#ready";
+    const add = el("a", "btn", "Add your port");
+    add.href = "https://github.com/hopper-rust/hopper/blob/main/ports/README.md";
+    actions.append(find, add);
+    box.append(actions);
+    list.append(box);
     return;
   }
   for (const p of l.ports) {

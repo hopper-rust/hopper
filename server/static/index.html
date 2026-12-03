@@ -38,6 +38,25 @@
   .mod a { color: inherit; }
   .small { font-size: 14px; color: var(--muted); }
   .verdict { margin: 18px 0 4px; font-size: 22px; font-weight: 700; }
+  /* The result's header and verdict panel. */
+  .mod { justify-content: space-between; flex-wrap: wrap; }
+  .mod .who { display: flex; gap: 14px; align-items: center; min-width: 0; }
+  .pill { padding: 4px 12px; border-radius: 99px; font-weight: 700; font-size: 14px; }
+  .p-easy { color: var(--direct); background: var(--direct-bg); } .p-partial { color: var(--partial); background: var(--partial-bg); }
+  .p-needs_a_person { color: var(--accent); background: var(--soft); } .p-cant_port { color: var(--missing); background: var(--missing-bg); }
+  .panel { margin-top: 16px; padding: 16px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); }
+  .panel .verdict { margin: 0 0 4px; }
+  .panel .plain { margin: 0; }
+  .known { margin-top: 14px; }
+  .known .line { font-size: 14px; margin-bottom: 6px; }
+  .known .line b { font-size: 16px; }
+  .meter { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: var(--soft); }
+  .meter i { display: block; height: 100%; }
+  .meter .m-ok { background: var(--direct); } .meter .m-missing { background: var(--missing); } .meter .m-new { background: var(--unknown); opacity: .5; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: 13px; color: var(--muted); }
+  .legend span::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; background: var(--k); }
+  .section { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .section h3 { margin: 0 0 6px; }
   .v-easy { color: var(--direct); } .v-partial { color: var(--partial); } .v-needs_a_person { color: var(--accent); } .v-cant_port { color: var(--missing); }
   h3 { margin: 22px 0 8px; font-size: 16px; }
   .badge { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: 13px; font-weight: 600; white-space: nowrap; }
@@ -146,33 +165,38 @@ function render(c) {
   const out = $("out");
   out.replaceChildren();
   const r = c.report, card = el("div", "card");
-  const mod = el("div", "mod");
-  if (c.icon_url) { const i = el("img"); i.src = c.icon_url; i.alt = ""; mod.append(i); }
+  const mod = el("div", "mod"), who = el("div", "who");
+  if (c.icon_url) { const i = el("img"); i.src = c.icon_url; i.alt = ""; who.append(i); }
   const name = el("div");
   const h = el("h2"); const a = el("a", "", c.title);
   a.href = "https://modrinth.com/mod/" + encodeURIComponent(c.slug); h.append(a);
   name.append(h);
   if (c.file) name.append(el("div", "small", c.version + " · " + c.file));
-  mod.append(name); card.append(mod);
+  who.append(name);
+  mod.append(who, el("span", "pill p-" + r.verdict, VERDICT[r.verdict] || r.verdict));
+  card.append(mod);
   for (const p of portsOf(c.slug)) card.append(portedBanner(p));
 
-  card.append(el("div", "verdict v-" + r.verdict, VERDICT[r.verdict] || r.verdict));
-  card.append(el("p", "plain normal", MEANING[r.verdict] || ""));
-  card.append(el("div", "small expert", r.summary));
+  // The verdict, what it means, and how much of the mod Hopper knows.
+  const panel = el("div", "panel");
+  panel.append(el("div", "verdict v-" + r.verdict, VERDICT[r.verdict] || r.verdict));
+  panel.append(el("p", "plain normal", MEANING[r.verdict] || ""));
+  panel.append(el("div", "small expert", r.summary));
+  if (r.scan && r.verdict !== "cant_port") panel.append(knownMeter(r.scan));
+  card.append(panel);
   if (r.scan && r.verdict !== "cant_port") card.append(portButton(c));
 
-  card.append(el("h3", "", "License"));
+  const licBox = el("div", "section");
+  licBox.append(el("h3", "", "License"));
   const lic = el("div");
   lic.append(el("span", "badge b-" + r.license.verdict, LICENSE[r.license.verdict]), " ", el("code", "", r.license.id || "none"));
-  card.append(lic, el("p", "notes", r.license.reason));
+  licBox.append(lic, el("p", "notes", r.license.reason));
+  card.append(licBox);
 
   const s = r.scan;
   if (s) {
-    const known = s.mapped.length, unknown = s.unknown.length + s.unknown_mixins.length;
-    card.append(el("p", "small normal", "Hopper recognises " + known + " things this mod uses" + (unknown ? ", and " + unknown + " are new to it" : "") + ". Switch to Expert for the full list."));
-  }
-  if (s) {
-    const st = el("div", "stats expert");
+    card.append(el("p", "small normal section", "Switch to Expert at the top for every name this mod uses and what it maps to."));
+    const st = el("div", "stats expert section");
     st.append(el("span", "", s.loader === "neoforge" ? "NeoForge" : "Fabric"), el("span", "", s.classes + " classes"), el("span", "", s.mixins + " mixins"),
       el("span", "", "side: " + (s.environment === "*" ? "client and server" : s.environment)));
     if (s.bundled.length) st.append(el("span", "", "bundles " + s.bundled.length + " jars (not checked)"));
@@ -221,6 +245,32 @@ function render(c) {
     }
   }
   out.append(card);
+}
+
+// A bar of what the mod uses: names that work on Horizon, ones with no Horizon API yet, and new ones.
+function knownMeter(s) {
+  const ok = s.mapped.filter((m) => m.status !== "missing").length;
+  const missing = s.mapped.length - ok;
+  const unknown = s.unknown.length + s.unknown_mixins.length;
+  const total = ok + missing + unknown;
+  const box = el("div", "known");
+  if (!total) { box.append(el("div", "line small", "Hopper found nothing it reads in this mod's code.")); return box; }
+  const line = el("div", "line");
+  line.append(el("b", "", Math.round((ok / total) * 100) + "%"), " of what this mod uses works on Horizon (" + ok + " of " + total + ")");
+  const meter = el("div", "meter");
+  meter.setAttribute("role", "img");
+  meter.setAttribute("aria-label", ok + " work, " + missing + " have no Horizon API yet, " + unknown + " are new to Hopper");
+  for (const [cls, n] of [["m-ok", ok], ["m-missing", missing], ["m-new", unknown]]) {
+    if (!n) continue;
+    const i = el("i", cls); i.style.width = (n / total) * 100 + "%"; meter.append(i);
+  }
+  const legend = el("div", "legend");
+  for (const [color, n, text] of [["var(--direct)", ok, "work"], ["var(--missing)", missing, "no Horizon API yet"], ["color-mix(in srgb, var(--unknown) 50%, transparent)", unknown, "new to Hopper"]]) {
+    if (!n) continue;
+    const sp = el("span", "", n + " " + text); sp.style.setProperty("--k", color); legend.append(sp);
+  }
+  box.append(line, meter, legend);
+  return box;
 }
 
 // Finished ports, from ports/ in the repository.
