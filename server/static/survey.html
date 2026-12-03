@@ -32,28 +32,41 @@
   .bar i { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
   .show-more { margin: 12px auto 0; display: block; font: inherit; font-size: 15px; padding: 8px 18px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); cursor: pointer; }
   .show-more[hidden] { display: none; }
-  .note { color: var(--muted); font-size: 14px; margin: 4px 0 0; }
+  .note { color: var(--muted); font-size: 14px; margin: 4px auto 0; max-width: 640px; }
+  .find { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 12px; margin: 14px 0 12px; }
+  .find input { flex: 1 1 260px; max-width: 420px; font: inherit; font-size: 15px; padding: 7px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); }
+  .find .seg { margin: 0; }
+  .center { text-align: center; }
+  .empty-row { padding: 18px 14px; text-align: center; color: var(--muted); font-size: 14px; }
 </style>
 </head>
 <body>
 <!--NAV-->
 <main>
-  <h1>The survey</h1>
-  <p class="lead" id="lead">Hopper checked every Fabric and NeoForge mod for Minecraft 26.x that runs on the client.</p>
+  <h1 class="center">The survey</h1>
+  <p class="lead center" id="lead">Hopper checked every Fabric and NeoForge mod for Minecraft 26.x that runs on the client.</p>
   <div class="stats" id="stats"></div>
 
-  <h2 id="ready">Ready to port</h2>
-  <p class="note">Mods whose license allows porting and that Hopper knows best, the most downloaded first. <strong>Easy</strong>: Hopper knows almost everything they use. <strong>Partial</strong>: a good part, the ones with the fewest unknown names first. Check one to get its starter project.</p>
-  <div class="seg" role="group" aria-label="Verdict" data-list="ready">
-    <button type="button" data-v="easy">Easy</button><button type="button" data-v="partial">Partial</button>
+  <h2 id="ready" class="center">Ready to port</h2>
+  <p class="note center">Mods whose license allows porting and that Hopper knows best, the most downloaded first. <strong>Easy</strong>: Hopper knows almost everything they use. <strong>Partial</strong>: a good part, the ones with the fewest unknown names first. Check one to get its starter project.</p>
+  <div class="find">
+    <input id="ready-q" type="search" placeholder="Find a mod" autocomplete="off" aria-label="Find a mod in the list">
+    <div class="seg" role="group" aria-label="Verdict" data-list="ready">
+      <button type="button" data-v="easy">Easy</button><button type="button" data-v="partial">Partial</button>
+    </div>
+    <div class="seg" role="group" aria-label="Loader" data-list="loader">
+      <button type="button" data-v="">All</button><button type="button" data-v="fabric">Fabric</button><button type="button" data-v="neoforge">NeoForge</button>
+    </div>
   </div>
   <div class="rows" id="ready-rows"></div>
   <button class="show-more" type="button" id="ready-more" hidden>Show more</button>
 
-  <h2 id="wanted">Most wanted mappings</h2>
-  <p class="note">Names many mods use that Hopper doesn't know yet, by how many mods use them. Each mapping someone adds helps every one of those mods. Names mapped since the survey are left out. <a href="https://github.com/hopper-rust/hopper/blob/main/CONTRIBUTING.md">How to add a mapping</a>.</p>
+  <h2 id="wanted" class="center">Most wanted mappings</h2>
+  <p class="note center">Names many mods use that Hopper doesn't know yet, by how many mods use them. Each mapping someone adds helps every one of those mods. Names mapped since the survey are left out. <a href="https://github.com/hopper-rust/hopper/blob/main/CONTRIBUTING.md">How to add a mapping</a>.</p>
+  <div class="find">
   <div class="seg" role="group" aria-label="Kind" data-list="wanted">
     <button type="button" data-v="members">Methods and fields</button><button type="button" data-v="mixins">Mixin targets</button><button type="button" data-v="missing">No Horizon API yet</button>
+  </div>
   </div>
   <div class="rows" id="wanted-rows"></div>
   <button class="show-more" type="button" id="wanted-more" hidden>Show more</button>
@@ -61,7 +74,7 @@
 <!--FOOTER-->
 <script>
 const PAGE = 25;
-const state = { ready: "easy", wanted: "members", readyShown: PAGE, wantedShown: PAGE };
+const state = { ready: "easy", wanted: "members", loader: "", q: "", readyShown: PAGE, wantedShown: PAGE };
 let data = null;
 
 function el(tag, cls, text) {
@@ -96,7 +109,10 @@ function stats() {
 }
 
 function drawReady() {
-  const list = data[state.ready] || [];
+  const q = state.q.trim().toLowerCase();
+  const list = (data[state.ready] || []).filter((m) =>
+    (!state.loader || (m.loader || "fabric") === state.loader) &&
+    (!q || m.title.toLowerCase().includes(q) || m.slug.toLowerCase().includes(q)));
   const rows = list.slice(0, state.readyShown).map((m, i) => {
     const row = el("div", "row");
     const main = el("div", "main");
@@ -110,6 +126,12 @@ function drawReady() {
     row.append(el("span", "n", String(i + 1)), main, go);
     return row;
   });
+  if (!rows.length) {
+    // The page lists the top 300 of each verdict; a mod further down can still be checked.
+    const row = el("div", "empty-row", q ? "Not in this list. " : "Nothing here. ");
+    if (q) row.append(link("Check “" + state.q.trim() + "” directly", "/?mod=" + encodeURIComponent(state.q.trim())), ".");
+    rows.push(row);
+  }
   document.getElementById("ready-rows").replaceChildren(...rows);
   document.getElementById("ready-more").hidden = list.length <= state.readyShown;
 }
@@ -153,9 +175,14 @@ document.querySelectorAll(".seg").forEach((g) => g.addEventListener("click", (ev
   const b = ev.target.closest("button");
   if (!b) return;
   state[g.dataset.list] = b.dataset.v;
-  state[g.dataset.list + "Shown"] = PAGE;
+  state[(g.dataset.list === "loader" ? "ready" : g.dataset.list) + "Shown"] = PAGE;
   draw();
 }));
+let typing;
+document.getElementById("ready-q").addEventListener("input", (ev) => {
+  clearTimeout(typing);
+  typing = setTimeout(() => { state.q = ev.target.value; state.readyShown = PAGE; if (data) drawReady(); }, 120);
+});
 document.getElementById("ready-more").addEventListener("click", () => { state.readyShown += PAGE; drawReady(); });
 document.getElementById("wanted-more").addEventListener("click", () => { state.wantedShown += PAGE; drawWanted(); });
 
