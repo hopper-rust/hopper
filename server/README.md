@@ -22,6 +22,10 @@ Each mod version is downloaded and checked once, not once per visitor:
 
 `--no-cache` keeps results in memory only. At most 4 downloads run at once, and jars over 200 MB aren't downloaded. A jar is saved to a temporary file while it downloads, and only its classes and metadata are kept in memory, so a big mod full of textures and sounds doesn't fill the memory.
 
+## Limit per visitor
+
+A visitor can make the server ask Modrinth about a mod or download one at most 30 times in 10 minutes (about 15 new mods); past that they get a 429 with a plain message. Results already kept never count. The visitor is told apart by `CF-Connecting-IP`, which Cloudflare's tunnel sets; without it (running locally) everyone counts as one visitor.
+
 ## Running it
 
 ```sh

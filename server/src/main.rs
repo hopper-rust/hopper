@@ -5,11 +5,12 @@
 //! proxy that adds HTTPS (see `server/README.md`).
 
 mod cache;
+mod limit;
 mod roadmap;
 
 use axum::extract::Request;
 use axum::extract::{Query, State};
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -59,6 +60,8 @@ struct App {
     /// Link and Minecraft version → what Modrinth said, for [`cache::LOOKUP`].
     lookups: Mutex<HashMap<String, (Instant, Arc<Resolved>)>>,
     turns: Semaphore,
+    /// How often each visitor may make Hopper ask Modrinth or download a mod.
+    limiter: limit::Limiter,
 }
 
 #[derive(Deserialize)]
@@ -109,7 +112,7 @@ fn answer(kind: Kind, body: &[u8], hit: bool, game: &str) -> Response {
 }
 
 /// What Modrinth says `slug` is: kept for a while, so a kept result costs no request at all.
-async fn lookup(app: &Arc<App>, slug: &str, game: Option<String>) -> Result<Arc<Resolved>, Response> {
+async fn lookup(app: &Arc<App>, client: &str, slug: &str, game: Option<String>) -> Result<Arc<Resolved>, Response> {
     let key = format!("{}|{}", slug.to_ascii_lowercase(), game.as_deref().unwrap_or(""));
     {
         let mut lookups = app.lookups.lock().unwrap_or_else(|e| e.into_inner());
@@ -117,6 +120,9 @@ async fn lookup(app: &Arc<App>, slug: &str, game: Option<String>) -> Result<Arc<
         if let Some((_, r)) = lookups.get(&key) {
             return Ok(r.clone());
         }
+    }
+    if !app.limiter.allow(client) {
+        return Err(too_many());
     }
     let target = slug.to_string();
     let done = tokio::task::spawn_blocking(move || modrinth::resolve(&target, game.as_deref(), MAX_JAR)).await;
@@ -132,7 +138,7 @@ async fn lookup(app: &Arc<App>, slug: &str, game: Option<String>) -> Result<Arc<
 }
 
 /// `/api/check` and `/api/port`: the kept result for the mod's newest version, or made now.
-async fn result(app: Arc<App>, q: CheckQuery, kind: Kind) -> Response {
+async fn result(app: Arc<App>, client: String, q: CheckQuery, kind: Kind) -> Response {
     let Some(slug) = modrinth::slug(&q.target) else {
         return error(StatusCode::BAD_REQUEST, "That isn't a Modrinth link or project name.");
     };
@@ -143,7 +149,7 @@ async fn result(app: Arc<App>, q: CheckQuery, kind: Kind) -> Response {
         return error(StatusCode::BAD_REQUEST, format!("That isn't a {} build Hopper knows.", for_game.name()));
     };
     let game = q.game.filter(|g| !g.trim().is_empty());
-    let resolved = match lookup(&app, slug, game).await {
+    let resolved = match lookup(&app, &client, slug, game).await {
         Ok(r) => r,
         Err(response) => return response,
     };
@@ -170,6 +176,9 @@ async fn result(app: Arc<App>, q: CheckQuery, kind: Kind) -> Response {
     if let Some(body) = app.cache.get(&key) {
         return answer(kind, &body, true, for_game.id());
     }
+    if !app.limiter.allow(&client) {
+        return too_many();
+    }
     let Ok(_turn) = app.turns.acquire().await else {
         return error(StatusCode::SERVICE_UNAVAILABLE, "Hopper is shutting down.");
     };
@@ -194,12 +203,20 @@ async fn result(app: Arc<App>, q: CheckQuery, kind: Kind) -> Response {
     }
 }
 
-async fn check(State(app): State<Arc<App>>, Query(q): Query<CheckQuery>) -> Response {
-    result(app, q, Kind::Check).await
+async fn check(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<CheckQuery>) -> Response {
+    result(app, limit::client(&headers), q, Kind::Check).await
 }
 
-async fn port(State(app): State<Arc<App>>, Query(q): Query<CheckQuery>) -> Response {
-    result(app, q, Kind::Port).await
+async fn port(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<CheckQuery>) -> Response {
+    result(app, limit::client(&headers), q, Kind::Port).await
+}
+
+/// A visitor went over [`limit::PER_WINDOW`]. Kept results still answer them.
+fn too_many() -> Response {
+    error(
+        StatusCode::TOO_MANY_REQUESTS,
+        "You've checked a lot of new mods in a short time. Wait a few minutes and try again; mods someone already checked still answer right away.",
+    )
 }
 
 /// The project's files in a zip, under a folder named after the mod.
@@ -371,6 +388,7 @@ async fn main() -> Result<(), String> {
         cache: Cache::new(a.cache, stamp),
         lookups: Mutex::default(),
         turns: Semaphore::new(AT_ONCE),
+        limiter: limit::Limiter::default(),
     });
     let router = Router::new()
         .route("/", get(check_page))
