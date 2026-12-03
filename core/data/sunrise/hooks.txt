@@ -1,4 +1,4 @@
-# Hook signatures from Sunrise SDK ba1f24e4ad41246b558230aa665539dc768b1287, written by scripts/update_sunrise.py.
+# Hook signatures from Sunrise SDK 814d486a73389a36d02a4e5b1e04e43edd13a439, written by scripts/update_sunrise.py.
 add_attribute_tooltips	fn add_attribute_tooltips(&self, host: &dyn ClientHost, event: &mut AddAttributeTooltipsEvent<'_>)
 add_client_reload_listeners	fn add_client_reload_listeners(&self, context: &dyn ClientReloadListenerContext, event: &mut AddClientReloadListenersEvent<'_>)
 add_destroy_effects	fn add_destroy_effects(&self, host: &mut dyn ClientHost, event: &mut AddDestroyEffectsEvent<'_>) -> Flow
@@ -54,6 +54,7 @@ block_form	fn block_form(&self, level: &dyn LevelHost, event: &mut BlockFormEven
 block_grow_feature	fn block_grow_feature(&self, level: &mut dyn LevelRandomHost, event: &mut BlockGrowFeatureEvent<'_>) -> Flow
 block_highlight	fn block_highlight(&self, host: &dyn ClientHost, event: &mut BlockHighlightEvent) -> Flow
 block_ignite	fn block_ignite(&self, level: &dyn LevelHost, event: &mut BlockIgniteEvent<'_>) -> Flow
+block_interaction_range	fn block_interaction_range(&self, context: &dyn LoopContext, event: &mut BlockInteractionRangeEvent)
 block_jump_factor	fn block_jump_factor(&self, context: &dyn LoopContext, event: &mut BlockJumpFactorEvent)
 block_lock_check	fn block_lock_check(&self, host: &mut dyn ServerHost, event: &mut BlockLockCheckEvent<'_>) -> Flow
 block_path_type	fn block_path_type(&self, level: &dyn LevelHost, event: &mut BlockPathTypeEvent) -> Option < mod_api :: PathType >
@@ -174,7 +175,6 @@ custom_click_action	fn custom_click_action(&self, host: &mut dyn ServerHost, eve
 customize_boss_event_progress	fn customize_boss_event_progress(&self, host: &dyn ClientHost, event: &mut CustomizeBossEventProgressEvent<'_>) -> Flow
 customize_chat_overlay	fn customize_chat_overlay(&self, host: &mut dyn ClientHost, event: &mut CustomizeChatOverlayEvent)
 damage_item	fn damage_item(&self, host: &mut dyn ServerHost, event: &mut DamageItemEvent<'_>) -> Flow
-data_map_types	fn data_map_types(&self, host: &mut dyn ServerHost, event: &mut DataMapTypesEvent<'_>)
 data_maps_updated	fn data_maps_updated(&self, context: &dyn ReloadContext, event: &mut DataMapsUpdatedEvent<'_>)
 data_pack_files	fn data_pack_files(&self, host: &mut dyn ServerHost, event: &mut DataPackFilesEvent<'_>)
 datapack_sync	fn datapack_sync(&self, host: &mut dyn ServerHost, event: &mut DatapackSyncEvent<'_>)
@@ -214,7 +214,7 @@ entity_interact	fn entity_interact(&self, host: HostSide, event: &mut EntityInte
 entity_interact_specific	fn entity_interact_specific(&self, host: &mut dyn ServerHost, event: &mut EntityInteractSpecificEvent<'_>) -> Flow
 entity_invulnerability_check	fn entity_invulnerability_check(&self, level: LevelSide, event: &mut EntityInvulnerabilityCheckEvent<'_>)
 entity_join_level	fn entity_join_level(&self, host: &mut dyn ServerHost, event: &mut EntityJoinLevelEvent<'_>) -> Flow
-entity_leave_level	fn entity_leave_level(&self, host: &mut dyn ServerHost, event: &mut EntityLeaveLevelEvent<'_>)
+entity_leave_level	fn entity_leave_level(&self, host: HostSide, event: &mut EntityLeaveLevelEvent<'_>)
 entity_mob_griefing	fn entity_mob_griefing(&self, host: &dyn Host, event: &mut EntityMobGriefingEvent)
 entity_mount	fn entity_mount(&self, host: &mut dyn ServerHost, event: &mut EntityMountEvent<'_>) -> Flow
 entity_move	fn entity_move(&self, context: &dyn LoopContext, event: &mut EntityMoveEvent<'_>) -> Flow
@@ -271,6 +271,8 @@ game_rule_changed	fn game_rule_changed(&self, host: &mut dyn ServerHost, event: 
 game_shutting_down	fn game_shutting_down(&self, host: HostSide, event: &mut GameShuttingDownEvent)
 gather_effect_screen_tooltips	fn gather_effect_screen_tooltips(&self, host: &dyn ClientHost, event: &mut GatherEffectScreenTooltipsEvent<'_, '_>)
 gather_skipped_attribute_tooltips	fn gather_skipped_attribute_tooltips(&self, host: &dyn ClientHost, event: &mut GatherSkippedAttributeTooltipsEvent<'_>)
+gaze_disguise	fn gaze_disguise(&self, host: &dyn Host, event: &mut GazeDisguiseEvent)
+general_entity_hurt	fn general_entity_hurt(&self, event: &mut GeneralEntityHurtEvent<'_>)
 general_entity_tick	fn general_entity_tick(&self, event: &mut GeneralEntityTickEvent<'_>)
 get_arm_pose	fn get_arm_pose(&self, host: &dyn ClientHost, event: &mut GetArmPoseEvent<'_>) -> Option < mod_api :: ArmPose >
 get_enchantment_level	fn get_enchantment_level(&self, event: &mut GetEnchantmentLevelEvent<'_>)
@@ -306,6 +308,7 @@ is_pathfindable	fn is_pathfindable(&self, host: &dyn Host, event: &mut IsPathfin
 is_piglin_currency	fn is_piglin_currency(&self, host: &dyn Host, event: &mut IsPiglinCurrencyEvent<'_>)
 is_possible_to_respawn_in	fn is_possible_to_respawn_in(&self, host: &dyn Host, event: &mut IsPossibleToRespawnInEvent) -> Option < bool >
 is_primary_item_for	fn is_primary_item_for(&self, host: &dyn Host, event: &mut IsPrimaryItemForEvent<'_>)
+is_scaffolding	fn is_scaffolding(&self, context: &dyn LoopContext, event: &mut IsScaffoldingEvent)
 is_shearable	fn is_shearable(&self, host: HostSide, event: &mut IsShearableEvent<'_>) -> Option < bool >
 is_signal_source	fn is_signal_source(&self, level: &dyn LevelHost, event: &mut IsSignalSourceEvent)
 is_slime_block	fn is_slime_block(&self, level: &dyn LevelHost, event: &mut IsSlimeBlockEvent)
@@ -365,20 +368,23 @@ living_experience_drop	fn living_experience_drop(&self, host: &mut dyn ServerHos
 living_fall	fn living_fall(&self, context: &dyn LoopContext, event: &mut LivingFallEvent<'_>) -> Flow
 living_flying_speed	fn living_flying_speed(&self, context: &dyn LoopContext, event: &mut LivingFlyingSpeedEvent<'_>)
 living_get_projectile	fn living_get_projectile(&self, host: HostSide, event: &mut LivingGetProjectileEvent<'_>)
-living_heal	fn living_heal(&self, context: &dyn LoopContext, event: &mut LivingHealEvent) -> Flow
+living_heal	fn living_heal(&self, context: &dyn LoopContext, event: &mut LivingHealEvent<'_>) -> Flow
 living_incoming_damage	fn living_incoming_damage(&self, level: &mut dyn HitHost, event: &mut LivingIncomingDamageEvent<'_>) -> Flow
 living_jump	fn living_jump(&self, context: &dyn LoopContext, event: &mut LivingJumpEvent<'_>)
 living_jump_power	fn living_jump_power(&self, context: &dyn LoopContext, event: &mut LivingJumpPowerEvent<'_>)
 living_knockback	fn living_knockback(&self, level: &mut dyn LevelRandomHost, event: &mut LivingKnockbackEvent<'_>) -> Flow
+living_model_posed	fn living_model_posed(&self, context: &dyn LoopContext, event: &mut LivingModelPosedEvent<'_>)
 living_shield_block	fn living_shield_block(&self, level: &mut dyn HitHost, event: &mut LivingShieldBlockEvent<'_>)
 living_speed	fn living_speed(&self, context: &dyn LoopContext, event: &mut LivingSpeedEvent<'_>)
 living_travel	fn living_travel(&self, context: &dyn LoopContext, event: &mut LivingTravelEvent<'_>) -> Flow
+living_travel_moved	fn living_travel_moved(&self, context: &dyn LoopContext, event: &mut LivingTravelMovedEvent<'_>)
 living_use_totem	fn living_use_totem(&self, level: &mut dyn HitHost, event: &mut LivingUseTotemEvent<'_>) -> Flow
 living_visibility	fn living_visibility(&self, host: &dyn Host, event: &mut LivingVisibilityEvent)
 loot_drops	fn loot_drops(&self, host: &mut dyn ServerHost, event: &mut LootDropsEvent<'_, '_>)
 loot_table_load	fn loot_table_load(&self, context: &dyn DataLoadContext, event: &mut LootTableLoadEvent<'_>)
 makes_open_trapdoor_above_climbable	fn makes_open_trapdoor_above_climbable(&self, context: &dyn LoopContext, event: &mut MakesOpenTrapdoorAboveClimbableEvent)
 makes_piglins_neutral	fn makes_piglins_neutral(&self, host: &dyn Host, event: &mut MakesPiglinsNeutralEvent<'_>)
+map_color	fn map_color(&self, host: &dyn Host, event: &mut MapColorEvent)
 map_decoration_types	fn map_decoration_types(&self, context: &RegistrationContext, event: &mut MapDecorationTypesEvent<'_>)
 map_decorations	fn map_decorations(&self, host: &dyn ClientHost, event: &mut MapDecorationsEvent<'_>)
 may_place_on	fn may_place_on(&self, level: LevelSide, event: &mut MayPlaceOnEvent) -> Option < bool >
@@ -388,6 +394,7 @@ menu_button_valid	fn menu_button_valid(&self, host: &dyn Host, event: &mut MenuB
 menu_clicked	fn menu_clicked(&self, host: &mut dyn ServerHost, event: &mut MenuClickedEvent<'_>) -> Flow
 menu_extra_data	fn menu_extra_data(&self, host: &mut dyn ServerHost, event: &mut MenuExtraDataEvent<'_>) -> Option < Vec < u8 > >
 menu_links	fn menu_links(&self, host: &mut dyn ServerHost, event: &mut MenuLinksEvent<'_>)
+menu_pick_all	fn menu_pick_all(&self, host: &dyn Host, event: &mut MenuPickAllEvent<'_>)
 menu_quick_move	fn menu_quick_move(&self, event: &mut MenuQuickMoveEvent<'_>) -> Flow
 menu_removed	fn menu_removed(&self, host: &mut dyn ServerHost, event: &mut MenuRemovedEvent<'_>)
 menu_slot_changed	fn menu_slot_changed(&self, host: &mut dyn ServerHost, event: &mut MenuSlotChangedEvent<'_>)
@@ -396,6 +403,7 @@ menu_slot_take	fn menu_slot_take(&self, event: &mut MenuSlotTakeEvent<'_>)
 menu_still_valid	fn menu_still_valid(&self, context: &dyn LoopContext, event: &mut MenuStillValidEvent<'_>)
 menu_transfer	fn menu_transfer(&self, host: &mut dyn ServerHost, event: &mut MenuTransferEvent<'_>) -> Option < RecipeTransferResult >
 minecart_pass	fn minecart_pass(&self, host: &mut dyn ServerHost, event: &mut MinecartPassEvent)
+mirror	fn mirror(&self, context: &dyn WorldgenHost, event: &mut MirrorEvent<'_>)
 mob_despawn	fn mob_despawn(&self, host: &dyn Host, event: &mut MobDespawnEvent<'_>)
 mob_effect_added	fn mob_effect_added(&self, host: &mut dyn ServerHost, event: &mut MobEffectAddedEvent<'_>)
 mob_effect_applicable	fn mob_effect_applicable(&self, host: &mut dyn ServerHost, event: &mut MobEffectApplicableEvent) -> Option < mod_api :: EffectApplicable >
@@ -605,14 +613,15 @@ register_item_models	fn register_item_models(&self, context: &RegistrationContex
 register_item_tint_sources	fn register_item_tint_sources(&self, context: &RegistrationContext, event: &mut RegisterItemTintSourcesEvent<'_>)
 register_json_animation_types	fn register_json_animation_types(&self, context: &RegistrationContext, event: &mut RegisterJsonAnimationTypesEvent<'_>)
 register_layer_definitions	fn register_layer_definitions(&self, context: &RegistrationContext, event: &mut RegisterLayerDefinitionsEvent<'_>)
-register_load_conditions	fn register_load_conditions(&self, context: &RegistrationContext, event: &mut RegisterLoadConditionsEvent<'_>)
 register_model_loaders	fn register_model_loaders(&self, context: &RegistrationContext, event: &mut RegisterModelLoadersEvent<'_>)
 register_particle_groups	fn register_particle_groups(&self, context: &RegistrationContext, event: &mut RegisterParticleGroupsEvent<'_>)
 register_particle_providers	fn register_particle_providers(&self, context: &RegistrationContext, event: &mut RegisterParticleProvidersEvent<'_>)
 register_pipeline_modifiers	fn register_pipeline_modifiers(&self, context: &RegistrationContext, event: &mut RegisterPipelineModifiersEvent<'_>)
 register_preset_editors	fn register_preset_editors(&self, context: &RegistrationContext, event: &mut RegisterPresetEditorsEvent<'_>)
 register_range_select_item_model_property	fn register_range_select_item_model_property(&self, context: &RegistrationContext, event: &mut RegisterRangeSelectItemModelPropertyEvent<'_>)
+register_render_controls	fn register_render_controls(&self, context: &RegistrationContext, event: &mut RegisterRenderControlsEvent<'_>)
 register_render_pipelines	fn register_render_pipelines(&self, context: &RegistrationContext, event: &mut RegisterRenderPipelinesEvent<'_>)
+register_render_state_modifiers	fn register_render_state_modifiers(&self, context: &RegistrationContext, event: &mut RegisterRenderStateModifiersEvent<'_>)
 register_select_item_model_property	fn register_select_item_model_property(&self, context: &RegistrationContext, event: &mut RegisterSelectItemModelPropertyEvent<'_>)
 register_special_model_renderer	fn register_special_model_renderer(&self, context: &RegistrationContext, event: &mut RegisterSpecialModelRendererEvent<'_>)
 register_sprite_sources	fn register_sprite_sources(&self, context: &RegistrationContext, event: &mut RegisterSpriteSourcesEvent<'_>)
@@ -642,29 +651,31 @@ render_view_transform	fn render_view_transform(&self, host: &dyn ClientHost, eve
 resolve_player_skin	fn resolve_player_skin(&self, host: &dyn ClientHost, event: &mut ResolvePlayerSkinEvent<'_>)
 resource_pack_status	fn resource_pack_status(&self, host: &mut dyn ServerHost, event: &mut ResourcePackStatusEvent<'_>)
 respawn_position	fn respawn_position(&self, host: &dyn Host, event: &mut RespawnPositionEvent<'_>)
+rider_position	fn rider_position(&self, host: &dyn Host, event: &mut RiderPositionEvent) -> Option < [f64 ; 3] >
 right_click_block	fn right_click_block(&self, host: HostSide, event: &mut RightClickBlockEvent<'_>) -> Flow
 right_click_empty	fn right_click_empty(&self, host: &mut dyn ClientHost, event: &mut RightClickEmptyEvent)
 right_click_item	fn right_click_item(&self, host: HostSide, event: &mut RightClickItemEvent<'_>) -> Flow
 rotate	fn rotate(&self, context: &dyn WorldgenHost, event: &mut RotateEvent<'_>)
-screen_char_typed_post	fn screen_char_typed_post(&self, host: &dyn ClientHost, event: &mut ScreenCharTypedPostEvent<'_>)
-screen_char_typed_pre	fn screen_char_typed_pre(&self, host: &dyn ClientHost, event: &mut ScreenCharTypedPreEvent<'_>) -> Flow
+screen_char_typed_post	fn screen_char_typed_post(&self, host: &mut dyn ClientHost, event: &mut ScreenCharTypedPostEvent<'_>)
+screen_char_typed_pre	fn screen_char_typed_pre(&self, host: &mut dyn ClientHost, event: &mut ScreenCharTypedPreEvent<'_>) -> Flow
 screen_closing	fn screen_closing(&self, host: &dyn ClientHost, event: &mut ScreenClosingEvent<'_>)
 screen_exclusion_areas	fn screen_exclusion_areas(&self, host: &dyn ClientHost, event: &mut ScreenExclusionAreasEvent<'_>)
 screen_files_dropped	fn screen_files_dropped(&self, host: &dyn ClientHost, event: &mut ScreenFilesDroppedEvent<'_>)
 screen_init_post	fn screen_init_post(&self, host: &dyn ClientHost, event: &mut ScreenInitPostEvent<'_>)
-screen_key_pressed_post	fn screen_key_pressed_post(&self, host: &dyn ClientHost, event: &mut ScreenKeyPressedPostEvent<'_>) -> Flow
-screen_key_pressed_pre	fn screen_key_pressed_pre(&self, host: &dyn ClientHost, event: &mut ScreenKeyPressedPreEvent<'_>) -> Flow
-screen_key_released_post	fn screen_key_released_post(&self, host: &dyn ClientHost, event: &mut ScreenKeyReleasedPostEvent<'_>) -> Flow
-screen_key_released_pre	fn screen_key_released_pre(&self, host: &dyn ClientHost, event: &mut ScreenKeyReleasedPreEvent<'_>) -> Flow
-screen_mouse_button_pressed_post	fn screen_mouse_button_pressed_post(&self, host: &dyn ClientHost, event: &mut ScreenMouseButtonPressedPostEvent<'_>)
-screen_mouse_button_pressed_pre	fn screen_mouse_button_pressed_pre(&self, host: &dyn ClientHost, event: &mut ScreenMouseButtonPressedPreEvent<'_>) -> Flow
-screen_mouse_button_released_post	fn screen_mouse_button_released_post(&self, host: &dyn ClientHost, event: &mut ScreenMouseButtonReleasedPostEvent<'_>)
-screen_mouse_button_released_pre	fn screen_mouse_button_released_pre(&self, host: &dyn ClientHost, event: &mut ScreenMouseButtonReleasedPreEvent<'_>) -> Flow
-screen_mouse_dragged_post	fn screen_mouse_dragged_post(&self, host: &dyn ClientHost, event: &mut ScreenMouseDraggedPostEvent<'_>)
-screen_mouse_dragged_pre	fn screen_mouse_dragged_pre(&self, host: &dyn ClientHost, event: &mut ScreenMouseDraggedPreEvent<'_>) -> Flow
-screen_mouse_moved_pre	fn screen_mouse_moved_pre(&self, host: &dyn ClientHost, event: &mut ScreenMouseMovedPreEvent<'_>) -> Flow
-screen_mouse_scrolled_post	fn screen_mouse_scrolled_post(&self, host: &dyn ClientHost, event: &mut ScreenMouseScrolledPostEvent<'_>)
-screen_mouse_scrolled_pre	fn screen_mouse_scrolled_pre(&self, host: &dyn ClientHost, event: &mut ScreenMouseScrolledPreEvent<'_>) -> Flow
+screen_init_pre	fn screen_init_pre(&self, host: &dyn ClientHost, event: &mut ScreenInitPreEvent<'_>) -> Flow
+screen_key_pressed_post	fn screen_key_pressed_post(&self, host: &mut dyn ClientHost, event: &mut ScreenKeyPressedPostEvent<'_>) -> Flow
+screen_key_pressed_pre	fn screen_key_pressed_pre(&self, host: &mut dyn ClientHost, event: &mut ScreenKeyPressedPreEvent<'_>) -> Flow
+screen_key_released_post	fn screen_key_released_post(&self, host: &mut dyn ClientHost, event: &mut ScreenKeyReleasedPostEvent<'_>) -> Flow
+screen_key_released_pre	fn screen_key_released_pre(&self, host: &mut dyn ClientHost, event: &mut ScreenKeyReleasedPreEvent<'_>) -> Flow
+screen_mouse_button_pressed_post	fn screen_mouse_button_pressed_post(&self, host: &mut dyn ClientHost, event: &mut ScreenMouseButtonPressedPostEvent<'_>)
+screen_mouse_button_pressed_pre	fn screen_mouse_button_pressed_pre(&self, host: &mut dyn ClientHost, event: &mut ScreenMouseButtonPressedPreEvent<'_>) -> Flow
+screen_mouse_button_released_post	fn screen_mouse_button_released_post(&self, host: &mut dyn ClientHost, event: &mut ScreenMouseButtonReleasedPostEvent<'_>)
+screen_mouse_button_released_pre	fn screen_mouse_button_released_pre(&self, host: &mut dyn ClientHost, event: &mut ScreenMouseButtonReleasedPreEvent<'_>) -> Flow
+screen_mouse_dragged_post	fn screen_mouse_dragged_post(&self, host: &mut dyn ClientHost, event: &mut ScreenMouseDraggedPostEvent<'_>)
+screen_mouse_dragged_pre	fn screen_mouse_dragged_pre(&self, host: &mut dyn ClientHost, event: &mut ScreenMouseDraggedPreEvent<'_>) -> Flow
+screen_mouse_moved_pre	fn screen_mouse_moved_pre(&self, host: &mut dyn ClientHost, event: &mut ScreenMouseMovedPreEvent<'_>) -> Flow
+screen_mouse_scrolled_post	fn screen_mouse_scrolled_post(&self, host: &mut dyn ClientHost, event: &mut ScreenMouseScrolledPostEvent<'_>)
+screen_mouse_scrolled_pre	fn screen_mouse_scrolled_pre(&self, host: &mut dyn ClientHost, event: &mut ScreenMouseScrolledPreEvent<'_>) -> Flow
 screen_opening	fn screen_opening(&self, host: &dyn ClientHost, event: &mut ScreenOpeningEvent<'_>) -> Option<ScreenOpening>
 screen_pointer_motion	fn screen_pointer_motion(&self, host: &dyn ClientHost, event: &mut ScreenPointerMotionEvent<'_>)
 screen_preedit_post	fn screen_preedit_post(&self, host: &dyn ClientHost, event: &mut ScreenPreeditPostEvent<'_>)
@@ -681,6 +692,7 @@ sculk_bloom	fn sculk_bloom(&self, host: &mut dyn ServerHost, event: &mut SculkBl
 section_visibility	fn section_visibility(&self, host: &dyn ClientHost, event: &mut SectionVisibilityEvent<'_>) -> Option<SectionVisibility>
 server_about_to_start	fn server_about_to_start(&self, host: &mut dyn ServerHost, event: &mut ServerAboutToStartEvent)
 server_chat	fn server_chat(&self, host: &mut dyn ServerHost, event: &mut ServerChatEvent<'_>) -> Flow
+server_level_event	fn server_level_event(&self, host: &mut dyn ServerHost, event: &mut ServerLevelEventEvent<'_>) -> Flow
 server_started	fn server_started(&self, host: &mut dyn ServerHost, event: &mut ServerStartedEvent)
 server_starting	fn server_starting(&self, host: &mut dyn ServerHost, event: &mut ServerStartingEvent)
 server_stopped	fn server_stopped(&self, host: &mut dyn ServerHost, event: &mut ServerStoppedEvent)
@@ -706,6 +718,7 @@ sound_engine_load	fn sound_engine_load(&self, context: &dyn LoopContext, event: 
 sound_type	fn sound_type(&self, level: LevelSide, event: &mut SoundTypeEvent<'_>)
 spawn_change	fn spawn_change(&self, host: &mut dyn ServerHost, event: &mut SpawnChangeEvent<'_>)
 spawn_cluster_size	fn spawn_cluster_size(&self, host: &dyn Host, event: &mut SpawnClusterSizeEvent)
+spawner_active	fn spawner_active(&self, host: &dyn Host, event: &mut SpawnerActiveEvent<'_>)
 sponge_absorb	fn sponge_absorb(&self, level: &dyn LevelHost, event: &mut SpongeAbsorbEvent)
 spread_players_teleport	fn spread_players_teleport(&self, host: &mut dyn ServerHost, event: &mut SpreadPlayersTeleportEvent<'_>) -> Flow
 standalone_models	fn standalone_models(&self, context: &RegistrationContext, event: &mut StandaloneModelsEvent<'_>)
@@ -724,6 +737,7 @@ teleport_command	fn teleport_command(&self, host: &mut dyn ServerHost, event: &m
 texture_atlas_stitched	fn texture_atlas_stitched(&self, host: &mut dyn ClientHost, event: &mut TextureAtlasStitchedEvent)
 tick_block	fn tick_block(&self, level: &mut dyn LevelWriteHost, event: &mut TickBlockEvent) -> Flow
 tick_target_millis	fn tick_target_millis(&self, host: &dyn ClientHost, event: &mut TickTargetMillisEvent)
+tick_weather_effects	fn tick_weather_effects(&self, host: &dyn ClientHost, event: &mut TickWeatherEffectsEvent<'_>) -> Flow
 time_skip	fn time_skip(&self, host: &mut dyn ServerHost, event: &mut TimeSkipEvent<'_>) -> Flow
 tnt_primed	fn tnt_primed(&self, host: &mut dyn ServerHost, event: &mut TntPrimedEvent) -> Flow
 toast_add	fn toast_add(&self, host: &dyn ClientHost, event: &mut ToastAddEvent<'_>) -> Flow
@@ -758,6 +772,7 @@ window_resize	fn window_resize(&self, host: &mut dyn ClientHost, event: &mut Win
 world_border_bounds_change_finish	fn world_border_bounds_change_finish(&self, host: &mut dyn ServerHost, event: &mut WorldBorderBoundsChangeFinishEvent)
 world_border_bounds_changed	fn world_border_bounds_changed(&self, host: &mut dyn ServerHost, event: &mut WorldBorderBoundsChangedEvent)
 world_border_center_changed	fn world_border_center_changed(&self, host: &mut dyn ServerHost, event: &mut WorldBorderCenterChangedEvent)
+world_save_start	fn world_save_start(&self, host: &mut dyn ServerHost, event: &mut WorldSaveStartEvent)
 world_saved	fn world_saved(&self, host: &mut dyn ServerHost, event: &mut WorldSavedEvent)
 xp_orb_targeting	fn xp_orb_targeting(&self, host: &mut dyn ServerHost, event: &mut XpOrbTargetingEvent<'_>)
 xp_repair_ratio	fn xp_repair_ratio(&self, host: &dyn Host, event: &mut XpRepairRatioEvent<'_>)
