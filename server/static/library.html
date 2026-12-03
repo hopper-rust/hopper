@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Search the library</title>
+<meta name="description" content="Look up what a Fabric or NeoForge class, method or event becomes in Horizon's and Sunrise's mod APIs.">
+<link rel="icon" href="/logo.png">
+<link rel="stylesheet" href="/site.css">
+<style>
+  .lead { color: var(--muted); margin: 8px 0 20px; }
+  .search { width: 100%; font: inherit; font-size: 17px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); }
+  .search:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .filters { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 12px 0 6px; align-items: center; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button { font: inherit; font-size: 14px; padding: 5px 11px; border: 0; background: var(--card); color: var(--muted); cursor: pointer; }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button[aria-pressed="true"] { background: var(--ink); color: var(--bg); font-weight: 600; }
+  .count { color: var(--muted); font-size: 14px; margin: 10px 0; }
+  .list { display: grid; gap: 10px; }
+  .m { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; }
+  .m .top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+  .m .name { font-weight: 600; overflow-wrap: anywhere; }
+  .m .loader { color: var(--muted); font-size: 13px; }
+  .m .full { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .m .to { margin-top: 6px; font-size: 15px; }
+  .m .to code { font-size: 14px; background: var(--soft); padding: 1px 6px; border-radius: 5px; }
+  .m p { margin: 6px 0 0; font-size: 14px; color: var(--ink); }
+  .m .more { margin-top: 6px; font-size: 13px; color: var(--muted); }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+  .b-direct { color: var(--direct); background: var(--direct-bg); }
+  .b-partial { color: var(--partial); background: var(--partial-bg); }
+  .b-missing { color: var(--missing); background: var(--missing-bg); }
+  .empty { background: var(--card); border: 1px dashed var(--line); border-radius: 12px; padding: 20px; text-align: center; color: var(--muted); }
+  .show-more { margin: 14px auto 0; display: block; font: inherit; font-size: 15px; padding: 8px 18px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); cursor: pointer; }
+  .show-more[hidden] { display: none; }
+</style>
+</head>
+<body>
+<!--NAV-->
+<main>
+  <h1>Search the library</h1>
+  <p class="lead">Type a Fabric or NeoForge class, method or event (<code>PlayerEvent.Clone</code>, <code>HudRenderCallback</code>, <code>getBlockState</code>) or a Horizon hook name, and see what it becomes in Horizon and Sunrise.</p>
+  <input id="q" class="search" type="search" placeholder="Search names, hooks and notes" autocomplete="off" spellcheck="false" aria-label="Search the library">
+  <div class="filters">
+    <div class="seg" role="group" aria-label="Game" data-key="game">
+      <button type="button" data-v="horizon">Horizon</button><button type="button" data-v="sunrise">Sunrise</button>
+    </div>
+    <div class="seg" role="group" aria-label="Loader" data-key="loader">
+      <button type="button" data-v="">All loaders</button><button type="button" data-v="fabric">Fabric</button><button type="button" data-v="neoforge">NeoForge</button>
+    </div>
+    <div class="seg" role="group" aria-label="Status" data-key="status">
+      <button type="button" data-v="">Any</button><button type="button" data-v="direct">Works the same</button><button type="button" data-v="partial">Works differently</button><button type="button" data-v="missing">Not there yet</button>
+    </div>
+  </div>
+  <div id="count" class="count">Loading the library…</div>
+  <div id="list" class="list"></div>
+  <button id="more" class="show-more" type="button" hidden>Show more</button>
+</main>
+<!--FOOTER-->
+<script>
+const PAGE = 40;
+const LABEL = { direct: "Works the same", partial: "Works differently", missing: "Not there yet" };
+const params = new URLSearchParams(location.search);
+const state = { q: params.get("q") || "", game: params.get("game") === "sunrise" ? "sunrise" : "horizon", loader: params.get("loader") || "", status: params.get("status") || "", shown: PAGE };
+let entries = [];
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+// `a.b.PlayerEvent$Clone#getOriginal` reads as `PlayerEvent.Clone.getOriginal`.
+function short(name) {
+  const [cls, member] = name.split("#");
+  const simple = cls.slice(cls.lastIndexOf(".") + 1).replace(/\$/g, ".");
+  return member ? simple + "." + member : simple;
+}
+function norm(s) { return s.toLowerCase().replace(/[$#]/g, "."); }
+function side(e) { return (state.game === "sunrise" && e.sunrise) || e.horizon; }
+
+function matches(e, words) {
+  if (state.loader && e.loader !== state.loader) return false;
+  const s = side(e);
+  if (state.status && s.status !== state.status) return false;
+  return words.every((w) => e.hay.includes(w) || norm(s.to).includes(w) || s.notes.toLowerCase().includes(w));
+}
+// Names that match the words best come first: an exact short name, then a name that starts with them.
+function rank(e, q) {
+  const names = e.names.map((n) => norm(short(n)));
+  const to = norm(side(e).to);
+  if (names.some((n) => n === q) || to === q || to === "hook " + q) return 0;
+  if (names.some((n) => n.startsWith(q) || n.endsWith("." + q))) return 1;
+  if (e.hay.includes(q)) return 2;
+  return 3;
+}
+
+function card(e) {
+  const s = side(e);
+  const box = el("div", "m");
+  const top = el("div", "top");
+  top.append(el("span", "name", short(e.names[0])), el("span", "badge b-" + s.status, LABEL[s.status]), el("span", "loader", e.loader === "neoforge" ? "NeoForge" : "Fabric"));
+  box.append(top);
+  box.append(el("div", "full expert", e.names[0]));
+  const to = el("div", "to");
+  to.append(s.status === "missing" ? "" : "Becomes ", el("code", "", s.to));
+  box.append(to);
+  if (s.notes) box.append(el("p", "", s.notes));
+  const more = el("div", "more expert");
+  if (e.names.length > 1) more.append("Also answers for: " + e.names.slice(1).map(short).join(", ") + ". ");
+  const a = el("a", "", "library/" + e.id + ".toml");
+  a.href = "https://github.com/hopper-rust/hopper/blob/main/library/" + e.id + ".toml";
+  more.append(a);
+  box.append(more);
+  return box;
+}
+
+function draw() {
+  const q = norm(state.q.trim());
+  const words = q.split(/\s+/).filter(Boolean);
+  let found = entries.filter((e) => matches(e, words));
+  if (q) found = found.map((e) => [rank(e, q), e]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+  const list = document.getElementById("list");
+  list.replaceChildren(...found.slice(0, state.shown).map(card));
+  const count = document.getElementById("count");
+  count.textContent = found.length === entries.length
+    ? entries.length.toLocaleString() + " mappings. Type to search."
+    : found.length.toLocaleString() + " of " + entries.length.toLocaleString() + " mappings";
+  if (!found.length) {
+    const box = el("div", "empty", "Hopper doesn't know this name yet. ");
+    const a = el("a", "", "Add a mapping");
+    a.href = "https://github.com/hopper-rust/hopper/blob/main/CONTRIBUTING.md";
+    box.append(a, " or ask on Discord.");
+    list.append(box);
+  }
+  document.getElementById("more").hidden = found.length <= state.shown;
+  document.querySelectorAll(".seg").forEach((g) => g.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === state[g.dataset.key]))));
+  const p = new URLSearchParams();
+  if (state.q) p.set("q", state.q);
+  if (state.game !== "horizon") p.set("game", state.game);
+  if (state.loader) p.set("loader", state.loader);
+  if (state.status) p.set("status", state.status);
+  history.replaceState(null, "", location.pathname + (p.toString() ? "?" + p : ""));
+}
+
+const input = document.getElementById("q");
+input.value = state.q;
+let timer;
+input.addEventListener("input", () => {
+  clearTimeout(timer);
+  timer = setTimeout(() => { state.q = input.value; state.shown = PAGE; draw(); }, 120);
+});
+document.querySelectorAll(".seg").forEach((g) => g.addEventListener("click", (ev) => {
+  const b = ev.target.closest("button");
+  if (!b) return;
+  state[g.dataset.key] = b.dataset.v;
+  state.shown = PAGE;
+  draw();
+}));
+document.getElementById("more").addEventListener("click", () => { state.shown += PAGE; draw(); });
+
+fetch("/api/library/entries").then((r) => r.json()).then((l) => {
+  entries = l.map((e) => Object.assign(e, { hay: e.names.map((n) => norm(n) + " " + norm(short(n))).join(" ") }));
+  entries.sort((a, b) => short(a.names[0]).localeCompare(short(b.names[0])));
+  draw();
+  input.focus();
+}).catch(() => {
+  document.getElementById("count").textContent = "Couldn't load the library. Try again in a minute.";
+});
+</script>
+</body>
+</html>
