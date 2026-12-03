@@ -31,6 +31,60 @@ struct Mod {
     unknown: u32,
 }
 
+/// Every mod the last big survey checked, for looking one up by name on the survey page.
+pub struct Finder {
+    date: String,
+    /// Each mod with its title and slug in lower case, for matching.
+    mods: Vec<(Mod, String)>,
+}
+
+/// How many mods one lookup returns, and the longest search it reads.
+const FOUND: usize = 20;
+const MAX_QUERY: usize = 80;
+
+impl Finder {
+    /// Reads the survey once, at start. An unreadable file gives a finder that finds nothing.
+    pub fn load() -> Finder {
+        let Ok(s) = serde_json::from_str::<Survey>(SURVEY) else {
+            return Finder { date: String::new(), mods: Vec::new() };
+        };
+        let mods = s.mods.into_iter().map(|m| {
+            let hay = format!("{} {}", m.title.to_lowercase(), m.slug.to_lowercase());
+            (m, hay)
+        });
+        Finder { date: s.date, mods: mods.collect() }
+    }
+
+    /// The mods whose title or slug has every word of `query`: an exact name first, then names
+    /// that start with it, then the most downloaded.
+    pub fn find(&self, query: &str) -> Value {
+        let q: String = query.trim().to_lowercase().chars().take(MAX_QUERY).collect();
+        let words: Vec<&str> = q.split_whitespace().collect();
+        if words.is_empty() {
+            return json!({ "date": self.date, "total": 0, "mods": [] });
+        }
+        let rank = |m: &Mod| {
+            let (title, slug) = (m.title.to_lowercase(), m.slug.to_lowercase());
+            if title == q || slug == q {
+                0
+            } else if title.starts_with(&q) || slug.starts_with(&q) {
+                1
+            } else {
+                2
+            }
+        };
+        let mut found: Vec<&Mod> =
+            self.mods.iter().filter(|(_, hay)| words.iter().all(|w| hay.contains(w))).map(|(m, _)| m).collect();
+        found.sort_by(|a, b| rank(a).cmp(&rank(b)).then(b.downloads.cmp(&a.downloads)));
+        let rows: Vec<Value> = found
+            .iter()
+            .take(FOUND)
+            .map(|m| json!({ "slug": m.slug, "title": m.title, "downloads": m.downloads, "verdict": m.verdict, "loader": m.loader, "unknown": m.unknown }))
+            .collect();
+        json!({ "date": self.date, "total": found.len(), "mods": rows })
+    }
+}
+
 /// Whether the library maps `name` (`Class` or `Class#member`) by now.
 fn known(library: &Library, name: &str) -> bool {
     match name.split_once('#') {
@@ -69,6 +123,21 @@ pub fn page_data(library: &Library) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn any_surveyed_mod_can_be_found() {
+        let finder = Finder::load();
+        assert!(finder.mods.len() > 15_000);
+        // An exact name comes first, even when a more downloaded mod has the word too.
+        let found = finder.find("Sodium");
+        assert_eq!(found["mods"][0]["slug"], "sodium");
+        // Every word has to match, in any order and case.
+        let found = finder.find("mining NO cooldown");
+        assert!(found["mods"].as_array().unwrap().iter().any(|m| m["slug"] == "no-mining-cooldown"));
+        assert!(found["mods"].as_array().unwrap().len() <= FOUND);
+        assert_eq!(finder.find("   ")["total"], 0);
+        assert_eq!(finder.find("zzqq-no-such-mod")["total"], 0);
+    }
 
     #[test]
     fn the_survey_reads_and_mapped_names_are_left_out() {

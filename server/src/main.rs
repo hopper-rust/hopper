@@ -73,6 +73,8 @@ struct App {
     library_full: Vec<u8>,
     /// The survey page's lists (`survey.rs`).
     survey: Vec<u8>,
+    /// Every surveyed mod, to look one up by name.
+    finder: survey::Finder,
     ports: Ports,
     cache: Cache,
     /// Link and Minecraft version → what Modrinth said, for [`cache::LOOKUP`].
@@ -439,6 +441,16 @@ async fn survey_page(State(app): State<Arc<App>>) -> Response {
     html(&app.pages.survey)
 }
 
+#[derive(Deserialize)]
+struct FindQuery {
+    q: String,
+}
+
+/// Up to 20 surveyed mods matching a name, with their verdict on the survey's day.
+async fn survey_find(State(app): State<Arc<App>>, Query(f): Query<FindQuery>) -> Response {
+    ([(header::CACHE_CONTROL, "public, max-age=600")], Json(app.finder.find(&f.q))).into_response()
+}
+
 async fn survey_data(State(app): State<Arc<App>>) -> Response {
     ([(header::CONTENT_TYPE, "application/json"), (header::CACHE_CONTROL, "public, max-age=600")], app.survey.clone())
         .into_response()
@@ -529,6 +541,7 @@ async fn main() -> Result<(), String> {
         library_list,
         library_full,
         survey,
+        finder: survey::Finder::load(),
         ports,
         cache: Cache::new(a.cache, stamp),
         lookups: Mutex::default(),
@@ -549,6 +562,7 @@ async fn main() -> Result<(), String> {
         .route("/library", get(library_page))
         .route("/survey", get(survey_page))
         .route("/api/survey", get(survey_data))
+        .route("/api/survey/find", get(survey_find))
         .route("/api/library", get(library_stats))
         .route("/api/library/entries", get(library_entries))
         .route("/api/library/full", get(full_library))
