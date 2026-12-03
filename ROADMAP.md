@@ -12,7 +12,7 @@ What Hopper can do today, what comes next, and what it won't do. The order can c
 - **NeoForge mods:** read, mapped and converted like Fabric ones: `@SubscribeEvent` and `addListener` listeners, HUD layers, chat, ticks, and the event's getters.
 - **Library from real mods:** a survey runs the checker on the 100 most downloaded Fabric and NeoForge client mods for 26.x and lists what Hopper doesn't know yet ([survey/README.md](https://github.com/hopper-rust/hopper/blob/main/survey/README.md)). Entries written from it, and about 660 generated from the SDKs by `scripts/generate_library.py`, took those mods from 0 *easy* and 5 *partial* to 4 *easy* and 13 *partial*, with *needs a person* down from 69 to 57 (26 can't be ported because of their license). As for converter rules: measured on the source of 72 of those mods, the event listeners the converter reads hold only about 100 statements in all, since mods keep their code in their own classes and in mixins. So the converter isn't where the next gains are.
 - **The big survey:** the checker ran on all 15,921 Fabric and NeoForge mods for 26.x that run on the client, on Hopper's server ([survey/all/README.md](https://github.com/hopper-rust/hopper/blob/main/survey/all/README.md)). The second run (2026-12-03), after the library batches written from the first: 1,151 *easy*, 5,161 *partial*, 3,856 *needs a person* and 5,725 stopped by their license. The first run (2026-12-02) had 453 *easy*, 2,739 *partial* and 6,975 *needs a person*. It ranks the names Hopper doesn't know by how many mods use them.
-- **Checks in the browser:** on usehopper.dev the visitor's browser asks Modrinth and reads the jar itself, with the same code as the command line (built to WebAssembly from `web/`), so a check costs Hopper's server nothing. Starter projects are still made on the server, since they read the mod's source code with the converter.
+- **Checks and starter projects in the browser:** on usehopper.dev the visitor's browser asks Modrinth and reads the jar itself, with the same code as the command line (built to WebAssembly from `web/`), so a check costs Hopper's server nothing. Starter projects are made in the browser too, without the converter: it reads the mod's source code, which `hopper port` on the command line still does.
 - **Sunrise as a second target:** [Sunrise](https://playsunrise.net), a fork of Horizon, gets starter projects too (`hopper port --target sunrise`, or pick Sunrise next to *Download starter project*). They do it the Sunrise way where it differs (key presses, client commands, clipping, config files, HUD layers, toasts), and every library note was checked against Sunrise's SDK.
 
 ## Next
@@ -35,7 +35,6 @@ Most client mods change the game with mixins: 60 of the 72 open-source mods in t
 
 ## Maybe later
 
-- Starter projects in the browser too, so the website needs no server at all.
 - Quilt mods, which are close to Fabric ones.
 
 ## Not planned

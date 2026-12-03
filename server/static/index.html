@@ -111,7 +111,7 @@
       <p class="tag">Port Fabric and NeoForge client mods to Horizon and Sunrise.</p>
     </div>
   </div>
-  <p class="note">Paste a Modrinth link. Hopper checks the license first, then reads the names the mod uses and says which parts map to Horizon's and Sunrise's mod APIs. The starter project also converts what it can of the mod's public source code, only when the license allows it. Hopper is not an official Horizon or Sunrise project. <a href="/docs">How it works</a></p>
+  <p class="note">Paste a Modrinth link. Hopper checks the license first, then reads the names the mod uses and says which parts map to Horizon's and Sunrise's mod APIs. The starter project is made in your browser too, with the hooks in place and TODOs for the logic; Hopper's command line also converts what it can of the mod's public source code, only when the license allows it. Hopper is not an official Horizon or Sunrise project. <a href="/docs">How it works</a></p>
 
   <form id="form">
     <input id="mod" name="mod" placeholder="https://modrinth.com/mod/..." autocomplete="off" required aria-label="Modrinth link or project name">
@@ -340,7 +340,7 @@ function buildPicker() {
   return { gameLabel, game, label, pick };
 }
 
-// The starting project: fetched first, so an error shows here instead of downloading as a file.
+// The starting project, made in this browser by the worker: an error shows here instead of a download.
 function portButton(c) {
   const box = el("div", "port");
   const b = el("button", "", "Download starter project");
@@ -352,19 +352,18 @@ function portButton(c) {
   b.addEventListener("click", async () => {
     b.disabled = true; msg.className = "msg"; msg.textContent = "Writing the project…";
     try {
-      const q = new URLSearchParams({ mod: c.slug });
       // The Minecraft version box, not the game picker (`game`), which says Horizon or Sunrise.
       const minecraft = $("game").value.trim();
-      if (minecraft) q.set("game", minecraft);
-      if (game.value && game.value !== "horizon") q.set("target", game.value);
-      if (pick.value) q.set("build", pick.value);
-      const res = await fetch("/api/port?" + q);
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error || unreadable(res));
+      const say = (text) => { msg.textContent = text; };
+      let made;
+      try {
+        made = await checkHere(c.slug, minecraft, say, { target: game.value || "horizon", build: pick.value || "" });
+      } catch (e) {
+        if (e instanceof Unreachable) throw new Error("This browser couldn't reach Modrinth or Hopper's library, so it couldn't write the project. Try again in a minute, or use a newer browser.");
+        throw e;
       }
-      const blob = await res.blob();
-      const name = (/filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "") || [])[1] || c.slug + "-" + game.value + ".zip";
+      const name = made.name;
+      const blob = new Blob([made.bytes], { type: "application/zip" });
       const a = el("a"); a.href = URL.createObjectURL(blob); a.download = name;
       document.body.append(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 10000);
@@ -387,13 +386,13 @@ function unreadable(res) {
 }
 
 // The checker in this browser (/web/check-worker.js, built from web/): it asks Modrinth itself
-// and reads the jar in a background worker, so a check costs Hopper's server nothing and the page
-// never freezes. When it can't run (an old browser, a server built without it) or can't reach
-// Modrinth, the server checks instead.
+// and reads the jar in a background worker, so a check or a starter project costs Hopper's server
+// nothing and the page never freezes. When it can't run (an old browser, a server built without
+// it) or can't reach Modrinth, the server checks instead; a starter project is only made here.
 class Unreachable extends Error {}
 
 let worker = null;
-function checkHere(target, game, say) {
+function checkHere(target, game, say, port) {
   return new Promise((resolve, reject) => {
     try {
       worker ??= new Worker("/web/check-worker.js", { type: "module" });
@@ -414,7 +413,7 @@ function checkHere(target, game, say) {
       worker = null;
       reject(new Unreachable());
     };
-    worker.postMessage({ target, game });
+    worker.postMessage({ target, game, port });
   });
 }
 

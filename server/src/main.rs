@@ -1,7 +1,7 @@
 //! Hopper's website: the page, `GET /api/check?mod=<link or slug>&game=<version>`, which
-//! answers the checker's report as JSON, and `GET /api/port` (same query), which answers a zip
-//! of the starting Horizon project the generator writes. Results are kept per mod version (see
-//! `cache.rs`), so each version is downloaded and checked once. Meant to run behind a reverse
+//! answers the checker's report as JSON (the page checks in the browser first, and makes starter
+//! projects there too). Reports are kept per mod version (see `cache.rs`), so each version is
+//! downloaded and checked once. Meant to run behind a reverse
 //! proxy that adds HTTPS (see `server/README.md`).
 
 mod cache;
@@ -89,46 +89,16 @@ struct CheckQuery {
     #[serde(rename = "mod")]
     target: String,
     game: Option<String>,
-    /// The build a port targets (a commit); the newest when left out.
-    build: Option<String>,
-    /// The game a port is for: `horizon` (the default) or `sunrise`.
-    #[serde(rename = "target")]
-    for_game: Option<String>,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Kind {
-    Check,
-    Port,
 }
 
 fn error(code: StatusCode, message: impl Into<String>) -> Response {
     (code, Json(serde_json::json!({ "error": message.into() }))).into_response()
 }
 
-/// A result, saying whether it was kept from before (`X-Hopper-Cache: hit`) or made now. A
-/// project zip is named after the mod and the game it is for (`mymod-sunrise.zip`).
-fn answer(kind: Kind, body: &[u8], hit: bool, game: &str) -> Response {
+/// A report, saying whether it was kept from before (`X-Hopper-Cache: hit`) or made now.
+fn answer(body: &[u8], hit: bool) -> Response {
     let cached = ("x-hopper-cache", if hit { "hit" } else { "miss" }.to_string());
-    match kind {
-        Kind::Check => ([(header::CONTENT_TYPE.as_str(), "application/json".to_string()), cached], body.to_vec()).into_response(),
-        Kind::Port => {
-            // The zip's top folder is the mod's id.
-            let id = zip::ZipArchive::new(std::io::Cursor::new(body))
-                .ok()
-                .and_then(|mut z| z.by_index(0).ok().map(|f| f.name().split('/').next().unwrap_or("mod").to_string()))
-                .unwrap_or_else(|| "mod".into());
-            (
-                [
-                    (header::CONTENT_TYPE.as_str(), "application/zip".to_string()),
-                    (header::CONTENT_DISPOSITION.as_str(), format!("attachment; filename=\"{id}-{game}.zip\"")),
-                    cached,
-                ],
-                body.to_vec(),
-            )
-                .into_response()
-        }
-    }
+    ([(header::CONTENT_TYPE.as_str(), "application/json".to_string()), cached], body.to_vec()).into_response()
 }
 
 /// What Modrinth says `slug` is: kept for a while, so a kept result costs no request at all.
@@ -157,16 +127,10 @@ async fn lookup(app: &Arc<App>, client: &str, slug: &str, game: Option<String>) 
     }
 }
 
-/// `/api/check` and `/api/port`: the kept result for the mod's newest version, or made now.
-async fn result(app: Arc<App>, client: String, q: CheckQuery, kind: Kind) -> Response {
+/// `/api/check`: the kept report for the mod's newest version, or made now.
+async fn result(app: Arc<App>, client: String, q: CheckQuery) -> Response {
     let Some(slug) = modrinth::slug(&q.target) else {
         return error(StatusCode::BAD_REQUEST, "That isn't a Modrinth link or project name.");
-    };
-    let Some(for_game) = hopper_core::builds::Target::parse(q.for_game.as_deref().unwrap_or("")) else {
-        return error(StatusCode::BAD_REQUEST, "Hopper writes projects for Horizon or Sunrise.");
-    };
-    let Some(build) = hopper_core::builds::find(for_game, q.build.as_deref().unwrap_or("")) else {
-        return error(StatusCode::BAD_REQUEST, format!("That isn't a {} build Hopper knows.", for_game.name()));
     };
     let game = q.game.filter(|g| !g.trim().is_empty());
     let resolved = match lookup(&app, &client, slug, game).await {
@@ -174,27 +138,18 @@ async fn result(app: Arc<App>, client: String, q: CheckQuery, kind: Kind) -> Res
         Err(response) => return response,
     };
     let (project, version) = match &*resolved {
-        Resolved::Stopped(checked, _) => {
-            return match kind {
-                Kind::Check => answer(kind, &serde_json::to_vec(checked).unwrap_or_default(), true, for_game.id()),
-                Kind::Port => error(StatusCode::UNPROCESSABLE_ENTITY, checked.report.summary.clone()),
-            };
-        }
+        Resolved::Stopped(checked, _) => return answer(&serde_json::to_vec(checked).unwrap_or_default(), true),
         Resolved::Ready(project, version) => (project.clone(), version.clone()),
     };
-    let (check_key, port_key) = (
-        format!("{}/{}/check.json", project.slug, version.id),
-        format!("{}/{}/port-{}-{}.zip", project.slug, version.id, for_game.id(), build.short()),
-    );
-    let key = if kind == Kind::Check { check_key.clone() } else { port_key.clone() };
+    let key = format!("{}/{}/check.json", project.slug, version.id);
     if let Some(body) = app.cache.get(&key) {
-        return answer(kind, &body, true, for_game.id());
+        return answer(&body, true);
     }
     // One request does the work; the others wait for it, then find it kept.
     let lock = app.cache.once(&key);
     let _working = lock.lock().await;
     if let Some(body) = app.cache.get(&key) {
-        return answer(kind, &body, true, for_game.id());
+        return answer(&body, true);
     }
     if !app.limiter.allow(&client) {
         return too_many();
@@ -205,30 +160,19 @@ async fn result(app: Arc<App>, client: String, q: CheckQuery, kind: Kind) -> Res
     let worker = app.clone();
     let done = tokio::task::spawn_blocking(move || -> Result<Arc<Vec<u8>>, String> {
         let jar = modrinth::download(&version, MAX_JAR)?;
-        // The report is kept either way: a port's download also answers later checks.
         let checked = modrinth::report(&worker.library, &project, &version, &jar)?;
-        let check = worker.cache.put(&check_key, serde_json::to_vec(&checked).map_err(|e| e.to_string())?);
-        if kind == Kind::Check {
-            return Ok(check);
-        }
-        let (generated, _note) = hopper_core::port::generate_for(&worker.library, &project, &jar, build)?;
-        let zip = zip_project(&generated).map_err(|e| e.to_string())?;
-        Ok(worker.cache.put(&port_key, zip))
+        Ok(worker.cache.put(&key, serde_json::to_vec(&checked).map_err(|e| e.to_string())?))
     })
     .await;
     match done {
-        Ok(Ok(body)) => answer(kind, &body, false, for_game.id()),
+        Ok(Ok(body)) => answer(&body, false),
         Ok(Err(message)) => error(UNREADABLE_MOD, message),
         Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "The check failed."),
     }
 }
 
 async fn check(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<CheckQuery>) -> Response {
-    result(app, limit::client(&headers), q, Kind::Check).await
-}
-
-async fn port(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<CheckQuery>) -> Response {
-    result(app, limit::client(&headers), q, Kind::Port).await
+    result(app, limit::client(&headers), q).await
 }
 
 /// A visitor went over [`limit::PER_WINDOW`]. Kept results still answer them.
@@ -237,18 +181,6 @@ fn too_many() -> Response {
         StatusCode::TOO_MANY_REQUESTS,
         "You've checked a lot of new mods in a short time. Wait a few minutes and try again; mods someone already checked still answer right away.",
     )
-}
-
-/// The project's files in a zip, under a folder named after the mod.
-fn zip_project(project: &hopper_core::generate::Project) -> zip::result::ZipResult<Vec<u8>> {
-    use std::io::Write;
-    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-    for (path, bytes) in &project.files {
-        zip.start_file(format!("{}/{path}", project.id), options)?;
-        zip.write_all(bytes)?;
-    }
-    Ok(zip.finish()?.into_inner())
 }
 
 /// The library's size, for the page.
@@ -558,7 +490,6 @@ async fn main() -> Result<(), String> {
         .route("/og.png", get(preview_image))
         .route("/.well-known/security.txt", get(security_txt))
         .route("/api/check", get(check))
-        .route("/api/port", get(port))
         .route("/library", get(library_page))
         .route("/survey", get(survey_page))
         .route("/api/survey", get(survey_data))

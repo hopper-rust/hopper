@@ -22,6 +22,8 @@ pub struct Source<'a> {
     pub license: &'a str,
     /// What the converter made of the mod's source code, and where that code is.
     pub converted: Option<(&'a Converted, &'a str)>,
+    /// Why no code was converted, when `converted` is none: written in the README.
+    pub unconverted: Option<&'a str>,
     /// The build the project targets: a Horizon build or a Sunrise SDK (`build.target`).
     pub build: &'a Build,
 }
@@ -62,6 +64,20 @@ pub fn key_id(lang_key: &str) -> String {
 pub struct Project {
     pub id: String,
     pub files: Vec<(String, Vec<u8>)>,
+}
+
+impl Project {
+    /// The project's files in a zip, under a folder named after the mod.
+    pub fn zip(&self) -> Result<Vec<u8>, String> {
+        use std::io::Write;
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        for (path, bytes) in &self.files {
+            zip.start_file(format!("{}/{path}", self.id), options).map_err(|e| e.to_string())?;
+            zip.write_all(bytes).map_err(|e| e.to_string())?;
+        }
+        Ok(zip.finish().map_err(|e| e.to_string())?.into_inner())
+    }
 }
 
 fn hook_signatures(target: Target) -> BTreeMap<&'static str, &'static str> {
@@ -664,6 +680,9 @@ fn readme(
             oldest.label()
         );
     }
+    if let (None, Some(why)) = (source.converted, source.unconverted) {
+        let _ = writeln!(s, "## Converted code\n\n{why}\n");
+    }
     if let Some((c, from)) = source.converted {
         let _ = writeln!(s, "## Converted code\n");
         if c.statements == 0 {
@@ -792,6 +811,7 @@ mod tests {
             url: "https://modrinth.com/mod/keys",
             license: "MIT",
             converted: Some((c, "https://github.com/a/keys")),
+            unconverted: None,
             build: builds::newest(target),
         };
         let p = generate(&Library::default(), &source, &jar()).unwrap();
@@ -839,6 +859,7 @@ mod tests {
                 url: "https://modrinth.com/mod/keys",
                 license: "MIT",
                 converted: Some((&c, "https://github.com/a/keys")),
+                unconverted: None,
                 build: builds::newest(target),
             };
             let p = generate(&Library::default(), &source, &jar()).unwrap();

@@ -3,9 +3,18 @@
 //! check and reads it with the same code the server runs (`hopper_core::mod_page`, `check`).
 //! Built with `scripts/build_web.sh`; the server serves the result from `/web/`.
 
+use hopper_core::builds::{self, Target};
+use hopper_core::generate::{self, Source};
 use hopper_core::library::Library;
 use hopper_core::mod_page::{self, Resolved};
 use wasm_bindgen::prelude::*;
+
+/// A starter project: the zip's file name (`mymod-sunrise.zip`) and its bytes.
+#[wasm_bindgen(getter_with_clone)]
+pub struct Starter {
+    pub name: String,
+    pub bytes: Vec<u8>,
+}
 
 /// The biggest jar the page downloads, as on the server.
 pub const MAX_JAR: u64 = 200 << 20;
@@ -77,6 +86,23 @@ impl Checker {
         serde_json::to_string(&checked).map_err(err)
     }
 
+    /// The starter project for the downloaded jar, as a zip, for `target` (`horizon` or
+    /// `sunrise`) pinned to `build` (a commit or its short form; the newest when empty). No code
+    /// is converted: that reads the mod's source, which the command line does.
+    pub fn port(
+        &self,
+        project: &str,
+        slug: &str,
+        versions: &str,
+        game: Option<String>,
+        jar: &[u8],
+        target: &str,
+        build: &str,
+    ) -> Result<Starter, JsError> {
+        let (p, _) = self.version(project, slug, versions, game)?;
+        make_starter(&self.library, &p, jar, target, build).map_err(err)
+    }
+
     fn version(
         &self,
         project: &str,
@@ -92,6 +118,21 @@ impl Checker {
             Resolved::Stopped(..) => Err(err("the license stops the check")),
         }
     }
+}
+
+/// The starter project for project `p`'s jar (see [`Checker::port`]).
+fn make_starter(library: &Library, p: &mod_page::Project, jar: &[u8], target: &str, build: &str) -> Result<Starter, String> {
+    let for_game = Target::parse(target).ok_or("Hopper writes projects for Horizon or Sunrise.")?;
+    let build = builds::find(for_game, build).ok_or_else(|| format!("That isn't a {} build Hopper knows.", for_game.name()))?;
+    let url = format!("https://modrinth.com/mod/{}", p.slug);
+    let why = format!(
+        "This project was made on usehopper.dev, which doesn't read the mod's source code, so no code was converted. To have Hopper convert what it can from the source, run `hopper port {}` on Hopper's command line.",
+        p.slug
+    );
+    let source = Source { title: &p.title, url: &url, license: &p.license, converted: None, unconverted: Some(&why), build };
+    let generated = generate::generate(library, &source, jar)?;
+    let bytes = generated.zip()?;
+    Ok(Starter { name: format!("{}-{}.zip", generated.id, for_game.id()), bytes })
 }
 
 #[cfg(test)]
@@ -123,5 +164,38 @@ mod tests {
         let closed = r#"{"project_type":"mod","slug":"demo","title":"Demo","license":{"id":"ARR"}}"#;
         let step: serde_json::Value = serde_json::from_str(&c.start(closed, "demo", None).unwrap()).unwrap();
         assert_eq!(step["report"]["slug"], "demo");
+    }
+    #[test]
+    fn makes_a_starter_project_without_converting() {
+        use std::io::{Read, Write};
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        z.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(br#"{"id":"demo","name":"Demo","environment":"client"}"#).unwrap();
+        let jar = z.finish().unwrap().into_inner();
+        let project = r#"{"project_type":"mod","slug":"demo","title":"Demo","license":{"id":"MIT"}}"#;
+        let versions = r#"[{"id":"abc123","version_number":"1.0","loaders":["fabric"],"game_versions":["26.3"],
+            "files":[{"primary":true,"filename":"demo.jar","size":100,"url":"https://cdn.modrinth.com/data/x/demo.jar"}]}]"#;
+        let c = checker();
+        let starter = c.port(project, "demo", versions, None, &jar, "sunrise", "").unwrap();
+        assert_eq!(starter.name, "demo-sunrise.zip");
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(starter.bytes)).unwrap();
+        assert!(zip.by_name("demo/sunrise-mod.toml").is_ok());
+        let mut readme = String::new();
+        zip.by_name("demo/README.md").unwrap().read_to_string(&mut readme).unwrap();
+        assert!(readme.contains("no code was converted") && readme.contains("hopper port demo"), "{readme}");
+        // A build Hopper doesn't know, or another game, is refused.
+        let p = mod_page::Project {
+            slug: "demo".into(),
+            title: "Demo".into(),
+            icon_url: None,
+            license: "MIT".into(),
+            source_url: None,
+        };
+        assert!(make_starter(&c.library, &p, &jar, "horizon", "").is_ok());
+        assert!(make_starter(&c.library, &p, &jar, "horizon", "0000000").is_err());
+        assert!(make_starter(&c.library, &p, &jar, "forge", "").is_err());
+        // So is a license that stops porting.
+        let closed = mod_page::Project { license: "LicenseRef-All-Rights-Reserved".into(), ..p };
+        assert!(make_starter(&c.library, &closed, &jar, "horizon", "").is_err());
     }
 }

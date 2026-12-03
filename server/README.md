@@ -6,19 +6,18 @@ Hopper's website: the page, and a small JSON API.
 - `GET /api/ports`: the finished ports in `--ports <dir>` (default `./ports`).
 - `www.<site>` redirects to `<site>`.
 - `GET /api/check?mod=<Modrinth link or slug>&game=<Minecraft version>`: the checker's report, as JSON. `game` is optional; without it the newest version is checked. Hopper takes the Fabric file when the mod has one for that Minecraft version, and the NeoForge file otherwise.
-- `GET /api/port?mod=...&game=...&target=...&build=...`: a zip of the starting project the generator writes (the page's Download starter project button). `target` is `horizon` (the default) or `sunrise`; `build` a commit of that game's builds, the newest when left out. Refused for licenses that stop porting.
 - `GET /api/builds`: the builds a project can be pinned to, per game: `{"horizon": [...], "sunrise": [...]}`, newest first.
 - `GET /api/library`: how many mappings the library has.
 - `GET /library` and `GET /api/library/entries`: the library search page and the list it searches.
 - `GET /survey` and `GET /api/survey`: the mods ready to port and the most wanted mappings, from `survey/all/survey.json` (embedded when the server is built), leaving out names the library maps by now.
-- `GET /api/library/full` and `/web/hopper_web.js`, `/web/hopper_web_bg.wasm`, `/web/check-worker.js`: the browser checker, which runs in a background worker. The check page asks Modrinth from the visitor's browser and reads the jar there, with the same code (`web/`, built to WebAssembly by `scripts/build_web.sh` and embedded when the server is built). A server built without it answers 404 for `/web/`, and the page uses `/api/check` instead, as it also does when the browser can't reach Modrinth.
+- `GET /api/library/full` and `/web/hopper_web.js`, `/web/hopper_web_bg.wasm`, `/web/check-worker.js`: the browser checker, which runs in a background worker. The check page asks Modrinth from the visitor's browser and reads the jar there, with the same code (`web/`, built to WebAssembly by `scripts/build_web.sh` and embedded when the server is built). A server built without it answers 404 for `/web/`, and the page uses `/api/check` instead, as it also does when the browser can't reach Modrinth. The page's Download starter project button runs the generator there too, without the converter (which reads source code); the server makes no projects.
 
 ## Caching
 
 Each mod version is downloaded and checked once, not once per visitor:
 
 - What Modrinth says a link is (the project and its newest version) is kept for 10 minutes. A new version of a mod shows within that time.
-- Reports and project zips are kept on disk per mod version, in `--cache <dir>` (default `./cache`), and the most recent 500 in memory too. A restart keeps them.
+- Reports are kept on disk per mod version, in `--cache <dir>` (default `./cache`), and the most recent 500 in memory too. A restart keeps them.
 - Results are tied to the library and to this server's program: new mappings or a new Hopper give fresh results, and the old ones are deleted at start. Files nobody asked for in 30 days are deleted at start too.
 - When many people ask for the same new result at once, one request does the work and the others wait for it.
 - Every answer says `X-Hopper-Cache: hit` (kept) or `miss` (made now).

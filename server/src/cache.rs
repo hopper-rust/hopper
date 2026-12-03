@@ -3,7 +3,7 @@
 //!
 //! - What Modrinth says a link is (its project and newest version) is kept in memory for
 //!   [`LOOKUP`]: that is the only request a cached result needs.
-//! - Reports and project zips are kept on disk under `<dir>/<stamp>/<slug>/<version id>/`, and
+//! - Reports are kept on disk under `<dir>/<stamp>/<slug>/<version id>/`, and
 //!   the most recent ones in memory too. `stamp` covers the library and this server's own
 //!   program, so new mappings or a new Hopper give new results; older stamps are deleted at
 //!   start, as are files nobody asked for in [`UNUSED`].
