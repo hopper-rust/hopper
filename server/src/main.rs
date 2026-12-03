@@ -393,13 +393,20 @@ fn preview_tags(page: &str, name: &str) -> String {
     let title = if title.contains("Hopper") { title.to_string() } else { format!("{title} · Hopper") };
     let description = between("<meta name=\"description\" content=\"", "\"");
     let path = if name == "check" { String::new() } else { name.to_string() };
+    // The picture's address changes with it, since Discord keeps a picture by its address.
+    let picture = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        PREVIEW_IMAGE.hash(&mut h);
+        h.finish() & 0xffff_ffff
+    };
+    // No og:site_name: the titles already say Hopper, and Discord would show it twice.
     format!(
         "<meta property=\"og:type\" content=\"website\">\n\
-         <meta property=\"og:site_name\" content=\"Hopper\">\n\
          <meta property=\"og:title\" content=\"{title}\">\n\
          <meta property=\"og:description\" content=\"{description}\">\n\
          <meta property=\"og:url\" content=\"{SITE}/{path}\">\n\
-         <meta property=\"og:image\" content=\"{SITE}/og.png\">\n\
+         <meta property=\"og:image\" content=\"{SITE}/og.png?v={picture:x}\">\n\
          <meta property=\"og:image:width\" content=\"1200\">\n\
          <meta property=\"og:image:height\" content=\"630\">\n\
          <meta property=\"og:image:alt\" content=\"Fabric and NeoForge flowing through Hopper into Horizon and Sunrise\">\n\
@@ -576,7 +583,8 @@ mod tests {
         ];
         for (page, name) in pages {
             let out = layout(page, name);
-            assert!(out.contains("<meta property=\"og:image\" content=\"https://usehopper.dev/og.png\">"), "{name}");
+            assert!(out.contains("<meta property=\"og:image\" content=\"https://usehopper.dev/og.png?v="), "{name}");
+            assert!(!out.contains("og:site_name"), "{name}: the title already says Hopper");
             assert!(!out.contains("og:title\" content=\"\""), "{name}: no title");
             assert!(!out.contains("og:description\" content=\"\""), "{name}: no description");
             assert_eq!(out.matches("og:title").count(), 1, "{name}");
