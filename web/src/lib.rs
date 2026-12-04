@@ -129,7 +129,15 @@ fn make_starter(library: &Library, p: &mod_page::Project, jar: &[u8], target: &s
         "This project was made on usehopper.dev, which doesn't read the mod's source code, so no code was converted. To have Hopper convert what it can from the source, run `hopper port {}` on Hopper's command line.",
         p.slug
     );
-    let source = Source { title: &p.title, url: &url, license: &p.license, converted: None, unconverted: Some(&why), build };
+    let source = Source {
+        title: &p.title,
+        url: &url,
+        license: &p.license,
+        converted: None,
+        unconverted: Some(&why),
+        source_code: p.source_url.as_deref(),
+        build,
+    };
     let generated = generate::generate(library, &source, jar)?;
     let bytes = generated.zip()?;
     Ok(Starter { name: format!("{}-{}.zip", generated.id, for_game.id()), bytes })
@@ -180,6 +188,7 @@ mod tests {
         assert_eq!(starter.name, "demo-sunrise.zip");
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(starter.bytes)).unwrap();
         assert!(zip.by_name("demo/sunrise-mod.toml").is_ok());
+        assert!(zip.by_name("demo/AGENTS.md").is_ok() && zip.by_name("demo/CLAUDE.md").is_ok());
         let mut readme = String::new();
         zip.by_name("demo/README.md").unwrap().read_to_string(&mut readme).unwrap();
         assert!(readme.contains("no code was converted") && readme.contains("hopper port demo"), "{readme}");

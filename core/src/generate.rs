@@ -24,6 +24,8 @@ pub struct Source<'a> {
     pub converted: Option<(&'a Converted, &'a str)>,
     /// Why no code was converted, when `converted` is none: written in the README.
     pub unconverted: Option<&'a str>,
+    /// Where the mod's public source code is, when its page links it: for `AGENTS.md`.
+    pub source_code: Option<&'a str>,
     /// The build the project targets: a Horizon build or a Sunrise SDK (`build.target`).
     pub build: &'a Build,
 }
@@ -285,8 +287,77 @@ pub fn generate(library: &Library, source: &Source, jar: &[u8]) -> Result<Projec
         "README.md".to_string(),
         readme(&name, source, &license.id, &credits, &scan, has_license, &needs, &entries).into_bytes(),
     ));
+    files.push(("AGENTS.md".to_string(), agents_md(&id, &name, source, &license.id).into_bytes()));
+    files.push(("CLAUDE.md".to_string(), "# Claude Code\n\nRead and follow [AGENTS.md](AGENTS.md).\n\n@AGENTS.md\n".into()));
     files.push((".gitignore".to_string(), format!("/target\n/.{}\n", target.id()).into_bytes()));
     Ok(Project { id, files })
+}
+
+/// Notes for an AI coding agent (Codex, Copilot, Cursor, Claude Code) asked to finish the port:
+/// what the project is, where to check names, and the rules Hopper itself keeps.
+fn agents_md(id: &str, name: &str, source: &Source, license: &str) -> String {
+    let target = source.build.target;
+    let t = target.id();
+    let game = target.name();
+    let mut s = String::new();
+    let _ = writeln!(s, "# Notes for AI coding agents\n");
+    let _ = writeln!(
+        s,
+        "This project is a port of [{name}]({url}) ({license}) to {game}, started by [Hopper](https://usehopper.dev). Hopper wrote the manifest, the hooks and the TODOs; your job is to fill in the logic. Read `README.md` first: it lists what Hopper couldn't map.\n",
+        url = source.url
+    );
+    let _ = writeln!(s, "## Where things are\n");
+    let _ = writeln!(s, "- `src/lib.rs`: the `Hooks` impl. Each `TODO` says what the original did in that hook.");
+    let _ = writeln!(s, "- `{t}-mod.toml`: the manifest, pinned to the {game} build {}.", source.build.label());
+    let _ = writeln!(
+        s,
+        "- `.{t}/sdk/`: the pinned SDK, fetched the first time the mod tool runs. Hook docs are in `.{t}/sdk/api/crates/{t}-mod-vocab/src/hooks/`, one file per hook."
+    );
+    let _ = writeln!(
+        s,
+        "- [usehopper.dev/library](https://usehopper.dev/library): what each Fabric or NeoForge name maps to, with notes on how it differs.\n"
+    );
+    let _ = writeln!(s, "## Rules\n");
+    match source.source_code {
+        Some(code) => {
+            let _ = writeln!(
+                s,
+                "1. **Port from the original's public source code** at {code}, which its {license} license allows. **Never decompile the jar.**"
+            );
+        }
+        None => {
+            let _ = writeln!(
+                s,
+                "1. **Port from the original's public source code**, which its {license} license allows. Its Modrinth page links none: ask the person you work for where it is. **Never decompile the jar.**"
+            );
+        }
+    }
+    let _ = writeln!(
+        s,
+        "2. **Only use names that exist in the pinned SDK.** Look a hook or function up in `.{t}/sdk/` before you use it; don't guess. If {game} has no API for something, leave a `// TODO:` saying so instead of faking it."
+    );
+    let _ = writeln!(
+        s,
+        "3. **Keep the credits.** Leave the original's license (`LICENSE`, when there is one) and the `credits` line in `{t}-mod.toml` as they are, and keep the project's license the same as the original's."
+    );
+    let _ = writeln!(
+        s,
+        "4. **Change the manifest only where it says TODO** (your name in `authors`). Keep the pinned build unless the person you work for picks another one."
+    );
+    let _ = writeln!(s, "5. **It isn't done until it was tested in game.** Say what you couldn't port or test.\n");
+    let _ = writeln!(s, "## Checking your work\n");
+    if target == Target::Horizon {
+        let _ = writeln!(
+            s,
+            "Run `cargo horizon-mod check`, then `cargo horizon-mod build`, which writes `target/horizon-mod/{id}.hmod`. Fix every error and warning they give. Then the person you work for tests it in game."
+        );
+    } else {
+        let _ = writeln!(
+            s,
+            "Build and check it with Sunrise's mod tool, as [Sunrise's modding book](https://playsunrise.net/docs/) shows, and fix every error and warning. Then the person you work for tests it in game."
+        );
+    }
+    s
 }
 
 fn cargo_toml(id: &str, name: &str, license: &str, target: Target) -> String {
@@ -792,6 +863,43 @@ mod tests {
     }
 
     #[test]
+    fn writes_notes_for_coding_agents() {
+        for (target, code) in [(Target::Horizon, Some("https://github.com/a/keys")), (Target::Sunrise, None)] {
+            let source = Source {
+                title: "Keys",
+                url: "https://modrinth.com/mod/keys",
+                license: "MIT",
+                converted: None,
+                unconverted: None,
+                source_code: code,
+                build: builds::newest(target),
+            };
+            let p = generate(&Library::default(), &source, &jar()).unwrap();
+            let file = |name: &str| p.files.iter().find(|(n, _)| n == name).map(|(_, b)| String::from_utf8_lossy(b).into_owned());
+            let agents = file("AGENTS.md").unwrap();
+            assert!(
+                agents.contains("[Keys](https://modrinth.com/mod/keys) (MIT)") && agents.contains("Never decompile"),
+                "{agents}"
+            );
+            assert!(agents.contains(&format!(".{0}/sdk/api/crates/{0}-mod-vocab/src/hooks/", target.id())), "{agents}");
+            match target {
+                Target::Horizon => {
+                    assert!(agents.contains("at https://github.com/a/keys"), "{agents}");
+                    assert!(
+                        agents.contains("`cargo horizon-mod check`") && agents.contains("target/horizon-mod/keys.hmod"),
+                        "{agents}"
+                    );
+                }
+                Target::Sunrise => {
+                    assert!(agents.contains("links none") && agents.contains("Sunrise's modding book"), "{agents}");
+                    assert!(!agents.contains("cargo sunrise-mod"), "{agents}");
+                }
+            }
+            assert!(file("CLAUDE.md").unwrap().contains("@AGENTS.md"));
+        }
+    }
+
+    #[test]
     fn sunrise_keys_read_through_the_mapping() {
         assert_eq!(
             sunrise_keys("while host.consume_click(ID, \"open\") && !host.is_down(ID, \"b\") {"),
@@ -812,6 +920,7 @@ mod tests {
             license: "MIT",
             converted: Some((c, "https://github.com/a/keys")),
             unconverted: None,
+            source_code: None,
             build: builds::newest(target),
         };
         let p = generate(&Library::default(), &source, &jar()).unwrap();
@@ -860,6 +969,7 @@ mod tests {
                 license: "MIT",
                 converted: Some((&c, "https://github.com/a/keys")),
                 unconverted: None,
+                source_code: None,
                 build: builds::newest(target),
             };
             let p = generate(&Library::default(), &source, &jar()).unwrap();

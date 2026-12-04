@@ -59,6 +59,7 @@ pub fn generate_for(
         license: &p.license,
         converted: converted.as_ref().map(|(c, src)| (c, src.as_str())),
         unconverted: source_note.as_deref(),
+        source_code: p.source_url.as_deref(),
         build,
     };
     let project = generate::generate(library, &source, jar)?;
