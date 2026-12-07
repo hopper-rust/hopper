@@ -3,11 +3,11 @@ loader = "fabric"
 class = "com.mojang.blaze3d.platform.NativeImage"
 
 [to]
-host = "host.mod_image"
+host = "host.create_dynamic_texture"
 
 [info]
 status = "partial"
-notes = "No native images: keep the pixels as RGBA bytes. Draw a picture of the mod's own with host.mod_image(width, height, &rgba), RGBA pixels drawn with native_sprite. It is one image slot shared by every mod, at most MOD_IMAGE_SIZE a side, so it suits one small picture, not a texture per thing. Decode a PNG with a crate such as png or image."
+notes = "No native images: keep the pixels as RGBA bytes. host.create_dynamic_texture(&id, width, height, &rgba) makes a texture of the mod's own from RGBA pixels, under an id in its namespace (mymod:dynamic/panel). It's drawn as a GUI sprite: draw.sprite(\"mymod:dynamic/panel\", src, dst, None). update_dynamic_texture changes the pixels (send it when the picture changed, not every frame) and free_dynamic_texture frees it. At most 1024 pixels a side, and 4 MiB of pixels per mod (dynamic_texture_budget says what's left). Client only. Decode a PNG with a crate such as png or image."
 since_api = "0.2"
 
 [sunrise]
