@@ -311,11 +311,11 @@ fn agents_md(id: &str, name: &str, source: &Source, license: &str) -> String {
     let _ = writeln!(s, "- `{t}-mod.toml`: the manifest, pinned to the {game} build {}.", source.build.label());
     let _ = writeln!(
         s,
-        "- `.{t}/sdk/`: the pinned SDK, fetched the first time the mod tool runs. Hook docs are in `.{t}/sdk/api/crates/{t}-mod-vocab/src/hooks/`, one file per hook."
+        "- `.{t}/sdk/`: the pinned SDK, fetched the first time the mod tool runs. In `.{t}/sdk/api/crates/{t}-mod-vocab/`: `src/hooks/` has one file per hook, `src/host/` the host functions (`host.x(...)`), and `generated/` the methods on handles such as `PlayerRef` and `MenuRef`."
     );
     let _ = writeln!(
         s,
-        "- [usehopper.dev/library](https://usehopper.dev/library): what each Fabric or NeoForge name maps to, with notes on how it differs.\n"
+        "- [usehopper.dev/library](https://usehopper.dev/library): what each Fabric or NeoForge name maps to, with notes on how it differs. The same as JSON, easier to search: <https://usehopper.dev/api/library/full>.\n"
     );
     let _ = writeln!(s, "## Rules\n");
     match source.source_code {
@@ -334,7 +334,7 @@ fn agents_md(id: &str, name: &str, source: &Source, license: &str) -> String {
     }
     let _ = writeln!(
         s,
-        "2. **Only use names that exist in the pinned SDK.** Look a hook or function up in `.{t}/sdk/` before you use it; don't guess. If {game} has no API for something, leave a `// TODO:` saying so instead of faking it."
+        "2. **Only use names that exist in the pinned SDK.** Look a hook or function up in `.{t}/sdk/` before you use it; don't guess. If {game} has no API for something, leave a `// TODO:` saying so instead of faking it. If the mod tool can't fetch the SDK, stop and tell the person you work for: don't pin another build or copy an SDK from somewhere else to get around it."
     );
     let _ = writeln!(
         s,
@@ -354,7 +354,7 @@ fn agents_md(id: &str, name: &str, source: &Source, license: &str) -> String {
     } else {
         let _ = writeln!(
             s,
-            "Build and check it with Sunrise's mod tool, as [Sunrise's modding book](https://playsunrise.net/docs/) shows, and fix every error and warning. Then the person you work for tests it in game."
+            "Run `cargo sunrise-mod check` after every edit, then `cargo sunrise-mod build`. Fix every error and warning they give. Sunrise's page for coding agents, <https://playsunrise.net/docs/modding/for-agents>, says how to install the tool and where to look things up. Then the person you work for tests it in game."
         );
     }
     s
@@ -881,7 +881,9 @@ mod tests {
                 agents.contains("[Keys](https://modrinth.com/mod/keys) (MIT)") && agents.contains("Never decompile"),
                 "{agents}"
             );
-            assert!(agents.contains(&format!(".{0}/sdk/api/crates/{0}-mod-vocab/src/hooks/", target.id())), "{agents}");
+            assert!(agents.contains(&format!(".{}/sdk/api/crates/{}-mod-vocab/`", target.id(), target.id())), "{agents}");
+            assert!(agents.contains("`src/host/`") && agents.contains("api/library/full"), "{agents}");
+            assert!(agents.contains("can't fetch the SDK, stop"), "{agents}");
             match target {
                 Target::Horizon => {
                     assert!(agents.contains("at https://github.com/a/keys"), "{agents}");
@@ -891,8 +893,8 @@ mod tests {
                     );
                 }
                 Target::Sunrise => {
-                    assert!(agents.contains("links none") && agents.contains("Sunrise's modding book"), "{agents}");
-                    assert!(!agents.contains("cargo sunrise-mod"), "{agents}");
+                    assert!(agents.contains("links none") && agents.contains("modding/for-agents"), "{agents}");
+                    assert!(agents.contains("`cargo sunrise-mod check`"), "{agents}");
                 }
             }
             assert!(file("CLAUDE.md").unwrap().contains("@AGENTS.md"));
