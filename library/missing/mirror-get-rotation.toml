@@ -1,0 +1,18 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.world.level.block.Mirror"
+member = "getRotation"
+aliases = ["net.minecraft.world.level.block.state.BlockBehaviour#mirror"]
+
+[to]
+missing = "unrequested"
+
+[info]
+status = "missing"
+notes = "Horizon has no mirror hook: mirroring a block in a structure template always uses the game's own table. The rotate hook gets the state after it was mirrored."
+since_api = "0.2"
+
+[sunrise]
+hook = "mirror"
+status = "partial"
+notes = "No Block.mirror override: the mirror hook on your block's parts is asked when a structure template places the block. event.mirror is a StructureMirror (None, LeftRight flips north and south, FrontBack east and west); read the value with context.state_property(event.state, \"facing\") and set event.mirrored with context.state_with_property. Runs on worldgen threads with no Host."
