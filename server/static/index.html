@@ -139,14 +139,15 @@
       <div class="step"><b>Start the port</b><p>Download a Horizon or Sunrise project with the hooks in place and TODOs for the rest.</p></div>
     </div>
 
-    <div id="survey-box" hidden>
+    <!-- Shown from the start with empty tiles and rows of the same size, so the footer doesn't jump when the numbers arrive. -->
+    <div id="survey-box">
       <h2>Every client mod, checked</h2>
-      <p class="lead" id="survey-lead"></p>
-      <div class="tiles" id="tiles"></div>
+      <p class="lead" id="survey-lead">&nbsp;</p>
+      <div class="tiles" id="tiles"><span class="tile"><b>&nbsp;</b><span>&nbsp;</span></span><span class="tile"><b>&nbsp;</b><span>&nbsp;</span></span><span class="tile"><b>&nbsp;</b><span>&nbsp;</span></span><span class="tile"><b>&nbsp;</b><span>&nbsp;</span></span></div>
 
       <h2>Ready to port</h2>
       <p class="lead">The most downloaded mods that Hopper knows almost fully and whose license allows porting.</p>
-      <div class="rows" id="ready"></div>
+      <div class="rows" id="ready"><div class="row"><div class="main"><div class="title">&nbsp;</div><div class="sub">&nbsp;</div></div></div><div class="row"><div class="main"><div class="title">&nbsp;</div><div class="sub">&nbsp;</div></div></div><div class="row"><div class="main"><div class="title">&nbsp;</div><div class="sub">&nbsp;</div></div></div><div class="row"><div class="main"><div class="title">&nbsp;</div><div class="sub">&nbsp;</div></div></div><div class="row"><div class="main"><div class="title">&nbsp;</div><div class="sub">&nbsp;</div></div></div></div>
       <p class="more"><a href="/survey#ready">See all the mods ready to port</a></p>
     </div>
   </div>
@@ -475,8 +476,11 @@ function count(n) {
   if (n >= 1e3) return Math.round(n / 1e3) + "k";
   return String(n);
 }
+const noSurvey = () => { $("survey-box").hidden = true; };
 fetch("/api/survey").then((r) => r.json()).then((d) => {
-  if (!d.verdicts) return;
+  if (!d.verdicts) return noSurvey();
+  $("tiles").replaceChildren();
+  $("ready").replaceChildren();
   const v = d.verdicts, total = Object.values(v).reduce((a, b) => a + b, 0);
   $("survey-lead").textContent = "On " + d.date + ", Hopper checked all " + total.toLocaleString() + " Fabric and NeoForge mods for Minecraft 26.x that run on the client.";
   for (const [cls, n, label] of [["t-easy", v.easy, "easy"], ["t-partial", v.partial, "partial"], ["t-needs", v.needs_a_person, "need a person"], ["t-license", v.cant_port, "stopped by their license"]]) {
@@ -495,8 +499,7 @@ fetch("/api/survey").then((r) => r.json()).then((d) => {
     row.append(main, go);
     $("ready").append(row);
   }
-  $("survey-box").hidden = false;
-}).catch(() => {});
+}).catch(noSurvey);
 
 async function check(target, game, priv) {
   $("intro").hidden = true;
