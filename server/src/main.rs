@@ -344,9 +344,12 @@ fn preview_tags(page: &str, name: &str) -> String {
         PREVIEW_IMAGE.hash(&mut h);
         h.finish() & 0xffff_ffff
     };
+    // What the site is, for search engines: on the home page only.
+    let about = if name == "check" { ABOUT } else { "" };
     // No og:site_name: the titles already say Hopper, and Discord would show it twice.
     format!(
-        "<meta property=\"og:type\" content=\"website\">\n\
+        "<link rel=\"canonical\" href=\"{SITE}/{path}\">\n\
+         <meta property=\"og:type\" content=\"website\">\n\
          <meta property=\"og:title\" content=\"{title}\">\n\
          <meta property=\"og:description\" content=\"{description}\">\n\
          <meta property=\"og:url\" content=\"{SITE}/{path}\">\n\
@@ -355,8 +358,33 @@ fn preview_tags(page: &str, name: &str) -> String {
          <meta property=\"og:image:height\" content=\"630\">\n\
          <meta property=\"og:image:alt\" content=\"Fabric and NeoForge flowing through Hopper into Horizon and Sunrise\">\n\
          <meta name=\"twitter:card\" content=\"summary_large_image\">\n\
-         <meta name=\"theme-color\" content=\"#d2602a\">\n"
+         <meta name=\"theme-color\" content=\"#d2602a\">\n{about}"
     )
+}
+
+/// Structured data for the home page (schema.org): Hopper is a free developer tool for Minecraft
+/// mods, so search engines don't mix it up with other tools called Hopper.
+const ABOUT: &str = r#"<script type="application/ld+json">
+{"@context":"https://schema.org","@graph":[
+{"@type":"WebSite","name":"Hopper","alternateName":"Hopper for Horizon","url":"https://usehopper.dev/"},
+{"@type":"SoftwareApplication","name":"Hopper","url":"https://usehopper.dev/","applicationCategory":"DeveloperApplication","operatingSystem":"Web, Windows, macOS, Linux","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://opensource.org/licenses/MIT","description":"A free, rule-based tool that helps port Minecraft mods from Fabric and NeoForge to Horizon and Sunrise, Rust reimplementations of Minecraft: Java Edition. It checks a mod's license, shows which parts map to their mod APIs, and writes a starter project.","about":[{"@type":"VideoGame","name":"Minecraft"}],"sameAs":["https://github.com/hopper-rust/hopper"]}
+]}
+</script>
+"#;
+
+/// Every page, for search engines.
+const SITEMAP_PATHS: &[&str] = &["", "library", "survey", "docs", "ports", "roadmap"];
+
+async fn sitemap() -> Response {
+    let mut xml = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n",
+    );
+    for path in SITEMAP_PATHS {
+        xml += &format!("  <url><loc>{SITE}/{path}</loc></url>\n");
+    }
+    xml += "</urlset>\n";
+    ([(header::CONTENT_TYPE, "application/xml; charset=utf-8"), (header::CACHE_CONTROL, "public, max-age=86400")], xml)
+        .into_response()
 }
 
 fn html(page: &str) -> Response {
@@ -499,6 +527,7 @@ async fn main() -> Result<(), String> {
         .route("/logo.png", get(logo))
         .route("/og.png", get(preview_image))
         .route("/.well-known/security.txt", get(security_txt))
+        .route("/sitemap.xml", get(sitemap))
         .route("/api/check", get(check))
         .route("/library", get(library_page))
         .route("/survey", get(survey_page))
@@ -547,6 +576,25 @@ mod tests {
         }
         assert!(layout(SURVEY_PAGE, "survey").contains("content=\"The survey · Hopper\""));
         assert!(layout(CHECK_PAGE, "check").contains("<meta property=\"og:url\" content=\"https://usehopper.dev/\">"));
+        assert!(layout(DOCS_PAGE, "docs").contains("<link rel=\"canonical\" href=\"https://usehopper.dev/docs\">"));
+        // The home page says what Hopper is, as JSON search engines read; the others don't repeat it.
+        let home = layout(CHECK_PAGE, "check");
+        let json = home.split_once("application/ld+json\">").unwrap().1.split_once("</script>").unwrap().0;
+        let about: serde_json::Value = serde_json::from_str(json).unwrap();
+        assert_eq!(about["@graph"][1]["name"], "Hopper");
+        assert!(!layout(DOCS_PAGE, "docs").contains("ld+json"));
+        // Descriptions say Minecraft and have no apostrophe for a search engine to show escaped.
+        for page in [CHECK_PAGE, LIBRARY_PAGE] {
+            let d = page.split_once("name=\"description\" content=\"").unwrap().1.split_once('"').unwrap().0;
+            assert!(d.contains("Minecraft") && !d.contains('\''), "{d}");
+        }
+    }
+
+    #[test]
+    fn the_sitemap_lists_every_page() {
+        for path in ["", "library", "survey", "docs", "ports", "roadmap"] {
+            assert!(SITEMAP_PATHS.contains(&path), "{path}");
+        }
     }
 
     #[test]
