@@ -5,15 +5,17 @@ Fabric and NeoForge mods someone has ported to Horizon, **tested in game** and p
 these mods, Hopper shows "Already ported" and points to the finished mod instead of
 starting a new port.
 
-One file per port, named after its registry id: `ports/<registry-id>.toml`.
+One file per port, named after its registry id: `ports/<registry-id>.toml`. Add its icon as `ports/<registry-id>.png` (a PNG of at most 256 KB, square, like the mod's own icon) and the page shows it.
 
 ```toml
 [original]
 modrinth = "showfps"          # the mod it replaces (its Modrinth slug), Fabric or NeoForge
+name = "ShowFPS"              # optional: the original's name, as people know it
 versions = ["1.4.0"]          # optional: the original's versions it covers
 
 [horizon]
 registry = "showfps"          # its id on the Horizon registry
+name = "ShowFPS"              # optional: the port's name
 builds = "Nov 22+"            # the Horizon builds it works on, in words
 
 [info]

@@ -13,13 +13,25 @@ pub struct Port {
     pub original: Original,
     pub horizon: Horizon,
     pub info: PortInfo,
+    /// Whether `ports/<id>.png` gives it an icon (served at `/ports/<id>/icon.png`).
+    #[serde(default, skip_deserializing)]
+    pub icon: bool,
+    /// That icon's bytes: a PNG of at most [`ICON_MAX`] bytes.
+    #[serde(skip)]
+    pub icon_png: Option<Vec<u8>>,
 }
+
+/// The largest port icon Hopper serves, in bytes.
+pub const ICON_MAX: usize = 256 * 1024;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Original {
     /// The original mod's Modrinth slug, whatever its loader.
     pub modrinth: String,
+    /// Its name as people know it ("Simple Voice Chat"); the slug when empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
     /// The original's versions the port covers; empty means all.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub versions: Vec<String>,
@@ -30,6 +42,9 @@ pub struct Original {
 pub struct Horizon {
     /// The port's id on the Horizon registry (horizon-rust/horizon-mods).
     pub registry: String,
+    /// The port's name ("Earshot"); the registry id when empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
     /// The Horizon builds it works on, in words ("Nov 22+").
     pub builds: String,
 }
@@ -62,16 +77,35 @@ impl Ports {
             let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             let mut port: Port = toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
             port.id = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            port.icon_png = icon(&path.with_extension("png"))?;
+            port.icon = port.icon_png.is_some();
             ports.push(port);
         }
         ports.sort_by(|a, b| a.id.cmp(&b.id));
         Ok(Self { ports })
     }
 
+    /// The port with this id.
+    pub fn get(&self, id: &str) -> Option<&Port> {
+        self.ports.iter().find(|p| p.id == id)
+    }
+
     /// The ports of the mod with this Modrinth slug.
     pub fn find(&self, slug: &str) -> Vec<&Port> {
         self.ports.iter().filter(|p| p.original.modrinth.eq_ignore_ascii_case(slug)).collect()
     }
+}
+
+/// A port's icon: none when the file is missing, an error when it isn't a small PNG.
+fn icon(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    let Ok(bytes) = std::fs::read(path) else { return Ok(None) };
+    if !bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
+        return Err(format!("{}: not a PNG", path.display()));
+    }
+    if bytes.len() > ICON_MAX {
+        return Err(format!("{}: {} bytes, the most is {ICON_MAX}", path.display(), bytes.len()));
+    }
+    Ok(Some(bytes))
 }
 
 #[cfg(test)]
@@ -96,5 +130,16 @@ tested = "2026-11-25"
         let ports = Ports { ports: vec![port] };
         assert_eq!(ports.find("ShowFPS").len(), 1);
         assert!(ports.find("other").is_empty());
+    }
+
+    #[test]
+    fn reads_the_icons_in_ports() {
+        let ports = Ports::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../ports")).unwrap();
+        for port in &ports.ports {
+            assert_eq!(port.icon, port.icon_png.is_some(), "{}", port.id);
+        }
+        let earshot = ports.get("earshot").unwrap();
+        assert!(earshot.icon);
+        assert_eq!(earshot.horizon.name, "Earshot");
     }
 }

@@ -10,7 +10,7 @@ mod roadmap;
 mod survey;
 
 use axum::extract::Request;
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -281,6 +281,16 @@ async fn port_list(State(app): State<Arc<App>>) -> Response {
     Json(&app.ports).into_response()
 }
 
+/// A finished port's icon, from `ports/<id>.png`.
+async fn port_icon(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
+    match app.ports.get(&id).and_then(|p| p.icon_png.clone()) {
+        Some(png) => {
+            ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "public, max-age=86400")], png).into_response()
+        }
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 /// `www.<site>` sends visitors to the same page on `<site>`, so there's one address to share.
 async fn no_www(request: Request, next: Next) -> Response {
     let host = request.headers().get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("");
@@ -501,6 +511,7 @@ async fn main() -> Result<(), String> {
         .route("/web/hopper_web_bg.wasm", get(web_wasm))
         .route("/web/check-worker.js", get(check_worker))
         .route("/api/ports", get(port_list))
+        .route("/ports/{id}/icon.png", get(port_icon))
         .route("/api/builds", get(build_list))
         .layer(middleware::from_fn(no_www))
         .with_state(app);

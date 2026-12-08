@@ -11,11 +11,18 @@
   h1 { text-align: center; }
   .lead { color: var(--muted); margin: 8px auto 24px; max-width: 640px; text-align: center; }
   .list { display: grid; gap: 12px; }
-  .port { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
-  .port h2 { margin: 0; font-size: 18px; }
+  .port { display: flex; gap: 16px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+  .port .logo { flex: none; width: 64px; height: 64px; border-radius: 12px; background: var(--bg); object-fit: cover; }
+  .port .logo.letter { display: grid; place-items: center; background: var(--accent); color: var(--accent-ink); font-size: 28px; font-weight: 700; }
+  .port .body { min-width: 0; flex: 1; }
+  .port h2 { margin: 0; font-size: 19px; }
   .port .from { color: var(--muted); font-size: 14px; margin-top: 2px; }
-  .port .meta { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 10px; font-size: 14px; color: var(--muted); }
   .port p { margin: 8px 0 0; font-size: 14px; }
+  .port .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+  .port .chip { font-size: 13px; color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-radius: 99px; padding: 2px 10px; }
+  .port .links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .port .links .btn { padding: 6px 12px; font-size: 14px; }
+  @media (max-width: 520px) { .port { flex-direction: column; } }
   .empty { background: var(--card); border: 1px dashed var(--line); border-radius: 12px; padding: 28px 20px; text-align: center; color: var(--muted); }
   .empty strong { display: block; color: var(--ink); font-size: 17px; margin-bottom: 4px; }
   .empty .icon { font-size: 30px; line-height: 1; margin-bottom: 10px; }
@@ -73,20 +80,30 @@ fetch("/api/ports").then((r) => r.json()).then((l) => {
     return;
   }
   for (const p of l.ports) {
+    const name = p.horizon.name || p.horizon.registry;
+    const original = p.original.name || p.original.modrinth;
     const box = el("div", "port");
-    box.append(el("h2", "", p.horizon.registry + " for Horizon"));
-    const from = el("div", "from", "Replaces ");
-    const a = el("a", "", p.original.modrinth);
-    a.href = "https://modrinth.com/mod/" + encodeURIComponent(p.original.modrinth);
-    from.append(a, " (Modrinth)");
-    box.append(from);
-    const meta = el("div", "meta");
-    meta.append(el("span", "", "By " + p.info.ported_by), el("span", "", "Works on " + p.horizon.builds), el("span", "", "Tested " + p.info.tested));
-    const reg = el("a", "", "Registry entry");
-    reg.href = "https://github.com/horizon-rust/horizon-mods/blob/main/mods/" + encodeURIComponent(p.horizon.registry) + ".toml";
-    meta.append(reg);
-    box.append(meta);
-    if (p.info.notes) box.append(el("p", "", p.info.notes));
+    let logo;
+    if (p.icon) {
+      logo = el("img", "logo");
+      logo.src = "/ports/" + encodeURIComponent(p.id) + "/icon.png";
+      logo.alt = "";
+    } else {
+      logo = el("div", "logo letter", name.charAt(0).toUpperCase());
+    }
+    const body = el("div", "body");
+    body.append(el("h2", "", name), el("div", "from", "For players of " + original));
+    if (p.info.notes) body.append(el("p", "", p.info.notes));
+    const chips = el("div", "chips");
+    chips.append(el("span", "chip", "Works on " + p.horizon.builds), el("span", "chip", "Tested " + p.info.tested), el("span", "chip", "By " + p.info.ported_by));
+    const links = el("div", "links");
+    const reg = el("a", "btn main", "Registry entry");
+    reg.href = "https://gitlab.com/horizon-rust/horizon-mods/-/blob/main/mods/" + encodeURIComponent(p.horizon.registry) + ".toml";
+    const orig = el("a", "btn", original + " on Modrinth");
+    orig.href = "https://modrinth.com/mod/" + encodeURIComponent(p.original.modrinth);
+    links.append(reg, orig);
+    body.append(chips, links);
+    box.append(logo, body);
     list.append(box);
   }
 }).catch(() => {
