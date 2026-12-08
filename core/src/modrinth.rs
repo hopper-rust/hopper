@@ -34,7 +34,7 @@ fn json(url: &str) -> Result<serde_json::Value, String> {
 /// Checks `target` (a Modrinth link, slug or id), for Minecraft `game` when given. Jars larger
 /// than `max_jar` bytes aren't downloaded.
 pub fn check(library: &Library, target: &str, game: Option<&str>, max_jar: u64) -> Result<Checked, String> {
-    fetch(library, target, game, max_jar).map(|f| f.checked)
+    fetch(library, target, game, max_jar, false).map(|f| f.checked)
 }
 
 /// What [`fetch`] got: the check, the project's license, and the jar when it was downloaded.
@@ -46,15 +46,16 @@ pub struct Fetched {
     pub source_url: Option<String>,
 }
 
-/// [`check`], keeping the jar (for the generator).
-pub fn fetch(library: &Library, target: &str, game: Option<&str>, max_jar: u64) -> Result<Fetched, String> {
-    match resolve(target, game, max_jar)? {
+/// [`check`], keeping the jar (for the generator); for a private port when `private` (see
+/// [`crate::check_for`]).
+pub fn fetch(library: &Library, target: &str, game: Option<&str>, max_jar: u64, private: bool) -> Result<Fetched, String> {
+    match resolve(target, game, max_jar, private)? {
         Resolved::Stopped(checked, project) => {
             Ok(Fetched { checked, license: project.license, jar: None, source_url: project.source_url })
         }
         Resolved::Ready(project, version) => {
             let jar = download(&version, max_jar)?;
-            let checked = report(library, &project, &version, &jar)?;
+            let checked = report(library, &project, &version, &jar, private)?;
             Ok(Fetched { checked, license: project.license, jar: Some(jar), source_url: project.source_url })
         }
     }
@@ -62,14 +63,15 @@ pub fn fetch(library: &Library, target: &str, game: Option<&str>, max_jar: u64) 
 
 /// Looks `target` up on Modrinth: its project, and (when the license allows porting) its newest
 /// Fabric or NeoForge version for Minecraft `game`. Two small requests; nothing is downloaded.
-pub fn resolve(target: &str, game: Option<&str>, max_jar: u64) -> Result<Resolved, String> {
+/// `private` goes on past a license that allows a private port (see [`crate::check_for`]).
+pub fn resolve(target: &str, game: Option<&str>, max_jar: u64, private: bool) -> Result<Resolved, String> {
     let slug = slug(target).ok_or("that isn't a Modrinth link or project name")?;
     if game.is_some_and(|g| !game_ok(g)) {
         return Err("that isn't a Minecraft version".into());
     }
     let p = json(&project_url(slug))?;
     let project = read_project(&p, slug)?;
-    if let Some(checked) = stopped(&project) {
+    if let Some(checked) = stopped(&project, private) {
         return Ok(Resolved::Stopped(checked, project));
     }
     let versions = json(&versions_url(&project, game))?;

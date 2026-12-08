@@ -23,7 +23,9 @@ Options:
   --build <commit>    the build `port` targets (default: the newest; `builds` lists them)
   --library <dir>     the library folder (default: ./library, or the repo's)
   --json              print the report as JSON
-  --all               list every unknown class, not just the first 15";
+  --all               list every unknown class, not just the first 15
+  --private           for a mod with a custom license: check it and write a private port,
+                      for your own use only (read its license first; nothing is copied from it)";
 
 struct Args {
     port: bool,
@@ -38,6 +40,7 @@ struct Args {
     library: Option<PathBuf>,
     json: bool,
     all: bool,
+    private: bool,
 }
 
 fn args() -> Result<Args, String> {
@@ -60,6 +63,7 @@ fn args() -> Result<Args, String> {
         library: None,
         json: false,
         all: false,
+        private: false,
     };
     while let Some(arg) = it.next() {
         let mut value = || it.next().ok_or(format!("{arg} needs a value"));
@@ -75,6 +79,7 @@ fn args() -> Result<Args, String> {
             "--library" => a.library = Some(value()?.into()),
             "--json" => a.json = true,
             "--all" => a.all = true,
+            "--private" => a.private = true,
             s if s.starts_with("--") => return Err(format!("unknown option {s}\n\n{USAGE}")),
             s => a.target = s.to_string(),
         }
@@ -194,10 +199,10 @@ fn run() -> Result<(), String> {
     let (title, file, report) = if a.target.ends_with(".jar") && local.is_file() {
         let license = a.license.ok_or("a local jar needs --license <SPDX id>")?;
         let jar = std::fs::read(local).map_err(|e| format!("{}: {e}", local.display()))?;
-        let report = hopper_core::check(&library, &license, Some(&jar)).map_err(|e| e.0)?;
+        let report = hopper_core::check_for(&library, &license, Some(&jar), a.private).map_err(|e| e.0)?;
         (a.target.clone(), None, report)
     } else {
-        let c = hopper_core::modrinth::check(&library, &a.target, a.game.as_deref(), MAX_JAR)?;
+        let c = hopper_core::modrinth::fetch(&library, &a.target, a.game.as_deref(), MAX_JAR, a.private)?.checked;
         (c.title, c.file, c.report)
     };
     if a.json {
@@ -259,7 +264,7 @@ fn port(library: &Library, a: &Args) -> Result<(), String> {
     }
     let build = hopper_core::builds::find(a.for_game, a.build.as_deref().unwrap_or(""))
         .ok_or(format!("--build: not a {} build Hopper knows (run `hopper builds`)", a.for_game.name()))?;
-    let ported = hopper_core::port::port(library, &a.target, a.game.as_deref(), build, MAX_JAR)?;
+    let ported = hopper_core::port::port(library, &a.target, a.game.as_deref(), build, MAX_JAR, a.private)?;
     let (c, project) = (&ported.checked, &ported.project);
     for (path, bytes) in &project.files {
         let path = out.join(path);

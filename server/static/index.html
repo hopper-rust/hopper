@@ -31,6 +31,8 @@
   .ported { margin-top: 16px; padding: 14px 16px; border-radius: 10px; background: var(--direct-bg); color: var(--ink); }
   .ported strong { color: var(--direct); }
   .ported a { color: var(--direct); }
+  .ported.private { background: var(--partial-bg); }
+  .ported.private strong { color: var(--partial); }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; margin-top: 20px; }
   .error { border-color: var(--missing); color: var(--missing); }
   .mod { display: flex; gap: 14px; align-items: center; }
@@ -186,19 +188,26 @@ function render(c) {
   for (const p of portsOf(c.slug)) card.append(portedBanner(p));
 
   // The verdict, what it means, and how much of the mod Hopper knows.
+  if (r.private) {
+    const box = el("div", "ported private");
+    box.append(el("strong", "", "Private port: for your own use only. "),
+      "Its license doesn't let Hopper make a port to publish. The starter project copies nothing from the mod (no code, language file or license), and you must not publish or share it.");
+    card.append(box);
+  }
   const panel = el("div", "panel");
   panel.append(el("div", "verdict v-" + r.verdict, VERDICT[r.verdict] || r.verdict));
   panel.append(el("p", "plain normal", MEANING[r.verdict] || ""));
   panel.append(el("div", "small expert", r.summary));
   if (r.scan && r.verdict !== "cant_port") panel.append(knownMeter(r.scan));
   card.append(panel);
-  if (r.scan && r.verdict !== "cant_port") card.append(portButton(c));
+  if (r.scan && r.verdict !== "cant_port") card.append(portButton(c, !!r.private));
 
   const licBox = el("div", "section");
   licBox.append(el("h3", "", "License"));
   const lic = el("div");
   lic.append(el("span", "badge b-" + r.license.verdict, LICENSE[r.license.verdict]), " ", el("code", "", r.license.id || "none"));
   licBox.append(lic, el("p", "notes", r.license.reason));
+  if (r.license.private && !r.scan) licBox.append(privateButton(c));
   card.append(licBox);
 
   const s = r.scan;
@@ -340,13 +349,30 @@ function buildPicker() {
   return { gameLabel, game, label, pick };
 }
 
+// For a custom or unknown license: check the mod anyway, for a private port. Only in this
+// browser: the server never checks for one.
+function privateButton(c) {
+  const box = el("div", "port");
+  const b = el("button", "", "I read the license: check it for a private port");
+  b.type = "button";
+  const lic = el("a", "", "its license on Modrinth");
+  lic.href = "https://modrinth.com/mod/" + encodeURIComponent(c.slug);
+  const msg = el("span", "msg");
+  msg.append("For your own use only, never to publish. Read ", lic, " first: some custom licenses forbid even this.");
+  b.addEventListener("click", () => check(c.slug, $("game").value.trim(), true));
+  box.append(b, msg);
+  return box;
+}
+
 // The starting project, made in this browser by the worker: an error shows here instead of a download.
-function portButton(c) {
+function portButton(c, priv) {
   const box = el("div", "port");
   const b = el("button", "", "Download starter project");
   b.type = "button";
   const { gameLabel, game, label, pick } = buildPicker();
-  const hint = () => "A " + GAMES[game.value] + " project with the hooks in place and TODOs for the logic, pinned to the build you pick.";
+  const hint = () => priv
+    ? "A private " + GAMES[game.value] + " project for your own use: the hooks and TODOs, nothing copied from the mod."
+    : "A " + GAMES[game.value] + " project with the hooks in place and TODOs for the logic, pinned to the build you pick.";
   const msg = el("span", "msg", hint());
   game.addEventListener("change", () => { msg.className = "msg"; msg.textContent = hint(); });
   b.addEventListener("click", async () => {
@@ -357,7 +383,7 @@ function portButton(c) {
       const say = (text) => { msg.textContent = text; };
       let made;
       try {
-        made = await checkHere(c.slug, minecraft, say, { target: game.value || "horizon", build: pick.value || "" });
+        made = await checkHere(c.slug, minecraft, say, { target: game.value || "horizon", build: pick.value || "" }, priv);
       } catch (e) {
         if (e instanceof Unreachable) throw new Error("Modrinth or Hopper's library didn't answer this browser, so it couldn't write the project. Try again in a minute, or use a newer browser.");
         throw e;
@@ -392,7 +418,7 @@ function unreadable(res) {
 class Unreachable extends Error {}
 
 let worker = null;
-function checkHere(target, game, say, port) {
+function checkHere(target, game, say, port, priv) {
   return new Promise((resolve, reject) => {
     try {
       worker ??= new Worker("/web/check-worker.js", { type: "module" });
@@ -413,7 +439,7 @@ function checkHere(target, game, say, port) {
       worker = null;
       reject(new Unreachable());
     };
-    worker.postMessage({ target, game, port });
+    worker.postMessage({ target, game, port, private: !!priv });
   });
 }
 
@@ -472,7 +498,7 @@ fetch("/api/survey").then((r) => r.json()).then((d) => {
   $("survey-box").hidden = false;
 }).catch(() => {});
 
-async function check(target, game) {
+async function check(target, game, priv) {
   $("intro").hidden = true;
   const go = $("go"), out = $("out");
   go.disabled = true; go.textContent = "Checking…";
@@ -481,9 +507,10 @@ async function check(target, game) {
   try {
     let body;
     try {
-      body = await checkHere(target, game, say);
+      body = await checkHere(target, game, say, undefined, priv);
     } catch (e) {
       if (!(e instanceof Unreachable)) throw e;
+      if (priv) throw new Error("A private port is only checked in this browser, and it couldn't reach Modrinth or run Hopper's checker. Try again in a minute, or use a newer browser.");
       say("Asking Modrinth and reading the mod…");
       body = await checkOnServer(target, game);
     }

@@ -115,7 +115,7 @@ async fn lookup(app: &Arc<App>, client: &str, slug: &str, game: Option<String>) 
         return Err(too_many());
     }
     let target = slug.to_string();
-    let done = tokio::task::spawn_blocking(move || modrinth::resolve(&target, game.as_deref(), MAX_JAR)).await;
+    let done = tokio::task::spawn_blocking(move || modrinth::resolve(&target, game.as_deref(), MAX_JAR, false)).await;
     match done {
         Ok(Ok(r)) => {
             let r = Arc::new(r);
@@ -160,7 +160,7 @@ async fn result(app: Arc<App>, client: String, q: CheckQuery) -> Response {
     let worker = app.clone();
     let done = tokio::task::spawn_blocking(move || -> Result<Arc<Vec<u8>>, String> {
         let jar = modrinth::download(&version, MAX_JAR)?;
-        let checked = modrinth::report(&worker.library, &project, &version, &jar)?;
+        let checked = modrinth::report(&worker.library, &project, &version, &jar, false)?;
         Ok(worker.cache.put(&key, serde_json::to_vec(&checked).map_err(|e| e.to_string())?))
     })
     .await;

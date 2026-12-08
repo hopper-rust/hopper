@@ -28,6 +28,10 @@ pub struct Source<'a> {
     pub source_code: Option<&'a str>,
     /// The build the project targets: a Horizon build or a Sunrise SDK (`build.target`).
     pub build: &'a Build,
+    /// A private port, for the person's own use: the license stops porting but allows asking
+    /// (see [`crate::license::LicenseCheck::private`]). Nothing from the mod is copied in: no
+    /// language file, no license file, no converted code.
+    pub private: bool,
 }
 
 /// Code converted for one hook, from one listener.
@@ -203,19 +207,30 @@ fn toml_str(s: &str) -> String {
     out
 }
 
+/// Why a private port has no converted code: written in its README.
+const PRIVATE_UNCONVERTED: &str =
+    "This is a private port, so Hopper didn't read or convert the mod's source code: write the logic from what the TODOs say.";
+
 /// One line of a `//` comment: no line breaks.
 fn comment_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Generates the project. Refuses a license that stops porting, and an obfuscated mod.
+/// Generates the project. Refuses a license that stops porting (unless it allows a private
+/// port and one was asked for), and an obfuscated mod.
 pub fn generate(library: &Library, source: &Source, jar: &[u8]) -> Result<Project, String> {
-    let converted = source.converted.map(|(c, from)| (for_build(c, source.build.target), from));
-    let source = &Source { converted: converted.as_ref().map(|(c, from)| (c, *from)), ..*source };
     let license = crate::license::check(source.license);
-    if license.verdict == Verdict::Stop {
+    let private = license.verdict == Verdict::Stop && source.private && license.private;
+    if license.verdict == Verdict::Stop && !private {
         return Err(license.reason);
     }
+    let converted = if private { None } else { source.converted.map(|(c, from)| (for_build(c, source.build.target), from)) };
+    let source = &Source {
+        converted: converted.as_ref().map(|(c, from)| (c, *from)),
+        unconverted: if private { Some(PRIVATE_UNCONVERTED) } else { source.unconverted },
+        private,
+        ..*source
+    };
     let scan = crate::scan(library, jar).map_err(|e| e.0)?;
     if scan.obfuscated {
         return Err("This mod is obfuscated, so Hopper doesn't port it.".into());
@@ -251,8 +266,14 @@ pub fn generate(library: &Library, source: &Source, jar: &[u8]) -> Result<Projec
         _ => "both",
     };
     let by = if meta.authors.is_empty() { String::new() } else { format!(" by {}", meta.authors.join(", ")) };
-    let credits =
-        format!("Port of {name}{by} ({}, {}), started with Hopper. Not affiliated with {name}.", license.id, source.url);
+    let credits = if private {
+        format!(
+            "Private port of {name}{by} ({}, {}), started with Hopper: for personal use only, not to be published. Not affiliated with {name}.",
+            license.id, source.url
+        )
+    } else {
+        format!("Port of {name}{by} ({}, {}), started with Hopper. Not affiliated with {name}.", license.id, source.url)
+    };
 
     // Lang keys of key mappings: `key.<mod>.<action>`, not the categories.
     let keys: Vec<String> = lang
@@ -275,6 +296,9 @@ pub fn generate(library: &Library, source: &Source, jar: &[u8]) -> Result<Projec
         manifest(&id, &name, &meta.description, &license.id, &credits, side, source.build).into_bytes(),
     ));
     files.push(("src/lib.rs".to_string(), lib_rs(&id, &name, source, &scan, &entries, &keys).into_bytes()));
+    // A private port copies nothing from the mod: its key names are read from the lang file, but
+    // the file itself and the license text stay out.
+    let (lang, license_text) = if private { (None, None) } else { (lang, license_text) };
     if let Some(lang) = lang {
         files.push((format!("assets/{id}/lang/en_us.json"), lang));
     }
@@ -318,28 +342,42 @@ fn agents_md(id: &str, name: &str, source: &Source, license: &str) -> String {
         "- [usehopper.dev/library](https://usehopper.dev/library): what each Fabric or NeoForge name maps to, with notes on how it differs. The same as JSON, easier to search: <https://usehopper.dev/api/library/full>.\n"
     );
     let _ = writeln!(s, "## Rules\n");
-    match source.source_code {
-        Some(code) => {
-            let _ = writeln!(
-                s,
-                "1. **Port from the original's public source code** at {code}, which its {license} license allows. **Never decompile the jar.**"
-            );
-        }
-        None => {
-            let _ = writeln!(
-                s,
-                "1. **Port from the original's public source code**, which its {license} license allows. Its Modrinth page links none: ask the person you work for where it is. **Never decompile the jar.**"
-            );
+    if source.private {
+        let _ = writeln!(
+            s,
+            "1. **This is a private port.** The original's license ({license}) doesn't let Hopper make a port to publish; the person you work for read it and asked for one for their own use only. **Never publish, upload or share it**, and copy nothing from the original: no code, assets or text. Write the logic yourself from what the TODOs say. **Never decompile the jar.**"
+        );
+    } else {
+        match source.source_code {
+            Some(code) => {
+                let _ = writeln!(
+                    s,
+                    "1. **Port from the original's public source code** at {code}, which its {license} license allows. **Never decompile the jar.**"
+                );
+            }
+            None => {
+                let _ = writeln!(
+                    s,
+                    "1. **Port from the original's public source code**, which its {license} license allows. Its Modrinth page links none: ask the person you work for where it is. **Never decompile the jar.**"
+                );
+            }
         }
     }
     let _ = writeln!(
         s,
         "2. **Only use names that exist in the pinned SDK.** Look a hook or function up in `.{t}/sdk/` before you use it; don't guess. If {game} has no API for something, leave a `// TODO:` saying so instead of faking it. If the mod tool can't fetch the SDK, stop and tell the person you work for: don't pin another build or copy an SDK from somewhere else to get around it."
     );
-    let _ = writeln!(
-        s,
-        "3. **Keep the credits.** Leave the original's license (`LICENSE`, when there is one) and the `credits` line in `{t}-mod.toml` as they are, and keep the project's license the same as the original's."
-    );
+    if source.private {
+        let _ = writeln!(
+            s,
+            "3. **Keep the credits.** Leave the `credits` line in `{t}-mod.toml` and the private port note in `README.md` as they are."
+        );
+    } else {
+        let _ = writeln!(
+            s,
+            "3. **Keep the credits.** Leave the original's license (`LICENSE`, when there is one) and the `credits` line in `{t}-mod.toml` as they are, and keep the project's license the same as the original's."
+        );
+    }
     let _ = writeln!(
         s,
         "4. **Change the manifest only where it says TODO** (your name in `authors`). Keep the pinned build unless the person you work for picks another one."
@@ -712,8 +750,17 @@ fn readme(
         source.url,
         scan.loader.name()
     );
+    if source.private {
+        let _ = writeln!(
+            s,
+            "> **Private port: for your own use only.** {}'s license ({license}) doesn't let Hopper make a port to publish, so don't publish this mod, share it or put it on a mod registry. Nothing from the original was copied in: no code, language file or assets. Read the original's license to be sure it allows even this.\n",
+            source.title
+        );
+    }
     let _ = writeln!(s, "## License\n");
-    if has_license {
+    if source.private {
+        let _ = writeln!(s, "The original's license ({license}) applies. This project is only for you.\n");
+    } else if has_license {
         let _ = writeln!(
             s,
             "{license}, as the original: see [LICENSE](LICENSE). Keep the original's copyright notice, and say what you changed.\n"
@@ -873,6 +920,7 @@ mod tests {
                 unconverted: None,
                 source_code: code,
                 build: builds::newest(target),
+                private: false,
             };
             let p = generate(&Library::default(), &source, &jar()).unwrap();
             let file = |name: &str| p.files.iter().find(|(n, _)| n == name).map(|(_, b)| String::from_utf8_lossy(b).into_owned());
@@ -924,6 +972,7 @@ mod tests {
             unconverted: None,
             source_code: None,
             build: builds::newest(target),
+            private: false,
         };
         let p = generate(&Library::default(), &source, &jar()).unwrap();
         let file = |name: &str| p.files.iter().find(|(n, _)| n == name).map(|(_, b)| String::from_utf8_lossy(b).into_owned());
@@ -973,6 +1022,7 @@ mod tests {
                 unconverted: None,
                 source_code: None,
                 build: builds::newest(target),
+                private: false,
             };
             let p = generate(&Library::default(), &source, &jar()).unwrap();
             let file = |name: &str| p.files.iter().find(|(n, _)| n == name).map(|(_, b)| String::from_utf8_lossy(b).into_owned());

@@ -41,5 +41,5 @@ Most client mods change the game with mixins: 60 of the 72 open-source mods in t
 
 - **Forge mods.** Most Forge modders moved to NeoForge, Forge's fork, and almost every Forge mod on 26.x also has a NeoForge or Fabric version, which Hopper checks instead.
 - **Forge and NeoForge before Minecraft 26.1** (1.20.1, 1.21.1...). Their jars use scrambled names that Hopper can't read without extra mapping files, and they're for older versions than Horizon plays.
-- **Closed licenses.** Hopper stops at the license for mods that are all rights reserved, have a custom or no license, or are obfuscated. That won't change.
+- **Closed licenses.** Hopper stops at the license for mods that are all rights reserved, have a custom or no license, or are obfuscated. That won't change. The one exception: for a custom or unknown license, you can read it yourself and ask for a *private port*, for your own use only. It copies nothing from the mod, and must never be published.
 - **AI.** Hopper stays rule-based: a dictionary written by people or generated from the SDKs, and a rulebook.

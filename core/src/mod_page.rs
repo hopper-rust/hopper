@@ -139,7 +139,10 @@ pub fn read_project(p: &serde_json::Value, slug: &str) -> Result<Project, String
 }
 
 /// The report when `project`'s license stops the check, before anything is downloaded.
-pub fn stopped(project: &Project) -> Option<Checked> {
+pub fn stopped(project: &Project, private: bool) -> Option<Checked> {
+    if private && crate::license::check(&project.license).private {
+        return None;
+    }
     let report = crate::check(&Library::default(), &project.license, None).ok()?;
     Some(Checked {
         slug: project.slug.clone(),
@@ -211,8 +214,8 @@ pub fn slim(jar: impl Read + std::io::Seek) -> Result<Vec<u8>, String> {
 }
 
 /// The report for a downloaded jar.
-pub fn report(library: &Library, project: &Project, version: &Version, jar: &[u8]) -> Result<Checked, String> {
-    let report = crate::check(library, &project.license, Some(jar)).map_err(|e| e.0)?;
+pub fn report(library: &Library, project: &Project, version: &Version, jar: &[u8], private: bool) -> Result<Checked, String> {
+    let report = crate::check_for(library, &project.license, Some(jar), private).map_err(|e| e.0)?;
     Ok(Checked {
         slug: project.slug.clone(),
         title: project.title.clone(),

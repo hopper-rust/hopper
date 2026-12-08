@@ -59,13 +59,14 @@ impl Checker {
 
     /// After the project's answer: `{"report": ...}` when its license stops the check (the
     /// finished report, nothing to download), else `{"versions_url": ...}`, the next thing to ask.
-    pub fn start(&self, project: &str, slug: &str, game: Option<String>) -> Result<String, JsError> {
+    /// `private` goes on past a license that allows a private port.
+    pub fn start(&self, project: &str, slug: &str, game: Option<String>, private: bool) -> Result<String, JsError> {
         let game = game.filter(|g| !g.trim().is_empty());
         if game.as_deref().is_some_and(|g| !mod_page::game_ok(g)) {
             return Err(err("that isn't a Minecraft version"));
         }
         let p = mod_page::read_project(&json(project)?, slug).map_err(err)?;
-        let out = match mod_page::stopped(&p) {
+        let out = match mod_page::stopped(&p, private) {
             Some(checked) => serde_json::json!({ "report": checked }),
             None => serde_json::json!({ "versions_url": mod_page::versions_url(&p, game.as_deref()) }),
         };
@@ -79,10 +80,18 @@ impl Checker {
     }
 
     /// The report for the downloaded jar, as `/api/check` answers it.
-    pub fn check(&self, project: &str, slug: &str, versions: &str, game: Option<String>, jar: &[u8]) -> Result<String, JsError> {
+    pub fn check(
+        &self,
+        project: &str,
+        slug: &str,
+        versions: &str,
+        game: Option<String>,
+        jar: &[u8],
+        private: bool,
+    ) -> Result<String, JsError> {
         let (p, v) = self.version(project, slug, versions, game)?;
         let slim = mod_page::slim(std::io::Cursor::new(jar)).map_err(err)?;
-        let checked = mod_page::report(&self.library, &p, &v, &slim).map_err(err)?;
+        let checked = mod_page::report(&self.library, &p, &v, &slim, private).map_err(err)?;
         serde_json::to_string(&checked).map_err(err)
     }
 
@@ -98,9 +107,10 @@ impl Checker {
         jar: &[u8],
         target: &str,
         build: &str,
+        private: bool,
     ) -> Result<Starter, JsError> {
         let (p, _) = self.version(project, slug, versions, game)?;
-        make_starter(&self.library, &p, jar, target, build).map_err(err)
+        make_starter(&self.library, &p, jar, target, build, private).map_err(err)
     }
 
     fn version(
@@ -121,7 +131,14 @@ impl Checker {
 }
 
 /// The starter project for project `p`'s jar (see [`Checker::port`]).
-fn make_starter(library: &Library, p: &mod_page::Project, jar: &[u8], target: &str, build: &str) -> Result<Starter, String> {
+fn make_starter(
+    library: &Library,
+    p: &mod_page::Project,
+    jar: &[u8],
+    target: &str,
+    build: &str,
+    private: bool,
+) -> Result<Starter, String> {
     let for_game = Target::parse(target).ok_or("Hopper writes projects for Horizon or Sunrise.")?;
     let build = builds::find(for_game, build).ok_or_else(|| format!("That isn't a {} build Hopper knows.", for_game.name()))?;
     let url = format!("https://modrinth.com/mod/{}", p.slug);
@@ -137,6 +154,7 @@ fn make_starter(library: &Library, p: &mod_page::Project, jar: &[u8], target: &s
         unconverted: Some(&why),
         source_code: p.source_url.as_deref(),
         build,
+        private,
     };
     let generated = generate::generate(library, &source, jar)?;
     let bytes = generated.zip()?;
@@ -164,14 +182,23 @@ mod tests {
     fn an_open_license_asks_for_the_versions_and_a_closed_one_stops() {
         let c = checker();
         let open = r#"{"project_type":"mod","slug":"demo","title":"Demo","license":{"id":"MIT"}}"#;
-        let step: serde_json::Value = serde_json::from_str(&c.start(open, "demo", Some("26.3".into())).unwrap()).unwrap();
+        let step: serde_json::Value = serde_json::from_str(&c.start(open, "demo", Some("26.3".into()), false).unwrap()).unwrap();
         assert!(
             step["versions_url"].as_str().unwrap().contains("/project/demo/version?")
                 && step["versions_url"].as_str().unwrap().contains("26.3")
         );
         let closed = r#"{"project_type":"mod","slug":"demo","title":"Demo","license":{"id":"ARR"}}"#;
-        let step: serde_json::Value = serde_json::from_str(&c.start(closed, "demo", None).unwrap()).unwrap();
+        let step: serde_json::Value = serde_json::from_str(&c.start(closed, "demo", None, false).unwrap()).unwrap();
         assert_eq!(step["report"]["slug"], "demo");
+        // Asking for a private port changes nothing for all rights reserved...
+        let step: serde_json::Value = serde_json::from_str(&c.start(closed, "demo", None, true).unwrap()).unwrap();
+        assert_eq!(step["report"]["slug"], "demo");
+        // ...but goes on for a custom license, which stops otherwise.
+        let custom = r#"{"project_type":"mod","slug":"demo","title":"Demo","license":{"id":"LicenseRef-Custom"}}"#;
+        let step: serde_json::Value = serde_json::from_str(&c.start(custom, "demo", None, false).unwrap()).unwrap();
+        assert_eq!(step["report"]["report"]["license"]["private"], true);
+        let step: serde_json::Value = serde_json::from_str(&c.start(custom, "demo", None, true).unwrap()).unwrap();
+        assert!(step["versions_url"].is_string());
     }
     #[test]
     fn makes_a_starter_project_without_converting() {
@@ -184,7 +211,7 @@ mod tests {
         let versions = r#"[{"id":"abc123","version_number":"1.0","loaders":["fabric"],"game_versions":["26.3"],
             "files":[{"primary":true,"filename":"demo.jar","size":100,"url":"https://cdn.modrinth.com/data/x/demo.jar"}]}]"#;
         let c = checker();
-        let starter = c.port(project, "demo", versions, None, &jar, "sunrise", "").unwrap();
+        let starter = c.port(project, "demo", versions, None, &jar, "sunrise", "", false).unwrap();
         assert_eq!(starter.name, "demo-sunrise.zip");
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(starter.bytes)).unwrap();
         assert!(zip.by_name("demo/sunrise-mod.toml").is_ok());
@@ -200,11 +227,49 @@ mod tests {
             license: "MIT".into(),
             source_url: None,
         };
-        assert!(make_starter(&c.library, &p, &jar, "horizon", "").is_ok());
-        assert!(make_starter(&c.library, &p, &jar, "horizon", "0000000").is_err());
-        assert!(make_starter(&c.library, &p, &jar, "forge", "").is_err());
-        // So is a license that stops porting.
-        let closed = mod_page::Project { license: "LicenseRef-All-Rights-Reserved".into(), ..p };
-        assert!(make_starter(&c.library, &closed, &jar, "horizon", "").is_err());
+        assert!(make_starter(&c.library, &p, &jar, "horizon", "", false).is_ok());
+        assert!(make_starter(&c.library, &p, &jar, "horizon", "0000000", false).is_err());
+        assert!(make_starter(&c.library, &p, &jar, "forge", "", false).is_err());
+        // So is a license that stops porting, even when a private port is asked for.
+        let closed = mod_page::Project { license: "LicenseRef-All-Rights-Reserved".into(), ..p.clone() };
+        assert!(make_starter(&c.library, &closed, &jar, "horizon", "", false).is_err());
+        assert!(make_starter(&c.library, &closed, &jar, "horizon", "", true).is_err());
+    }
+
+    #[test]
+    fn makes_a_private_port_for_a_custom_license() {
+        use std::io::{Read, Write};
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let o = zip::write::SimpleFileOptions::default();
+        z.start_file("fabric.mod.json", o).unwrap();
+        z.write_all(br#"{"id":"demo","name":"Demo","environment":"client"}"#).unwrap();
+        z.start_file("assets/demo/lang/en_us.json", o).unwrap();
+        z.write_all(br#"{"key.demo.go":"Go"}"#).unwrap();
+        z.start_file("LICENSE", o).unwrap();
+        z.write_all(b"Custom license text").unwrap();
+        let jar = z.finish().unwrap().into_inner();
+        let c = checker();
+        let p = mod_page::Project {
+            slug: "demo".into(),
+            title: "Demo".into(),
+            icon_url: None,
+            license: "LicenseRef-Custom".into(),
+            source_url: None,
+        };
+        assert!(make_starter(&c.library, &p, &jar, "horizon", "", false).is_err());
+        let starter = make_starter(&c.library, &p, &jar, "horizon", "", true).unwrap();
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(starter.bytes)).unwrap();
+        // Nothing copied from the mod.
+        assert!(zip.by_name("demo/LICENSE").is_err());
+        assert!(zip.by_name("demo/assets/demo/lang/en_us.json").is_err());
+        let mut read = |name: &str| {
+            let mut s = String::new();
+            zip.by_name(name).unwrap().read_to_string(&mut s).unwrap();
+            s
+        };
+        let readme = read("demo/README.md");
+        assert!(readme.contains("Private port: for your own use only"), "{readme}");
+        assert!(read("demo/AGENTS.md").contains("This is a private port"));
+        assert!(read("demo/horizon-mod.toml").contains("Private port of Demo"));
     }
 }

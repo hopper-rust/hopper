@@ -1,6 +1,7 @@
 // Hopper's checker, off the page: asks Modrinth, downloads the jar and reads it with the checker
 // built to WebAssembly (web/), so a big mod never freezes the page. The page sends
-// {target, game} for a check, and adds {port: {target, build}} for a starter project; this
+// {target, game} for a check, and adds {port: {target, build}} for a starter project, and
+// {private: true} for a private port of a mod with a custom license; this
 // answers {say} while it works, then {done: report} or {done: {name, bytes}} (the project's zip),
 // {error} for an answer to show, or {unreachable} when Modrinth or the library can't be reached.
 import init, * as hopper from "/web/hopper_web.js";
@@ -73,14 +74,14 @@ async function modrinth(url) {
   return res;
 }
 
-async function check(target, game, port) {
+async function check(target, game, port, priv) {
   const c = await ready();
   const slug = hopper.slug(target);
   if (!slug) throw new Error("That isn't a Modrinth link or project name.");
   const g = game || undefined;
   postMessage({ say: "Asking Modrinth…" });
   const project = await text(await modrinth(hopper.project_url(slug)));
-  const step = JSON.parse(c.start(project, slug, g));
+  const step = JSON.parse(c.start(project, slug, g, !!priv));
   if (step.report) {
     if (port) throw new Error(step.report.report.summary);
     return step.report;
@@ -91,18 +92,18 @@ async function check(target, game, port) {
   const jar = await bytes(await modrinth(file.file_url));
   if (port) {
     postMessage({ say: "Writing the project…" });
-    const starter = c.port(project, slug, versions, g, jar, port.target, port.build || "");
+    const starter = c.port(project, slug, versions, g, jar, port.target, port.build || "", !!priv);
     const out = { name: starter.name, bytes: starter.bytes };
     starter.free();
     return out;
   }
   postMessage({ say: "Reading the mod…" });
-  return JSON.parse(c.check(project, slug, versions, g, jar));
+  return JSON.parse(c.check(project, slug, versions, g, jar, !!priv));
 }
 
 onmessage = async (ev) => {
   try {
-    postMessage({ done: await check(ev.data.target, ev.data.game, ev.data.port) });
+    postMessage({ done: await check(ev.data.target, ev.data.game, ev.data.port, ev.data.private) });
   } catch (e) {
     postMessage(e instanceof Unreachable ? { unreachable: true } : { error: String(e && e.message || e) });
   }

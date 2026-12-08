@@ -48,6 +48,10 @@ pub struct Report {
     pub verdict: Overall,
     /// Why the verdict is what it is, in a sentence.
     pub summary: String,
+    /// Checked for a private port: the license stops porting, but the person read it and
+    /// asked anyway (see [`LicenseCheck::private`]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub private: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -110,16 +114,23 @@ pub struct CheckError(pub String);
 /// Checks a mod: `license` is its SPDX id (as Modrinth gives it), `jar` its Fabric or NeoForge jar. Pass no
 /// jar to check only the license (Hopper downloads the jar only when the license allows it).
 pub fn check(library: &Library, license: &str, jar: Option<&[u8]>) -> Result<Report, CheckError> {
+    check_for(library, license, jar, false)
+}
+
+/// [`check`], for a private port when `private`: a license that stops porting but allows a
+/// private port (custom or unknown) is read anyway. The survey never asks for this.
+pub fn check_for(library: &Library, license: &str, jar: Option<&[u8]>, private: bool) -> Result<Report, CheckError> {
     let license = license::check(license);
-    if license.verdict == Verdict::Stop {
-        return Ok(Report { summary: license.reason.clone(), license, scan: None, verdict: Overall::CantPort });
+    let private = license.verdict == Verdict::Stop && private && license.private;
+    if license.verdict == Verdict::Stop && !private {
+        return Ok(Report { summary: license.reason.clone(), license, scan: None, verdict: Overall::CantPort, private });
     }
     let Some(jar) = jar else {
         return Err(CheckError("the license allows porting, but no jar was given".into()));
     };
     let scan = scan(library, jar)?;
     let (verdict, summary) = judge(&scan);
-    Ok(Report { license, scan: Some(scan), verdict, summary })
+    Ok(Report { license, scan: Some(scan), verdict, summary, private })
 }
 
 fn mapped(class: &str) -> bool {

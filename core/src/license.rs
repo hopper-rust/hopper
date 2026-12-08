@@ -18,6 +18,11 @@ pub struct LicenseCheck {
     pub id: String,
     pub verdict: Verdict,
     pub reason: String,
+    /// A custom or unknown license that may still allow a private port, for the person's own
+    /// use: they read the license and decide. Never for all rights reserved, no license, or
+    /// licenses that forbid changes or commercial use.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub private: bool,
 }
 
 const PERMISSIVE: &[&str] = &[
@@ -42,6 +47,7 @@ const COPYLEFT: &[&str] = &["GPL-", "LGPL-", "AGPL-", "MPL-", "EUPL-", "OSL-", "
 
 pub fn check(spdx: &str) -> LicenseCheck {
     let id = spdx.trim().to_string();
+    let mut private = false;
     let (verdict, reason) = if PERMISSIVE.iter().any(|p| p.eq_ignore_ascii_case(&id)) {
         (Verdict::Ok, "An open license: a port may copy and change the mod, crediting it.".to_string())
     } else if COPYLEFT.iter().any(|p| id.to_ascii_uppercase().starts_with(&p.to_ascii_uppercase())) {
@@ -61,14 +67,17 @@ pub fn check(spdx: &str) -> LicenseCheck {
             s if s.starts_with("LicenseRef-") => "This mod has a custom license".to_string(),
             s => format!("Hopper doesn't know the license {s}"),
         };
-        (
-            Verdict::Stop,
-            format!(
-                "{what}, so it can't be ported. You can still write your own mod with the same idea from scratch, without its code or assets, and credit it as \"inspired by\"."
-            ),
-        )
+        private = !id.is_empty() && !matches!(id.as_str(), "LicenseRef-All-Rights-Reserved" | "ARR");
+        let mut reason = format!(
+            "{what}, so it can't be ported. You can still write your own mod with the same idea from scratch, without its code or assets, and credit it as \"inspired by\"."
+        );
+        if private {
+            reason +=
+                " If its license allows it, you can also make a private port, for your own use only: read the license first.";
+        }
+        (Verdict::Stop, reason)
     };
-    LicenseCheck { id, verdict, reason }
+    LicenseCheck { id, verdict, reason, private }
 }
 
 #[cfg(test)]
@@ -83,6 +92,12 @@ mod tests {
         assert_eq!(check("MPL-2.0").verdict, Verdict::Careful);
         assert_eq!(check("LicenseRef-All-Rights-Reserved").verdict, Verdict::Stop);
         assert_eq!(check("LicenseRef-Custom").verdict, Verdict::Stop);
+        assert!(check("LicenseRef-Custom").private);
+        assert!(check("Some-Odd-License").private);
+        assert!(!check("LicenseRef-All-Rights-Reserved").private);
+        assert!(!check("").private);
+        assert!(!check("CC-BY-NC-4.0").private);
+        assert!(!check("MIT").private);
         assert_eq!(check("CC-BY-NC-SA-4.0").verdict, Verdict::Stop);
         assert_eq!(check("").verdict, Verdict::Stop);
     }
