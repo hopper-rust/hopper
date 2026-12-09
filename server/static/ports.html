@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Finished ports · Hopper</title>
-<meta name="description" content="Fabric and NeoForge Minecraft mods already ported to Horizon, tested in game and published on the Horizon mod registry.">
+<meta name="description" content="Fabric and NeoForge Minecraft mods already ported to Horizon and tested in game.">
 <link rel="icon" href="/logo.png">
 <link rel="stylesheet" href="/site.css">
 <style>
@@ -44,7 +44,7 @@
 <!--NAV-->
 <main>
   <h1>Finished ports</h1>
-  <p class="lead">Fabric and NeoForge mods someone already ported to Horizon, tested in game and published on the Horizon mod registry. Install them from the Horizon launcher.</p>
+  <p class="lead">Fabric and NeoForge mods someone already ported to Horizon and tested in game. Install them from the Horizon launcher's mod list, or download the Hopper team's ports from <a href="https://github.com/hopper-rust/ports">hopper-rust/ports</a>.</p>
   <div id="list" class="list"><div class="empty">Loading…</div></div>
 
   <h2 class="center">How a mod gets here</h2>
@@ -80,7 +80,7 @@ fetch("/api/ports").then((r) => r.json()).then((l) => {
     return;
   }
   for (const p of l.ports) {
-    const name = p.horizon.name || p.horizon.registry;
+    const name = p.horizon.name || p.id;
     const original = p.original.name || p.original.modrinth;
     const box = el("div", "port");
     let logo;
@@ -97,11 +97,20 @@ fetch("/api/ports").then((r) => r.json()).then((l) => {
     const chips = el("div", "chips");
     chips.append(el("span", "chip", "Works on " + p.horizon.builds), el("span", "chip", "Tested " + p.info.tested), el("span", "chip", "By " + p.info.ported_by));
     const links = el("div", "links");
-    const reg = el("a", "btn main", "Registry entry");
-    reg.href = "https://gitlab.com/horizon-rust/horizon-mods/-/blob/main/mods/" + encodeURIComponent(p.horizon.registry) + ".toml";
+    if (p.horizon.release) {
+      const dl = el("a", "btn main", "Download");
+      dl.href = "https://github.com/hopper-rust/ports/releases/tag/" + encodeURIComponent(p.horizon.release);
+      const src = el("a", "btn", "Source");
+      src.href = "https://github.com/hopper-rust/ports/tree/main/" + encodeURIComponent(p.id);
+      links.append(dl, src);
+    } else {
+      const reg = el("a", "btn main", "Registry entry");
+      reg.href = "https://gitlab.com/horizon-rust/horizon-mods/-/blob/main/mods/" + encodeURIComponent(p.horizon.registry) + ".toml";
+      links.append(reg);
+    }
     const orig = el("a", "btn", original + " on Modrinth");
     orig.href = "https://modrinth.com/mod/" + encodeURIComponent(p.original.modrinth);
-    links.append(reg, orig);
+    links.append(orig);
     body.append(chips, links);
     box.append(logo, body);
     list.append(box);
