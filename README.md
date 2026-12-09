@@ -35,7 +35,7 @@
 
 <table align="center">
   <tr>
-    <td align="center" width="25%"><b>📚 Library</b><br><sub>About 1,500 mappings: "this Fabric or NeoForge thing is this Horizon thing", one small file each.</sub></td>
+    <td align="center" width="25%"><b>📚 Library</b><br><sub>About 1,650 mappings: "this Fabric or NeoForge thing is this Horizon thing", one small file each.</sub></td>
     <td align="center" width="25%"><b>🔎 Checker</b><br><sub>Reads a mod's jar and gives a verdict: <i>easy</i>, <i>partial</i> or <i>needs a person</i>. License first.</sub></td>
     <td align="center" width="25%"><b>🧰 Generator</b><br><sub>A Horizon or Sunrise project that builds, pinned to the build you play on.</sub></td>
     <td align="center" width="25%"><b>🔁 Converter</b><br><sub>Turns the code inside common events into Rust, from the mod's public source.</sub></td>
@@ -62,8 +62,8 @@
 <h2 align="center">Where it stands</h2>
 
 <p align="center">
-  Hopper checked all <b>15,921</b> Fabric and NeoForge mods for Minecraft 26.x that run on the client:<br>
-  <b>1,151</b> easy · <b>5,161</b> partial · <b>3,856</b> need a person · <b>5,725</b> stopped by their license.<br>
+  Hopper checked all <b>16,115</b> Fabric and NeoForge mods for Minecraft 26.x that run on the client:<br>
+  <b>1,495</b> easy · <b>5,085</b> partial · <b>3,692</b> need a person · <b>5,816</b> stopped by their license.<br>
   <a href="https://usehopper.dev/survey">See the mods ready to port and the most wanted mappings</a> · <a href="ROADMAP.md">What's next</a>
 </p>
 
