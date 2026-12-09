@@ -44,7 +44,7 @@
 <!--NAV-->
 <main>
   <h1>Finished ports</h1>
-  <p class="lead">Fabric and NeoForge mods someone already ported to Horizon and tested in game. Install them from the Horizon launcher's mod list, or download the Hopper team's ports from <a href="https://github.com/hopper-rust/ports">hopper-rust/ports</a>.</p>
+  <p class="lead">Fabric and NeoForge mods someone already ported to Horizon and tested in game. Install them from the Horizon launcher's mod list, or download the ones that aren't on the Horizon registry from their release.</p>
   <div id="list" class="list"><div class="empty">Loading…</div></div>
 
   <h2 class="center">How a mod gets here</h2>
@@ -52,7 +52,7 @@
   <div class="steps">
     <div class="step"><b>Pick a mod</b><p>Check it on Hopper, or start from the <a href="/survey#ready">mods ready to port</a>.</p></div>
     <div class="step"><b>Port and test</b><p>Download the starter project, fill in its TODOs, and test it in game.</p></div>
-    <div class="step"><b>Publish and add it</b><p>Publish it on the Horizon mod registry, then <a href="https://github.com/hopper-rust/hopper/blob/main/ports/README.md">add it to this list</a>.</p></div>
+    <div class="step"><b>Publish and add it</b><p>Release it with its source (on the Horizon mod registry too, if you like), then <a href="https://github.com/hopper-rust/hopper/blob/main/ports/README.md">add it to this list</a>.</p></div>
   </div>
 </main>
 <!--FOOTER-->
@@ -97,11 +97,11 @@ fetch("/api/ports").then((r) => r.json()).then((l) => {
     const chips = el("div", "chips");
     chips.append(el("span", "chip", "Works on " + p.horizon.builds), el("span", "chip", "Tested " + p.info.tested), el("span", "chip", "By " + p.info.ported_by));
     const links = el("div", "links");
-    if (p.horizon.release) {
+    if (!p.horizon.registry) {
       const dl = el("a", "btn main", "Download");
-      dl.href = "https://github.com/hopper-rust/ports/releases/tag/" + encodeURIComponent(p.horizon.release);
+      dl.href = p.horizon.download;
       const src = el("a", "btn", "Source");
-      src.href = "https://github.com/hopper-rust/ports/tree/main/" + encodeURIComponent(p.id);
+      src.href = p.horizon.source;
       links.append(dl, src);
     } else {
       const reg = el("a", "btn main", "Registry entry");

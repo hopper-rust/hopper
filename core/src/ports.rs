@@ -1,7 +1,7 @@
 //! Finished ports: Fabric and NeoForge mods someone ported to Horizon and tested in game, published on the
-//! Horizon registry or, for the Hopper team's own ports, released in hopper-rust/ports. One TOML file
-//! per port in `ports/` (see `ports/README.md`); Hopper points to the finished mod instead of starting
-//! a new port.
+//! Horizon registry or released with their source anywhere public (hopper-rust/ports for the Hopper team's).
+//! One TOML file per port in `ports/` (see `ports/README.md`); Hopper points to the finished mod instead of
+//! starting a new port.
 
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -41,14 +41,15 @@ pub struct Original {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Horizon {
-    /// The port's id on the Horizon registry (horizon-rust/horizon-mods); empty for a release in
-    /// hopper-rust/ports.
+    /// The port's id on the Horizon registry (horizon-rust/horizon-mods), if it's there.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub registry: String,
-    /// The Hopper team's ports aren't on the registry: the tag of its release in hopper-rust/ports
-    /// (`logical_zoom-v1.0.0`). A port has a registry id or a release, not both.
+    /// For a port that isn't on the registry: the https page its `.hmod` is downloaded from (a release).
     #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub release: String,
+    pub download: String,
+    /// Its source code (https), required with `download`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
     /// The port's name ("Earshot"); the file name when empty.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
@@ -84,8 +85,17 @@ impl Ports {
             let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             let mut port: Port = toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
             port.id = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-            if port.horizon.registry.is_empty() == port.horizon.release.is_empty() {
-                return Err(format!("{}: give [horizon] registry or release, not both or neither", path.display()));
+            let h = &port.horizon;
+            if h.registry.is_empty() && h.download.is_empty() {
+                return Err(format!("{}: give [horizon] registry or download", path.display()));
+            }
+            if !h.download.is_empty() && h.source.is_empty() {
+                return Err(format!("{}: a download needs its source too", path.display()));
+            }
+            for url in [&h.download, &h.source] {
+                if !url.is_empty() && !url.starts_with("https://") {
+                    return Err(format!("{}: {url} isn't an https link", path.display()));
+                }
             }
             port.icon_png = icon(&path.with_extension("png"))?;
             port.icon = port.icon_png.is_some();
@@ -153,11 +163,11 @@ tested = "2026-11-25"
         assert_eq!(earshot.horizon.name, "Earshot");
         let zoom = ports.get("logical_zoom").unwrap();
         assert!(zoom.horizon.registry.is_empty());
-        assert_eq!(zoom.horizon.release, "logical_zoom-v1.0.0");
+        assert!(zoom.horizon.download.ends_with("/releases/tag/logical_zoom-v1.0.0"));
     }
 
     #[test]
-    fn refuses_both_or_neither() {
+    fn refuses_a_port_with_nowhere_to_get_it() {
         let dir = std::env::temp_dir().join(format!("hopper-ports-test-{}", std::process::id()));
         for (name, horizon) in [
             (

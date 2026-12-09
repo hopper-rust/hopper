@@ -43,7 +43,7 @@ for path in files:
         errors.append(f"{name}: same mapping as {seen[key]}")
     seen[key] = name
 
-# Finished ports: one per registry id (or hopper-rust/ports folder), matching its file name.
+# Finished ports: one per registry id (or the mod's id when it isn't on the registry), matching its file name.
 port_validator = Draft202012Validator(json.loads((root / "schema" / "port.schema.json").read_text(encoding="utf-8")))
 ports = sorted((root / "ports").glob("*.toml"))
 for path in ports:
@@ -59,9 +59,6 @@ for path in ports:
     registry = port.get("horizon", {}).get("registry")
     if registry and path.stem != registry:
         errors.append(f"{name}: name the file after its registry id ({registry}.toml)")
-    release = port.get("horizon", {}).get("release")
-    if release and not release.startswith(path.stem + "-v"):
-        errors.append(f"{name}: a release is tagged <file name>-v<version> ({path.stem}-v...)")
 
 for e in errors:
     print(e)
