@@ -198,11 +198,11 @@ mod tests {
         assert_eq!((on.host, on.status), (Some("host.add_toast"), Status::Partial));
 
         // A table with only notes and status keeps the mapping.
-        let category = entry("keys/key-mapping-category");
-        let (h, s) = (category.on(Target::Horizon), category.on(Target::Sunrise));
+        let failure = entry("draw/command-source-stack-send-failure");
+        let (h, s) = (failure.on(Target::Horizon), failure.on(Target::Sunrise));
         assert_eq!((h.host, h.status), (s.host, Status::Partial));
         assert_eq!(s.status, Status::Direct);
-        assert!(s.notes.contains(".category(") && h.notes.contains("No categories"));
+        assert!(s.notes.contains(".failure(") && h.notes.contains("no failure line"));
 
         // Sunrise's own way of a hook.
         assert_eq!(entry("events/brigadier-command-context").on(Target::Sunrise).hook, Some("register_client_commands"));
