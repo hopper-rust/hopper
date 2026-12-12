@@ -1,0 +1,15 @@
+[from]
+loader = "fabric"
+class = "com.mojang.blaze3d.pipeline.RenderPipeline"
+aliases = ["com.mojang.blaze3d.pipeline.RenderPipeline$Builder", "com.mojang.blaze3d.pipeline.RenderPipeline$Snippet"]
+
+[to]
+hook = "register_render_pipelines"
+
+[info]
+status = "partial"
+notes = "No builder: in register_render_pipelines, push a RenderPipeline::new(id, fragment, blend, depth). The mod gives the fragment shader (a WGSL file in its assets) and Horizon fixes the vertex shader and primitive type, so withVertexShader, withVertexBinding and withPrimitiveTopology have no counterpart. Draw world quads with it (pipeline_quads)."
+since_api = "0.2"
+
+[sunrise]
+notes = "No builder: in register_render_pipelines, call event.register(pipeline) with a RenderPipeline, and event.register_render_type(RenderSetup::new(id, pipeline)) for its texture, lightmap and sorting settings."
