@@ -1,432 +1,637 @@
 # Library survey
 
-Hopper's checker run on the 16124 most downloaded Fabric and NeoForge mods that run on the client for Minecraft 26.x on Modrinth, on 2026-12-09, by `scripts/survey.py`. It counts the names the library doesn't know yet in the mods Hopper may port, so the entries worth writing first are at the top.
+Hopper's checker run on the 16204 most downloaded Fabric and NeoForge mods that run on the client for Minecraft 26.x on Modrinth, on 2026-12-11, by `scripts/survey.py`. It counts the names the library doesn't know yet in the mods Hopper may port, so the entries worth writing first are at the top.
 
 ## Verdicts
 
 | Verdict | Mods |
 | --- | --- |
-| can't port (license) | 5815 |
-| partial | 5101 |
-| needs a person | 3555 |
-| easy | 1625 |
-| error | 28 |
+| can't port (license) | 5847 |
+| partial | 5014 |
+| needs a person | 3368 |
+| easy | 1948 |
+| error | 27 |
 
 ## Before and after (since 2026-12-09)
 
 | Verdict | Before | After |
 | --- | --- | --- |
-| easy | 1495 | 1625 |
-| partial | 5085 | 5101 |
-| needs a person | 3692 | 3555 |
-| can't port (license) | 5816 | 5815 |
-| error | 27 | 28 |
+| easy | 1625 | 1948 |
+| partial | 5101 | 5014 |
+| needs a person | 3555 | 3368 |
+| can't port (license) | 5815 | 5847 |
+| error | 28 | 27 |
 
 Mods whose verdict changed:
 
-- [Paginated Advancements & Custom Frames](https://modrinth.com/mod/paginatedadvancements): partial → needs a person
-- [MmmMmmMmmMmm](https://modrinth.com/mod/mmmmmmmmmmmm): needs a person → partial
-- [Nuit Interop](https://modrinth.com/mod/nuit-interop): needs a person → partial
-- [Animal Feeding Trough](https://modrinth.com/mod/animal_feeding_trough): needs a person → partial
-- [Wakes](https://modrinth.com/mod/wakes): needs a person → partial
-- [MezzConfig](https://modrinth.com/mod/mezzconfig): needs a person → easy
-- [Grind enchantments](https://modrinth.com/mod/grind-enchantments): needs a person → partial
-- [Variant Crafting Tables](https://modrinth.com/mod/variant-crafting-tables): needs a person → partial
-- [Echo Chest](https://modrinth.com/mod/echo-chest): needs a person → partial
-- [ItemSwapper](https://modrinth.com/mod/itemswapper): partial → needs a person
-- [Cucumber Library](https://modrinth.com/mod/cucumber): needs a person → partial
-- [Auto Clicker](https://modrinth.com/mod/auto-clicker): partial → easy
-- [Quad](https://modrinth.com/mod/quad): needs a person → partial
-- [Emojiful](https://modrinth.com/mod/emojiful): needs a person → partial
-- [Ping View](https://modrinth.com/mod/ping-view): partial → easy
-- [TLib](https://modrinth.com/mod/tlib): needs a person → partial
-- [Effectual](https://modrinth.com/mod/effectual): partial → needs a person
-- [Compost](https://modrinth.com/mod/compost): needs a person → partial
-- [SkyBlock Enhancements](https://modrinth.com/mod/skyblock-enhancements): partial → needs a person
-- [Cryonic Config](https://modrinth.com/mod/cryonicconfig): needs a person → partial
-- [Advancements Reloaded (AdvancementInfo)](https://modrinth.com/mod/advancements-reloaded): partial → needs a person
-- [Health Indicator TXF](https://modrinth.com/mod/health-indicator-txf): partial → needs a person
-- [Autototem](https://modrinth.com/mod/autototem): needs a person → partial
-- [Smooth Boot](https://modrinth.com/mod/smooth-boot): needs a person → partial
-- [Smart Block Placement](https://modrinth.com/mod/smartblockplacement): partial → easy
-- [Skyblock Enhanced Storage](https://modrinth.com/mod/skyblock-enhanced-storage): partial → needs a person
-- [Simply No Shading](https://modrinth.com/mod/simply-no-shading): needs a person → partial
-- [Chest Tracker (Unofficial port)](https://modrinth.com/mod/chest-tracker-port): needs a person → partial
-- [Fabric Tailor](https://modrinth.com/mod/fabrictailor): needs a person → partial
-- [Coordinates Display](https://modrinth.com/mod/coordinates-display): partial → needs a person
-- [Fast Xp](https://modrinth.com/mod/fast-xp): needs a person → easy
-- [Map Link  (formerly Remote Player Waypoints for Xaero's Map)](https://modrinth.com/mod/maplink): needs a person → partial
-- [New Visual Keybing](https://modrinth.com/mod/new-visual-keybing): partial → easy
-- [Extra Disks](https://modrinth.com/mod/extra-disks): needs a person → partial
-- [Modular Routers](https://modrinth.com/mod/modular-routers): needs a person → partial
-- [Universal Grid](https://modrinth.com/mod/universal-grid): partial → needs a person
-- [Better Client](https://modrinth.com/mod/better-client-enc): needs a person → partial
-- [Animated Loading Screen](https://modrinth.com/mod/animated-loading-screen): partial → easy
-- [Flowing Fluids](https://modrinth.com/mod/flowing-fluids): partial → needs a person
-- [MCMod Splashes PlusPlus](https://modrinth.com/mod/mcmod-splashes-plusplus): needs a person → partial
-- [Balkon's WeaponMod: Legacy](https://modrinth.com/mod/balkons-weaponmod-legacy): partial → needs a person
-- [Ping Display](https://modrinth.com/mod/ping-display): partial → easy
-- [Stormie's Spiders](https://modrinth.com/mod/stormies-spiders): needs a person → partial
-- [ChatShot](https://modrinth.com/mod/chatshot): needs a person → partial
-- [Hybrid API [HAPI]](https://modrinth.com/mod/hybrid-api): needs a person → partial
-- [VanillaConfig](https://modrinth.com/mod/vanillaconfig): needs a person → partial
-- [Health Bars](https://modrinth.com/mod/new-health-bars): needs a person → partial
-- [Treasure Bags](https://modrinth.com/mod/treasure-bags): needs a person → partial
-- [Enchantment Transfer](https://modrinth.com/mod/enchantment-transfer): needs a person → partial
-- [Dive in](https://modrinth.com/mod/dive-in): partial → easy
-- [Dream Displays](https://modrinth.com/mod/dreamdisplays): needs a person → partial
-- [ExtraQuests [FTB Quests]](https://modrinth.com/mod/extraquests): needs a person → partial
-- [SeedMapper](https://modrinth.com/mod/seedmapper): needs a person → partial
-- [FPS Overlay](https://modrinth.com/mod/fps-overlay): needs a person → partial
-- [Easter's Delight](https://modrinth.com/mod/easters-delight): needs a person → partial
-- [Better McDonald's Mod](https://modrinth.com/mod/better-mcdonalds-mod): needs a person → partial
-- [FTB Ultimine Rewind](https://modrinth.com/mod/ultimine-rewind): partial → easy
-- [CPvP Macros](https://modrinth.com/mod/cpvp-macros): needs a person → partial
-- [MasEffects v2](https://modrinth.com/mod/maseffects-v2): needs a person → partial
-- [Villager Artifacts](https://modrinth.com/mod/villager-tools): needs a person → partial
-- [Clickthrough 2.0](https://modrinth.com/mod/clickthrough2.0): needs a person → partial
-- [KeyBind Bundles](https://modrinth.com/mod/keybind-bundles): partial → needs a person
-- [ZakoHealthIndicator](https://modrinth.com/mod/zakohealthindicator): partial → easy
-- [Raw Input Buffer](https://modrinth.com/mod/raw-input-buffer): partial → needs a person
-- [OfflineSkins](https://modrinth.com/mod/offlineskins): partial → easy
-- [BoatCam](https://modrinth.com/mod/boatcam): partial → easy
-- [Player Armor Stands](https://modrinth.com/mod/player-armor-stands): needs a person → partial
-- [Integrated Tunnels](https://modrinth.com/mod/integrated-tunnels): needs a person → partial
-- [Creeper Fireworks Mod](https://modrinth.com/mod/creeper-fireworks-mod): partial → needs a person
-- [Input Optimizer](https://modrinth.com/mod/inputoptimizer): partial → needs a person
-- [Shikaru's Crystal Optimizer](https://modrinth.com/mod/shikarus-crystal-optimizer): needs a person → easy
-- [Convenient Curios Container](https://modrinth.com/mod/convenient_curios_container): partial → easy
-- [Invocore (Code Library)](https://modrinth.com/mod/invocore-utility-mod): needs a person → partial
-- [Infinity Item Editor Re](https://modrinth.com/mod/infinity-item-editor-re): needs a person → partial
-- [Spear Effects](https://modrinth.com/mod/spear-effects): needs a person → partial
-- [AntiAfk](https://modrinth.com/mod/antiafk): needs a person → partial
-- [Cave Dust Rethinking](https://modrinth.com/mod/cave-dust-rethinking): partial → needs a person
-- [MoreOres+ [Fabric]](https://modrinth.com/mod/moreores-plus-fabric): needs a person → partial
-- [Auto Totem](https://modrinth.com/mod/autototemmod): partial → easy
-- [StraySkins](https://modrinth.com/mod/strayskins): needs a person → partial
-- [Flex HUD](https://modrinth.com/mod/flexhud): needs a person → partial
-- [VoxLink](https://modrinth.com/mod/voxlink): needs a person → partial
-- [Croparia](https://modrinth.com/mod/croparia): needs a person → partial
-- [Simple Musket](https://modrinth.com/mod/simple-musket): needs a person → partial
-- [Bear Minimum](https://modrinth.com/mod/bear-minimum): needs a person → partial
-- [FTB Quest Translator](https://modrinth.com/mod/ftb-quest-translator): needs a person → partial
-- [Simple Hammers](https://modrinth.com/mod/simplehammers): partial → easy
-- [Smooth Motion Blur](https://modrinth.com/mod/smooth-motion-blur): needs a person → partial
-- [Trigger Sit](https://modrinth.com/mod/trigger-sit): partial → easy
-- [Airstrike Mod](https://modrinth.com/mod/airstrike-mod): partial → needs a person
-- [Creeper Confetti](https://modrinth.com/mod/creeper-confetti): partial → needs a person
-- [Brick Furnace](https://modrinth.com/mod/brick-furnace): needs a person → partial
-- [DaylightChangerStruggle](https://modrinth.com/mod/daylightchangerstruggle): needs a person → partial
-- [MPKMod 2](https://modrinth.com/mod/mpkmod-2): needs a person → partial
-- [waylandcraft](https://modrinth.com/mod/waylandcraft): partial → needs a person
-- [Infinity Full Bright](https://modrinth.com/mod/infinity-full-bright): partial → easy
-- [BetterPingDisplay](https://modrinth.com/mod/betterpingdisplay): partial → easy
-- [Troll Commands](https://modrinth.com/mod/troll-commands): needs a person → partial
-- [AutoFish+](https://modrinth.com/mod/autofish-plus): partial → easy
-- [Doped Horses - Faster, Enchantable & Configurable horses](https://modrinth.com/mod/doped-horses): needs a person → partial
-- [Vanilib](https://modrinth.com/mod/vanilib): needs a person → partial
-- [KeyStrokes Overlay With Lua](https://modrinth.com/mod/keystrokes-overlay-lua): partial → easy
-- [Rustling Leaves](https://modrinth.com/mod/rustling-leaves): needs a person → partial
-- [Intelium](https://modrinth.com/mod/intelium-mod): partial → needs a person
-- [ParticleAnimationLib](https://modrinth.com/mod/particleanimationlib): partial → easy
-- [Not Enough Bandwidth Fabric](https://modrinth.com/mod/notenoughbandwidthfabric): needs a person → partial
-- [StickyKeys](https://modrinth.com/mod/stickykeys): partial → needs a person
-- [2D Minecraft](https://modrinth.com/mod/2d-minecraft): needs a person → partial
-- [Donut Hoppers](https://modrinth.com/mod/donut-hoppers): partial → needs a person
-- [Compact F3 Plus](https://modrinth.com/mod/compact-f3-plus): needs a person → partial
-- [Voice+](https://modrinth.com/mod/voiceplus): needs a person → easy
-- [NBT Viewer](https://modrinth.com/mod/nbt-viewer-utility): partial → needs a person
-- [Create big cannons - Explosive TNT](https://modrinth.com/mod/create-tnt): partial → needs a person
-- [Smart Completion](https://modrinth.com/mod/smart-completion): needs a person → partial
-- [Selective Mining](https://modrinth.com/mod/selective-mining): partial → easy
-- [Context Tool Swapping](https://modrinth.com/mod/context-tools): partial → easy
-- [Nickname Detector](https://modrinth.com/mod/nickname-detector): partial → easy
-- [ShulkerOpener](https://modrinth.com/mod/shulkeropener): partial → easy
-- [OneHitTreeChopper](https://modrinth.com/mod/onehittreechopper): partial → easy
-- [BBL Casting](https://modrinth.com/mod/bbl-casting): needs a person → partial
-- [AutoSkyblockRejoin](https://modrinth.com/mod/autoskyblockrejoin): needs a person → partial
-- [Pufferfish API](https://modrinth.com/mod/pufferfish-api): needs a person → partial
-- [Old Donut SMP Scoreboard](https://modrinth.com/mod/old-donut-smp-scoreboard): needs a person → partial
-- [Improved F3](https://modrinth.com/mod/improvedf3): partial → easy
-- [Fishingbot](https://modrinth.com/mod/fishingbot): partial → easy
-- [Better Slabs](https://modrinth.com/mod/better-slabs): partial → easy
-- [F34](https://modrinth.com/mod/f34): needs a person → partial
-- [TitleChanger Next](https://modrinth.com/mod/titlechanger-next): needs a person → partial
-- [CISTierTagger](https://modrinth.com/mod/cistiertagger): needs a person → partial
-- [BBS Photon Addon](https://modrinth.com/mod/bbs-photon-addon): needs a person → partial
-- [Random Language](https://modrinth.com/mod/random-language): partial → easy
-- [O.F.Device (Ore Farming Device)](https://modrinth.com/mod/o-f-device): needs a person → partial
-- [MultiGolem](https://modrinth.com/mod/multigolem): needs a person → partial
-- [MarvelOres](https://modrinth.com/mod/marvelores): needs a person → partial
-- [Hidder](https://modrinth.com/mod/hidder): needs a person → easy
-- [Ubi-Utils (Gamemode Detector)](https://modrinth.com/mod/ubi-utils): needs a person → partial
-- [Sophisticated Ping](https://modrinth.com/mod/sophisticatedping): partial → needs a person
-- [Nopo Mod](https://modrinth.com/mod/nopo-mod): needs a person → partial
-- [Sweet Potato Reborn](https://modrinth.com/mod/spmreborn): needs a person → partial
-- [Colorful Anvils Unoffical Port](https://modrinth.com/mod/colorful-anvils-unoffical-port): partial → easy
-- [Bind Quit](https://modrinth.com/mod/bindquit): needs a person → partial
-- [Modest Meals](https://modrinth.com/mod/modest-meals): needs a person → partial
-- [PvP Training Mod](https://modrinth.com/mod/pvptraining-mod): partial → easy
-- [Donut Orders](https://modrinth.com/mod/donut-order): partial → needs a person
-- [Surface Particles](https://modrinth.com/mod/surface-particles): partial → needs a person
-- [Chat Waypoint](https://modrinth.com/mod/chatwaypoint): partial → easy
-- [Crash Guard: Client Recovery](https://modrinth.com/mod/crash-guard-client-recovery): needs a person → partial
-- [Rocket Launcher Mod](https://modrinth.com/mod/rocket-launcher-mod): partial → needs a person
-- [Unlimited Combination Enchantment (UCE)](https://modrinth.com/mod/unlimited-combination-enchantment-uce): needs a person → partial
-- [Crazy Painting](https://modrinth.com/mod/crazy-painting): partial → needs a person
-- [Auto Disconnect](https://modrinth.com/mod/auto-disconnect): needs a person → partial
-- [Did I Get Robbed?](https://modrinth.com/mod/didigetrobbed): needs a person → easy
-- [Configurable Zombie AI](https://modrinth.com/mod/configurable-zombie-ai): needs a person → partial
-- [UCUtils](https://modrinth.com/mod/ucutils): needs a person → partial
-- [Deep Dark Dimension](https://modrinth.com/mod/deep-dark-dimensions): needs a person → partial
-- [Virtual Motion Capture for Minecraft](https://modrinth.com/mod/virtual-motion-capture-for-minecraft): partial → easy
-- [Butterfly API](https://modrinth.com/mod/butterfly-api): partial → needs a person
-- [Max FPS booster for fabric](https://modrinth.com/mod/maxfpsbooster): partial → needs a person
-- [LookAtPlayer](https://modrinth.com/mod/lookatplayer): needs a person → easy
-- [Friend Api](https://modrinth.com/mod/friend-api): partial → easy
-- [CraftCoreLIB](https://modrinth.com/mod/craftcorelib): needs a person → partial
-- [CoordinatesPlus](https://modrinth.com/mod/coordinatesplus): partial → easy
-- [MeeCreeps](https://modrinth.com/mod/meecreeps): partial → needs a person
-- [The Wax gourd](https://modrinth.com/mod/the-wax-gourd): needs a person → partial
-- [Locator Triangulation](https://modrinth.com/mod/locator-triangulation): partial → easy
-- [ParaMax](https://modrinth.com/mod/paramax): partial → needs a person
-- [Lumina](https://modrinth.com/mod/lumina-fullbright): partial → easy
-- [hudsy](https://modrinth.com/mod/hudsy): partial → easy
-- [Automatic AI Diary](https://modrinth.com/mod/ai-diary): partial → easy
-- [Easy Shop Mod](https://modrinth.com/mod/easy-shop-mod): partial → easy
-- [Block Palettes](https://modrinth.com/mod/block-palettes): partial → easy
-- [[SWG] Simple Waystones Groups](https://modrinth.com/mod/swg-simple-waystones-groups): partial → easy
-- [LinguaChat](https://modrinth.com/mod/linguachat): needs a person → partial
-- [Am I Lagging?](https://modrinth.com/mod/am-i-lagging): needs a person → easy
-- [Unsettling](https://modrinth.com/mod/unsettling): needs a person → partial
-- [Titan](https://modrinth.com/mod/titan): needs a person → partial
-- [Simple Traveler Packs](https://modrinth.com/mod/simple-traveler-packs): partial → easy
-- [CatTeleportMod](https://modrinth.com/mod/catteleportmod): needs a person → partial
-- [Quick Info Panel](https://modrinth.com/mod/quick-info-panel): partial → easy
-- [PlayerControl++](https://modrinth.com/mod/playercontrol-plus-plus): needs a person → partial
-- [Harou's Netherite Shulkers](https://modrinth.com/mod/harous-netherite-shulkers): needs a person → partial
-- [ Server Friendly Looting](https://modrinth.com/mod/server-friendly-looting): needs a person → partial
-- [AllMusic_Lyrics](https://modrinth.com/mod/allmusic_lyrics): partial → easy
-- [Counter](https://modrinth.com/mod/counter-neoforge): partial → easy
-- [Double Ender Chest](https://modrinth.com/mod/real-double-ender-chest): needs a person → partial
-- [Grid Easy](https://modrinth.com/mod/grid-easy): needs a person → partial
-- [Water World - Atolls](https://modrinth.com/mod/water-world-atolls): needs a person → partial
-- [Chat Keybind](https://modrinth.com/mod/chat-keybind): partial → easy
-- [Trident Enchantments Overhaul](https://modrinth.com/mod/tridentenchantmentsoverhaul): needs a person → partial
-- [Light Level Overlay](https://modrinth.com/mod/light-level-overlay): partial → easy
-- [Skull Graves](https://modrinth.com/mod/skull-graves): partial → needs a person
-- [Visual Creative Tab Editor](https://modrinth.com/mod/visual-creative-tab-editor): needs a person → partial
-- [Chaos Player Revive](https://modrinth.com/mod/player-revive-mc): partial → needs a person
-- [I See Your Chunks](https://modrinth.com/mod/i-see-your-chunks): needs a person → partial
-- [Mineable Trial Spawner & Vault](https://modrinth.com/mod/mineable-trial-spawner-and-vault): needs a person → partial
-- [Clientify](https://modrinth.com/mod/clientify): needs a person → partial
-- [Helg](https://modrinth.com/mod/helg): needs a person → partial
-- [PacketInspector](https://modrinth.com/mod/packetinspector): needs a person → partial
-- [BindAlias](https://modrinth.com/mod/bind-alias): partial → needs a person
-- [[AdvancedChatCore] Simply Updated](https://modrinth.com/mod/advancedchatcore-simply-updated): partial → needs a person
-- [AI Friend by Kurzer](https://modrinth.com/mod/ai-friend-by-kurzer): partial → easy
-- [Catify](https://modrinth.com/mod/catify): needs a person → partial
-- [InventoryManager](https://modrinth.com/mod/inventorymanager): partial → easy
-- [PearlWind_chargeAnalysis](https://modrinth.com/mod/pearlwind_chargeanalysis): partial → easy
-- [Aeonis](https://modrinth.com/mod/aeonis): needs a person → partial
-- [Extended Light](https://modrinth.com/mod/extended-light): partial → easy
-- [Better Update Suppression](https://modrinth.com/mod/better-update-suppression): partial → easy
-- [Omni Wheel](https://modrinth.com/mod/omni-wheel): partial → needs a person
-- [Reverb Compass](https://modrinth.com/mod/reverb-compass): needs a person → partial
-- [Vanilla Expansion](https://modrinth.com/mod/vanilla-expansion1): needs a person → partial
-- [clock-in](https://modrinth.com/mod/clock-in): easy → partial
-- [RTHuds](https://modrinth.com/mod/rthuds): partial → easy
-- [QCommand](https://modrinth.com/mod/qcommand): needs a person → partial
-- [LinuxSSH](https://modrinth.com/mod/linuxssh): partial → needs a person
-- [PlayerBucket [MOD & PLUGIN]](https://modrinth.com/mod/playerbucket): partial → easy
-- [Palette Placer](https://modrinth.com/mod/palette-placer): needs a person → easy
-- [ModLogs Mod](https://modrinth.com/mod/modlogs-mod): needs a person → partial
-- [Chat Remastered](https://modrinth.com/mod/chat-remastered): needs a person → partial
-- [InOr](https://modrinth.com/mod/inor): needs a person → partial
-- [Graphene](https://modrinth.com/mod/grapheneui): needs a person → partial
-- [Emoji Type (Recontinued)](https://modrinth.com/mod/emoji-type-recontinued): needs a person → partial
-- [RDPMouse](https://modrinth.com/mod/rdpmouse): partial → needs a person
-- [Crusher and Compressor](https://modrinth.com/mod/crusher_and_compressor): needs a person → partial
-- [Visual Ping](https://modrinth.com/mod/visualping): partial → easy
-- [Inventory Tabs Next](https://modrinth.com/mod/inventory-tabs-next): partial → needs a person
-- [AdvancedChatCore Reforged](https://modrinth.com/mod/advancedchatcore-reforged): partial → needs a person
-- [ColoredArmorHUD](https://modrinth.com/mod/coloredarmorhud): partial → easy
-- [Client Custom Name](https://modrinth.com/mod/client-custom-name): partial → easy
-- [Unplugged AFK - NeoForge](https://modrinth.com/mod/unplugged-afk-neoforge): needs a person → partial
-- [clientside harvest](https://modrinth.com/mod/clientside-harvest): partial → easy
-- [MRE: Military Rations](https://modrinth.com/mod/mre-mod): partial → easy
-- [Panic Button](https://modrinth.com/mod/panic-button): needs a person → easy
-- [Sheltered Rain Sound](https://modrinth.com/mod/sheltered-rain-sound): partial → easy
-- [Demo](https://modrinth.com/mod/demo): needs a person → easy
-- [Blood Particles](https://modrinth.com/mod/blood-particles-bogdantokarev): partial → easy
-- [CustomCross](https://modrinth.com/mod/customcross): partial → easy
-- [Meow Meals](https://modrinth.com/mod/meow-meals): partial → easy
-- [True Scale Mobs](https://modrinth.com/mod/true-scale-mobs): needs a person → partial
-- [InvisibleLights](https://modrinth.com/mod/invisiblelights): partial → easy
-- [Disconnecter9000](https://modrinth.com/mod/disconnecter9000): needs a person → easy
-- [Mob Tactics: Combat AI](https://modrinth.com/mod/mob-tactics-combat-ai): needs a person → partial
-- [Talents](https://modrinth.com/mod/talents): partial → needs a person
-- [Waxed Item Frame](https://modrinth.com/mod/waxeditemframe): partial → easy
-- [ModKrowd](https://modrinth.com/mod/modkrowd): needs a person → partial
-- [Collision Effects](https://modrinth.com/mod/collision-effects): partial → easy
-- [bomboaddons](https://modrinth.com/mod/bomboaddons): needs a person → partial
-- [AugmaSkyblockFixes](https://modrinth.com/mod/augmaskyblockfixes): partial → needs a person
-- [Tupenter](https://modrinth.com/mod/tupenter): needs a person → partial
-- [Predicted lag overlay](https://modrinth.com/mod/predicted-lag-overlay): needs a person → partial
-- [Occult Cooking](https://modrinth.com/mod/occult-cooking): partial → easy
-- [Piggy Bank](https://modrinth.com/mod/piggy-bank): needs a person → partial
-- [Leveling Bench](https://modrinth.com/mod/leveling-bench): partial → easy
-- [Elytra Break Pop](https://modrinth.com/mod/elytra-break-pop): partial → easy
-- [Land's Utilities](https://modrinth.com/mod/lands-utilities): needs a person → partial
-- [Pie Chart Ban](https://modrinth.com/mod/pie-chart-ban): partial → easy
-- [Descriptive](https://modrinth.com/mod/descriptive): needs a person → partial
-- [Holiday Cosmetics](https://modrinth.com/mod/holiday-cosmetics): needs a person → partial
-- [BBL Casting - Multiblocks](https://modrinth.com/mod/bbl-casting-multiblocks): needs a person → partial
-- [Stack Size Plus](https://modrinth.com/mod/stack-size-plus): needs a person → partial
-- [chk datapack link](https://modrinth.com/mod/chk-datapack-link): partial → easy
-- [CRD Hat Mod](https://modrinth.com/mod/crd-hat-mod): partial → easy
-- [MonkeyCraft](https://modrinth.com/mod/monkeycraft): partial → needs a person
-- [Librarian Insight](https://modrinth.com/mod/librarian-insight): needs a person → partial
-- [F3Lite](https://modrinth.com/mod/f3lite): partial → easy
-- [WorldBinder](https://modrinth.com/mod/worldbinder): needs a person → partial
-- [Darker Sky](https://modrinth.com/mod/darker-sky): partial → easy
-- [Safe AFK](https://modrinth.com/mod/safe-afk): needs a person → easy
-- [Selective Render](https://modrinth.com/mod/selective-render): needs a person → partial
-- [Dont Break crops that are not grown yet](https://modrinth.com/mod/cropguard): needs a person → partial
-- [Real Obsidian (Soft Obsidian)](https://modrinth.com/mod/real-obsidian): partial → easy
-- [IronTanks Community Edition](https://modrinth.com/mod/irontanks-community-edition): partial → easy
-- [Potassium](https://modrinth.com/mod/doves-enderite): partial → needs a person
-- [Redstone Logic Gates](https://modrinth.com/mod/redstone-logic-gates): partial → easy
-- [TPS Overlay](https://modrinth.com/mod/tps-overlay): easy → needs a person
-- [Brew Queue](https://modrinth.com/mod/brew-queue): needs a person → partial
-- [Assorted Sea Creatures](https://modrinth.com/mod/assorted-sea-creatures): needs a person → partial
-- [i113w's Camera Lib](https://modrinth.com/mod/i113ws-camera-lib): partial → needs a person
-- [Autotip](https://modrinth.com/mod/autotip-port): needs a person → easy
-- [Pane](https://modrinth.com/mod/pane): easy → needs a person
-- [MirrorMod](https://modrinth.com/mod/mirrormod): needs a person → partial
-- [Letterboxed](https://modrinth.com/mod/letterboxed): partial → needs a person
-- [Discord Chat Link](https://modrinth.com/mod/discord-chat-link): needs a person → partial
-- [Foxes & Stuff](https://modrinth.com/mod/foxes-and-stuff): needs a person → partial
-- [ClientSideHurtAnimations](https://modrinth.com/mod/clientsidehurtanimations): partial → easy
-- [Easy Armor Access](https://modrinth.com/mod/easy-armor-access): needs a person → partial
-- [Chromium Browser](https://modrinth.com/mod/chromium-browser-mc): partial → needs a person
-- [Bundle Auto Funnel](https://modrinth.com/mod/bundle-auto-funnel): partial → easy
-- [More Japanese](https://modrinth.com/mod/more-japanese): needs a person → partial
-- [Phantom HUD](https://modrinth.com/mod/phantom-hud): partial → needs a person
-- [Just SYBAU](https://modrinth.com/mod/just-sybau): partial → easy
-- [SBSShot](https://modrinth.com/mod/sbsshot): partial → easy
-- [Fullbright Zoom Plus](https://modrinth.com/mod/fullbright-damagemeter-zoom-plus): partial → easy
-- [JerryTimer](https://modrinth.com/mod/jerrytimer): partial → needs a person
-- [Manhunt Wildcard](https://modrinth.com/mod/manhunt-wildcard): needs a person → partial
-- [Slot Glow](https://modrinth.com/mod/slot-glow): easy → needs a person
-- [Prison Industries HUD](https://modrinth.com/mod/prison-industries-hud): partial → needs a person
-- [Glow Glass](https://modrinth.com/mod/glow-glass): partial → easy
-- [/echest Command](https://modrinth.com/mod/e-chest): partial → easy
-- [Fair Fletching](https://modrinth.com/mod/fair-fletching): needs a person → partial
-- [No Superflat Slimes](https://modrinth.com/mod/no-superflat-slimes): needs a person → partial
-- [Power and Cost](https://modrinth.com/mod/power-and-cost): needs a person → partial
-- [Potion's Belt](https://modrinth.com/mod/potions-belt): partial → easy
-- [Awesome TNT](https://modrinth.com/mod/awesome-tnt): needs a person → partial
-- [Mob Battles](https://modrinth.com/mod/mob-battles): partial → easy
-- [Item Finder](https://modrinth.com/mod/finder): needs a person → partial
-- [Fishing Timer](https://modrinth.com/mod/fishing-timer-hsg): needs a person → partial
-- [Silence Mob!](https://modrinth.com/mod/silence-mob): partial → easy
-- [AuraTip](https://modrinth.com/mod/auratip): partial → needs a person
-- [OregClient](https://modrinth.com/mod/oregclient): needs a person → partial
-- [-Empty Hand-](https://modrinth.com/mod/empty-hand): needs a person → easy
-- [Frosty's Sorting Depot](https://modrinth.com/mod/frostys-sorting-depot): needs a person → partial
-- [Chest Profile](https://modrinth.com/mod/chest-profile): needs a person → partial
-- [Millie's Server Additions](https://modrinth.com/mod/useful-fun-server-tweaks): needs a person → partial
-- [SmartTriggers](https://modrinth.com/mod/smarttriggers): partial → needs a person
-- [Server Utilities](https://modrinth.com/mod/fabric-server-utilities): partial → needs a person
-- [Bapel Slimefun Mod](https://modrinth.com/mod/bapel-slimefun-mod): partial → easy
-- [InventoryShortcuts](https://modrinth.com/mod/inventoryshortcuts): easy → needs a person
-- [Bitop Perimeter](https://modrinth.com/mod/bitop-perimeter): partial → easy
-- [Midi Player: Brass Edition](https://modrinth.com/mod/midi-player-brass-edition): needs a person → partial
-- [KillStats](https://modrinth.com/mod/killstats): easy → partial
-- [Only One Heart](https://modrinth.com/mod/only-one-heart): partial → easy
-- [Forever World Portals](https://modrinth.com/mod/forever-world-portals): needs a person → partial
-- [Merl Effect](https://modrinth.com/mod/merl-effect): partial → easy
-- [Chest Seeker: Item Search](https://modrinth.com/mod/chest-seeker-item-search): needs a person → partial
-- [CTD Screenie](https://modrinth.com/mod/ctd-screenie): partial → easy
-- [Become a Spider...](https://modrinth.com/mod/become-a-spider): partial → easy
-- [Verdant Harvest](https://modrinth.com/mod/verdant-harvest): needs a person → partial
-- [EasyPlaceWind](https://modrinth.com/mod/easyplacewind): partial → needs a person
-- [eXc SolarCraft](https://modrinth.com/mod/exc-solarcraft): partial → easy
-- [Lookalike - ものまね](https://modrinth.com/mod/ogata-mizuki-lookalike): partial → needs a person
-- [MinePresence](https://modrinth.com/mod/minepresence): easy → needs a person
-- [Just Enough Hydration!](https://modrinth.com/mod/jeh): partial → easy
-- [AE2 Storage Warnings](https://modrinth.com/mod/ae2-storage-warnings): partial → easy
-- [Cytooxien Tooltips](https://modrinth.com/mod/cytooxientooltips): needs a person → partial
-- [OmniSum](https://modrinth.com/mod/omnisum): partial → easy
-- [Advanced Status Bar](https://modrinth.com/mod/advanced-status-bar): can't port (license) → error
-- [Tiny Ghasts](https://modrinth.com/mod/tiny-ghasts): needs a person → partial
-- [Loot Protection](https://modrinth.com/mod/loot-protection): partial → easy
-- [Swappy](https://modrinth.com/mod/swappy): partial → needs a person
-- [Lite Config](https://modrinth.com/mod/liteconfig): needs a person → partial
-- [Hypixel Autocomplete](https://modrinth.com/mod/hypixel-autocomplete): partial → easy
-- [Assorted Treasure Mob](https://modrinth.com/mod/assorted-treasure-mob): needs a person → partial
-- [Assorted Portable Workbench](https://modrinth.com/mod/assorted-portable-workbench): partial → easy
-- [Polestar](https://modrinth.com/mod/polestar): partial → easy
-- [Waypoint Compass Bar](https://modrinth.com/mod/waypoint-compass-bar): needs a person → easy
-- [Data Recipe Generator](https://modrinth.com/mod/data-recipe-generator): partial → easy
-- [Dimension Level Weather](https://modrinth.com/mod/dimension-level-weather): needs a person → partial
-- [Sakeva Helper](https://modrinth.com/mod/sakeva-helper): needs a person → partial
-- [Basic Screenshot Fix](https://modrinth.com/mod/basic-screenshot-fix): can't port (license) → error
-- [TablistPlus](https://modrinth.com/mod/tablistpins): partial → needs a person
-- [Reach Customization](https://modrinth.com/mod/reach-customization): partial → easy
-- [Dimension Spawn](https://modrinth.com/mod/dimension-spawn): needs a person → partial
-- [CursorKeep](https://modrinth.com/mod/cursorkeep): partial → needs a person
-- [KittyMod](https://modrinth.com/mod/kittymod): needs a person → partial
-- [Carpet's Trims & More](https://modrinth.com/mod/carpets-random-stuff): needs a person → partial
-- [enchantments enhanced](https://modrinth.com/mod/enchantments-enhanced): partial → easy
-- [Europium](https://modrinth.com/mod/europium-mod): partial → needs a person
-- [World Date Formatter](https://modrinth.com/mod/world-date-formatter): needs a person → partial
-- [Assorted Ice Pixie](https://modrinth.com/mod/assorted-ice-pixie): needs a person → partial
-- [chestify+](https://modrinth.com/mod/chestify-plus): partial → needs a person
-- [What Is He Doing? (Discord Webhook)](https://modrinth.com/mod/what-is-he-doing): needs a person → partial
-- [Golden Helmet Glow](https://modrinth.com/mod/golden-helmet-glow): partial → easy
-- [Another Nextbot Mod [Nextbots]](https://modrinth.com/mod/another-nextbot-mod): needs a person → partial
-- [ItemTrail](https://modrinth.com/mod/itemtrail): needs a person → partial
-- [Passive Pets](https://modrinth.com/mod/passive-pets): needs a person → partial
-- [Hitting Sound](https://modrinth.com/mod/hitting-sound): partial → easy
-- [Dark Universe](https://modrinth.com/mod/dark-universe): needs a person → partial
-- [Bird's Backpacks](https://modrinth.com/mod/birds-backpacks): partial → easy
-- [Have I Played With](https://modrinth.com/mod/have-i-played-with): needs a person → partial
-- [Assorted 8-Bit Mobs](https://modrinth.com/mod/assorted-8-bit-mobs): needs a person → partial
-- [Void Sky fix](https://modrinth.com/mod/void-sky-fix): needs a person → partial
-- [Everyone Is a Creeper](https://modrinth.com/mod/everyone-is-a-creeper): needs a person → partial
-- [Mineshield-Axe](https://modrinth.com/mod/mineshield-axe): needs a person → partial
-- [Excel on a Stick](https://modrinth.com/mod/excel-on-a-stick): partial → easy
-- [GBM](https://modrinth.com/mod/gbm): needs a person → partial
-- [Turtle World Name](https://modrinth.com/mod/turtle-world-name): needs a person → partial
-- [Graves and Golems](https://modrinth.com/mod/graves-and-golems): needs a person → partial
-- [Looping Discs](https://modrinth.com/mod/looping-discs): needs a person → partial
-- [Behind The Blood...](https://modrinth.com/mod/behind-the-blood...): needs a person → partial
-- [Droppable Potions](https://modrinth.com/mod/droppable-potions): needs a person → partial
-- [Inventory Enhancer](https://modrinth.com/mod/inventory-enhancer): partial → easy
-- [Player Ping](https://modrinth.com/mod/player.ping): partial → easy
-- [DisplaySomethingCool](https://modrinth.com/mod/displaysomethingcool): partial → easy
-- [神界传说 | Legend of Divine Realm](https://modrinth.com/mod/shenjiechuanshuo): needs a person → partial
-- [talium](https://modrinth.com/mod/taliummc): needs a person → partial
-- [Extravachanted](https://modrinth.com/mod/extravachanted): needs a person → partial
-- [Text placement](https://modrinth.com/mod/textplacement): partial → easy
-- [Level Loot](https://modrinth.com/mod/level-loot): partial → easy
-- [Crafting Is Disable](https://modrinth.com/mod/crafting-is-disable): partial → easy
-- [Chainmail under Armor](https://modrinth.com/mod/chainmail-under-armor): partial → easy
-- [LegitiLib](https://modrinth.com/mod/legitilib): needs a person → partial
-- [Patched](https://modrinth.com/mod/patched-likecapitalism): needs a person → partial
-- [Stream Chat Overlay](https://modrinth.com/mod/sco): partial → easy
-- [CardinalHUD](https://modrinth.com/mod/cardinalhud): needs a person → partial
-- [Calcraft](https://modrinth.com/mod/calcraft): partial → easy
-- [Gamemode1](https://modrinth.com/mod/gamemode1): needs a person → partial
-- [AutoEscape](https://modrinth.com/mod/autoescape): needs a person → easy
-- [EnhancedInteractions](https://modrinth.com/mod/enhancedinteractions): needs a person → partial
-- [Voting Mystery](https://modrinth.com/mod/voting-mystery): partial → easy
-- [Dynamic Kabegami](https://modrinth.com/mod/dynamic-kabegami): partial → needs a person
-- [Pixel Craft Mod](https://modrinth.com/mod/pixel-craft-mod): needs a person → partial
+- [CreativeCore](https://modrinth.com/mod/creativecore): needs a person → partial
+- [Resourceful Lib](https://modrinth.com/mod/resourceful-lib): needs a person → partial
+- [Capes](https://modrinth.com/mod/capes): needs a person → partial
+- [spark](https://modrinth.com/mod/spark): needs a person → partial
+- [Chunky](https://modrinth.com/mod/chunky): needs a person → partial
+- [Sodium Dynamic Lights](https://modrinth.com/mod/sodium-dynamic-lights): needs a person → partial
+- [Skyboxify](https://modrinth.com/mod/skyboxify): needs a person → partial
+- [IMBlocker](https://modrinth.com/mod/imblocker-original): needs a person → partial
+- [Shoulder Surfing Reloaded](https://modrinth.com/mod/shoulder-surfing-reloaded): needs a person → partial
+- [Connector Extras](https://modrinth.com/mod/connector-extras): partial → easy
+- [UniLib](https://modrinth.com/mod/unilib): needs a person → partial
+- [Nuit Interop](https://modrinth.com/mod/nuit-interop): partial → needs a person
+- [Nyf's Spiders](https://modrinth.com/mod/nyfs-spiders): needs a person → partial
+- [Create: Enchantment Industry](https://modrinth.com/mod/create-enchantment-industry): needs a person → partial
+- [Better Tridents](https://modrinth.com/mod/better-tridents): needs a person → partial
+- [Inventory Management](https://modrinth.com/mod/inventory-management): partial → needs a person
+- [Pufferfish's Attributes](https://modrinth.com/mod/attributes): needs a person → partial
+- [ItemPhysic Lite](https://modrinth.com/mod/itemphysic-lite): needs a person → partial
+- [Scribble](https://modrinth.com/mod/scribble): needs a person → partial
+- [Refined Storage](https://modrinth.com/mod/refined-storage): needs a person → partial
+- [Passable Foliage 🌳](https://modrinth.com/mod/passable-foliage): needs a person → partial
+- [Spyglass Astronomy](https://modrinth.com/mod/spyglass-astronomy): needs a person → partial
+- [Mythic Upgrades](https://modrinth.com/mod/mythic-upgrades): needs a person → partial
+- [Powah!](https://modrinth.com/mod/powah): needs a person → partial
+- [Surveyor Map Framework](https://modrinth.com/mod/surveyor): needs a person → partial
+- [Enderite Mod](https://modrinth.com/mod/enderite-mod): needs a person → partial
+- [Horse Expert](https://modrinth.com/mod/horse-expert): needs a person → partial
+- [This Rocks!](https://modrinth.com/mod/this-rocks): needs a person → partial
+- [Effortless Structure](https://modrinth.com/mod/effortless): needs a person → partial
+- [SkinsRestorer](https://modrinth.com/mod/skinsrestorer): partial → needs a person
+- [Raided](https://modrinth.com/mod/raided): needs a person → partial
+- [RevampedWolf](https://modrinth.com/mod/revampedwolf): needs a person → partial
+- [Beyond storage addon](https://modrinth.com/mod/beyond_storage_addon): partial → easy
+- [Vectorientation](https://modrinth.com/mod/vectorientation): needs a person → partial
+- [It Takes a Pillage Continuation](https://modrinth.com/mod/it-takes-a-pillage-continuation): needs a person → partial
+- [Silent Lib](https://modrinth.com/mod/silent-lib): needs a person → partial
+- [Compost](https://modrinth.com/mod/compost): partial → needs a person
+- [Functional Storage](https://modrinth.com/mod/functional-storage): needs a person → partial
+- [ScamScreener for Hypixel SkyBlock](https://modrinth.com/mod/scamscreener): partial → easy
+- [Effect Insights](https://modrinth.com/mod/effect-insights): needs a person → partial
+- [Tooltip Overhaul](https://modrinth.com/mod/tooltip-overhaul): needs a person → partial
+- [Motion Capture](https://modrinth.com/mod/motion-capture): needs a person → partial
+- [JeremySeq's Damage Indicator](https://modrinth.com/mod/jeremyseqs-damage-indicator): partial → easy
+- [Bundle API](https://modrinth.com/mod/bundle-api): needs a person → partial
+- [EMF Compat: Not Enough Animations](https://modrinth.com/mod/not-enough-animations-emf-compat): needs a person → partial
+- [Medieval Paintings](https://modrinth.com/mod/medieval-paintings): partial → needs a person
+- [Advanced Core Info (ACI)](https://modrinth.com/mod/advanced-core-info): needs a person → partial
+- [Golem Dungeons](https://modrinth.com/mod/golem-dungeons): needs a person → partial
+- [Always Eat](https://modrinth.com/mod/always-eat): easy → partial
+- [Chat Block](https://modrinth.com/mod/chatblock): partial → easy
+- [LeadPhysics](https://modrinth.com/mod/leadphysics): partial → easy
+- [WATERMeDIA: Platform Extension](https://modrinth.com/mod/watermedia-platform-extension): needs a person → easy
+- [Chunky Border](https://modrinth.com/mod/chunkyborder): needs a person → partial
+- [Super Factory Manager](https://modrinth.com/mod/super-factory-manager): needs a person → partial
+- [AAA Particles: World](https://modrinth.com/mod/aaa-particles-world): needs a person → partial
+- [Chunksmith](https://modrinth.com/mod/chunksmith): needs a person → partial
+- [RFTools Builder](https://modrinth.com/mod/rftools-builder): needs a person → partial
+- [WunderLib: New Dawn](https://modrinth.com/mod/wunderlib-neoforge): needs a person → partial
+- [McMouser](https://modrinth.com/mod/mcmouser): needs a person → partial
+- [Hypixel AutoTip](https://modrinth.com/mod/hypixelautotip): partial → easy
+- [SpeedRunIGT](https://modrinth.com/mod/speedrunigt): needs a person → partial
+- [Cinematic Zoom (Fabric)](https://modrinth.com/mod/cinematic-zoom-fabric): partial → easy
+- [StepItUp](https://modrinth.com/mod/stepitup): partial → easy
+- [Picture Mode](https://modrinth.com/mod/picture-mode): needs a person → partial
+- [moonstone](https://modrinth.com/mod/moonstone): needs a person → partial
+- [Pistorder](https://modrinth.com/mod/pistorder): needs a person → partial
+- [Balkon's WeaponMod: Legacy](https://modrinth.com/mod/balkons-weaponmod-legacy): needs a person → partial
+- [Better Search](https://modrinth.com/mod/bettersearch): needs a person → partial
+- [Nirvana Library](https://modrinth.com/mod/nirvana-library): needs a person → partial
+- [Vehicle Upgrade](https://modrinth.com/mod/vehicle-upgrade): needs a person → partial
+- [Replant Swamp Trees](https://modrinth.com/mod/replant-swamp-trees): needs a person → partial
+- [Headpat a Friend!](https://modrinth.com/mod/headpat): partial → easy
+- [VanillaConfig](https://modrinth.com/mod/vanillaconfig): partial → easy
+- [Mod Sets](https://modrinth.com/mod/mod-sets): needs a person → easy
+- [SIRIUS Ui](https://modrinth.com/mod/alan-unified-ui): can't port (license) → needs a person
+- [Phase's Discord Rich Presence](https://modrinth.com/mod/phases-discord-rich-presence): partial → easy
+- [Diegesis](https://modrinth.com/mod/diegesis-api): partial → needs a person
+- [ReArm: Combat Overhaul](https://modrinth.com/mod/rearm): needs a person → partial
+- [BoatHud](https://modrinth.com/mod/boathud): partial → easy
+- [Red Bits](https://modrinth.com/mod/red-bits): needs a person → partial
+- [Spartan Weaponry Unofficial](https://modrinth.com/mod/spartan-weaponry-unofficial): needs a person → partial
+- [TC Wireless Redstone](https://modrinth.com/mod/tc-wireless-redstone): partial → easy
+- [Simple Soundboard](https://modrinth.com/mod/simplesoundboard): partial → easy
+- [Sodium/Embeddium Device Check 钠/铷-设备检测](https://modrinth.com/mod/sodium-device-check): partial → easy
+- [Cushion Backport](https://modrinth.com/mod/cushions-backport): partial → easy
+- [Dense Ores](https://modrinth.com/mod/dense-ores): needs a person → partial
+- [Tick Sync](https://modrinth.com/mod/tick-sync): can't port (license) → needs a person
+- [The Magic Mirror](https://modrinth.com/mod/the-magic-mirror): needs a person → partial
+- [Bibliowoods Legacy](https://modrinth.com/mod/bibliowoods-legacy): needs a person → partial
+- [Sea Life](https://modrinth.com/mod/new-sea-life): needs a person → partial
+- [Solar Apocalypse](https://modrinth.com/mod/solar-apocalypse): needs a person → partial
+- [Player Armor Stands](https://modrinth.com/mod/player-armor-stands): partial → needs a person
+- [Villagers Drop Emeralds on Death](https://modrinth.com/mod/villagers-drop-emeralds-on-death): needs a person → partial
+- [Applied Cooking](https://modrinth.com/mod/applied-cooking): partial → easy
+- [Spice of Life: Fabric Flavor](https://modrinth.com/mod/sol2f): partial → easy
+- [Villager Inventory Plugin for Hwyla forks](https://modrinth.com/mod/villager-inventory-hwyla-plugin): needs a person → partial
+- [Global Wind](https://modrinth.com/mod/global-wind): partial → easy
+- [Glow Ink Plus](https://modrinth.com/mod/glow-ink-plus): needs a person → partial
+- [Purescale](https://modrinth.com/mod/purescale): needs a person → partial
+- [More Feeding Trough Variants](https://modrinth.com/mod/more-feeding-trough-variants): partial → easy
+- [Utilize](https://modrinth.com/mod/utilize): partial → easy
+- [FZMM](https://modrinth.com/mod/fzmm): needs a person → partial
+- [Heads](https://modrinth.com/mod/heads): needs a person → partial
+- [Easy Homes](https://modrinth.com/mod/easy-homes): partial → easy
+- [Spear Effects](https://modrinth.com/mod/spear-effects): partial → needs a person
+- [Experience Bottler](https://modrinth.com/mod/experience-bottler): partial → needs a person
+- [Deepslate Instamine](https://modrinth.com/mod/deepslate-instamine): partial → easy
+- [Angry Mobs](https://modrinth.com/mod/angry-mobs): needs a person → partial
+- [Effect Tooltips](https://modrinth.com/mod/effect-tooltips): partial → easy
+- [FPS-Sync (FPS Limiter)](https://modrinth.com/mod/fps-sync): needs a person → partial
+- [Phantasmic Flight](https://modrinth.com/mod/phantasmic-flight): needs a person → partial
+- [Electric Mace](https://modrinth.com/mod/electric-mace): needs a person → partial
+- [Allow Offline Lan Join](https://modrinth.com/mod/allow-offline-lan-join): partial → easy
+- [Zoomglass](https://modrinth.com/mod/zoomglass): partial → easy
+- [Simple Blueprints](https://modrinth.com/mod/simple-blueprints): needs a person → partial
+- [MobStacker](https://modrinth.com/mod/mobstacker): needs a person → partial
+- [Auto GG](https://modrinth.com/mod/auto-gg): partial → easy
+- [Crowd Control](https://modrinth.com/mod/crowdcontrol): needs a person → partial
+- [Door_Knocker (horror)](https://modrinth.com/mod/door_knocker): partial → easy
+- [StraySkins](https://modrinth.com/mod/strayskins): partial → needs a person
+- [Burger Mod](https://modrinth.com/mod/burger-mod): needs a person → partial
+- [Tooltip Tweaks](https://modrinth.com/mod/tooltiptweaks): needs a person → partial
+- [TNTimer](https://modrinth.com/mod/tntimer): partial → easy
+- [Hand Shaker](https://modrinth.com/mod/hand-shaker): easy → partial
+- [Refined Storage - Curios Integration](https://modrinth.com/mod/refined-storage-curios-integration): partial → easy
+- [Holo Damage Indicator](https://modrinth.com/mod/holo-damage-indicator): partial → easy
+- [Wood you Dye](https://modrinth.com/mod/wyd): needs a person → partial
+- [Microphone Text Input](https://modrinth.com/mod/mcmti): partial → easy
+- [Async Hotbars](https://modrinth.com/mod/hotbar-lag-fixer): needs a person → partial
+- [Fractal Lightning](https://modrinth.com/mod/fractal-lightning): needs a person → partial
+- [PokeDemo-Play Cobblemon/Pokemon on Plugin Servers](https://modrinth.com/mod/pokedemo): partial → easy
+- [Xander's Sodium Options: Continued](https://modrinth.com/mod/xso): needs a person → partial
+- [More Beautiful Plates](https://modrinth.com/mod/more-beautiful-plates): partial → easy
+- [LibTooltips](https://modrinth.com/mod/libtooltips): easy → partial
+- [The Murk - Darkness Consumes](https://modrinth.com/mod/murk): partial → needs a person
+- [Claim Points](https://modrinth.com/mod/claimpoints): partial → easy
+- [Window Size](https://modrinth.com/mod/window-size): partial → needs a person
+- [Lightning Death](https://modrinth.com/mod/lightningdeath): needs a person → partial
+- [pv-addon-voice-messages](https://modrinth.com/mod/pv-addon-voice-messages): needs a person → partial
+- [Prism Mod Menu](https://modrinth.com/mod/prism-modmenu): partial → easy
+- [L4JAddons](https://modrinth.com/mod/legacy4j-addons): needs a person → partial
+- [ZenXArch's Zombie Apocalypse](https://modrinth.com/mod/zenxarch-zombie-apocalypse): needs a person → partial
+- [Trusted Clients](https://modrinth.com/mod/trustedclients): needs a person → partial
+- [UU Accurate Orbital Strike Cannon](https://modrinth.com/mod/uu-accurate-orbital-strike-cannon): partial → easy
+- [Throwing Disc Backport](https://modrinth.com/mod/throwing-disc-backport): partial → easy
+- [Signpost](https://modrinth.com/mod/signpost): needs a person → partial
+- [Seed Viewer](https://modrinth.com/mod/seed-viewer): needs a person → partial
+- [Medieval Glass](https://modrinth.com/mod/medieval-glass): easy → partial
+- [ElytraHud3](https://modrinth.com/mod/elytrahud3): partial → easy
+- [Nyctography](https://modrinth.com/mod/nyctography): needs a person → partial
+- [Umapyoi Fabricated](https://modrinth.com/mod/umapyoi-fabric): needs a person → partial
+- [Ambient Creatures](https://modrinth.com/mod/ambient-creatures): needs a person → partial
+- [Random World Names](https://modrinth.com/mod/random-world-names): needs a person → partial
+- [Waystones pets addon](https://modrinth.com/mod/waystones-pets-addon): partial → easy
+- [Immersive Minimaps](https://modrinth.com/mod/immersive-minimaps): partial → easy
+- [Shader Patcher](https://modrinth.com/mod/shader-patcher): partial → easy
+- [Chest Search](https://modrinth.com/mod/chestsearch): partial → easy
+- [Bauble Mounts](https://modrinth.com/mod/bauble-mounts): partial → easy
+- [Burn in the Sun](https://modrinth.com/mod/burn-in-the-sun): partial → easy
+- [Vanilla Pings](https://modrinth.com/mod/vanilla-pings): partial → easy
+- [More Spear Enchantments](https://modrinth.com/mod/more-spear-enchantments): needs a person → partial
+- [Seed Atlas for Xaero's World Map](https://modrinth.com/mod/seed-atlas): needs a person → partial
+- [Totem Doll](https://modrinth.com/mod/totemdoll): needs a person → partial
+- [Elytra Infinite](https://modrinth.com/mod/elytra-infinite): partial → easy
+- [Bazaar Flip](https://modrinth.com/mod/bazaarflip): partial → easy
+- [Energetic Sheep](https://modrinth.com/mod/energetic-sheep): needs a person → partial
+- [ToLaserBlade](https://modrinth.com/mod/tolaserblade): needs a person → partial
+- [Create: Sensors](https://modrinth.com/mod/create-sensors): partial → easy
+- [Backpack Attribute](https://modrinth.com/mod/backpack-attribute): partial → easy
+- [Camo Creepers](https://modrinth.com/mod/camo-creepers): needs a person → partial
+- [Better F5](https://modrinth.com/mod/better-f5): partial → easy
+- [Enhanced Biomes Music](https://modrinth.com/mod/enhancedbiomemusic): partial → needs a person
+- [ComBit](https://modrinth.com/mod/combit): needs a person → partial
+- [Don't Hide The Tooltip](https://modrinth.com/mod/donthidethetooltip): easy → needs a person
+- [Hendrix's Better Spring to Life](https://modrinth.com/mod/hendrixs-better-spring-to-life): needs a person → partial
+- [Jamboree](https://modrinth.com/mod/jamboree): needs a person → partial
+- [Better Auto Totem](https://modrinth.com/mod/better-auto-totem): partial → easy
+- [Extra Animations](https://modrinth.com/mod/extra-animations): partial → easy
+- [Vesper's Compatibility Compendium](https://modrinth.com/mod/vescompatcomp): partial → easy
+- [Ancestral Archetypes](https://modrinth.com/mod/ancestral-archetypes): needs a person → partial
+- [Molten Veins](https://modrinth.com/mod/molten-veins): partial → easy
+- [Wilder Delights](https://modrinth.com/mod/wilder-delights): partial → easy
+- [MacOS Input Fixes (Neoforged)](https://modrinth.com/mod/mac-input-fixes-neoforged): needs a person → partial
+- [config-editor-render](https://modrinth.com/mod/config-editor): partial → easy
+- [MCPFabric](https://modrinth.com/mod/mcpfabric): needs a person → partial
+- [More Search Bars](https://modrinth.com/mod/more-search-bars): needs a person → partial
+- [SeedMapper-CevAPI](https://modrinth.com/mod/seedmapper-cevapi): needs a person → partial
+- [Capture Nets](https://modrinth.com/mod/capture-nets): partial → easy
+- [Catppuccin Theme Addon](https://modrinth.com/mod/catppuccin-theme-addon): needs a person → partial
+- [Collins Fabric](https://modrinth.com/mod/collins-fabric): partial → easy
+- [Teamviewer](https://modrinth.com/mod/teamviewer): partial → needs a person
+- [One in 2000 Skeleton](https://modrinth.com/mod/skeleton-running): partial → easy
+- [Unhealthy Dying](https://modrinth.com/mod/unhealthy-dying): partial → easy
+- [gCAPS](https://modrinth.com/mod/gcaps): partial → easy
+- [BBL Utility](https://modrinth.com/mod/bbl-utility): needs a person → partial
+- [AutoFish for Everyone!](https://modrinth.com/mod/autofish-for-everyone): partial → easy
+- [AFK Fishing](https://modrinth.com/mod/afkfishing): partial → easy
+- [TheMCBrosLib](https://modrinth.com/mod/themcbroslib): needs a person → partial
+- [Anvil Crushing Recipes](https://modrinth.com/mod/anvil-crushing-recipes): needs a person → partial
+- [HerosGotMotion](https://modrinth.com/mod/herosgotmotion): partial → easy
+- [Harry-hq's Vein Miner](https://modrinth.com/mod/harry-hqs-vein-miner): partial → easy
+- [JourneyMap Shared Maps](https://modrinth.com/mod/journeymap-shared-maps): partial → easy
+- [BBL Strainers](https://modrinth.com/mod/bbl-strainers): needs a person → partial
+- [[BH] Better Huds](https://modrinth.com/mod/better-huds): partial → easy
+- [Whistlebound Horse](https://modrinth.com/mod/whistlebound-horse): partial → easy
+- [Count Easy](https://modrinth.com/mod/count-easy): needs a person → partial
+- [Border Limit Xaero's](https://modrinth.com/mod/border-limit-xaeros): partial → easy
+- [NEI Enchantments](https://modrinth.com/mod/nei-enchantments): partial → easy
+- [DirtCheap](https://modrinth.com/mod/dirtcheap): partial → easy
+- [Item Glint](https://modrinth.com/mod/item-glint): needs a person → partial
+- [Assorted Discoveries](https://modrinth.com/mod/assorted-discoveries): needs a person → partial
+- [Elytra Bonk](https://modrinth.com/mod/elytra-bonk): partial → easy
+- [reconfigure](https://modrinth.com/mod/reconfigure): needs a person → partial
+- [Madoku Craft: Core](https://modrinth.com/mod/madoku-craft-core): needs a person → partial
+- [TNT Slimes](https://modrinth.com/mod/tnt-slimes): needs a person → partial
+- [Tracks](https://modrinth.com/mod/tracks-mod): partial → easy
+- [GIF Inventory](https://modrinth.com/mod/gif-inventory): partial → easy
+- [FlowTiers](https://modrinth.com/mod/flowtiers): partial → easy
+- [DeepNull Reforged (DankNull) [NeoForge/Fabric]](https://modrinth.com/mod/deepnull-reforged): partial → needs a person
+- [Zombies Utils](https://modrinth.com/mod/zombies-utils): needs a person → partial
+- [APEx - A Proper Equipment expansion](https://modrinth.com/mod/apex-a-proper-equipment-expansion): needs a person → partial
+- [Auto Replant Tree](https://modrinth.com/mod/auto-replant-tree): partial → easy
+- [BetterTridentReturn](https://modrinth.com/mod/bettertridentreturn): partial → easy
+- [Sittable Cushions](https://modrinth.com/mod/cushions): partial → easy
+- [Herbcraft_Alchemy|百草可食：炼金分册](https://modrinth.com/mod/herbcraft_alchemy): needs a person → partial
+- [CoordsOnScreen](https://modrinth.com/mod/coordsonscreen): partial → easy
+- [More Concretes](https://modrinth.com/mod/more-c): partial → easy
+- [Monster Eggs](https://modrinth.com/mod/monster-eggs): needs a person → partial
+- [CropXP](https://modrinth.com/mod/agricultureplus): partial → easy
+- [Xerca's Building Blocks](https://modrinth.com/mod/xerca-blocks): needs a person → partial
+- [GameInfo Unofficial Port](https://modrinth.com/mod/gameinfo): partial → easy
+- [ArmorVisibility](https://modrinth.com/mod/armorvisibility): needs a person → partial
+- [MineboxTools](https://modrinth.com/mod/mineboxtools): partial → easy
+- [HotSwap](https://modrinth.com/mod/hotswap): partial → easy
+- [Diamond Glass](https://modrinth.com/mod/diamond-glass): needs a person → partial
+- [Quick Info Panel](https://modrinth.com/mod/quick-info-panel): easy → needs a person
+- [LinguaChat](https://modrinth.com/mod/linguachat): partial → easy
+- [Ranged Wireless Redstone](https://modrinth.com/mod/ranged-wireless-redstone): partial → easy
+- [Snowy Spirits](https://modrinth.com/mod/snowy-spirits): needs a person → partial
+- [Copper Bucket](https://modrinth.com/mod/copper-bucket): partial → easy
+- [Simple Compass](https://modrinth.com/mod/simple-compass): partial → easy
+- [No Infinite Effects in Hud](https://modrinth.com/mod/nieih): partial → easy
+- [TheElementGuy's More Metals and Ores](https://modrinth.com/mod/theelementguys-more-metals): partial → easy
+- [MprisCustomHud](https://modrinth.com/mod/mpriscustomhud): easy → partial
+- [Horse Whistle Reborn](https://modrinth.com/mod/horse-whistle-reborn): partial → easy
+- [Fish Traps Remastered](https://modrinth.com/mod/fish-traps-remastered): partial → easy
+- [Argus](https://modrinth.com/mod/argus): can't port (license) → error
+- [Better Harvest Levels](https://modrinth.com/mod/better-harvest-levels): partial → easy
+- [Peptic's Atlas Map](https://modrinth.com/mod/peptics-atlas-map): partial → can't port (license)
+- [Caged and Boxed](https://modrinth.com/mod/caged-and-boxed): partial → easy
+- [Interactive Block Prompt](https://modrinth.com/mod/ibp): partial → easy
+- [Grid Easy](https://modrinth.com/mod/grid-easy): partial → easy
+- [Hardcore winter](https://modrinth.com/mod/hardcore-winter): needs a person → partial
+- [AutoSwap](https://modrinth.com/mod/autoswap-qol): partial → easy
+- [Pumpkin Spice Latte](https://modrinth.com/mod/pumpkin-spice-latte): partial → easy
+- [Lunch Bag](https://modrinth.com/mod/lunch-bag): partial → easy
+- [Kielson's API](https://modrinth.com/mod/kielsons-api): needs a person → partial
+- [Better Crawl Sneaking](https://modrinth.com/mod/better-crawl-sneaking): partial → easy
+- [Forge And Fury](https://modrinth.com/mod/forge-and-fury): partial → easy
+- [The Enderite Mod](https://modrinth.com/mod/the-enderite-mod): partial → easy
+- [Menderman](https://modrinth.com/mod/menderman): needs a person → partial
+- [Gnomed](https://modrinth.com/mod/gnomed): needs a person → partial
+- [Phantom Switch](https://modrinth.com/mod/phantom-switch): partial → easy
+- [Just Enough Cats](https://modrinth.com/mod/jec): needs a person → partial
+- [OBS Recording Monitor](https://modrinth.com/mod/obs-recording-monitor): partial → easy
+- [Live Chat Translator](https://modrinth.com/mod/live-chat-translator): partial → easy
+- [More Harnesses](https://modrinth.com/mod/more-harnesses): needs a person → partial
+- [OldVisuals](https://modrinth.com/mod/oldvisuals): needs a person → partial
+- [Controllable Carts](https://modrinth.com/mod/controllablecarts): partial → easy
+- [Ascend Fruit](https://modrinth.com/mod/ascend-fruit): partial → easy
+- [secure container(security backpack)](https://modrinth.com/mod/secure-container): partial → easy
+- [Nugget](https://modrinth.com/mod/nuggetmod): needs a person → partial
+- [Sticky Fingers](https://modrinth.com/mod/sticky-fingers): partial → easy
+- [Just Grenades](https://modrinth.com/mod/justgrenades): partial → easy
+- [Craft End Portal](https://modrinth.com/mod/craft-end-portal): partial → easy
+- [Hot-Reload Resource Packs Forked](https://modrinth.com/mod/hot-reload-resource-packs-forked): partial → easy
+- [Calcite Variants](https://modrinth.com/mod/lexwomy_calcite_variants): partial → easy
+- [InvUtils](https://modrinth.com/mod/invutils): partial → easy
+- [PlayerNoticeBoard](https://modrinth.com/mod/playernoticeboard): partial → easy
+- [Marked Goats](https://modrinth.com/mod/marked-goats): partial → needs a person
+- [Automated Materials Index (AMI)](https://modrinth.com/mod/automatedmaterialsindex): needs a person → partial
+- [ricoshot](https://modrinth.com/mod/ricoshot): partial → easy
+- [It's Lit Fam](https://modrinth.com/mod/lit-fam): partial → easy
+- [Catify](https://modrinth.com/mod/catify): partial → needs a person
+- [OpticoresLib](https://modrinth.com/mod/opticoreslib): partial → easy
+- [Isle of Berk: Fabric Port](https://modrinth.com/mod/isle-of-berk-fabric-port): needs a person → partial
+- [ChatTranslator](https://modrinth.com/mod/onemus-chattranslator): partial → easy
+- [Quick Widgets](https://modrinth.com/mod/quick-widgets): partial → easy
+- [Deflector Field](https://modrinth.com/mod/deflector-field): partial → easy
+- [F3 ADVANCE](https://modrinth.com/mod/f3-advance): partial → easy
+- [PermaClicker](https://modrinth.com/mod/permaclicker-mod): partial → easy
+- [ScreenshotMetadata](https://modrinth.com/mod/screenshotmetadata): partial → easy
+- [Minecarts Overhaul](https://modrinth.com/mod/minecarts-overhaul): needs a person → partial
+- [AcousticKey](https://modrinth.com/mod/acoustickey): partial → easy
+- [Hide Armor](https://modrinth.com/mod/hide-armor-nymnux): partial → easy
+- [Conium](https://modrinth.com/mod/conium): needs a person → partial
+- [JustHelper](https://modrinth.com/mod/justhelper): needs a person → partial
+- [InstantEat](https://modrinth.com/mod/instanteat): partial → easy
+- [AutoEater](https://modrinth.com/mod/autoeater): partial → easy
+- [WebScreen](https://modrinth.com/mod/webscreen): partial → easy
+- [Tpa Command](https://modrinth.com/mod/tpa-command): partial → easy
+- [Aluna's Pocket Realms](https://modrinth.com/mod/alunas-pocket-realms): partial → easy
+- [Archery Gimmicks](https://modrinth.com/mod/archery-gimmicks): needs a person → partial
+- [Bank account](https://modrinth.com/mod/bank-account): partial → easy
+- [Voice Chat Mic Indicator](https://modrinth.com/mod/voice-chat-mic-indicator): partial → easy
+- [Loginar Storage](https://modrinth.com/mod/loginar-storage): needs a person → partial
+- [Calamari](https://modrinth.com/mod/squid-calamari): needs a person → partial
+- [CancelBreaks](https://modrinth.com/mod/cancelbreaks): partial → easy
+- [Tweelix](https://modrinth.com/mod/tweelix): needs a person → partial
+- [ArmorIndicator](https://modrinth.com/mod/armorindicator): partial → easy
+- [Auto Portal Waypoints](https://modrinth.com/mod/auto-portal-waypoints): partial → easy
+- [Recall Coords](https://modrinth.com/mod/recall-coords): partial → easy
+- [Chalkboard](https://modrinth.com/mod/chalkboard): partial → easy
+- [REI+](https://modrinth.com/mod/rei-plus): partial → easy
+- [Cow Tools](https://modrinth.com/mod/cow-tools): partial → easy
+- [The Kabbalah Block](https://modrinth.com/mod/the-kabbalah-block): partial → easy
+- [Modset Policy Enforcement (MPE)](https://modrinth.com/mod/modset-policy-enforcement-mpe): needs a person → partial
+- [Etaerio Eaterie](https://modrinth.com/mod/etaerio-eaterie): needs a person → partial
+- [Aluna's Ruby Tools](https://modrinth.com/mod/alunas-ruby-tools): partial → easy
+- [VoiceChatModerator](https://modrinth.com/mod/voicechatmoderator): partial → easy
+- [OP pickaxes](https://modrinth.com/mod/op-pickaxes): partial → easy
+- [Simplify Tool Config Lib](https://modrinth.com/mod/simplify-tools-configuration-library): needs a person → partial
+- [ClickFeeder](https://modrinth.com/mod/clickfeeder): partial → easy
+- [IMS Bridge](https://modrinth.com/mod/ims-bridge): partial → easy
+- [Kawaii](https://modrinth.com/mod/kawaii): needs a person → partial
+- [CrosshairHealth](https://modrinth.com/mod/crosshairhealth): partial → easy
+- [Structure Memory](https://modrinth.com/mod/strm): partial → easy
+- [Reserved Slots](https://modrinth.com/mod/reserved-slots): partial → easy
+- [MrFeg's Image Frame](https://modrinth.com/mod/mrfegs-image-frame): partial → easy
+- [ItemFinder](https://modrinth.com/mod/itemfinder-lann): partial → easy
+- [Pizza+](https://modrinth.com/mod/pizza-plus): partial → easy
+- [ThrowAll & MoveAll](https://modrinth.com/mod/throwall-moveall): partial → easy
+- [Cape Over Elytra](https://modrinth.com/mod/cape-over-elytra): needs a person → partial
+- [Abnormal Zombies](https://modrinth.com/mod/abnormal-zombies): needs a person → partial
+- [Shelf Numbers](https://modrinth.com/mod/shelf-numbers): needs a person → partial
+- [Auto Answer](https://modrinth.com/mod/auto-answer): partial → easy
+- [DevJG's Fullbright](https://modrinth.com/mod/devjgs-fullbright): partial → easy
+- [DryEye](https://modrinth.com/mod/dryeye): partial → needs a person
+- [Tango's Dynamic Hud Lib](https://modrinth.com/mod/dynamic-hudlib): partial → easy
+- [AnvilCraft: Void in Air](https://modrinth.com/mod/anvilcraft-via): needs a person → partial
+- [Cushion Backport](https://modrinth.com/mod/cushion-backported): partial → easy
+- [Basically Static Particle](https://modrinth.com/mod/staticparticle): partial → easy
+- [Lia's Better Offhand](https://modrinth.com/mod/lias-better-offhand): partial → easy
+- [InSearchOfNames-Book-Writer](https://modrinth.com/mod/insearchofnames-book-writer): partial → easy
+- [The Staff Awakens](https://modrinth.com/mod/the-staff-awakens): partial → easy
+- [One Button Doorbells](https://modrinth.com/mod/one-button-doorbells): partial → easy
+- [TikFinity 2](https://modrinth.com/mod/tikfinity2): partial → easy
+- [ElytraFlow](https://modrinth.com/mod/elytraflow): partial → easy
+- [Simple Trading](https://modrinth.com/mod/simple-trading): partial → easy
+- [Create Fly: Experience Ore](https://modrinth.com/mod/create-fly-experience-ore): partial → easy
+- [Gilded Netherite for Fabric](https://modrinth.com/mod/gilded-netherite-for-fabric): needs a person → partial
+- [Elytra HUD (from MFS 2020) Rework](https://modrinth.com/mod/elytra-hud-rework): partial → easy
+- [Pinbar Piano](https://modrinth.com/mod/pinbar-piano): partial → easy
+- [Second Chance](https://modrinth.com/mod/second-chance): needs a person → partial
+- [True Scale Mobs](https://modrinth.com/mod/true-scale-mobs): partial → easy
+- [HoverBoard](https://modrinth.com/mod/hover-board): partial → easy
+- [Mace Smash Glass](https://modrinth.com/mod/mace-smash-glass): needs a person → partial
+- [Voidstain Hypoidol](https://modrinth.com/mod/voidstain-hypoidol): needs a person → partial
+- [Malt's Villager Menu](https://modrinth.com/mod/malts-villager-menu): partial → easy
+- [BetterTimer](https://modrinth.com/mod/bettertimer): partial → easy
+- [Night Vision Carrot](https://modrinth.com/mod/night_vision_carrot): needs a person → partial
+- [AnvilCraftDogePlus](https://modrinth.com/mod/anvilcraft_doge_plus): needs a person → partial
+- [SneakyQoL](https://modrinth.com/mod/sneakyqol): partial → easy
+- [Recipe Book Plus](https://modrinth.com/mod/recipe-book-plus): needs a person → partial
+- [PeekF1](https://modrinth.com/mod/peekf1): partial → easy
+- [WaveyElytra](https://modrinth.com/mod/waveyelytra): needs a person → partial
+- [Did You Mention Me?](https://modrinth.com/mod/did-you-mention-me): partial → easy
+- [zombie+](https://modrinth.com/mod/laps-zombie-variants): needs a person → partial
+- [cascade](https://modrinth.com/mod/cascademc): needs a person → partial
+- [Vaulting](https://modrinth.com/mod/vaulting): partial → easy
+- [Chat Filters](https://modrinth.com/mod/chatfilters): needs a person → partial
+- [No Rest for the Wicked](https://modrinth.com/mod/nrftw): partial → easy
+- [EnhanceM](https://modrinth.com/mod/enhancem): needs a person → partial
+- [Apple Jam](https://modrinth.com/mod/apple-jam): needs a person → partial
+- [there is no border](https://modrinth.com/mod/there-is-no-border): needs a person → partial
+- [Critical Crates](https://modrinth.com/mod/critical-crates): needs a person → partial
+- [Unhealthy Habits](https://modrinth.com/mod/unhealthy-habits): partial → easy
+- [ScreenshotFeatures](https://modrinth.com/mod/screenshotfeatures): needs a person → partial
+- [UniLink](https://modrinth.com/mod/unilink): partial → easy
+- [ISSOnScreenDisplay](https://modrinth.com/mod/issonscreendisplay): easy → partial
+- [Bountiful Botany](https://modrinth.com/mod/bountiful-botany): needs a person → partial
+- [CustomGive](https://modrinth.com/mod/customgive): partial → easy
+- [Flashlight: Shader Light Engine](https://modrinth.com/mod/flashlights): needs a person → partial
+- [Bad Ores](https://modrinth.com/mod/bad-ores): needs a person → partial
+- [Totem Flight](https://modrinth.com/mod/totem_flight): partial → easy
+- [Xaero PointShare](https://modrinth.com/mod/xaeropointshare): partial → easy
+- [Now Spinning!](https://modrinth.com/mod/now-spinning): partial → needs a person
+- [Guide Lib - ガイドライブラリ](https://modrinth.com/mod/ogata-mizuki-guide-lib): partial → easy
+- [Andonium Offical Continued](https://modrinth.com/mod/andonium2): partial → easy
+- [Experience Durability](https://modrinth.com/mod/experience-durability): needs a person → partial
+- [Echoed Remnants](https://modrinth.com/mod/echoedremnants): needs a person → partial
+- [CraftMusic](https://modrinth.com/mod/craftmusic): partial → easy
+- [Luffys Straw Hat Mod](https://modrinth.com/mod/luffys-straw-hat-mod): partial → easy
+- [Easy Config Switcher](https://modrinth.com/mod/easy-config-switcher): partial → needs a person
+- [AutoLogin](https://modrinth.com/mod/autologin_to_server): partial → easy
+- [Zhuravel CursorTrail](https://modrinth.com/mod/zhuravel-cursortrail): partial → easy
+- [CGC Config Addon](https://modrinth.com/mod/cgc-config-addon): partial → easy
+- [CTD Mint](https://modrinth.com/mod/ctd-mint): partial → easy
+- [Emotion Overlays](https://modrinth.com/mod/emotion-overlays): partial → easy
+- [Food API](https://modrinth.com/mod/food-api): easy → partial
+- [Insanely Stupid Weapons](https://modrinth.com/mod/insanely-stupid-weapons): partial → easy
+- [Quartermaster](https://modrinth.com/mod/quartermaster): needs a person → partial
+- [World Backup](https://modrinth.com/mod/auto-world-backup): partial → easy
+- [Lucky Fishing](https://modrinth.com/mod/lucky-fishing): needs a person → partial
+- [Health Fixer](https://modrinth.com/mod/healthfixer): needs a person → partial
+- [GripScribe](https://modrinth.com/mod/gripscribe): partial → easy
+- [Even Faster Happy Ghasts](https://modrinth.com/mod/efhg): partial → easy
+- [Ore Apples](https://modrinth.com/mod/ore-apples-es): partial → easy
+- [Totem Guardian](https://modrinth.com/mod/totem-guardian): partial → easy
+- [No Distractions](https://modrinth.com/mod/no-distractions): needs a person → partial
+- [Ores Renewed](https://modrinth.com/mod/ores-renewed): needs a person → partial
+- [PotionWarner](https://modrinth.com/mod/potionwarner): partial → easy
+- [Knock On Doors](https://modrinth.com/mod/knockondoors): partial → easy
+- [Ender Dragon Spawn Egg](https://modrinth.com/mod/ender-dragon-spawn-egg): partial → easy
+- [Dinged](https://modrinth.com/mod/dinged): partial → easy
+- [XandeMiner](https://modrinth.com/mod/xandeminer): partial → easy
+- [Anticheat Mod List](https://modrinth.com/mod/anticheat-mod-whitelist): partial → easy
+- [SerialCraft](https://modrinth.com/mod/serialcraft): partial → easy
+- [Info in slot](https://modrinth.com/mod/info-in-slot): partial → easy
+- [AnvilCraft: Lite](https://modrinth.com/mod/anvilcraft-lite): needs a person → partial
+- [Discord Chat Link](https://modrinth.com/mod/discord-chat-link): partial → easy
+- [FootLib](https://modrinth.com/mod/footlib): needs a person → partial
+- [CircuitSimCraft](https://modrinth.com/mod/circuitsimcraft): partial → easy
+- [Chickenmeat](https://modrinth.com/mod/chickenmeat): partial → easy
+- [Magic Toy Stick](https://modrinth.com/mod/magic-toy-stick): partial → easy
+- [DevWorld](https://modrinth.com/mod/devworld): needs a person → partial
+- [Luminax: Refabricated](https://modrinth.com/mod/luminax-refabricated): partial → easy
+- [Loot Rewind](https://modrinth.com/mod/loot-rewind): partial → easy
+- [Sorty](https://modrinth.com/mod/sorty): partial → easy
+- [ShareLife](https://modrinth.com/mod/sharelife): partial → easy
+- [Crosshair info](https://modrinth.com/mod/crosshair-info-hud): partial → easy
+- [Graffiti Canvas](https://modrinth.com/mod/graffiti-canvas): partial → easy
+- [Pickaxe Of The God](https://modrinth.com/mod/pickaxe-of-the-god): partial → easy
+- [Stupid Horse Stand Still](https://modrinth.com/mod/stupid-horse-stand-still): partial → easy
+- [More Leather & Bones Drops](https://modrinth.com/mod/more-leather-bones-drops): partial → easy
+- [FancyTreeCutting](https://modrinth.com/mod/arborpuu): partial → easy
+- [Fracture - Realistic Injuries](https://modrinth.com/mod/fracture-realistic-injuries): partial → easy
+- [Transportation+](https://modrinth.com/mod/transportation-plus): needs a person → partial
+- [TabChannel](https://modrinth.com/mod/tabchannel): partial → easy
+- [Boats On Ice](https://modrinth.com/mod/boats-on-ice): partial → easy
+- [TotemRemnant](https://modrinth.com/mod/totem-remnant): needs a person → partial
+- [build below bedrock](https://modrinth.com/mod/build-below-bedrock): needs a person → partial
+- [EnchantedMounts - Saddle & Pet Armor Enchantment Expansion](https://modrinth.com/mod/enchantedmounts-saddle-pet-armor-enchantment-expansion): needs a person → partial
+- [slip and slide](https://modrinth.com/mod/slip-and-slide): partial → easy
+- [Super God Mace](https://modrinth.com/mod/super-god-mace): partial → easy
+- [Peaceful Surface](https://modrinth.com/mod/peaceful-surface): needs a person → partial
+- [Veloria: Trading & Creation](https://modrinth.com/mod/veloria-trading-creation): partial → easy
+- [Assorted Gear Sets](https://modrinth.com/mod/assorted-gear-sets): partial → easy
+- [Mini Golf](https://modrinth.com/mod/mini-golf): partial → easy
+- [Mo' Milk](https://modrinth.com/mod/mo-milk): needs a person → partial
+- [Tooltip Scaler](https://modrinth.com/mod/tooltip-scaler-mod): can't port (license) → easy
+- [Assorted Floating Islands](https://modrinth.com/mod/assorted-floating-islands): needs a person → partial
+- [GearSwap](https://modrinth.com/mod/gearswap): partial → easy
+- [more totems by giamat](https://modrinth.com/mod/more-totems-by-giamat): partial → easy
+- [Cooked Extras](https://modrinth.com/mod/cooked-extras): partial → easy
+- [Elemental Horns](https://modrinth.com/mod/elemental-horns): partial → easy
+- [FoxyFriends](https://modrinth.com/mod/foxyfriends): needs a person → partial
+- [Starve No More](https://modrinth.com/mod/starve-no-more): needs a person → partial
+- [OverQuartz](https://modrinth.com/mod/overquartz): partial → easy
+- [RandomSize](https://modrinth.com/mod/randomsize): partial → easy
+- [Modpack Utils](https://modrinth.com/mod/modpack-utils): needs a person → partial
+- [lazy pets](https://modrinth.com/mod/lazy-pets): needs a person → partial
+- [TickTally](https://modrinth.com/mod/ticktally): partial → easy
+- [Trashventory](https://modrinth.com/mod/trashventory): partial → easy
+- [-DoubleJump-](https://modrinth.com/mod/doublejump): partial → easy
+- [Your Reputation Port](https://modrinth.com/mod/your-reputation-port): needs a person → partial
+- [Living Sponge](https://modrinth.com/mod/living-sponge): partial → easy
+- [LMT](https://modrinth.com/mod/lmt): needs a person → partial
+- [Locator Pins](https://modrinth.com/mod/locator-pins): partial → easy
+- [Window to Reality](https://modrinth.com/mod/window-to-reality): needs a person → partial
+- [More Powerful Game Rules](https://modrinth.com/mod/powerful-game-rules): needs a person → partial
+- [Sp0k's Hud+](https://modrinth.com/mod/sp0ks-hud-plus): partial → easy
+- [Less Tedium](https://modrinth.com/mod/less-tedium): needs a person → partial
+- [Offhand In Containers](https://modrinth.com/mod/offhand-in-containers): partial → easy
+- [More Debug Info!](https://modrinth.com/mod/moref3): needs a person → partial
+- [uwufyer](https://modrinth.com/mod/uwufyer): partial → easy
+- [Elytra Particle Acceleration](https://modrinth.com/mod/elytra-particle-acceleration): partial → easy
+- [Easy Config](https://modrinth.com/mod/easy-config): partial → easy
+- [mortem](https://modrinth.com/mod/skyblock-mortem): needs a person → partial
+- [Assorted Boomerangs](https://modrinth.com/mod/assorted-boomerangs): partial → easy
+- [Assorted Level Upgrades](https://modrinth.com/mod/assorted-level-upgrades): partial → easy
+- [Player Skin Extension-ETF](https://modrinth.com/mod/player_skin_extension-etf): needs a person → partial
+- [Fabristrate](https://modrinth.com/mod/fabristrate): needs a person → partial
+- [Size by Health](https://modrinth.com/mod/size-by-health): partial → easy
+- [LightSlabs](https://modrinth.com/mod/lightslabs): partial → easy
+- [Cypher's Keybind Manager](https://modrinth.com/mod/keymanager): partial → easy
+- [Zombification Potion](https://modrinth.com/mod/zombification-potion): needs a person → partial
+- [Villager Checkers](https://modrinth.com/mod/villagercheckers): partial → easy
+- [HHIT](https://modrinth.com/mod/hhit): easy → partial
+- [Callout](https://modrinth.com/mod/callout): partial → easy
+- [Assorted Hammers](https://modrinth.com/mod/assorted-hammers): partial → easy
+- [Mitra's Auto Sprinter](https://modrinth.com/mod/mitrasautosprinter): partial → easy
+- [Auto Party Accept](https://modrinth.com/mod/auto-party-accept): partial → easy
+- [Netherwart Autoplace](https://modrinth.com/mod/auto-nether-wart): partial → easy
+- [CGC Compat: LegacyItem](https://modrinth.com/mod/cgc-compat-legacyitem): partial → easy
+- [Tiered Shears](https://modrinth.com/mod/tiered-shears): partial → needs a person
+- [yossiikun pet health boost](https://modrinth.com/mod/yossiikun-pet-health-boost): partial → easy
+- [zalk's stats](https://modrinth.com/mod/zalks-stats): partial → easy
+- [Magnetium](https://modrinth.com/mod/magnetium): partial → easy
+- [XPlus KeyHints](https://modrinth.com/mod/xplus-keyhints): easy → partial
+- [DreamVoice](https://modrinth.com/mod/dreamvoice): partial → easy
+- [ToolSwapper](https://modrinth.com/mod/toolswapper): partial → easy
+- [Space-Like End](https://modrinth.com/mod/space-like-end): partial → easy
+- [Altitude Fog](https://modrinth.com/mod/altitude-fog): easy → partial
+- [MinePaperEngine](https://modrinth.com/mod/minepaper-engine): needs a person → partial
+- [Redstone Striker](https://modrinth.com/mod/redstone-striker): partial → easy
+- [Mercury Madness](https://modrinth.com/mod/mercury-madness): partial → easy
+- [Warping Ocular](https://modrinth.com/mod/warping-ocular): partial → easy
+- [Item Frame Anywhere](https://modrinth.com/mod/item-frame-anywhere): needs a person → partial
+- [DefaultOptions Keybind Companion](https://modrinth.com/mod/defaultoptions-keybind-companion): partial → easy
+- [Beacon Enchantments](https://modrinth.com/mod/beacon-enchantments): partial → easy
+- [Electron](https://modrinth.com/mod/electron_wheatbread11): needs a person → partial
+- [Excel on a Stick](https://modrinth.com/mod/excel-on-a-stick): easy → partial
+- [Dynamo](https://modrinth.com/mod/dynamo): partial → easy
+- [Tea Paradise](https://modrinth.com/mod/tea-paradise): needs a person → partial
+- [Haven't I Seen This Before?](https://modrinth.com/mod/histb): partial → easy
+- [Sakeva Helper](https://modrinth.com/mod/sakeva-helper): partial → easy
+- [KittyMod](https://modrinth.com/mod/kittymod): partial → easy
+- [Structure Scanner](https://modrinth.com/mod/structure-scanner): partial → easy
+- [Loggit](https://modrinth.com/mod/loggit): partial → easy
+- [Player Ladder](https://modrinth.com/mod/playerladder): partial → easy
+- [Enchantment Tooltip Helper](https://modrinth.com/mod/enchantment-tooltip-helper): partial → easy
+- [Mounted Pillagers](https://modrinth.com/mod/mounted-pillagers): needs a person → partial
+- [CheapAway](https://modrinth.com/mod/cheapaway): partial → easy
+- [BearMetal Carts](https://modrinth.com/mod/bearmetal-carts): needs a person → partial
+- [Trowel & Error](https://modrinth.com/mod/trowel-error): partial → easy
+- [MChangeHighlighter](https://modrinth.com/mod/mchangehighlighter): needs a person → partial
+- [Repawn Book](https://modrinth.com/mod/respawn-book): partial → easy
+- [Better Safe Bed modern port](https://modrinth.com/mod/better-safe-bed-modern-port): needs a person → partial
+- [Better Copper Armor (fortune)](https://modrinth.com/mod/better-copper-armor-fortune): partial → easy
+- [TNTmark](https://modrinth.com/mod/tntmark): partial → easy
+- [Riffle](https://modrinth.com/mod/riffle): needs a person → partial
+- [Smart Toggles](https://modrinth.com/mod/smarttoggles): needs a person → partial
+- [Rebirth](https://modrinth.com/mod/rebirth): partial → easy
+- [Shift Click Villager Trading](https://modrinth.com/mod/shift-click-villager-trading): partial → easy
+- [New Super Player Ladder](https://modrinth.com/mod/nsplmc): partial → easy
+- [What Is He Doing? (Discord Webhook)](https://modrinth.com/mod/what-is-he-doing): partial → easy
+- [Zero Inmunity](https://modrinth.com/mod/zero-inmunity): needs a person → partial
+- [DIfficulty Overhaul](https://modrinth.com/mod/difficulty-overhaul): needs a person → partial
+- [Gem Mod](https://modrinth.com/mod/gem-mod): partial → easy
+- [Ants, Ants and more Ants](https://modrinth.com/mod/ants-ants-and-more-ants): needs a person → partial
+- [Keyed Bundles](https://modrinth.com/mod/keyed-bundles): easy → partial
+- [Feature Remover](https://modrinth.com/mod/feature-remover): needs a person → partial
+- [Arroz Con Pollo](https://modrinth.com/mod/arroz-con-pollo): partial → easy
+- [Durability Minus](https://modrinth.com/mod/durability-minus): needs a person → partial
+- [Frog Eat Any Entity](https://modrinth.com/mod/frog-eat-any-entity): needs a person → partial
+- [GIF Screenshots](https://modrinth.com/mod/gif-screenshots): partial → easy
+- [Pangu Spacing](https://modrinth.com/mod/pangu-spacing): needs a person → partial
+- [Peanut butter & Jelly Ores](https://modrinth.com/mod/peanut-butter-jelly-ores): partial → easy
+- [Mob Loot Rebalance](https://modrinth.com/mod/mob_loot_rebalance): needs a person → partial
+- [Minecart Braking](https://modrinth.com/mod/minecart-braking): partial → easy
+- [No Projectile I-Frames](https://modrinth.com/mod/no-projectile-i-frames): partial → easy
+- [Lava Marcher](https://modrinth.com/mod/lava-marcher): needs a person → partial
+- [Lucky Mining](https://modrinth.com/mod/lucky-mining): partial → easy
+- [RedBandna's Fixed](https://modrinth.com/mod/redbandnas-fixed): needs a person → partial
+- [Pat Potion](https://modrinth.com/mod/pat-potion): needs a person → partial
+- [MonsterHunter](https://modrinth.com/mod/monsterhunter): partial → easy
+- [Chessboard Block](https://modrinth.com/mod/chessboard-block): partial → easy
+- [Camera Circles](https://modrinth.com/mod/camera-circles): partial → easy
+- [ArcPath](https://modrinth.com/mod/arcpath): partial → easy
+- [NotReally](https://modrinth.com/mod/notreally): partial → easy
+- [Underground Beacon](https://modrinth.com/mod/underground-beacon): needs a person → partial
+- [Vanishing Ground](https://modrinth.com/mod/vanishing-ground): partial → easy
+- [Don`t touch block](https://modrinth.com/mod/dont-touch-block): partial → easy
+- [Puppy Clicker](https://modrinth.com/mod/puppy-clicker): partial → easy
+- [Arca1n Maps](https://modrinth.com/mod/arca1n-maps): partial → easy
+- [LazyBaller](https://modrinth.com/mod/lazyballer): easy → needs a person
+- [Veyl](https://modrinth.com/mod/veyl): needs a person → partial
+- [Simple Web Shooter](https://modrinth.com/mod/simple-web-shooter): partial → easy
+- [ales' Magma Walker](https://modrinth.com/mod/ales-magma-walker): needs a person → partial
+- [Iron Quarry](https://modrinth.com/mod/iron-quarry): needs a person → partial
+- [Simple Spawn Timer](https://modrinth.com/mod/stimer): partial → easy
+- [Simple Todo List](https://modrinth.com/mod/simple-todo-list): partial → easy
+- [Gear Finder](https://modrinth.com/mod/gear-finder): partial → easy
+- [Better Command History](https://modrinth.com/mod/better-command-history): partial → easy
+- [Origins of Life](https://modrinth.com/mod/origins-of-life): needs a person → partial
+- [Syringe Mod](https://modrinth.com/mod/syringemod): partial → easy
+- [Vital Hearts](https://modrinth.com/mod/vital-hearts): partial → easy
+- [XP% (XPPercent)](https://modrinth.com/mod/xppercent): needs a person → partial
+- [LqDFx's Peaceful Bliss](https://modrinth.com/mod/lqdfxs-peaceful-bliss): partial → easy
+- [vanilias](https://modrinth.com/mod/vanilias): needs a person → partial
+- [VillagerManager](https://modrinth.com/mod/villagermanager): partial → easy
+- [Chunk Forward Wind](https://modrinth.com/mod/chunk-forward-wind): needs a person → partial
+- [More and more ???](https://modrinth.com/mod/more-and-more-muxuebl): partial → easy
+- [Gitup](https://modrinth.com/mod/gitup): partial → easy
+- [Vacuum cleaner](https://modrinth.com/mod/vacuum-cleaner): partial → easy
+- [Portaldevice](https://modrinth.com/mod/portaldevice): partial → easy
+- [RedPaw's Cookies & More!](https://modrinth.com/mod/redpaws-cookies-more): needs a person → partial
+- [Bananarang](https://modrinth.com/mod/bananarang): partial → easy
+- [Anvil Forecast](https://modrinth.com/mod/anvil-forecast): partial → easy
+- [Creative Essential](https://modrinth.com/mod/creative-essential): partial → easy
+- [HealthDrain](https://modrinth.com/mod/healthdrain): partial → easy
+- [Jukebox Redstone Control](https://modrinth.com/mod/jukebox-redstone-control): needs a person → partial
+- [Simple dirt tools](https://modrinth.com/mod/simple-dirt-tools): partial → easy
+- [Good Meals](https://modrinth.com/mod/good-meals): partial → easy
+- [Cookie Jukes](https://modrinth.com/mod/cookie-jukes): needs a person → partial
+- [Quick message](https://modrinth.com/mod/quick-message): partial → easy
+- [Babyfy](https://modrinth.com/mod/babyfy): partial → easy
+- [Who are you again?](https://modrinth.com/mod/who-are-you-again): partial → easy
+- [Garrick](https://modrinth.com/mod/garrick): partial → easy
+- [Mia's XPerience XPanded](https://modrinth.com/mod/xperience-xpanded): needs a person → partial
+- [Kill fonk](https://modrinth.com/mod/kill-fonk): partial → easy
+- [WAFFLES](https://modrinth.com/mod/waffles-lumiere): partial → easy
+- [Server Chat Filter Custom](https://modrinth.com/mod/skyblocknet-chat-filter): partial → easy
+- [Time Controller Key](https://modrinth.com/mod/time-controller-key): partial → easy
+- [Wither Skeleton Tweaks Refabricated](https://modrinth.com/mod/wither-skeleton-tweaks-refabricated): needs a person → partial
 
-Unknown classes across all mods: 411193 before, 398957 after (13088 fewer).
+Unknown classes across all mods: 398957 before, 368019 after (35064 fewer).
 
 ## Unknown Minecraft, Fabric and NeoForge classes
 
@@ -434,100 +639,100 @@ In how many mods each one comes up, with its members used most.
 
 | Class | Mods | Members used most |
 | --- | --- | --- |
-| `net.minecraft.client.Minecraft` | 2362 | `getModelManager` (467), `getUser` (373), `getAtlasManager` (314), `getItemModelResolver` (275), `isSameThread` (267), `getEntityModels` (181) |
-| `net.minecraft.server.level.ServerPlayer` | 2294 | `awardStat` (175), `hasDisconnected` (165), `setItemInHand` (165), `isShiftKeyDown` (163), `setDeltaMovement` (159), `getFoodData` (155) |
-| `net.minecraft.server.level.ServerLevel` | 2109 | `getChunkSource` (596), `getChunk` (215), `getWorldBorder` (204), `dimensionType` (196), `hasChunkAt` (165), `getSeed` (164) |
-| `net.minecraft.world.level.Level` | 1835 | `noCollision` (227), `getChunkSource` (192), `canSeeSky` (171), `getNearestPlayer` (159), `getPlayerByUUID` (157), `hasChunkAt` (151) |
-| `net.minecraft.core.HolderLookup$Provider` | 1693 | `getOrThrow` (138), `lookup` (127), `create` (31), `get` (23), `holderOrThrow` (10), `listRegistries` (9) |
-| `net.minecraft.world.item.Item` | 1540 | `getDescriptionId` (416), `getName` (317), `toString` (189), `components` (187), `BY_BLOCK` (156), `inventoryTick` (149) |
-| `net.minecraft.client.gui.GuiGraphicsExtractor` | 1365 | `nextStratum` (382), `requestCursor` (238), `guiRenderState` (182), `textRendererForWidget` (181), `textWithWordWrap` (181), `horizontalLine` (164) |
-| `net.minecraft.client.renderer.rendertype.RenderTypes` | 1241 | `entityCutout` (383), `entityTranslucent` (363), `lines` (220), `entitySolid` (135), `eyes` (124), `armorCutoutNoCull` (116) |
-| `net.minecraft.server.MinecraftServer` | 1225 | `isDedicatedServer` (172), `createCommandSourceStack` (149), `isSameThread` (147), `getWorldData` (126), `services` (112), `isSingleplayerOwner` (98) |
-| `net.minecraft.world.entity.EntityType` | 1170 | `getDescription` (290), `getCategory` (182), `getKey` (166), `getDescriptionId` (138), `getDimensions` (88), `loadEntityRecursive` (85) |
-| `net.minecraft.client.renderer.SubmitNodeCollector` | 1149 | `submitModel` (396), `order` (321), `submitText` (220), `submitModelPart` (121), `submitShapeOutline` (100), `submitNameTag` (67) |
-| `net.minecraft.world.level.block.entity.BlockEntity` | 1095 | `getType` (187), `preRemoveSideEffects` (148), `setRemoved` (147), `loadWithComponents` (129), `saveWithFullMetadata` (125), `triggerEvent` (116) |
-| `net.minecraft.client.renderer.GameRenderer` | 1013 | `mainRenderTarget` (313), `gameRenderState` (183), `getMainCamera` (149), `lighting` (104), `getGameRenderState` (53), `lightmap` (52) |
-| `com.mojang.blaze3d.vertex.PoseStack$Pose` | 980 | `normal` (174), `copy` (89), `set` (86), `transformNormal` (47), `translate` (30), `rotate` (27) |
-| `net.minecraft.core.HolderSet` | 951 | `stream` (171), `contains` (164), `iterator` (127), `size` (77), `empty` (69), `unwrapKey` (61) |
-| `net.minecraft.world.entity.player.Inventory` | 925 | `contains` (138), `removeItem` (101), `getSelectionSize` (96), `getFreeSlot` (95), `isHotbarSlot` (85), `clearContent` (78) |
-| `net.minecraft.client.renderer.feature.ModelFeatureRenderer` | 885 | `renderSolid` (3), `renderTranslucent` (3), `TYPE` (1), `<init>` (1) |
-| `net.minecraft.client.renderer.feature.ModelFeatureRenderer$CrumblingOverlay` | 867 | `progress` (17), `cameraPose` (8), `<init>` (7) |
-| `net.minecraft.client.renderer.entity.EntityRendererProvider$Context` | 854 | `getModelSet` (199), `getEquipmentRenderer` (138), `getItemModelResolver` (126), `getBlockModelResolver` (74), `getPlayerSkinRenderCache` (44), `getEquipmentAssets` (24) |
-| `net.minecraft.world.inventory.AbstractContainerMenu` | 819 | `broadcastChanges` (320), `stillValid` (129), `setCarried` (115), `setRemoteSlot` (92), `getRedstoneSignalFromContainer` (88), `findSlot` (84) |
-| `net.minecraft.world.entity.EntityTypes` | 817 | `PLAYER` (194), `ZOMBIE` (161), `LIGHTNING_BOLT` (144), `SKELETON` (118), `ENDERMAN` (118), `CREEPER` (112) |
-| `net.minecraft.client.gui.components.AbstractWidget` | 797 | `setWidth` (175), `getMessage` (150), `mouseClicked` (140), `setTooltip` (133), `setPosition` (130), `isMouseOver` (115) |
-| `net.minecraft.world.damagesource.DamageSources` | 791 | `mobAttack` (189), `playerAttack` (177), `generic` (162), `magic` (148), `thrown` (126), `fall` (106) |
-| `net.minecraft.client.gui.components.events.GuiEventListener` | 784 | `mouseClicked` (79), `setFocused` (67), `keyPressed` (67), `isMouseOver` (65), `mouseDragged` (52), `mouseReleased` (52) |
-| `net.minecraft.core.RegistryAccess` | 779 | `EMPTY` (101), `getOrThrow` (75), `fromRegistryOfRegistries` (74), `get` (51), `holderOrThrow` (20), `registries` (18) |
-| `net.minecraft.client.renderer.item.ItemStackRenderState` | 773 | `submit` (532), `<init>` (499), `isEmpty` (252), `clear` (151), `appendModelIdentityElement` (92), `newLayer` (65) |
-| `net.minecraft.world.level.block.entity.BlockEntityType` | 764 | `create` (99), `isValid` (69), `addValidBlock` (55), `SIGN` (28), `HANGING_SIGN` (27), `builtInRegistryHolder` (12) |
-| `net.minecraft.core.HolderSet$Named` | 763 | `stream` (143), `key` (120), `iterator` (67), `size` (56), `forEach` (49), `contains` (18) |
-| `net.minecraft.client.gui.screens.MenuScreens$ScreenConstructor` | 746 | `create` (8) |
-| `net.minecraft.world.entity.Mob` | 740 | `getType` (186), `getNavigation` (178), `getX` (162), `getZ` (160), `getY` (154), `isAlive` (150) |
-| `net.minecraft.world.level.gamerules.GameRules` | 738 | `MOB_DROPS` (177), `MOB_GRIEFING` (125), `set` (117), `KEEP_INVENTORY` (109), `ENTITY_DROPS` (67), `ADVANCE_TIME` (53) |
-| `net.minecraft.util.StringRepresentable` | 734 | `getSerializedName` (71), `fromValues` (45), `keys` (9), `createNameLookup` (1), `fromEnumWithMapping` (1), `getClass` (1) |
-| `net.minecraft.nbt.Tag` | 706 | `asString` (140), `toString` (138), `copy` (93), `getId` (88), `asCompound` (47), `equals` (37) |
-| `net.minecraft.client.renderer.state.level.CameraRenderState` | 704 | `orientation` (238), `<init>` (116), `projectionMatrix` (114), `viewRotationMatrix` (112), `initialized` (58), `cullFrustum` (50) |
-| `net.minecraft.client.renderer.rendertype.RenderType` | 692 | `create` (300), `format` (58), `prepare` (42), `primitiveTopology` (41), `pipeline` (38), `hasBlending` (33) |
-| `net.minecraft.client.renderer.RenderPipelines` | 691 | `GUI` (198), `register` (180), `DEBUG_FILLED_SNIPPET` (90), `LINES_SNIPPET` (76), `GUI_TEXTURED_SNIPPET` (57), `GLOBALS_SNIPPET` (48) |
-| `net.minecraft.client.gui.screens.inventory.AbstractContainerScreen` | 665 | `containerTick` (162), `getTitle` (97), `extractLabels` (82), `width` (71), `height` (58), `charTyped` (55) |
-| `net.minecraft.world.entity.item.ItemEntity` | 664 | `isAlive` (161), `level` (160), `getX` (149), `getY` (149), `getZ` (149), `position` (124) |
-| `net.minecraft.core.HolderLookup$RegistryLookup` | 648 | `listElements` (168), `listElementIds` (46), `key` (16), `listTags` (9), `filterElements` (7), `listTagIds` (5) |
-| `com.mojang.blaze3d.systems.RenderSystem` | 629 | `getDevice` (480), `getSamplerCache` (291), `bindDefaultUniforms` (246), `getDynamicUniforms` (197), `getModelViewStack` (179), `getSequentialBuffer` (163) |
-| `net.minecraft.world.item.enchantment.EnchantmentHelper` | 627 | `getEnchantmentsForCrafting` (176), `has` (110), `updateEnchantments` (89), `doPostAttackEffects` (80), `setEnchantments` (79), `getEnchantmentLevel` (76) |
-| `net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider$Context` | 626 | `itemModelResolver` (225), `bakeLayer` (114), `sprites` (81), `font` (59), `blockModelResolver` (56), `entityRenderer` (36) |
-| `net.minecraft.commands.CommandSourceStack` | 616 | `sendSystemMessage` (181), `withSuppressedOutput` (154), `<init>` (131), `getTextName` (94), `isPlayer` (83), `withPermission` (60) |
-| `net.minecraft.server.level.ServerChunkCache` | 615 | `getGenerator` (227), `chunkMap` (167), `getChunkNow` (158), `addTicketWithRadius` (98), `randomState` (84), `blockChanged` (57) |
-| `net.minecraft.client.resources.model.sprite.Material` | 613 | `<init>` (366), `sprite` (44), `forceTranslucent` (10), `withForceTranslucent` (8), `CODEC` (7), `equals` (2) |
-| `net.minecraft.world.Container` | 612 | `startOpen` (167), `stillValidBlockEntity` (158), `stopOpen` (142), `canPlaceItem` (119), `removeItem` (117), `getMaxStackSize` (108) |
-| `net.minecraft.server.network.ServerGamePacketListenerImpl` | 611 | `teleport` (116), `<init>` (33), `latency` (28), `isAcceptingMessages` (22), `hasChannel` (17), `resetPosition` (16) |
-| `net.minecraft.world.inventory.MenuType` | 609 | `GENERIC_9x6` (92), `GENERIC_9x3` (89), `GENERIC_9x5` (59), `GENERIC_9x1` (57), `GENERIC_9x2` (54), `GENERIC_9x4` (53) |
-| `net.minecraft.client.renderer.texture.TextureAtlasSprite` | 608 | `getU0` (302), `getV0` (302), `getV1` (299), `getU1` (298), `contents` (241), `atlasLocation` (182) |
-| `net.minecraft.client.renderer.item.ItemModelResolver` | 603 | `updateForTopItem` (415), `updateForNonLiving` (106), `updateForLiving` (104), `<init>` (3), `getItemModel` (1) |
-| `net.minecraft.core.RegistryAccess$Frozen` | 603 | `createSerializationContext` (61), `lookup` (41), `registries` (13), `listRegistries` (10), `getOrThrow` (8), `get` (5) |
-| `com.mojang.datafixers.Products$P3` | 590 | `and` (28), `<init>` (2), `t1` (1), `t2` (1), `t3` (1) |
-| `net.minecraft.client.multiplayer.ClientPacketListener` | 585 | `registryAccess` (168), `getListedOnlinePlayers` (84), `getCommands` (69), `enabledFeatures` (66), `getSuggestionsProvider` (53), `getAdvancements` (47) |
-| `net.minecraft.world.level.LevelAccessor` | 583 | `getBlockEntity` (160), `getRandom` (114), `registryAccess` (98), `getFluidState` (80), `getEntitiesOfClass` (73), `playSound` (72) |
-| `net.minecraft.client.Camera` | 581 | `entity` (184), `yRot` (165), `xRot` (148), `forwardVector` (104), `blockPosition` (74), `isInitialized` (63) |
-| `net.minecraft.network.chat.FormattedText` | 581 | `of` (141), `getString` (121), `composite` (75), `visit` (66), `EMPTY` (11), `STOP_ITERATION` (8) |
-| `net.minecraft.world.item.TooltipFlag` | 568 | `NORMAL` (129), `isAdvanced` (102), `ADVANCED` (53), `hasShiftDown` (45), `isCreative` (25), `hasAltDown` (8) |
-| `net.minecraft.world.level.LevelReader` | 562 | `getBlockEntity` (162), `getFluidState` (112), `isEmptyBlock` (58), `registryAccess` (45), `isClientSide` (43), `isUnobstructed` (39) |
-| `net.minecraft.server.permissions.PermissionSet` | 550 | `ALL_PERMISSIONS` (53), `NO_PERMISSIONS` (20), `union` (2) |
-| `net.minecraft.world.flag.FeatureFlags` | 550 | `DEFAULT_FLAGS` (193), `VANILLA_SET` (187), `REGISTRY` (181), `VANILLA` (27), `MINECART_IMPROVEMENTS` (7), `isExperimental` (5) |
+| `net.minecraft.client.Minecraft` | 2317 | `getModelManager` (471), `getUser` (379), `getAtlasManager` (316), `isSameThread` (272), `crosshairPickEntity` (184), `getEntityModels` (183) |
+| `net.minecraft.server.level.ServerPlayer` | 2177 | `hasDisconnected` (171), `tickCount` (155), `registryAccess` (154), `nameAndId` (139), `hasEffect` (138), `experienceLevel` (137) |
+| `net.minecraft.server.level.ServerLevel` | 1656 | `getChunk` (223), `structureManager` (157), `explode` (156), `getPoiManager` (149), `getRespawnData` (118), `getNearestPlayer` (116) |
+| `net.minecraft.world.level.Level` | 1591 | `getNearestPlayer` (160), `mayInteract` (150), `environmentAttributes` (149), `getChunk` (132), `updateNeighbourForOutputSignal` (125), `getCapability` (122) |
+| `net.minecraft.world.item.Item` | 1549 | `getDescriptionId` (417), `getName` (323), `components` (192), `toString` (188), `BY_BLOCK` (157), `inventoryTick` (149) |
+| `net.minecraft.server.MinecraftServer` | 1245 | `isDedicatedServer` (173), `createCommandSourceStack` (159), `isSameThread` (150), `getWorldData` (128), `services` (113), `isSingleplayerOwner` (101) |
+| `net.minecraft.client.gui.GuiGraphicsExtractor` | 1196 | `nextStratum` (388), `requestCursor` (241), `textRendererForWidget` (184), `guiRenderState` (182), `scissorStack` (137), `entity` (136) |
+| `net.minecraft.client.renderer.SubmitNodeCollector` | 1161 | `submitModel` (402), `order` (327), `submitText` (218), `submitModelPart` (124), `submitShapeOutline` (101), `submitNameTag` (68) |
+| `net.minecraft.world.level.block.entity.BlockEntity` | 1101 | `getType` (188), `preRemoveSideEffects` (151), `setRemoved` (148), `loadWithComponents` (130), `saveWithFullMetadata` (125), `triggerEvent` (119) |
+| `net.minecraft.client.renderer.GameRenderer` | 1023 | `mainRenderTarget` (320), `gameRenderState` (187), `getMainCamera` (149), `lighting` (105), `getGameRenderState` (52), `lightmap` (51) |
+| `net.minecraft.world.entity.EntityType` | 1022 | `getDescription` (292), `getDescriptionId` (139), `getDimensions` (90), `loadEntityRecursive` (87), `PLAYER` (81), `getDefaultLootTable` (76) |
+| `com.mojang.blaze3d.vertex.PoseStack$Pose` | 990 | `normal` (175), `copy` (90), `set` (89), `transformNormal` (47), `translate` (31), `rotate` (28) |
+| `net.minecraft.world.entity.player.Inventory` | 934 | `contains` (141), `removeItem` (104), `getSelectionSize` (98), `getFreeSlot` (95), `isHotbarSlot` (85), `clearContent` (78) |
+| `net.minecraft.core.HolderSet` | 870 | `stream` (171), `contains` (164), `iterator` (127), `size` (77), `empty` (69), `unwrapKey` (61) |
+| `net.minecraft.world.level.block.entity.BlockEntityType` | 766 | `create` (98), `isValid` (68), `addValidBlock` (56), `SIGN` (28), `HANGING_SIGN` (27), `builtInRegistryHolder` (12) |
+| `net.minecraft.core.RegistryAccess` | 750 | `EMPTY` (100), `getOrThrow` (77), `fromRegistryOfRegistries` (74), `get` (52), `holderOrThrow` (20), `registries` (18) |
+| `net.minecraft.util.StringRepresentable` | 743 | `getSerializedName` (71), `fromValues` (47), `keys` (9), `createNameLookup` (1), `fromEnumWithMapping` (1), `getClass` (1) |
+| `net.minecraft.client.renderer.state.level.CameraRenderState` | 705 | `orientation` (239), `<init>` (117), `projectionMatrix` (114), `viewRotationMatrix` (111), `initialized` (59), `cullFrustum` (51) |
+| `net.minecraft.client.gui.components.AbstractWidget` | 697 | `setWidth` (176), `getMessage` (150), `setTooltip` (136), `setPosition` (131), `setMessage` (70), `setHeight` (64) |
+| `net.minecraft.world.entity.Mob` | 690 | `getX` (167), `getZ` (165), `getY` (159), `blockPosition` (143), `getRandom` (126), `position` (107) |
+| `net.minecraft.client.renderer.rendertype.RenderTypes` | 686 | `armorCutoutNoCull` (120), `translucentMovingBlock` (96), `text` (81), `debugQuads` (81), `cutoutMovingBlock` (76), `solidMovingBlock` (60) |
+| `net.minecraft.client.gui.screens.inventory.AbstractContainerScreen` | 655 | `containerTick` (164), `getTitle` (97), `extractLabels` (82), `width` (70), `height` (57), `leftPos` (35) |
+| `com.mojang.blaze3d.systems.RenderSystem` | 644 | `getDevice` (498), `getSamplerCache` (297), `bindDefaultUniforms` (249), `getDynamicUniforms` (200), `getModelViewStack` (180), `getSequentialBuffer` (164) |
+| `net.minecraft.world.entity.item.ItemEntity` | 637 | `isAlive` (162), `level` (161), `getY` (148), `getX` (147), `getZ` (147), `position` (126) |
+| `net.minecraft.client.renderer.RenderPipelines` | 634 | `GUI` (177), `register` (168), `DEBUG_FILLED_SNIPPET` (87), `LINES_SNIPPET` (69), `GUI_TEXTURED_SNIPPET` (56), `GLOBALS_SNIPPET` (47) |
+| `net.minecraft.world.item.enchantment.EnchantmentHelper` | 631 | `getEnchantmentsForCrafting` (177), `has` (111), `updateEnchantments` (91), `setEnchantments` (81), `doPostAttackEffects` (80), `getEnchantmentLevel` (75) |
+| `net.minecraft.client.gui.components.events.GuiEventListener` | 629 | `nextFocusPath` (23), `keyReleased` (23), `getRectangle` (21), `getClass` (17), `shouldTakeFocusAfterInteraction` (12), `getCurrentFocusPath` (6) |
+| `net.minecraft.world.inventory.AbstractContainerMenu` | 628 | `setCarried` (116), `setRemoteSlot` (93), `getRedstoneSignalFromContainer` (89), `findSlot` (85), `getRedstoneSignalFromBlockEntity` (76), `canTakeItemForPickAll` (56) |
+| `net.minecraft.server.network.ServerGamePacketListenerImpl` | 620 | `teleport` (119), `<init>` (34), `latency` (30), `isAcceptingMessages` (23), `hasChannel` (17), `resetPosition` (17) |
+| `net.minecraft.commands.CommandSourceStack` | 616 | `sendSystemMessage` (182), `withSuppressedOutput` (158), `<init>` (130), `getTextName` (96), `isPlayer` (79), `withPermission` (61) |
+| `net.minecraft.world.Container` | 616 | `startOpen` (167), `stillValidBlockEntity` (159), `stopOpen` (142), `canPlaceItem` (120), `removeItem` (120), `getMaxStackSize` (108) |
+| `net.minecraft.world.inventory.MenuType` | 615 | `GENERIC_9x6` (94), `GENERIC_9x3` (91), `GENERIC_9x5` (61), `GENERIC_9x1` (59), `GENERIC_9x2` (56), `GENERIC_9x4` (55) |
+| `com.mojang.datafixers.Products$P3` | 598 | `and` (28), `<init>` (2), `t1` (1), `t2` (1), `t3` (1) |
+| `net.minecraft.client.multiplayer.ClientPacketListener` | 593 | `registryAccess` (170), `getListedOnlinePlayers` (84), `enabledFeatures` (66), `getCommands` (61), `getSuggestionsProvider` (56), `getAdvancements` (47) |
+| `net.minecraft.client.Camera` | 588 | `entity` (185), `yRot` (166), `xRot` (150), `forwardVector` (105), `blockPosition` (75), `attributeProbe` (64) |
+| `net.minecraft.world.level.storage.LevelResource` | 578 | `DATAPACK_DIR` (41), `DATA` (36), `PLAYER_DATA_DIR` (28), `<init>` (19), `LEVEL_DATA_FILE` (19), `PLAYER_STATS_DIR` (10) |
+| `net.minecraft.world.item.crafting.RecipeManager` | 555 | `byKey` (124), `recipeMap` (80), `createCheck` (68), `listDisplaysForRecipe` (15), `finalizeRecipeLoading` (13), `recipes` (12) |
+| `net.minecraft.world.level.storage.loot.predicates.LootItemCondition` | 548 | `CODEC` (99), `test` (54), `DIRECT_CODEC` (28), `codec` (3), `validate` (2), `getClass` (1) |
+| `net.minecraft.world.level.storage.loot.entries.LootItem` | 546 | `item` (7), `modifier` (2), `<init>` (1), `condition` (1), `expand` (1) |
+| `com.mojang.datafixers.Products$P4` | 541 | `and` (11), `<init>` (1), `t1` (1), `t2` (1), `t3` (1), `t4` (1) |
+| `net.minecraft.world.inventory.Slot` | 536 | `onQuickCraft` (232), `isActive` (182), `remove` (152), `allowModification` (81), `safeInsert` (65), `safeTake` (33) |
+| `net.minecraft.client.gui.components.AbstractSelectionList$Entry` | 533 | `<init>` (39), `getWidth` (24), `getY` (24), `getHeight` (23), `getX` (23), `setHeight` (23) |
+| `net.minecraft.server.permissions.PermissionSet` | 533 | `ALL_PERMISSIONS` (53), `NO_PERMISSIONS` (22), `union` (3) |
+| `net.minecraft.world.level.storage.SavedDataStorage` | 531 | `get` (68), `set` (50), `saveAndJoin` (23), `readTagFromDisk` (13), `<init>` (8), `scheduleSave` (8) |
+| `net.minecraft.client.gui.components.AbstractSelectionList` | 529 | `<init>` (51), `extractWidgetRenderState` (13), `extractListItems` (8), `getBottom` (8), `setSelected` (7), `setScrollAmount` (7) |
+| `net.minecraft.client.renderer.state.level.LevelRenderState` | 525 | `skyRenderState` (51), `entityRenderStates` (40), `blockOutlineRenderState` (36), `playerRenderState` (25), `setRenderData` (24), `getRenderData` (23) |
+| `net.minecraft.util.ExtraCodecs` | 524 | `NON_NEGATIVE_INT` (145), `POSITIVE_INT` (116), `intRange` (63), `JSON` (50), `RGB_COLOR_CODEC` (34), `VECTOR3F` (33) |
+| `net.minecraft.util.StringRepresentable$EnumCodec` | 523 | `fieldOf` (134), `optionalFieldOf` (60), `byName` (32), `listOf` (28), `xmap` (8), `encodeStart` (7) |
+| `net.minecraft.client.renderer.entity.state.AvatarRenderState` | 515 | `id` (171), `skin` (102), `isInvisible` (83), `outlineColor` (74), `<init>` (70), `ageInTicks` (70) |
+| `net.minecraft.server.level.ServerChunkCache` | 515 | `getGenerator` (229), `chunkMap` (170), `randomState` (85), `blockChanged` (58), `getChunk` (33), `sendToTrackingPlayersAndSelf` (28) |
+| `net.minecraft.world.level.chunk.LevelChunk` | 514 | `getPos` (252), `getSections` (133), `getLevel` (92), `getHeight` (92), `getSection` (60), `getSectionYFromSectionIndex` (44) |
+| `net.minecraft.client.player.AbstractClientPlayer` | 508 | `<init>` (102), `getSkin` (94), `getName` (69), `getGameProfile` (65), `getX` (52), `getZ` (51) |
+| `net.minecraft.world.item.alchemy.PotionContents` | 499 | `<init>` (197), `EMPTY` (176), `createItemStack` (176), `potion` (155), `getAllEffects` (122), `is` (118) |
+| `net.minecraft.world.entity.monster.Monster` | 492 | `<init>` (248), `createMonsterAttributes` (130), `hurtServer` (109), `tick` (94), `addAdditionalSaveData` (83), `readAdditionalSaveData` (83) |
+| `com.mojang.datafixers.Products$P2` | 491 | `and` (63), `t1` (2), `t2` (2), `<init>` (1) |
+| `net.minecraft.world.item.enchantment.Enchantment` | 491 | `description` (147), `getFullname` (137), `definition` (108), `canEnchant` (91), `enchantment` (82), `dynamicCost` (76) |
+| `net.minecraft.core.particles.ParticleOptions` | 490 | `getType` (125), `equals` (5), `hashCode` (1), `getClass` (1) |
+| `net.minecraft.client.renderer.texture.TextureAtlasSprite` | 480 | `contents` (245), `atlasLocation` (185), `transparency` (24), `getX` (19), `getY` (19), `wrap` (14) |
+| `net.minecraft.network.chat.Component` | 480 | `visit` (153), `toString` (77), `keybind` (71), `object` (49), `translatableEscape` (46), `toFlatList` (39) |
+| `net.minecraft.world.entity.projectile.Projectile` | 468 | `<init>` (105), `spawnProjectileFromRotation` (93), `shoot` (78), `setPos` (69), `tick` (63), `position` (54) |
 
 ## Unknown mixin targets
 
 | Target | Mods |
 | --- | --- |
-| `net.minecraft.client.gui.screens.inventory.AbstractContainerScreen` | 277 |
-| `net.minecraft.client.gui.GuiGraphicsExtractor` | 157 |
+| `net.minecraft.client.gui.screens.inventory.AbstractContainerScreen` | 287 |
+| `net.minecraft.client.gui.GuiGraphicsExtractor` | 159 |
 | `net.minecraft.client.Minecraft` | 140 |
 | `net.minecraft.client.renderer.GameRenderer` | 105 |
-| `net.minecraft.world.entity.Mob` | 90 |
-| `net.minecraft.client.gui.components.ChatComponent` | 78 |
-| `net.minecraft.client.renderer.LevelRenderer` | 76 |
+| `net.minecraft.world.entity.Mob` | 92 |
+| `net.minecraft.client.gui.components.ChatComponent` | 85 |
+| `net.minecraft.client.renderer.LevelRenderer` | 78 |
 | `net.minecraft.client.renderer.entity.state.AvatarRenderState` | 76 |
 | `net.minecraft.client.renderer.rendertype.RenderType` | 76 |
-| `net.minecraft.server.MinecraftServer` | 72 |
-| `net.minecraft.client.renderer.entity.LivingEntityRenderer` | 59 |
+| `net.minecraft.server.MinecraftServer` | 71 |
+| `net.minecraft.client.MouseHandler` | 62 |
+| `net.minecraft.client.renderer.entity.LivingEntityRenderer` | 61 |
+| `net.minecraft.client.Camera` | 59 |
 | `net.minecraft.world.inventory.Slot` | 59 |
-| `net.minecraft.client.Camera` | 58 |
-| `net.minecraft.world.level.Level` | 58 |
-| `net.minecraft.client.renderer.entity.layers.CapeLayer#submit` | 57 |
-| `net.minecraft.client.gui.Hud` | 54 |
-| `net.minecraft.client.gui.screens.inventory.AbstractRecipeBookScreen` | 53 |
-| `net.minecraft.server.level.ChunkMap` | 53 |
+| `net.minecraft.world.level.Level` | 59 |
+| `net.minecraft.client.gui.Hud` | 57 |
+| `net.minecraft.server.level.ChunkMap` | 55 |
+| `net.minecraft.server.level.ServerLevel` | 54 |
+| `net.minecraft.client.gui.screens.inventory.AbstractRecipeBookScreen` | 52 |
+| `net.minecraft.client.renderer.extract.LevelExtractor#extractVisibleEntities` | 52 |
 | `net.minecraft.client.renderer.item.ItemStackRenderState` | 52 |
-| `net.minecraft.server.level.ServerLevel` | 52 |
-| `net.minecraft.client.MouseHandler` | 51 |
-| `net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen#selectTab` | 51 |
-| `net.minecraft.client.renderer.extract.LevelExtractor#extractVisibleEntities` | 51 |
+| `net.minecraft.world.entity.projectile.arrow.AbstractArrow` | 50 |
+| `net.minecraft.client.renderer.entity.player.AvatarRenderer#<init>` | 49 |
 | `net.minecraft.world.inventory.AbstractContainerMenu` | 49 |
 | `net.minecraft.client.gui.Gui` | 48 |
+| `net.minecraft.client.gui.Hud#extractCameraOverlays` | 48 |
+| `net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen#selectTab` | 48 |
 | `net.minecraft.client.renderer.texture.SpriteContents` | 48 |
-| `net.minecraft.world.entity.projectile.arrow.AbstractArrow` | 48 |
 | `net.minecraft.client.Minecraft#pick` | 47 |
-| `net.minecraft.client.renderer.entity.player.AvatarRenderer#<init>` | 47 |
 | `net.minecraft.server.level.ServerPlayer` | 47 |
 
 ## Library mods the ports would depend on
@@ -536,552 +741,552 @@ Classes from other mods (config libraries, APIs), by how many mods use them.
 
 | Class | Mods |
 | --- | --- |
-| `dev.isxander.yacl3.api.controller.EnumControllerBuilder` | 178 |
-| `dev.isxander.yacl3.api.controller.BooleanControllerBuilder` | 144 |
-| `dev.isxander.yacl3.api.controller.StringControllerBuilder` | 137 |
-| `me.shedaniel.clothconfig2.impl.builders.TextDescriptionBuilder` | 126 |
-| `me.shedaniel.clothconfig2.impl.builders.DoubleFieldBuilder` | 118 |
+| `dev.isxander.yacl3.api.controller.EnumControllerBuilder` | 172 |
+| `dev.isxander.yacl3.api.controller.BooleanControllerBuilder` | 146 |
+| `dev.isxander.yacl3.api.controller.StringControllerBuilder` | 134 |
+| `me.shedaniel.clothconfig2.impl.builders.TextDescriptionBuilder` | 125 |
+| `me.shedaniel.clothconfig2.impl.builders.DoubleFieldBuilder` | 117 |
 | `me.shedaniel.autoconfig.serializer.JanksonConfigSerializer` | 110 |
-| `dev.isxander.yacl3.api.controller.FloatSliderControllerBuilder` | 108 |
-| `me.shedaniel.clothconfig2.impl.builders.FloatFieldBuilder` | 105 |
-| `dev.isxander.yacl3.api.controller.ColorControllerBuilder` | 104 |
-| `me.shedaniel.clothconfig2.impl.builders.ColorFieldBuilder` | 101 |
-| `dev.isxander.yacl3.api.ButtonOption` | 99 |
-| `dev.isxander.yacl3.api.ButtonOption$Builder` | 97 |
-| `dev.isxander.yacl3.api.controller.IntegerFieldControllerBuilder` | 89 |
-| `me.shedaniel.autoconfig.annotation.ConfigEntry$Gui$EnumHandler` | 86 |
-| `me.shedaniel.autoconfig.annotation.ConfigEntry$Gui$EnumHandler$EnumDisplayOption` | 84 |
+| `dev.isxander.yacl3.api.controller.FloatSliderControllerBuilder` | 104 |
+| `me.shedaniel.clothconfig2.impl.builders.FloatFieldBuilder` | 104 |
+| `dev.isxander.yacl3.api.controller.ColorControllerBuilder` | 102 |
+| `me.shedaniel.clothconfig2.impl.builders.ColorFieldBuilder` | 99 |
+| `dev.isxander.yacl3.api.ButtonOption` | 96 |
+| `dev.isxander.yacl3.api.ButtonOption$Builder` | 94 |
+| `dev.isxander.yacl3.api.controller.IntegerFieldControllerBuilder` | 88 |
 | `me.shedaniel.autoconfig.annotation.ConfigEntry$Gui$CollapsibleObject` | 83 |
-| `dev.isxander.yacl3.api.ListOption` | 80 |
-| `dev.isxander.yacl3.api.ListOption$Builder` | 79 |
-| `dev.isxander.yacl3.api.YetAnotherConfigLib$ConfigBackedBuilder` | 69 |
-| `me.shedaniel.autoconfig.event.ConfigSerializeEvent` | 67 |
+| `me.shedaniel.autoconfig.annotation.ConfigEntry$Gui$EnumHandler` | 83 |
+| `me.shedaniel.autoconfig.annotation.ConfigEntry$Gui$EnumHandler$EnumDisplayOption` | 81 |
+| `dev.isxander.yacl3.api.ListOption` | 78 |
+| `dev.isxander.yacl3.api.ListOption$Builder` | 77 |
+| `dev.isxander.yacl3.api.YetAnotherConfigLib$ConfigBackedBuilder` | 68 |
+| `dev.isxander.yacl3.api.OptionEventListener` | 65 |
 
 ## Mapped, but no Horizon API yet
 
 | Library entry | Mods |
 | --- | --- |
-| `missing/mirror-get-rotation` | 458 |
-| `draw/gui-toast-manager` | 348 |
-| `draw/player-advancements-award` | 259 |
-| `mixins/humanoid-model-setup-anim` | 154 |
-| `mixins/particle-engine-create-particle` | 126 |
-| `missing/system-toast-add` | 125 |
-| `mixins/mouse-handler-grab-mouse` | 111 |
-| `mixins/player-model-setup-anim` | 106 |
-| `mixins/mouse-handler-release-mouse` | 99 |
-| `events/neoforge-render-state-modifiers` | 96 |
+| `missing/mirror-get-rotation` | 465 |
+| `draw/gui-toast-manager` | 351 |
+| `draw/player-advancements-award` | 267 |
+| `mixins/humanoid-model-setup-anim` | 158 |
+| `mixins/particle-engine-create-particle` | 127 |
+| `missing/system-toast-add` | 126 |
+| `mixins/mouse-handler-grab-mouse` | 113 |
+| `mixins/player-model-setup-anim` | 108 |
+| `mixins/mouse-handler-release-mouse` | 101 |
+| `events/neoforge-render-state-modifiers` | 99 |
 | `mixins/particle-engine-add` | 92 |
 | `missing/camera-is-detached` | 61 |
 | `mixins/block-animate-tick` | 60 |
-| `missing/packet-listener-server-brand` | 31 |
+| `missing/packet-listener-server-brand` | 35 |
 | `events/neoforge-chunk-data-events` | 3 |
 | `events/neoforge-block-extension-map-color` | 1 |
 | `events/neoforge-item-extension-gaze-disguise` | 1 |
 
 ## Mods
 
-The 500 most downloaded; all 16,124 are in `survey.json`.
+The 500 most downloaded; all 16,204 are in `survey.json`.
 
 | Mod | Downloads | Loader | Verdict | Unknown classes |
 | --- | --- | --- | --- | --- |
-| [Fabric API](https://modrinth.com/mod/fabric-api) | 297,970,462 | fabric | needs a person | 0 |
-| [Sodium](https://modrinth.com/mod/sodium) | 261,814,688 |  | can't port (license) | 0 |
-| [Iris Shaders](https://modrinth.com/mod/iris) | 200,776,905 | fabric | needs a person | 323 |
-| [Entity Culling](https://modrinth.com/mod/entityculling) | 197,025,346 |  | can't port (license) | 0 |
-| [Cloth Config API](https://modrinth.com/mod/cloth-config) | 192,524,238 | fabric | needs a person | 326 |
-| [FerriteCore](https://modrinth.com/mod/ferrite-core) | 173,568,283 | fabric | needs a person | 8 |
-| [Mod Menu](https://modrinth.com/mod/modmenu) | 167,160,521 | fabric | needs a person | 125 |
-| [Lithium](https://modrinth.com/mod/lithium) | 149,669,786 | fabric | needs a person | 222 |
-| [ImmediatelyFast](https://modrinth.com/mod/immediatelyfast) | 143,027,313 | fabric | needs a person | 72 |
-| [YetAnotherConfigLib (YACL)](https://modrinth.com/mod/yacl) | 139,695,546 | fabric | needs a person | 400 |
-| [Fabric Language Kotlin](https://modrinth.com/mod/fabric-language-kotlin) | 135,291,402 | fabric | needs a person | 0 |
-| [Xaero's Minimap](https://modrinth.com/mod/xaeros-minimap) | 123,846,446 |  | can't port (license) | 0 |
-| [[ETF] Entity Texture Features](https://modrinth.com/mod/entitytexturefeatures) | 115,178,954 | fabric | needs a person | 149 |
-| [Architectury API](https://modrinth.com/mod/architectury-api) | 112,099,806 | fabric | needs a person | 237 |
-| [VeinMiner](https://modrinth.com/mod/veinminer) | 111,590,039 | fabric | partial | 17 |
-| [Sodium Extra](https://modrinth.com/mod/sodium-extra) | 111,122,170 | fabric | needs a person | 96 |
-| [[EMF] Entity Model Features](https://modrinth.com/mod/entity-model-features) | 109,225,493 | fabric | needs a person | 100 |
-| [Xaero's World Map](https://modrinth.com/mod/xaeros-world-map) | 108,837,368 |  | can't port (license) | 0 |
-| [AppleSkin](https://modrinth.com/mod/appleskin) | 102,375,382 | fabric | partial | 27 |
-| [Not Enough Animations](https://modrinth.com/mod/not-enough-animations) | 97,292,397 |  | can't port (license) | 0 |
-| [Reese's Sodium Options](https://modrinth.com/mod/reeses-sodium-options) | 91,498,902 | fabric | partial | 27 |
-| [Just Enough Items (JEI)](https://modrinth.com/mod/jei) | 88,478,838 | fabric | needs a person | 276 |
-| [3D Skin Layers](https://modrinth.com/mod/3dskinlayers) | 87,263,385 |  | can't port (license) | 0 |
-| [ModernFix](https://modrinth.com/mod/modernfix) | 86,703,263 | neoforge | needs a person | 185 |
-| [VeinMiner Hotkey](https://modrinth.com/mod/veinminer-client) | 82,845,514 | fabric | easy | 1 |
-| [Continuity](https://modrinth.com/mod/continuity) | 82,428,221 | fabric | needs a person | 81 |
-| [Geckolib](https://modrinth.com/mod/geckolib) | 80,617,673 | fabric | needs a person | 134 |
-| [Simple Voice Chat](https://modrinth.com/mod/simple-voice-chat) | 79,461,119 |  | can't port (license) | 0 |
-| [Text Placeholder API](https://modrinth.com/mod/placeholder-api) | 78,948,791 | fabric | needs a person | 76 |
-| [More Culling](https://modrinth.com/mod/moreculling) | 78,330,246 | fabric | needs a person | 85 |
-| [Jade 🔍](https://modrinth.com/mod/jade) | 76,305,553 |  | can't port (license) | 0 |
-| [Zoomify (Zoom)](https://modrinth.com/mod/zoomify) | 75,049,066 | fabric | needs a person | 34 |
-| [Dynamic FPS](https://modrinth.com/mod/dynamic-fps) | 74,645,650 | fabric | easy | 0 |
-| [Forge Config API Port](https://modrinth.com/mod/forge-config-api-port) | 73,805,799 | fabric | needs a person | 55 |
-| [Collective](https://modrinth.com/mod/collective) | 73,277,458 |  | can't port (license) | 0 |
-| [FancyMenu](https://modrinth.com/mod/fancymenu) | 71,976,219 |  | can't port (license) | 0 |
-| [Puzzles Lib](https://modrinth.com/mod/puzzles-lib) | 68,602,239 | fabric | needs a person | 644 |
-| [Konkrete](https://modrinth.com/mod/konkrete) | 67,688,586 | fabric | partial | 4 |
-| [Mouse Tweaks](https://modrinth.com/mod/mouse-tweaks) | 66,920,782 | fabric | partial | 10 |
-| [Balm](https://modrinth.com/mod/balm) | 66,491,330 |  | can't port (license) | 0 |
-| [LambDynamicLights - Dynamic Lights](https://modrinth.com/mod/lambdynamiclights) | 66,020,393 |  | can't port (license) | 0 |
-| [No Chat Reports](https://modrinth.com/mod/no-chat-reports) | 63,782,034 | fabric | needs a person | 64 |
-| [Sound Physics Remastered](https://modrinth.com/mod/sound-physics-remastered) | 58,663,181 | fabric | partial | 30 |
-| [CreativeCore](https://modrinth.com/mod/creativecore) | 57,456,044 | fabric | needs a person | 168 |
-| [Kotlin for Forge](https://modrinth.com/mod/kotlin-for-forge) | 56,234,651 |  | error: no fabric.mod.json or neoforge.mods.toml: Hopper reads Fabric and NeoForge mods | 0 |
-| [Melody](https://modrinth.com/mod/melody) | 54,784,723 | fabric | partial | 1 |
-| [Chat Heads](https://modrinth.com/mod/chat-heads) | 54,670,246 | fabric | needs a person | 41 |
-| [oωo (owo-lib)](https://modrinth.com/mod/owo-lib) | 52,545,879 | fabric | needs a person | 301 |
-| [Bookshelf](https://modrinth.com/mod/bookshelf-lib) | 50,405,168 | fabric | needs a person | 103 |
-| [Essential Mod](https://modrinth.com/mod/essential) | 50,293,874 |  | can't port (license) | 0 |
-| [BadOptimizations](https://modrinth.com/mod/badoptimizations) | 50,251,270 | fabric | needs a person | 28 |
-| [Krypton](https://modrinth.com/mod/krypton) | 46,756,359 | fabric | needs a person | 4 |
-| [Fzzy Config](https://modrinth.com/mod/fzzy-config) | 46,388,131 |  | can't port (license) | 0 |
-| [Language Reload](https://modrinth.com/mod/language-reload) | 45,634,825 | fabric | needs a person | 41 |
-| [Moonlight Lib](https://modrinth.com/mod/moonlight) | 44,775,134 |  | can't port (license) | 0 |
-| [TerraBlender](https://modrinth.com/mod/terrablender) | 44,761,625 | fabric | needs a person | 51 |
-| [Clumps](https://modrinth.com/mod/clumps) | 44,531,678 | fabric | needs a person | 5 |
-| [Searchables](https://modrinth.com/mod/searchables) | 44,275,777 | fabric | easy | 2 |
-| [Controlling](https://modrinth.com/mod/controlling) | 44,113,432 | fabric | partial | 14 |
-| [Concurrent Chunk Management Engine (Fabric)](https://modrinth.com/mod/c2me-fabric) | 43,469,076 | fabric | needs a person | 3 |
-| [Inventory Profiles Next](https://modrinth.com/mod/inventory-profiles-next) | 43,305,858 | fabric | needs a person | 102 |
-| [Shulker Box Tooltip](https://modrinth.com/mod/shulkerboxtooltip) | 42,880,923 | fabric | partial | 79 |
-| [Presence Footsteps](https://modrinth.com/mod/presence-footsteps) | 42,373,718 |  | can't port (license) | 0 |
-| [AmbientSounds](https://modrinth.com/mod/ambientsounds) | 42,363,762 | fabric | partial | 31 |
-| [Enchantment Descriptions](https://modrinth.com/mod/enchantment-descriptions) | 41,146,234 | fabric | partial | 3 |
-| [Debugify](https://modrinth.com/mod/debugify) | 40,680,426 | fabric | needs a person | 73 |
-| [MaLiLib](https://modrinth.com/mod/malilib) | 40,464,591 | fabric | needs a person | 357 |
-| [Biomes O' Plenty](https://modrinth.com/mod/biomes-o-plenty) | 39,590,232 |  | can't port (license) | 0 |
-| [Distant Horizons](https://modrinth.com/mod/distanthorizons) | 39,132,070 | fabric | needs a person | 233 |
-| [Iceberg](https://modrinth.com/mod/iceberg) | 39,112,028 |  | can't port (license) | 0 |
-| [Resourceful Lib](https://modrinth.com/mod/resourceful-lib) | 38,560,924 | fabric | needs a person | 118 |
-| [Patchouli](https://modrinth.com/mod/patchouli) | 38,058,833 |  | can't port (license) | 0 |
-| [YUNG's API](https://modrinth.com/mod/yungs-api) | 37,764,211 | fabric | needs a person | 171 |
-| [libIPN](https://modrinth.com/mod/libipn) | 37,717,826 | fabric | needs a person | 91 |
-| [BetterF3](https://modrinth.com/mod/betterf3) | 37,358,082 | fabric | needs a person | 61 |
-| [SuperMartijn642's Config Lib](https://modrinth.com/mod/supermartijn642s-config-lib) | 35,079,887 |  | can't port (license) | 0 |
-| [Cherished Worlds](https://modrinth.com/mod/cherished-worlds) | 34,956,488 | fabric | needs a person | 36 |
-| [Curios API](https://modrinth.com/mod/curios) | 34,810,580 | neoforge | needs a person | 177 |
-| [CoroUtil](https://modrinth.com/mod/coroutil) | 33,201,765 |  | can't port (license) | 0 |
-| [Packet Fixer](https://modrinth.com/mod/packet-fixer) | 32,452,754 | fabric | needs a person | 1 |
-| [MidnightLib](https://modrinth.com/mod/midnightlib) | 32,257,028 | fabric | partial | 22 |
-| [Forgified Fabric API](https://modrinth.com/mod/forgified-fabric-api) | 31,739,270 | neoforge | needs a person | 0 |
-| [Visuality](https://modrinth.com/mod/visuality) | 31,724,274 | fabric | needs a person | 28 |
-| [More Chat History](https://modrinth.com/mod/morechathistory) | 31,124,366 | fabric | partial | 0 |
-| [Cubes Without Borders](https://modrinth.com/mod/cubes-without-borders) | 31,089,153 | fabric | partial | 12 |
-| [Euphoria Patches](https://modrinth.com/mod/euphoria-patches) | 30,820,149 | fabric | needs a person | 26 |
-| [Supplementaries](https://modrinth.com/mod/supplementaries) | 30,015,834 |  | can't port (license) | 0 |
-| [Remove Reloading Screen](https://modrinth.com/mod/rrls) | 29,586,863 | fabric | needs a person | 76 |
-| [Litematica](https://modrinth.com/mod/litematica) | 29,058,238 | fabric | needs a person | 327 |
-| [Waystones](https://modrinth.com/mod/waystones) | 28,947,583 |  | can't port (license) | 0 |
-| [Carry On](https://modrinth.com/mod/carry-on) | 28,869,419 | fabric | needs a person | 78 |
-| [Falling Leaves](https://modrinth.com/mod/fallingleaves) | 28,769,920 | fabric | needs a person | 41 |
-| [OptiGUI](https://modrinth.com/mod/optigui) | 28,736,679 | fabric | needs a person | 46 |
-| [Better Advancements](https://modrinth.com/mod/better-advancements) | 28,482,226 |  | can't port (license) | 0 |
-| [Nature's Compass](https://modrinth.com/mod/natures-compass) | 28,360,962 |  | can't port (license) | 0 |
-| [Puzzle](https://modrinth.com/mod/puzzle) | 28,271,657 | fabric | needs a person | 21 |
-| [Sinytra Connector](https://modrinth.com/mod/connector) | 27,978,324 | neoforge | needs a person | 25 |
-| [Resourceful Config](https://modrinth.com/mod/resourceful-config) | 27,958,162 | fabric | partial | 51 |
-| [Roughly Enough Items (REI)](https://modrinth.com/mod/rei) | 27,922,563 | fabric | needs a person | 240 |
-| [Visual Workbench](https://modrinth.com/mod/visual-workbench) | 27,849,166 | fabric | partial | 37 |
-| [e4mc](https://modrinth.com/mod/e4mc) | 27,706,375 | fabric | needs a person | 33 |
-| [Fast IP Ping](https://modrinth.com/mod/fast-ip-ping) | 26,968,203 | fabric | partial | 0 |
-| [Lithostitched](https://modrinth.com/mod/lithostitched) | 26,781,384 | fabric | needs a person | 282 |
-| [Sodium Shadowy Path Blocks (SSPB)](https://modrinth.com/mod/sodium-shadowy-path-blocks) | 26,375,640 | fabric | needs a person | 8 |
-| [Let Me Despawn](https://modrinth.com/mod/lmd) | 26,332,425 | fabric | partial | 10 |
-| [Better Mount HUD](https://modrinth.com/mod/better-mount-hud) | 26,248,439 | fabric | easy | 1 |
-| [Controlify (Controller support)](https://modrinth.com/mod/controlify) | 26,212,499 | fabric | needs a person | 277 |
-| [GlitchCore](https://modrinth.com/mod/glitchcore) | 26,049,121 |  | can't port (license) | 0 |
-| [FastQuit](https://modrinth.com/mod/fastquit) | 25,956,792 | fabric | needs a person | 18 |
-| [CustomSkinLoader](https://modrinth.com/mod/customskinloader) | 25,720,549 | fabric | needs a person | 6 |
-| [Athena](https://modrinth.com/mod/athena-ctm) | 25,523,256 | fabric | needs a person | 81 |
-| [Capes](https://modrinth.com/mod/capes) | 25,435,705 | fabric | needs a person | 40 |
-| [Chat Animation [Smooth Chat]](https://modrinth.com/mod/chatanimation) | 25,301,822 | fabric | needs a person | 5 |
-| [Your Options Shall Be Respected (YOSBR)](https://modrinth.com/mod/yosbr) | 25,237,827 | fabric | needs a person | 0 |
-| [spark](https://modrinth.com/mod/spark) | 25,143,609 | fabric | needs a person | 35 |
-| [Physics Mod](https://modrinth.com/mod/physicsmod) | 25,034,165 |  | can't port (license) | 0 |
-| [Comforts](https://modrinth.com/mod/comforts) | 25,000,437 | fabric | needs a person | 89 |
-| [Lootr](https://modrinth.com/mod/lootr) | 24,949,993 |  | can't port (license) | 0 |
-| [Open Parties and Claims](https://modrinth.com/mod/open-parties-and-claims) | 24,570,990 | fabric | needs a person | 159 |
-| [Rhino](https://modrinth.com/mod/rhino) | 24,333,447 | fabric | needs a person | 0 |
-| [Drippy Loading Screen](https://modrinth.com/mod/drippy-loading-screen) | 24,162,684 |  | can't port (license) | 0 |
-| [Freecam](https://modrinth.com/mod/freecam) | 23,989,065 | fabric | needs a person | 31 |
-| [AttributeFix](https://modrinth.com/mod/attributefix) | 23,923,556 | fabric | partial | 4 |
-| [Particle Rain](https://modrinth.com/mod/particle-rain) | 23,794,082 | fabric | needs a person | 65 |
-| [Kiwi 🥝](https://modrinth.com/mod/kiwi) | 23,770,645 | fabric | needs a person | 346 |
-| [Almanac](https://modrinth.com/mod/almanac) | 23,555,347 | fabric | partial | 8 |
-| [Modern UI](https://modrinth.com/mod/modern-ui) | 23,541,133 | fabric | needs a person | 161 |
-| [KubeJS](https://modrinth.com/mod/kubejs) | 23,518,406 | neoforge | needs a person | 598 |
-| [Dynamic Crosshair](https://modrinth.com/mod/dynamiccrosshair) | 22,717,550 | fabric | needs a person | 88 |
-| [Crash Assistant](https://modrinth.com/mod/crash-assistant) | 22,658,687 |  | can't port (license) | 0 |
-| [Dungeons and Taverns](https://modrinth.com/mod/dungeons-and-taverns) | 22,633,693 |  | can't port (license) | 0 |
-| [MRU](https://modrinth.com/mod/mru) | 22,567,221 |  | can't port (license) | 0 |
-| [Bobby](https://modrinth.com/mod/bobby) | 22,450,952 | fabric | needs a person | 52 |
-| [Traveler's Backpack](https://modrinth.com/mod/travelersbackpack) | 22,450,064 | fabric | needs a person | 360 |
-| [Sodium Options API](https://modrinth.com/mod/sodium-options-api) | 21,830,328 | fabric | easy | 0 |
-| [Tom's Simple Storage Mod](https://modrinth.com/mod/toms-storage) | 21,797,625 | fabric | needs a person | 187 |
-| [Sophisticated Backpacks](https://modrinth.com/mod/sophisticated-backpacks) | 21,787,424 |  | can't port (license) | 0 |
-| [Sophisticated Core](https://modrinth.com/mod/sophisticated-core) | 21,341,535 |  | can't port (license) | 0 |
-| [Better Statistics Screen](https://modrinth.com/mod/better-stats) | 21,163,292 |  | can't port (license) | 0 |
-| [Chunky](https://modrinth.com/mod/chunky) | 21,123,899 | fabric | needs a person | 38 |
-| [Amendments](https://modrinth.com/mod/amendments) | 20,904,309 |  | can't port (license) | 0 |
-| [Yeetus Experimentus](https://modrinth.com/mod/yeetus-experimentus) | 20,769,327 |  | can't port (license) | 0 |
-| [Sodium Dynamic Lights](https://modrinth.com/mod/sodium-dynamic-lights) | 20,709,363 | fabric | needs a person | 22 |
-| [EnhancedVisuals](https://modrinth.com/mod/enhancedvisuals) | 20,682,373 | fabric | needs a person | 46 |
-| [Sounds](https://modrinth.com/mod/sound) | 20,514,530 |  | can't port (license) | 0 |
-| [Polytone](https://modrinth.com/mod/polytone) | 20,477,307 | fabric | needs a person | 359 |
-| [Fabrishot](https://modrinth.com/mod/fabrishot) | 20,270,689 | fabric | partial | 10 |
-| [SuperMartijn642's Core Lib](https://modrinth.com/mod/supermartijn642s-core-lib) | 19,972,784 |  | can't port (license) | 0 |
-| [Cristel Lib](https://modrinth.com/mod/cristel-lib) | 19,935,405 |  | can't port (license) | 0 |
-| [(Sodium) Chloride](https://modrinth.com/mod/chloride) | 19,883,529 |  | can't port (license) | 0 |
-| [Default Options](https://modrinth.com/mod/default-options) | 19,854,987 |  | can't port (license) | 0 |
-| [Particle Core](https://modrinth.com/mod/particle-core) | 19,814,535 | fabric | needs a person | 22 |
-| [ReplayMod](https://modrinth.com/mod/replaymod) | 19,797,966 | fabric | needs a person | 196 |
-| [Wavey Capes](https://modrinth.com/mod/wavey-capes) | 19,710,394 |  | can't port (license) | 0 |
-| [Cut Through](https://modrinth.com/mod/cut-through) | 19,621,512 | fabric | easy | 0 |
-| [Paginated Advancements & Custom Frames](https://modrinth.com/mod/paginatedadvancements) | 19,472,465 | fabric | needs a person | 30 |
-| [BetterGrassify](https://modrinth.com/mod/bettergrassify) | 19,346,387 | fabric | needs a person | 51 |
-| [Prism](https://modrinth.com/mod/prism-lib) | 19,319,641 |  | can't port (license) | 0 |
-| [Towns and Towers](https://modrinth.com/mod/towns-and-towers) | 19,292,508 |  | can't port (license) | 0 |
-| [Advancement Plaques](https://modrinth.com/mod/advancement-plaques) | 18,904,552 |  | can't port (license) | 0 |
-| [Main Menu Credits](https://modrinth.com/mod/main-menu-credits) | 18,852,270 | fabric | easy | 0 |
-| [Very Many Players (Fabric)](https://modrinth.com/mod/vmp-fabric) | 18,766,973 | fabric | needs a person | 56 |
-| [I18nUpdateMod](https://modrinth.com/mod/i18nupdatemod) | 18,526,766 | fabric | needs a person | 1 |
-| [TCDCommons API](https://modrinth.com/mod/tcdcommons) | 18,376,417 |  | can't port (license) | 0 |
-| [Item Highlighter](https://modrinth.com/mod/item-highlighter) | 18,265,695 |  | can't port (license) | 0 |
-| [Tectonic](https://modrinth.com/mod/tectonic) | 18,243,302 | fabric | needs a person | 66 |
-| [ShatterLib | OctoLib](https://modrinth.com/mod/shatterbyte-lib) | 18,160,492 |  | can't port (license) | 0 |
-| [Ixeris](https://modrinth.com/mod/ixeris) | 18,156,854 | fabric | needs a person | 12 |
-| [Easy Anvils](https://modrinth.com/mod/easy-anvils) | 18,129,547 | fabric | partial | 56 |
-| [InvMove](https://modrinth.com/mod/invmove) | 18,114,721 | fabric | needs a person | 47 |
-| [Better Combat](https://modrinth.com/mod/better-combat) | 17,925,860 |  | can't port (license) | 0 |
-| [LibJF](https://modrinth.com/mod/libjf) | 17,823,302 | fabric | needs a person | 0 |
-| [Farmer's Delight Refabricated](https://modrinth.com/mod/farmers-delight-refabricated) | 17,454,154 | fabric | needs a person | 469 |
-| [ScalableLux](https://modrinth.com/mod/scalablelux) | 17,404,570 | fabric | needs a person | 43 |
-| [Yes Steve Model](https://modrinth.com/mod/yes-steve-model) | 17,095,424 |  | can't port (license) | 0 |
-| [Pick Up Notifier](https://modrinth.com/mod/pick-up-notifier) | 17,084,690 | fabric | partial | 12 |
-| [Not Enough Crashes](https://modrinth.com/mod/notenoughcrashes) | 17,065,131 | fabric | needs a person | 56 |
-| [CICADA](https://modrinth.com/mod/cicada) | 17,006,292 | fabric | easy | 1 |
-| [Fusion (Connected Textures)](https://modrinth.com/mod/fusion-connected-textures) | 16,871,303 |  | can't port (license) | 0 |
-| [Global Packs](https://modrinth.com/mod/globalpacks) | 16,829,601 |  | can't port (license) | 0 |
-| [JustEnoughCharacters](https://modrinth.com/mod/justenoughcharacters) | 16,620,945 | fabric | easy | 1 |
-| [Skyboxify](https://modrinth.com/mod/skyboxify) | 16,541,156 | fabric | needs a person | 52 |
-| [What Are They Up To (Watut)](https://modrinth.com/mod/what-are-they-up-to) | 16,396,875 |  | can't port (license) | 0 |
-| [Cardinal Components API](https://modrinth.com/mod/cardinal-components-api) | 16,313,892 | fabric | needs a person | 0 |
-| [BetterEnd](https://modrinth.com/mod/betterend) | 16,260,679 | fabric | needs a person | 437 |
-| [JamLib](https://modrinth.com/mod/jamlib) | 16,180,062 | fabric | partial | 17 |
-| [BisectHosting Server Integration Menu](https://modrinth.com/mod/bisect-mod) | 16,108,741 |  | can't port (license) | 0 |
-| [JourneyMap](https://modrinth.com/mod/journeymap) | 15,888,036 |  | can't port (license) | 0 |
-| [Immersive Aircraft](https://modrinth.com/mod/immersive-aircraft) | 15,886,980 | fabric | needs a person | 110 |
-| [ukulib](https://modrinth.com/mod/ukulib) | 15,776,841 | fabric | needs a person | 34 |
-| [Durability Tooltip](https://modrinth.com/mod/durability-tooltip) | 15,621,163 |  | can't port (license) | 0 |
-| [TxniLib](https://modrinth.com/mod/txnilib) | 15,438,130 | fabric | partial | 6 |
-| [First-person Model](https://modrinth.com/mod/first-person-model) | 15,300,801 | fabric | needs a person | 15 |
-| [IMBlocker](https://modrinth.com/mod/imblocker-original) | 15,226,357 | fabric | needs a person | 20 |
-| [Gamma Utils (Fullbright)](https://modrinth.com/mod/gamma-utils) | 15,132,889 | fabric | partial | 13 |
-| [Ping Wheel](https://modrinth.com/mod/ping-wheel) | 15,122,857 | fabric | partial | 31 |
-| [Nuit](https://modrinth.com/mod/nuit) | 15,062,855 | fabric | needs a person | 68 |
-| [Easy Magic](https://modrinth.com/mod/easy-magic) | 14,871,097 | fabric | partial | 62 |
-| [Prickle](https://modrinth.com/mod/prickle) | 14,869,862 | fabric | partial | 8 |
-| [Artifacts](https://modrinth.com/mod/artifacts) | 14,762,031 | fabric | needs a person | 199 |
-| [Boat Item View](https://modrinth.com/mod/boat-item-view) | 14,746,142 | fabric | easy | 1 |
-| [Axiom](https://modrinth.com/mod/axiom) | 14,724,006 |  | can't port (license) | 0 |
-| [Bad Wither No Cookie - Reloaded](https://modrinth.com/mod/bad-wither-no-cookie) | 14,518,302 | neoforge | partial | 16 |
-| [Resourcify](https://modrinth.com/mod/resourcify) | 14,423,038 | fabric | needs a person | 120 |
-| [CraftPresence](https://modrinth.com/mod/craftpresence) | 14,232,077 |  | error: response too big for into_string | 0 |
-| [Make Bubbles Pop](https://modrinth.com/mod/make_bubbles_pop) | 14,190,271 |  | can't port (license) | 0 |
-| [Guard Villagers](https://modrinth.com/mod/guard-villagers) | 14,176,181 |  | can't port (license) | 0 |
-| [Dynamic Trees](https://modrinth.com/mod/dynamictrees) | 14,160,126 | neoforge | needs a person | 357 |
-| [BetterNether](https://modrinth.com/mod/betternether) | 13,956,702 | fabric | needs a person | 358 |
-| [MmmMmmMmmMmm](https://modrinth.com/mod/mmmmmmmmmmmm) | 13,889,144 | fabric | partial | 77 |
-| [Leaves Be Gone](https://modrinth.com/mod/leaves-be-gone) | 13,865,217 | fabric | needs a person | 13 |
-| [Smooth Scrolling](https://modrinth.com/mod/smooth-scroll) | 13,857,906 | fabric | needs a person | 24 |
-| [RightClickHarvest](https://modrinth.com/mod/rightclickharvest) | 13,716,655 | fabric | partial | 15 |
-| [Flashback](https://modrinth.com/mod/flashback) | 13,548,831 |  | can't port (license) | 0 |
-| [Subtle Effects](https://modrinth.com/mod/subtle-effects) | 13,531,373 |  | can't port (license) | 0 |
-| [FallingTree](https://modrinth.com/mod/fallingtree) | 13,499,585 | fabric | partial | 25 |
-| [ModernFix-mVUS](https://modrinth.com/mod/modernfix-mvus) | 13,409,523 | fabric | needs a person | 137 |
-| [Shoulder Surfing Reloaded](https://modrinth.com/mod/shoulder-surfing-reloaded) | 13,306,416 | fabric | needs a person | 69 |
-| [BCLib](https://modrinth.com/mod/bclib) | 13,270,074 | fabric | needs a person | 246 |
-| [Sodium Extras](https://modrinth.com/mod/sodium-extras) | 13,244,605 | fabric | partial | 17 |
-| [Connector Extras](https://modrinth.com/mod/connector-extras) | 13,119,862 | neoforge | partial | 1 |
-| [Resource Pack Overrides](https://modrinth.com/mod/resource-pack-overrides) | 13,087,835 | fabric | needs a person | 26 |
-| [GraveStone Mod](https://modrinth.com/mod/gravestone-mod) | 13,000,351 |  | can't port (license) | 0 |
-| [Villager Names](https://modrinth.com/mod/villager-names-serilum) | 12,998,770 |  | can't port (license) | 0 |
-| [Explorer's Compass](https://modrinth.com/mod/explorers-compass) | 12,998,349 |  | can't port (license) | 0 |
-| [Better Block Entities](https://modrinth.com/mod/better-block-entities) | 12,650,196 | fabric | needs a person | 132 |
-| [Rebind Narrator](https://modrinth.com/mod/rebind-narrator) | 12,582,938 | fabric | easy | 0 |
-| [XaeroPlus](https://modrinth.com/mod/xaeroplus) | 12,581,977 | fabric | needs a person | 108 |
-| [Friends&Foes (Fabric/Quilt)](https://modrinth.com/mod/friends-and-foes) | 12,534,271 |  | can't port (license) | 0 |
-| [AzureLib](https://modrinth.com/mod/azurelib) | 12,518,698 | fabric | needs a person | 122 |
-| [LootJS: KubeJS Addon](https://modrinth.com/mod/lootjs) | 12,432,665 | neoforge | needs a person | 134 |
-| [Respackopts](https://modrinth.com/mod/respackopts) | 12,389,456 | fabric | needs a person | 29 |
-| [Carpet](https://modrinth.com/mod/carpet) | 12,129,962 | fabric | needs a person | 560 |
-| [Diagonal Fences](https://modrinth.com/mod/diagonal-fences) | 12,072,287 | fabric | easy | 0 |
-| [Macaw's Windows](https://modrinth.com/mod/macaws-windows) | 12,045,976 |  | can't port (license) | 0 |
-| [Naturalist](https://modrinth.com/mod/naturalist) | 12,001,217 |  | can't port (license) | 0 |
-| [Do a Barrel Roll](https://modrinth.com/mod/do-a-barrel-roll) | 11,984,212 | fabric | needs a person | 32 |
-| [Advanced Netherite](https://modrinth.com/mod/advanced-netherite) | 11,984,009 |  | can't port (license) | 0 |
-| [Blur+](https://modrinth.com/mod/blur-plus) | 11,868,275 | fabric | partial | 6 |
-| [Macaw's Fences and Walls](https://modrinth.com/mod/macaws-fences-and-walls) | 11,830,751 | fabric | needs a person | 11 |
-| [Paxi](https://modrinth.com/mod/paxi) | 11,744,192 | fabric | needs a person | 15 |
-| [InventoryHUD+](https://modrinth.com/mod/inventoryhudplus) | 11,740,881 |  | can't port (license) | 0 |
-| [Highlight](https://modrinth.com/mod/highlight) | 11,478,995 | fabric | needs a person | 0 |
-| [UniLib](https://modrinth.com/mod/unilib) | 11,358,543 | fabric | needs a person | 53 |
-| [Cull Leaves](https://modrinth.com/mod/cull-leaves) | 11,341,657 | fabric | needs a person | 9 |
-| [Legendary Tooltips](https://modrinth.com/mod/legendary-tooltips) | 11,263,868 |  | can't port (license) | 0 |
-| [Beautify: Refabricated](https://modrinth.com/mod/beautify-refabricated) | 11,101,119 | fabric | needs a person | 51 |
-| [Neruina - Ticking Entity Fixer](https://modrinth.com/mod/neruina) | 11,087,322 | fabric | needs a person | 42 |
-| [Nature's Spirit](https://modrinth.com/mod/natures-spirit) | 11,027,704 |  | can't port (license) | 0 |
-| [Neat](https://modrinth.com/mod/neat) | 11,012,431 |  | can't port (license) | 0 |
-| [Starter Kit](https://modrinth.com/mod/starter-kit) | 10,981,510 |  | can't port (license) | 0 |
-| [Just Zoom](https://modrinth.com/mod/just-zoom) | 10,935,622 |  | can't port (license) | 0 |
-| [Crafting Tweaks](https://modrinth.com/mod/crafting-tweaks) | 10,920,343 |  | can't port (license) | 0 |
-| [Client Tweaks](https://modrinth.com/mod/client-tweaks) | 10,915,230 |  | can't port (license) | 0 |
-| [Overflowing Bars](https://modrinth.com/mod/overflowing-bars) | 10,884,079 | fabric | partial | 7 |
-| [uku's Armor HUD](https://modrinth.com/mod/ukus-armor-hud) | 10,855,316 | fabric | partial | 5 |
-| [Better Mods Button](https://modrinth.com/mod/better-mods-button) | 10,747,554 | neoforge | needs a person | 34 |
-| [Nuit Interop](https://modrinth.com/mod/nuit-interop) | 10,701,516 | fabric | partial | 39 |
-| [Stoneworks](https://modrinth.com/mod/stoneworks) | 10,683,788 | fabric | partial | 12 |
-| [Fast Paintings](https://modrinth.com/mod/fast-paintings) | 10,635,377 |  | can't port (license) | 0 |
-| [Fast Noise](https://modrinth.com/mod/zfastnoise) | 10,591,375 | fabric | needs a person | 34 |
-| [Iron Furnaces](https://modrinth.com/mod/iron-furnaces) | 10,479,953 | neoforge | needs a person | 51 |
-| [Hardcore Revival](https://modrinth.com/mod/hardcore-revival) | 10,333,090 |  | can't port (license) | 0 |
-| [Regions Unexplored](https://modrinth.com/mod/regions-unexplored) | 10,328,240 | fabric | needs a person | 246 |
-| [Ambient Environment](https://modrinth.com/mod/ambient-environment) | 10,155,709 | fabric | needs a person | 8 |
-| [Macaw's Bridges](https://modrinth.com/mod/macaws-bridges) | 10,070,120 |  | can't port (license) | 0 |
-| [AsyncParticles](https://modrinth.com/mod/asyncparticles) | 10,007,596 | fabric | needs a person | 108 |
-| [The Bumblezone - Fabric](https://modrinth.com/mod/the-bumblezone-fabric) | 9,994,280 |  | can't port (license) | 0 |
-| [No Resource Pack Warnings](https://modrinth.com/mod/no-resource-pack-warnings) | 9,992,059 | fabric | needs a person | 2 |
-| [Trading Post](https://modrinth.com/mod/trading-post) | 9,832,055 | fabric | partial | 40 |
-| [Just Enough Effect Descriptions (JEED)](https://modrinth.com/mod/just-enough-effect-descriptions-jeed) | 9,821,442 |  | can't port (license) | 0 |
-| [bad packets](https://modrinth.com/mod/badpackets) | 9,800,799 | fabric | needs a person | 13 |
-| [Chef's Delight - Farmer's Delight Villagers](https://modrinth.com/mod/chefs-delight) | 9,707,465 | fabric | partial | 22 |
-| [Traveler's Titles](https://modrinth.com/mod/travelers-titles) | 9,697,137 | fabric | partial | 16 |
-| [Immersive Melodies](https://modrinth.com/mod/immersive-melodies) | 9,599,344 | fabric | needs a person | 39 |
-| [Xaero Zoomout](https://modrinth.com/mod/xaero-zoomout) | 9,566,421 | fabric | needs a person | 0 |
-| [Stendhal](https://modrinth.com/mod/stendhal) | 9,475,027 |  | can't port (license) | 0 |
-| [Rechiseled](https://modrinth.com/mod/rechiseled) | 9,434,751 |  | can't port (license) | 0 |
-| [Villages&Pillages](https://modrinth.com/mod/villages-and-pillages) | 9,413,744 |  | can't port (license) | 0 |
-| [VillagersPlus](https://modrinth.com/mod/villagersplus) | 9,401,277 | fabric | needs a person | 94 |
-| [Item Borders](https://modrinth.com/mod/item-borders) | 9,307,409 |  | can't port (license) | 0 |
-| [Smooth Swapping](https://modrinth.com/mod/smooth-swapping) | 9,139,604 | fabric | partial | 24 |
-| [Not Enough Recipe Book [NERB]](https://modrinth.com/mod/notenoughrecipebook) | 9,007,783 |  | can't port (license) | 0 |
-| [Noxesium](https://modrinth.com/mod/noxesium) | 8,986,856 | fabric | needs a person | 150 |
-| [Animal Feeding Trough](https://modrinth.com/mod/animal_feeding_trough) | 8,851,077 | fabric | partial | 38 |
-| [Magnum Torch](https://modrinth.com/mod/magnum-torch) | 8,814,107 | fabric | partial | 18 |
-| [Particle Effects](https://modrinth.com/mod/particle-effects) | 8,778,727 |  | can't port (license) | 0 |
-| [Enchanting Infuser](https://modrinth.com/mod/enchanting-infuser) | 8,753,978 | fabric | partial | 64 |
-| [Just Enough Breeding (JEBr)](https://modrinth.com/mod/justenoughbreeding) | 8,678,509 | fabric | partial | 24 |
-| [Macaw's Doors](https://modrinth.com/mod/macaws-doors) | 8,656,964 | fabric | easy | 4 |
-| [AdoraBuild: Structures](https://modrinth.com/mod/adorabuild-structures) | 8,637,867 |  | can't port (license) | 0 |
-| [ViaFabricPlus](https://modrinth.com/mod/viafabricplus) | 8,616,418 | fabric | needs a person | 385 |
-| [Ageing Spawners](https://modrinth.com/mod/ageing-spawners) | 8,589,648 | neoforge | partial | 17 |
-| [Cool Rain](https://modrinth.com/mod/coolrain) | 8,563,929 |  | can't port (license) | 0 |
-| [Illager Invasion](https://modrinth.com/mod/illager-invasion) | 8,527,703 | fabric | needs a person | 234 |
-| [Macaw's Roofs](https://modrinth.com/mod/macaws-roofs) | 8,517,987 |  | can't port (license) | 0 |
-| [kennytvs-epic-force-close-loading-screen-mod-for-fabric](https://modrinth.com/mod/forcecloseworldloadingscreen) | 8,491,481 | fabric | needs a person | 25 |
-| [TslatEntityStatus](https://modrinth.com/mod/tslatentitystatus) | 8,488,395 | fabric | needs a person | 101 |
-| [GPUBooster](https://modrinth.com/mod/gputape) | 8,427,261 | fabric | needs a person | 11 |
-| [Custom Villager Trades](https://modrinth.com/mod/custom-villager-trades) | 8,421,164 |  | can't port (license) | 0 |
-| [Advanced Loot Info (ALI)](https://modrinth.com/mod/advanced-loot-info) | 8,416,860 | fabric | needs a person | 489 |
-| [Snow! Real Magic! ⛄](https://modrinth.com/mod/snow-real-magic) | 8,408,549 | fabric | needs a person | 156 |
-| [CobbleFurnies](https://modrinth.com/mod/cobblefurnies) | 8,406,116 | fabric | needs a person | 64 |
-| [Config Manager](https://modrinth.com/mod/configmanager) | 8,388,262 | fabric | easy | 0 |
-| [Status Effect Bars](https://modrinth.com/mod/status-effect-bars) | 8,343,026 | fabric | partial | 7 |
-| [Tweakeroo](https://modrinth.com/mod/tweakeroo) | 8,255,139 | fabric | needs a person | 171 |
-| [voxy](https://modrinth.com/mod/voxy) | 8,242,763 |  | can't port (license) | 0 |
-| [Emotecraft](https://modrinth.com/mod/emotecraft) | 8,241,452 | fabric | needs a person | 161 |
-| [FPS Reducer](https://modrinth.com/mod/fps-reducer) | 8,197,677 |  | can't port (license) | 0 |
-| [Crawl](https://modrinth.com/mod/crawl) | 8,095,163 | fabric | needs a person | 19 |
-| [Kambrik](https://modrinth.com/mod/kambrik) | 8,083,347 | fabric | needs a person | 140 |
-| [Serene Seasons](https://modrinth.com/mod/serene-seasons) | 8,017,459 |  | can't port (license) | 0 |
-| [Nyf's Spiders](https://modrinth.com/mod/nyfs-spiders) | 7,987,807 | fabric | needs a person | 37 |
-| [Drip Sounds](https://modrinth.com/mod/dripsounds) | 7,920,559 | fabric | partial | 1 |
-| [Macaw's Stairs](https://modrinth.com/mod/macaws-stairs) | 7,874,623 |  | can't port (license) | 0 |
-| [Immersive Armors](https://modrinth.com/mod/immersive-armors) | 7,841,005 | fabric | needs a person | 51 |
-| [Simple Rich Discord Presence](https://modrinth.com/mod/srdp) | 7,804,465 |  | can't port (license) | 0 |
-| [Punchy!](https://modrinth.com/mod/punchy-fpa) | 7,747,849 |  | can't port (license) | 0 |
-| [Full Brightness Toggle](https://modrinth.com/mod/full-brightness-toggle) | 7,738,852 |  | can't port (license) | 0 |
-| [Cave Dust](https://modrinth.com/mod/cave-dust) | 7,723,394 | fabric | partial | 16 |
-| [Macaw's Furniture](https://modrinth.com/mod/macaws-furniture) | 7,716,937 |  | can't port (license) | 0 |
-| [Better Archeology](https://modrinth.com/mod/better-archeology) | 7,712,064 | fabric | needs a person | 163 |
-| [Nvidium](https://modrinth.com/mod/nvidium) | 7,691,030 | fabric | needs a person | 25 |
-| [Library Ferret](https://modrinth.com/mod/library-ferret) | 7,670,878 |  | can't port (license) | 0 |
-| [Bartering Station](https://modrinth.com/mod/bartering-station) | 7,668,835 | fabric | partial | 34 |
-| [Auth Me](https://modrinth.com/mod/auth-me) | 7,636,774 | fabric | needs a person | 27 |
-| [Better Selection](https://modrinth.com/mod/better-selection) | 7,629,491 | fabric | easy | 0 |
-| [LAN World Plug-n-Play (mcwifipnp)](https://modrinth.com/mod/mcwifipnp) | 7,592,597 | fabric | needs a person | 65 |
-| [Wakes](https://modrinth.com/mod/wakes) | 7,584,985 | fabric | partial | 69 |
-| [AdventureZ](https://modrinth.com/mod/adventurez) | 7,576,157 | fabric | needs a person | 265 |
-| [Better Compatibility Checker](https://modrinth.com/mod/better-compatibility-checker) | 7,543,406 |  | can't port (license) | 0 |
-| [Chat Patches](https://modrinth.com/mod/chatpatches) | 7,442,499 | fabric | needs a person | 74 |
-| [Just Enough Resources (JER)](https://modrinth.com/mod/just-enough-resources-jer) | 7,366,046 |  | can't port (license) | 0 |
-| [Every Compat (Wood Good)](https://modrinth.com/mod/every-compat) | 7,314,864 |  | can't port (license) | 0 |
-| [Show Me Your Skin!](https://modrinth.com/mod/show-me-your-skin) | 7,302,452 | fabric | partial | 34 |
-| [Dynamic Surroundings](https://modrinth.com/mod/dynamicsurroundingsfabric) | 7,300,266 | fabric | needs a person | 296 |
-| [Explosive Enhancement](https://modrinth.com/mod/explosive-enhancement) | 7,292,120 | fabric | partial | 26 |
-| [Difficulty Lock](https://modrinth.com/mod/difficulty-lock) | 7,266,721 |  | can't port (license) | 0 |
-| [Trade Cycling](https://modrinth.com/mod/trade-cycling) | 7,223,742 |  | can't port (license) | 0 |
-| [SmartBrainLib](https://modrinth.com/mod/smartbrainlib) | 7,203,185 | fabric | needs a person | 111 |
-| [Nether Chested](https://modrinth.com/mod/nether-chested) | 7,197,645 | fabric | partial | 69 |
-| [WalksyLib](https://modrinth.com/mod/walksylib) | 7,189,279 | fabric | needs a person | 113 |
-| [Sit](https://modrinth.com/mod/bl4cks-sit) | 7,179,708 | fabric | partial | 13 |
-| [YDM's Weapon Master](https://modrinth.com/mod/weaponmaster) | 7,178,244 | fabric | partial | 44 |
-| [Bridging Mod](https://modrinth.com/mod/bridging-mod) | 7,165,407 | fabric | partial | 22 |
-| [Jump Over Fences](https://modrinth.com/mod/jump-over-fences) | 7,159,990 | fabric | partial | 12 |
-| [Configured Defaults](https://modrinth.com/mod/configured-defaults) | 7,133,696 | fabric | needs a person | 0 |
-| [MiniHUD](https://modrinth.com/mod/minihud) | 7,125,695 | fabric | needs a person | 204 |
-| [Combat Roll](https://modrinth.com/mod/combat-roll) | 7,052,315 | fabric | partial | 24 |
-| [KleeSlabs](https://modrinth.com/mod/kleeslabs) | 7,015,186 |  | can't port (license) | 0 |
-| [Camera Overhaul](https://modrinth.com/mod/cameraoverhaul) | 7,004,484 | fabric | partial | 5 |
-| [TrashSlot](https://modrinth.com/mod/trashslot) | 6,998,139 |  | can't port (license) | 0 |
-| [Immersive UI](https://modrinth.com/mod/immersive-ui) | 6,929,239 |  | can't port (license) | 0 |
-| [Fast Scrolling](https://modrinth.com/mod/fast-scrolling) | 6,879,348 | fabric | needs a person | 0 |
-| [Sodium Options Mod Compat](https://modrinth.com/mod/sodium-options-mod-compat) | 6,806,278 |  | can't port (license) | 0 |
-| [Sawmill](https://modrinth.com/mod/universal-sawmill) | 6,781,371 |  | can't port (license) | 0 |
-| [Client Sort](https://modrinth.com/mod/clientsort) | 6,774,497 | fabric | partial | 56 |
-| [Explorations](https://modrinth.com/mod/explorations) | 6,749,061 |  | can't port (license) | 0 |
-| [YUNG's Menu Tweaks](https://modrinth.com/mod/yungs-menu-tweaks) | 6,747,683 | fabric | partial | 6 |
-| [Roughly Enough Professions (REP)](https://modrinth.com/mod/roughly-enough-professions-rep) | 6,744,022 | fabric | partial | 8 |
-| [Tool Stats](https://modrinth.com/mod/tool-stats) | 6,730,671 | fabric | partial | 2 |
-| [True Ending - Ender Dragon Overhaul](https://modrinth.com/mod/true-ending) | 6,715,742 |  | can't port (license) | 0 |
-| [Cape Provider](https://modrinth.com/mod/cape-provider) | 6,668,948 | fabric | needs a person | 60 |
-| [Sodium Leaf Culling](https://modrinth.com/mod/sodiumleafculling) | 6,624,776 | fabric | partial | 3 |
-| [Spell Engine](https://modrinth.com/mod/spell-engine) | 6,551,989 | fabric | needs a person | 285 |
-| [Create: Enchantment Industry](https://modrinth.com/mod/create-enchantment-industry) | 6,549,471 | fabric | needs a person | 148 |
-| [Applied Energistics 2](https://modrinth.com/mod/ae2) | 6,543,969 |  | can't port (license) | 0 |
-| [End Remastered](https://modrinth.com/mod/endrem) | 6,516,862 | fabric | needs a person | 36 |
-| [Krypton Reno](https://modrinth.com/mod/krypton-fnp) | 6,488,118 | neoforge | needs a person | 33 |
-| [Exordium](https://modrinth.com/mod/exordium) | 6,450,018 | fabric | needs a person | 9 |
-| [Held Item Info](https://modrinth.com/mod/held-item-info) | 6,381,565 | fabric | partial | 34 |
-| [Cobweb](https://modrinth.com/mod/cobweb) | 6,365,046 |  | can't port (license) | 0 |
-| [Animatica Refabricated](https://modrinth.com/mod/animaticarefabricated) | 6,359,400 | fabric | needs a person | 20 |
-| [Spell Power Attributes](https://modrinth.com/mod/spell-power) | 6,268,491 | fabric | needs a person | 38 |
-| [Simple Hats](https://modrinth.com/mod/simple-hats) | 6,259,207 |  | can't port (license) | 0 |
-| [Falling Leaves (NeoForge/Forge)](https://modrinth.com/mod/fallingleavesforge) | 6,253,237 | neoforge | needs a person | 45 |
-| [Hold My Items](https://modrinth.com/mod/hold-my-items) | 6,245,786 |  | can't port (license) | 0 |
-| [Jade Addons (Neo/Forge)](https://modrinth.com/mod/jade-addons-forge) | 6,223,727 |  | can't port (license) | 0 |
-| [Gnetum](https://modrinth.com/mod/gnetum) | 6,198,496 | fabric | needs a person | 37 |
-| [Camera Utils](https://modrinth.com/mod/camera-utils) | 6,192,885 |  | can't port (license) | 0 |
-| [Fadeless](https://modrinth.com/mod/fadeless) | 6,175,960 | fabric | partial | 7 |
-| [SecurityCraft](https://modrinth.com/mod/security-craft) | 6,121,762 | neoforge | needs a person | 621 |
-| [From The Fog](https://modrinth.com/mod/from-the-fog) | 6,119,099 |  | can't port (license) | 0 |
-| [Music Notification](https://modrinth.com/mod/music-notification) | 6,101,646 | fabric | needs a person | 59 |
-| [Ecologics](https://modrinth.com/mod/ecologics) | 6,093,230 |  | can't port (license) | 0 |
-| [Sophisticated Storage](https://modrinth.com/mod/sophisticated-storage) | 6,039,403 |  | can't port (license) | 0 |
-| [Particular ✨ Reforged](https://modrinth.com/mod/particular-reforged) | 6,032,383 | fabric | needs a person | 99 |
-| [In-Game Account Switcher](https://modrinth.com/mod/in-game-account-switcher) | 6,021,090 | fabric | needs a person | 50 |
-| [Redirected](https://modrinth.com/mod/redirected) | 5,997,099 | fabric | needs a person | 22 |
-| [Snowy Spirit](https://modrinth.com/mod/snowy-spirit) | 5,992,416 |  | can't port (license) | 0 |
-| [Visuality: Reforged](https://modrinth.com/mod/visuality-forge) | 5,974,406 | neoforge | needs a person | 44 |
-| [Easy Shulker Boxes](https://modrinth.com/mod/easy-shulker-boxes) | 5,972,018 | fabric | easy | 1 |
-| [Macaw's Paths and Pavings](https://modrinth.com/mod/macaws-paths-and-pavings) | 5,932,443 | fabric | easy | 0 |
-| [Better F1 Reborn](https://modrinth.com/mod/better-f1-reborn) | 5,852,471 | fabric | needs a person | 1 |
-| [Better Clouds](https://modrinth.com/mod/better-clouds) | 5,842,582 | fabric | needs a person | 121 |
-| [Better Days](https://modrinth.com/mod/betterdays) | 5,821,838 | fabric | partial | 24 |
-| [Promenade](https://modrinth.com/mod/promenade) | 5,789,972 |  | can't port (license) | 0 |
-| [Wizards (RPG Series)](https://modrinth.com/mod/wizards) | 5,763,670 |  | can't port (license) | 0 |
-| [The Graveyard (Fabric/Neoforge)](https://modrinth.com/mod/the-graveyard-fabric) | 5,731,839 | fabric | needs a person | 405 |
-| [Guard Villagers (Fabric/Quilt)](https://modrinth.com/mod/guard-villagers-fabricquilt) | 5,676,823 | fabric | needs a person | 127 |
-| [Silk](https://modrinth.com/mod/silk) | 5,662,205 | fabric | needs a person | 0 |
-| [MaFgLib](https://modrinth.com/mod/mafglib) | 5,653,359 | neoforge | needs a person | 370 |
-| [DragonLoot](https://modrinth.com/mod/dragonloot) | 5,631,802 | fabric | partial | 49 |
-| [Mindful Darkness](https://modrinth.com/mod/mindful-darkness) | 5,618,348 | fabric | partial | 23 |
-| [Immersive Paintings](https://modrinth.com/mod/immersive-paintings) | 5,611,090 | fabric | partial | 51 |
-| [Search on MCMOD](https://modrinth.com/mod/search-on-mcmod) | 5,606,611 | fabric | easy | 1 |
-| [Wraith Waystones](https://modrinth.com/mod/fwaystones) | 5,606,551 | fabric | partial | 65 |
-| [Just Enough Professions (JEP)](https://modrinth.com/mod/just-enough-professions-jep) | 5,599,571 | fabric | partial | 8 |
-| [Structure Gel API](https://modrinth.com/mod/structure-gel-api) | 5,599,044 |  | can't port (license) | 0 |
-| [Marlow's Crystal Optimizer](https://modrinth.com/mod/marlow-crystal-optimizer) | 5,546,509 | fabric | partial | 10 |
-| [Elytra Trims](https://modrinth.com/mod/elytra-trims) | 5,541,186 | fabric | needs a person | 102 |
-| [CC: Tweaked](https://modrinth.com/mod/cc-tweaked) | 5,511,348 |  | can't port (license) | 0 |
-| [VulkanMod](https://modrinth.com/mod/vulkanmod) | 5,508,283 | fabric | needs a person | 242 |
-| [Macaw's Paintings](https://modrinth.com/mod/macaws-paintings) | 5,502,003 |  | can't port (license) | 0 |
-| [Runes](https://modrinth.com/mod/runes) | 5,473,236 |  | can't port (license) | 0 |
-| [Chat Tools](https://modrinth.com/mod/chat-tools) | 5,463,552 | fabric | partial | 79 |
-| [Kaleidoscope World Liquor](https://modrinth.com/mod/kaleidoscope-world-liquor) | 5,415,635 |  | can't port (license) | 0 |
-| [Extreme sound muffler](https://modrinth.com/mod/extreme_sound_muffler) | 5,391,168 | fabric | partial | 33 |
-| [Ranged Weapon API](https://modrinth.com/mod/ranged-weapon-api) | 5,387,602 | fabric | needs a person | 27 |
-| [Mutant Monsters](https://modrinth.com/mod/mutant-monsters) | 5,374,716 | fabric | needs a person | 293 |
-| [Reacharound](https://modrinth.com/mod/reacharound) | 5,364,800 |  | can't port (license) | 0 |
-| [lazy-language-loader](https://modrinth.com/mod/lazy-language-loader) | 5,330,761 | fabric | needs a person | 5 |
-| [More Delight (for Farmer's Delight)](https://modrinth.com/mod/more-delight) | 5,316,734 | fabric | easy | 0 |
-| [Skyblocker • Hypixel Skyblock](https://modrinth.com/mod/skyblocker-liap) | 5,306,309 | fabric | needs a person | 547 |
-| [Friends&Foes (Forge/NeoForge)](https://modrinth.com/mod/friends-and-foes-forge) | 5,300,618 |  | can't port (license) | 0 |
-| [BedrockIfy](https://modrinth.com/mod/bedrockify) | 5,273,773 |  | can't port (license) | 0 |
-| [TotemCounter](https://modrinth.com/mod/totemcounter) | 5,227,436 | fabric | partial | 12 |
-| [Macaw's Trapdoors](https://modrinth.com/mod/macaws-trapdoors) | 5,187,232 | fabric | easy | 1 |
-| [SkyHanni for Hypixel SkyBlock](https://modrinth.com/mod/skyhanni) | 5,185,240 | fabric | needs a person | 412 |
-| [Structure Pool API](https://modrinth.com/mod/structure-pool-api) | 5,175,258 | fabric | partial | 6 |
-| [FPS - Display](https://modrinth.com/mod/fpsdisplay) | 5,172,740 | fabric | partial | 11 |
-| [Ok Zoomer - It's Zoom!](https://modrinth.com/mod/ok-zoomer) | 5,164,069 |  | can't port (license) | 0 |
-| [Entity View Distance](https://modrinth.com/mod/entity-view-distance) | 5,052,821 | fabric | partial | 32 |
-| [Huge Structure Blocks](https://modrinth.com/mod/huge-structure-blocks) | 5,029,046 | fabric | needs a person | 6 |
-| [Yuushya Townscape](https://modrinth.com/mod/yuushya-townscape) | 5,004,779 |  | can't port (license) | 0 |
-| [Net Music](https://modrinth.com/mod/net-music) | 5,000,832 |  | can't port (license) | 0 |
-| [VoidZ](https://modrinth.com/mod/voidz) | 4,970,694 | fabric | partial | 30 |
-| [Jade Addons (Fabric)](https://modrinth.com/mod/jade-addons-fabric) | 4,928,994 |  | can't port (license) | 0 |
-| [Man of Many Planes](https://modrinth.com/mod/man-of-many-planes) | 4,925,270 |  | can't port (license) | 0 |
-| [No Chat Restrictions](https://modrinth.com/mod/no-chat-restrictions) | 4,923,095 | fabric | needs a person | 5 |
-| [Corpse](https://modrinth.com/mod/corpse) | 4,922,983 |  | can't port (license) | 0 |
-| [Better Tridents](https://modrinth.com/mod/better-tridents) | 4,918,477 | fabric | needs a person | 57 |
-| [Jewelry (RPG Series)](https://modrinth.com/mod/jewelry) | 4,891,764 |  | can't port (license) | 0 |
-| [Thermoo](https://modrinth.com/mod/thermoo) | 4,886,756 | fabric | needs a person | 88 |
-| [Pufferfish's Skills](https://modrinth.com/mod/skills) | 4,881,511 |  | can't port (license) | 0 |
-| [PlayerRevive](https://modrinth.com/mod/playerrevive) | 4,880,600 | neoforge | partial | 41 |
-| [Dark Loading Screen](https://modrinth.com/mod/dark-loading-screen) | 4,869,697 | fabric | needs a person | 15 |
-| [Prefab](https://modrinth.com/mod/prefab) | 4,865,442 | fabric | needs a person | 125 |
-| [Colorful Hearts](https://modrinth.com/mod/colorful-hearts) | 4,859,930 | fabric | partial | 26 |
-| [Toni's Immersive Lanterns](https://modrinth.com/mod/immersive-lanterns) | 4,857,676 |  | can't port (license) | 0 |
-| [Fragmentum](https://modrinth.com/mod/fragmentum) | 4,850,504 |  | can't port (license) | 0 |
-| [Nicer Skies](https://modrinth.com/mod/nicer-skies) | 4,823,965 | fabric | needs a person | 35 |
-| [Macaw's Holidays](https://modrinth.com/mod/macaws-holidays) | 4,822,693 |  | can't port (license) | 0 |
-| [Shield Statuses](https://modrinth.com/mod/shield-statuses) | 4,814,652 | fabric | needs a person | 17 |
-| [Snow](https://modrinth.com/mod/snow) | 4,809,661 |  | can't port (license) | 0 |
-| [Detail Armor Bar Reconstructed](https://modrinth.com/mod/detail-armor-bar-reconstructed) | 4,807,574 | fabric | needs a person | 17 |
-| [YUNG's Cave Biomes](https://modrinth.com/mod/yungs-cave-biomes) | 4,801,742 |  | can't port (license) | 0 |
-| [Move Subtitles](https://modrinth.com/mod/move-subtitles) | 4,796,023 | fabric | easy | 0 |
-| [Frostiful](https://modrinth.com/mod/frostiful) | 4,773,636 | fabric | needs a person | 305 |
-| [Common Network](https://modrinth.com/mod/common-network) | 4,766,099 | fabric | partial | 13 |
-| [Sounds Be Gone!](https://modrinth.com/mod/soundsbegone) | 4,746,435 | fabric | partial | 9 |
-| [Polymer](https://modrinth.com/mod/polymer) | 4,741,919 | fabric | needs a person | 0 |
-| [Carved Wood](https://modrinth.com/mod/carved-wood) | 4,727,879 |  | can't port (license) | 0 |
-| [Dungeons and Taverns Ancient City Overhaul](https://modrinth.com/mod/dungeons-and-taverns-ancient-city-overhaul) | 4,720,328 |  | can't port (license) | 0 |
-| [L2 Library](https://modrinth.com/mod/l2library) | 4,671,343 | neoforge | easy | 0 |
-| [Better Than Mending](https://modrinth.com/mod/better-than-mending) | 4,647,271 | fabric | partial | 3 |
-| [ToadLib](https://modrinth.com/mod/toadlib) | 4,613,271 | fabric | partial | 53 |
-| [Longer Chat History](https://modrinth.com/mod/longer-chat-history) | 4,605,271 |  | can't port (license) | 0 |
-| [Distraction Free Recipes (EMI / REI / JEI)](https://modrinth.com/mod/distraction-free-recipes) | 4,528,954 |  | can't port (license) | 0 |
-| [Diagonal Walls](https://modrinth.com/mod/diagonal-walls) | 4,519,918 | fabric | easy | 0 |
-| [Moar Concrete](https://modrinth.com/mod/moar-concrete) | 4,514,223 | fabric | partial | 11 |
-| [Status Effect Timer](https://modrinth.com/mod/statuseffecttimer) | 4,508,692 | fabric | easy | 0 |
-| [Diagonal Windows](https://modrinth.com/mod/diagonal-windows) | 4,500,605 | fabric | easy | 0 |
-| [Storage Drawers](https://modrinth.com/mod/storagedrawers) | 4,483,018 | fabric | needs a person | 141 |
-| [Universal Bone Meal](https://modrinth.com/mod/universal-bone-meal) | 4,471,617 | fabric | needs a person | 58 |
-| [Accurate Block Placement Reborn](https://modrinth.com/mod/accurate-block-placement-reborn) | 4,464,678 | fabric | partial | 20 |
-| [WTHIT](https://modrinth.com/mod/wthit) | 4,460,237 |  | can't port (license) | 0 |
-| [Server Pinger Fixer](https://modrinth.com/mod/serverpingerfixer) | 4,438,104 | fabric | needs a person | 0 |
-| [MezzConfig](https://modrinth.com/mod/mezzconfig) | 4,420,210 | fabric | easy | 3 |
-| [LibZ](https://modrinth.com/mod/libz) | 4,408,944 | fabric | partial | 14 |
-| [Macaw's Lights and Lamps](https://modrinth.com/mod/macaws-lights-and-lamps) | 4,407,275 |  | can't port (license) | 0 |
-| [MacOS Input Fixes](https://modrinth.com/mod/macos-input-fixes) | 4,383,487 | fabric | needs a person | 0 |
-| [Shield Fixes](https://modrinth.com/mod/complete-shield-fixes) | 4,352,029 | fabric | partial | 5 |
-| [The Bumblezone - NeoForge/Forge](https://modrinth.com/mod/the-bumblezone) | 4,351,164 |  | can't port (license) | 0 |
-| [No Telemetry](https://modrinth.com/mod/no-telemetry) | 4,337,077 | fabric | needs a person | 5 |
-| [Medieval Buildings](https://modrinth.com/mod/medieval-buildings) | 4,330,245 |  | can't port (license) | 0 |
-| [MCA Reborn](https://modrinth.com/mod/minecraft-comes-alive-reborn) | 4,309,494 |  | error: response too big for into_string | 0 |
-| [Grind enchantments](https://modrinth.com/mod/grind-enchantments) | 4,276,253 | fabric | partial | 37 |
-| [BetterHurtCam](https://modrinth.com/mod/betterhurtcam) | 4,273,853 | fabric | easy | 0 |
-| [Plasmo Voice](https://modrinth.com/mod/plasmo-voice) | 4,256,072 | fabric | needs a person | 173 |
-| [Joy of Painting](https://modrinth.com/mod/joy-of-painting) | 4,200,588 | fabric | partial | 58 |
-| [CraterLib](https://modrinth.com/mod/craterlib) | 4,182,151 | fabric | needs a person | 72 |
-| [Armor Statues](https://modrinth.com/mod/armor-statues) | 4,175,520 | fabric | partial | 12 |
-| [Fast Item Frames](https://modrinth.com/mod/fast-item-frames) | 4,169,960 | fabric | needs a person | 77 |
-| [Better ModList](https://modrinth.com/mod/better-modlist) | 4,152,940 | neoforge | needs a person | 115 |
-| [Female Gender Mod](https://modrinth.com/mod/female-gender) | 4,151,283 | fabric | needs a person | 152 |
-| [Faux Custom Entity Data](https://modrinth.com/mod/faux-custom-entity-data) | 4,142,440 | fabric | easy | 0 |
-| [Autochef's Delight](https://modrinth.com/mod/autochefs-delight) | 4,119,884 |  | can't port (license) | 0 |
-| [Lighty](https://modrinth.com/mod/lighty) | 4,113,313 | fabric | needs a person | 40 |
-| [TalkBubbles](https://modrinth.com/mod/talkbubbles) | 4,100,960 | fabric | needs a person | 24 |
+| [Fabric API](https://modrinth.com/mod/fabric-api) | 299,092,013 | fabric | needs a person | 0 |
+| [Sodium](https://modrinth.com/mod/sodium) | 262,699,935 |  | can't port (license) | 0 |
+| [Iris Shaders](https://modrinth.com/mod/iris) | 201,297,179 | fabric | needs a person | 325 |
+| [Entity Culling](https://modrinth.com/mod/entityculling) | 197,817,061 |  | can't port (license) | 0 |
+| [Cloth Config API](https://modrinth.com/mod/cloth-config) | 193,044,981 | fabric | needs a person | 327 |
+| [FerriteCore](https://modrinth.com/mod/ferrite-core) | 174,005,497 | fabric | needs a person | 8 |
+| [Mod Menu](https://modrinth.com/mod/modmenu) | 167,665,348 | fabric | needs a person | 122 |
+| [Lithium](https://modrinth.com/mod/lithium) | 150,278,802 | fabric | needs a person | 215 |
+| [ImmediatelyFast](https://modrinth.com/mod/immediatelyfast) | 143,467,931 | fabric | needs a person | 72 |
+| [YetAnotherConfigLib (YACL)](https://modrinth.com/mod/yacl) | 140,125,664 | fabric | needs a person | 399 |
+| [Fabric Language Kotlin](https://modrinth.com/mod/fabric-language-kotlin) | 135,671,873 | fabric | needs a person | 0 |
+| [Xaero's Minimap](https://modrinth.com/mod/xaeros-minimap) | 124,122,888 |  | can't port (license) | 0 |
+| [[ETF] Entity Texture Features](https://modrinth.com/mod/entitytexturefeatures) | 115,538,712 | fabric | needs a person | 141 |
+| [Architectury API](https://modrinth.com/mod/architectury-api) | 112,353,854 | fabric | needs a person | 198 |
+| [VeinMiner](https://modrinth.com/mod/veinminer) | 112,207,611 | fabric | partial | 11 |
+| [Sodium Extra](https://modrinth.com/mod/sodium-extra) | 111,495,096 | fabric | needs a person | 93 |
+| [[EMF] Entity Model Features](https://modrinth.com/mod/entity-model-features) | 109,568,645 | fabric | needs a person | 95 |
+| [Xaero's World Map](https://modrinth.com/mod/xaeros-world-map) | 109,089,296 |  | can't port (license) | 0 |
+| [AppleSkin](https://modrinth.com/mod/appleskin) | 102,604,547 | fabric | partial | 20 |
+| [Not Enough Animations](https://modrinth.com/mod/not-enough-animations) | 97,509,308 |  | can't port (license) | 0 |
+| [Reese's Sodium Options](https://modrinth.com/mod/reeses-sodium-options) | 91,749,103 | fabric | partial | 26 |
+| [Just Enough Items (JEI)](https://modrinth.com/mod/jei) | 88,681,189 | fabric | needs a person | 267 |
+| [3D Skin Layers](https://modrinth.com/mod/3dskinlayers) | 87,505,794 |  | can't port (license) | 0 |
+| [ModernFix](https://modrinth.com/mod/modernfix) | 86,878,165 | neoforge | needs a person | 178 |
+| [VeinMiner Hotkey](https://modrinth.com/mod/veinminer-client) | 83,403,270 | fabric | easy | 1 |
+| [Continuity](https://modrinth.com/mod/continuity) | 82,600,420 | fabric | needs a person | 79 |
+| [Geckolib](https://modrinth.com/mod/geckolib) | 80,839,795 | fabric | needs a person | 136 |
+| [Simple Voice Chat](https://modrinth.com/mod/simple-voice-chat) | 79,684,489 |  | can't port (license) | 0 |
+| [Text Placeholder API](https://modrinth.com/mod/placeholder-api) | 79,258,524 | fabric | needs a person | 69 |
+| [More Culling](https://modrinth.com/mod/moreculling) | 78,607,300 | fabric | needs a person | 83 |
+| [Jade 🔍](https://modrinth.com/mod/jade) | 76,479,234 |  | can't port (license) | 0 |
+| [Zoomify (Zoom)](https://modrinth.com/mod/zoomify) | 75,295,361 | fabric | needs a person | 33 |
+| [Dynamic FPS](https://modrinth.com/mod/dynamic-fps) | 74,875,941 | fabric | easy | 0 |
+| [Forge Config API Port](https://modrinth.com/mod/forge-config-api-port) | 73,978,498 | fabric | needs a person | 52 |
+| [Collective](https://modrinth.com/mod/collective) | 73,537,319 |  | can't port (license) | 0 |
+| [FancyMenu](https://modrinth.com/mod/fancymenu) | 72,087,852 |  | can't port (license) | 0 |
+| [Puzzles Lib](https://modrinth.com/mod/puzzles-lib) | 68,722,620 | fabric | needs a person | 592 |
+| [Konkrete](https://modrinth.com/mod/konkrete) | 67,810,802 | fabric | partial | 4 |
+| [Mouse Tweaks](https://modrinth.com/mod/mouse-tweaks) | 67,097,144 | fabric | partial | 11 |
+| [Balm](https://modrinth.com/mod/balm) | 66,643,468 |  | can't port (license) | 0 |
+| [LambDynamicLights - Dynamic Lights](https://modrinth.com/mod/lambdynamiclights) | 66,231,638 |  | can't port (license) | 0 |
+| [No Chat Reports](https://modrinth.com/mod/no-chat-reports) | 63,890,844 | fabric | needs a person | 62 |
+| [Sound Physics Remastered](https://modrinth.com/mod/sound-physics-remastered) | 58,791,965 | fabric | partial | 32 |
+| [CreativeCore](https://modrinth.com/mod/creativecore) | 57,608,113 | fabric | partial | 156 |
+| [Kotlin for Forge](https://modrinth.com/mod/kotlin-for-forge) | 56,331,473 |  | error: no fabric.mod.json or neoforge.mods.toml: Hopper reads Fabric and NeoForge mods | 0 |
+| [Melody](https://modrinth.com/mod/melody) | 54,885,229 | fabric | partial | 1 |
+| [Chat Heads](https://modrinth.com/mod/chat-heads) | 54,784,969 | fabric | needs a person | 49 |
+| [oωo (owo-lib)](https://modrinth.com/mod/owo-lib) | 52,638,504 | fabric | needs a person | 280 |
+| [Bookshelf](https://modrinth.com/mod/bookshelf-lib) | 50,489,138 | fabric | needs a person | 92 |
+| [Essential Mod](https://modrinth.com/mod/essential) | 50,458,962 |  | can't port (license) | 0 |
+| [BadOptimizations](https://modrinth.com/mod/badoptimizations) | 50,433,344 | fabric | needs a person | 26 |
+| [Krypton](https://modrinth.com/mod/krypton) | 46,873,313 | fabric | needs a person | 9 |
+| [Fzzy Config](https://modrinth.com/mod/fzzy-config) | 46,570,348 |  | can't port (license) | 0 |
+| [Language Reload](https://modrinth.com/mod/language-reload) | 45,745,934 | fabric | needs a person | 39 |
+| [Moonlight Lib](https://modrinth.com/mod/moonlight) | 44,864,241 |  | can't port (license) | 0 |
+| [TerraBlender](https://modrinth.com/mod/terrablender) | 44,863,896 | fabric | needs a person | 48 |
+| [Clumps](https://modrinth.com/mod/clumps) | 44,653,592 | fabric | needs a person | 5 |
+| [Searchables](https://modrinth.com/mod/searchables) | 44,392,441 | fabric | easy | 1 |
+| [Controlling](https://modrinth.com/mod/controlling) | 44,233,616 | fabric | partial | 14 |
+| [Concurrent Chunk Management Engine (Fabric)](https://modrinth.com/mod/c2me-fabric) | 43,635,661 | fabric | needs a person | 3 |
+| [Inventory Profiles Next](https://modrinth.com/mod/inventory-profiles-next) | 43,363,791 | fabric | needs a person | 99 |
+| [Shulker Box Tooltip](https://modrinth.com/mod/shulkerboxtooltip) | 43,032,872 | fabric | partial | 86 |
+| [AmbientSounds](https://modrinth.com/mod/ambientsounds) | 42,439,372 | fabric | partial | 33 |
+| [Presence Footsteps](https://modrinth.com/mod/presence-footsteps) | 42,429,430 |  | can't port (license) | 0 |
+| [Enchantment Descriptions](https://modrinth.com/mod/enchantment-descriptions) | 41,216,260 | fabric | partial | 2 |
+| [Debugify](https://modrinth.com/mod/debugify) | 40,811,064 | fabric | needs a person | 68 |
+| [MaLiLib](https://modrinth.com/mod/malilib) | 40,578,821 | fabric | needs a person | 351 |
+| [Biomes O' Plenty](https://modrinth.com/mod/biomes-o-plenty) | 39,640,991 |  | can't port (license) | 0 |
+| [Distant Horizons](https://modrinth.com/mod/distanthorizons) | 39,291,814 | fabric | needs a person | 219 |
+| [Iceberg](https://modrinth.com/mod/iceberg) | 39,182,055 |  | can't port (license) | 0 |
+| [Resourceful Lib](https://modrinth.com/mod/resourceful-lib) | 38,630,116 | fabric | partial | 108 |
+| [Patchouli](https://modrinth.com/mod/patchouli) | 38,120,248 |  | can't port (license) | 0 |
+| [YUNG's API](https://modrinth.com/mod/yungs-api) | 37,827,756 | fabric | needs a person | 164 |
+| [libIPN](https://modrinth.com/mod/libipn) | 37,781,036 | fabric | needs a person | 89 |
+| [BetterF3](https://modrinth.com/mod/betterf3) | 37,418,471 | fabric | needs a person | 60 |
+| [SuperMartijn642's Config Lib](https://modrinth.com/mod/supermartijn642s-config-lib) | 35,146,356 |  | can't port (license) | 0 |
+| [Cherished Worlds](https://modrinth.com/mod/cherished-worlds) | 35,011,202 | fabric | needs a person | 35 |
+| [Curios API](https://modrinth.com/mod/curios) | 34,885,210 | neoforge | needs a person | 159 |
+| [CoroUtil](https://modrinth.com/mod/coroutil) | 33,254,639 |  | can't port (license) | 0 |
+| [Packet Fixer](https://modrinth.com/mod/packet-fixer) | 32,529,181 | fabric | needs a person | 1 |
+| [MidnightLib](https://modrinth.com/mod/midnightlib) | 32,353,621 | fabric | partial | 20 |
+| [Forgified Fabric API](https://modrinth.com/mod/forgified-fabric-api) | 31,797,104 | neoforge | needs a person | 0 |
+| [Visuality](https://modrinth.com/mod/visuality) | 31,795,302 | fabric | needs a person | 20 |
+| [More Chat History](https://modrinth.com/mod/morechathistory) | 31,197,247 | fabric | partial | 0 |
+| [Cubes Without Borders](https://modrinth.com/mod/cubes-without-borders) | 31,186,259 | fabric | partial | 11 |
+| [Euphoria Patches](https://modrinth.com/mod/euphoria-patches) | 30,889,314 | fabric | needs a person | 26 |
+| [Supplementaries](https://modrinth.com/mod/supplementaries) | 30,074,940 |  | can't port (license) | 0 |
+| [Remove Reloading Screen](https://modrinth.com/mod/rrls) | 29,648,368 | fabric | needs a person | 74 |
+| [Litematica](https://modrinth.com/mod/litematica) | 29,146,483 | fabric | needs a person | 335 |
+| [Waystones](https://modrinth.com/mod/waystones) | 29,028,865 |  | can't port (license) | 0 |
+| [Carry On](https://modrinth.com/mod/carry-on) | 28,931,308 | fabric | needs a person | 63 |
+| [Falling Leaves](https://modrinth.com/mod/fallingleaves) | 28,810,272 | fabric | needs a person | 41 |
+| [OptiGUI](https://modrinth.com/mod/optigui) | 28,797,091 | fabric | needs a person | 41 |
+| [Better Advancements](https://modrinth.com/mod/better-advancements) | 28,531,950 |  | can't port (license) | 0 |
+| [Nature's Compass](https://modrinth.com/mod/natures-compass) | 28,413,635 |  | can't port (license) | 0 |
+| [Puzzle](https://modrinth.com/mod/puzzle) | 28,321,394 | fabric | needs a person | 20 |
+| [Resourceful Config](https://modrinth.com/mod/resourceful-config) | 28,046,260 | fabric | partial | 49 |
+| [Sinytra Connector](https://modrinth.com/mod/connector) | 28,024,959 | neoforge | needs a person | 25 |
+| [Roughly Enough Items (REI)](https://modrinth.com/mod/rei) | 27,960,939 | fabric | needs a person | 231 |
+| [Visual Workbench](https://modrinth.com/mod/visual-workbench) | 27,889,252 | fabric | partial | 28 |
+| [e4mc](https://modrinth.com/mod/e4mc) | 27,768,039 | fabric | needs a person | 33 |
+| [Fast IP Ping](https://modrinth.com/mod/fast-ip-ping) | 27,089,555 | fabric | partial | 0 |
+| [Lithostitched](https://modrinth.com/mod/lithostitched) | 26,861,553 | fabric | needs a person | 266 |
+| [Sodium Shadowy Path Blocks (SSPB)](https://modrinth.com/mod/sodium-shadowy-path-blocks) | 26,453,291 | fabric | needs a person | 8 |
+| [Let Me Despawn](https://modrinth.com/mod/lmd) | 26,383,856 | fabric | partial | 8 |
+| [Better Mount HUD](https://modrinth.com/mod/better-mount-hud) | 26,311,730 | fabric | easy | 1 |
+| [Controlify (Controller support)](https://modrinth.com/mod/controlify) | 26,285,705 | fabric | needs a person | 272 |
+| [GlitchCore](https://modrinth.com/mod/glitchcore) | 26,112,214 |  | can't port (license) | 0 |
+| [FastQuit](https://modrinth.com/mod/fastquit) | 26,019,993 | fabric | needs a person | 18 |
+| [CustomSkinLoader](https://modrinth.com/mod/customskinloader) | 25,762,788 | fabric | needs a person | 6 |
+| [Athena](https://modrinth.com/mod/athena-ctm) | 25,569,555 | fabric | needs a person | 81 |
+| [Capes](https://modrinth.com/mod/capes) | 25,464,682 | fabric | partial | 39 |
+| [Chat Animation [Smooth Chat]](https://modrinth.com/mod/chatanimation) | 25,351,059 | fabric | needs a person | 5 |
+| [Your Options Shall Be Respected (YOSBR)](https://modrinth.com/mod/yosbr) | 25,269,525 | fabric | needs a person | 0 |
+| [spark](https://modrinth.com/mod/spark) | 25,239,889 | fabric | partial | 29 |
+| [Physics Mod](https://modrinth.com/mod/physicsmod) | 25,064,308 |  | can't port (license) | 0 |
+| [Comforts](https://modrinth.com/mod/comforts) | 25,047,335 | fabric | needs a person | 76 |
+| [Lootr](https://modrinth.com/mod/lootr) | 25,011,234 |  | can't port (license) | 0 |
+| [Open Parties and Claims](https://modrinth.com/mod/open-parties-and-claims) | 24,613,906 | fabric | needs a person | 142 |
+| [Rhino](https://modrinth.com/mod/rhino) | 24,376,179 | fabric | needs a person | 0 |
+| [Drippy Loading Screen](https://modrinth.com/mod/drippy-loading-screen) | 24,205,086 |  | can't port (license) | 0 |
+| [Freecam](https://modrinth.com/mod/freecam) | 24,060,044 | fabric | needs a person | 30 |
+| [AttributeFix](https://modrinth.com/mod/attributefix) | 23,967,038 | fabric | partial | 3 |
+| [Particle Rain](https://modrinth.com/mod/particle-rain) | 23,857,109 | fabric | needs a person | 62 |
+| [Kiwi 🥝](https://modrinth.com/mod/kiwi) | 23,810,240 | fabric | needs a person | 316 |
+| [Almanac](https://modrinth.com/mod/almanac) | 23,612,007 | fabric | partial | 8 |
+| [KubeJS](https://modrinth.com/mod/kubejs) | 23,580,009 | neoforge | needs a person | 576 |
+| [Modern UI](https://modrinth.com/mod/modern-ui) | 23,558,082 | fabric | needs a person | 156 |
+| [Dynamic Crosshair](https://modrinth.com/mod/dynamiccrosshair) | 22,749,847 | fabric | needs a person | 83 |
+| [Crash Assistant](https://modrinth.com/mod/crash-assistant) | 22,746,555 |  | can't port (license) | 0 |
+| [Dungeons and Taverns](https://modrinth.com/mod/dungeons-and-taverns) | 22,660,958 |  | can't port (license) | 0 |
+| [MRU](https://modrinth.com/mod/mru) | 22,620,388 |  | can't port (license) | 0 |
+| [Traveler's Backpack](https://modrinth.com/mod/travelersbackpack) | 22,489,426 | fabric | needs a person | 329 |
+| [Bobby](https://modrinth.com/mod/bobby) | 22,485,715 | fabric | needs a person | 48 |
+| [Sophisticated Backpacks](https://modrinth.com/mod/sophisticated-backpacks) | 21,878,705 |  | can't port (license) | 0 |
+| [Sodium Options API](https://modrinth.com/mod/sodium-options-api) | 21,866,913 | fabric | easy | 0 |
+| [Tom's Simple Storage Mod](https://modrinth.com/mod/toms-storage) | 21,855,545 | fabric | needs a person | 175 |
+| [Sophisticated Core](https://modrinth.com/mod/sophisticated-core) | 21,405,794 |  | can't port (license) | 0 |
+| [Better Statistics Screen](https://modrinth.com/mod/better-stats) | 21,215,825 |  | can't port (license) | 0 |
+| [Chunky](https://modrinth.com/mod/chunky) | 21,186,283 | fabric | partial | 33 |
+| [Amendments](https://modrinth.com/mod/amendments) | 20,946,512 |  | can't port (license) | 0 |
+| [Yeetus Experimentus](https://modrinth.com/mod/yeetus-experimentus) | 20,807,318 |  | can't port (license) | 0 |
+| [Sodium Dynamic Lights](https://modrinth.com/mod/sodium-dynamic-lights) | 20,752,440 | fabric | partial | 20 |
+| [EnhancedVisuals](https://modrinth.com/mod/enhancedvisuals) | 20,707,565 | fabric | needs a person | 44 |
+| [Sounds](https://modrinth.com/mod/sound) | 20,553,348 |  | can't port (license) | 0 |
+| [Polytone](https://modrinth.com/mod/polytone) | 20,542,360 | fabric | needs a person | 344 |
+| [Fabrishot](https://modrinth.com/mod/fabrishot) | 20,291,932 | fabric | partial | 10 |
+| [SuperMartijn642's Core Lib](https://modrinth.com/mod/supermartijn642s-core-lib) | 20,026,792 |  | can't port (license) | 0 |
+| [Cristel Lib](https://modrinth.com/mod/cristel-lib) | 19,976,093 |  | can't port (license) | 0 |
+| [Particle Core](https://modrinth.com/mod/particle-core) | 19,922,355 | fabric | needs a person | 22 |
+| [(Sodium) Chloride](https://modrinth.com/mod/chloride) | 19,920,321 |  | can't port (license) | 0 |
+| [Default Options](https://modrinth.com/mod/default-options) | 19,893,427 |  | can't port (license) | 0 |
+| [ReplayMod](https://modrinth.com/mod/replaymod) | 19,820,083 | fabric | needs a person | 188 |
+| [Wavey Capes](https://modrinth.com/mod/wavey-capes) | 19,757,304 |  | can't port (license) | 0 |
+| [Cut Through](https://modrinth.com/mod/cut-through) | 19,658,278 | fabric | easy | 0 |
+| [Paginated Advancements & Custom Frames](https://modrinth.com/mod/paginatedadvancements) | 19,514,900 | fabric | needs a person | 30 |
+| [BetterGrassify](https://modrinth.com/mod/bettergrassify) | 19,409,030 | fabric | needs a person | 50 |
+| [Prism](https://modrinth.com/mod/prism-lib) | 19,350,383 |  | can't port (license) | 0 |
+| [Towns and Towers](https://modrinth.com/mod/towns-and-towers) | 19,324,378 |  | can't port (license) | 0 |
+| [Advancement Plaques](https://modrinth.com/mod/advancement-plaques) | 18,939,214 |  | can't port (license) | 0 |
+| [Main Menu Credits](https://modrinth.com/mod/main-menu-credits) | 18,899,940 | fabric | easy | 0 |
+| [Very Many Players (Fabric)](https://modrinth.com/mod/vmp-fabric) | 18,838,148 | fabric | needs a person | 54 |
+| [I18nUpdateMod](https://modrinth.com/mod/i18nupdatemod) | 18,553,048 | fabric | needs a person | 1 |
+| [TCDCommons API](https://modrinth.com/mod/tcdcommons) | 18,428,745 |  | can't port (license) | 0 |
+| [Ixeris](https://modrinth.com/mod/ixeris) | 18,382,691 | fabric | needs a person | 12 |
+| [Item Highlighter](https://modrinth.com/mod/item-highlighter) | 18,291,700 |  | can't port (license) | 0 |
+| [Tectonic](https://modrinth.com/mod/tectonic) | 18,280,567 | fabric | needs a person | 63 |
+| [ShatterLib | OctoLib](https://modrinth.com/mod/shatterbyte-lib) | 18,204,227 |  | can't port (license) | 0 |
+| [Easy Anvils](https://modrinth.com/mod/easy-anvils) | 18,161,058 | fabric | partial | 47 |
+| [InvMove](https://modrinth.com/mod/invmove) | 18,141,675 | fabric | needs a person | 47 |
+| [Better Combat](https://modrinth.com/mod/better-combat) | 17,954,094 |  | can't port (license) | 0 |
+| [LibJF](https://modrinth.com/mod/libjf) | 17,890,193 | fabric | needs a person | 0 |
+| [ScalableLux](https://modrinth.com/mod/scalablelux) | 17,505,631 | fabric | needs a person | 43 |
+| [Farmer's Delight Refabricated](https://modrinth.com/mod/farmers-delight-refabricated) | 17,488,903 | fabric | needs a person | 441 |
+| [Not Enough Crashes](https://modrinth.com/mod/notenoughcrashes) | 17,124,084 | fabric | needs a person | 55 |
+| [Yes Steve Model](https://modrinth.com/mod/yes-steve-model) | 17,121,396 |  | can't port (license) | 0 |
+| [Pick Up Notifier](https://modrinth.com/mod/pick-up-notifier) | 17,110,993 | fabric | partial | 12 |
+| [CICADA](https://modrinth.com/mod/cicada) | 17,033,973 | fabric | easy | 1 |
+| [Fusion (Connected Textures)](https://modrinth.com/mod/fusion-connected-textures) | 16,920,418 |  | can't port (license) | 0 |
+| [Global Packs](https://modrinth.com/mod/globalpacks) | 16,858,845 |  | can't port (license) | 0 |
+| [JustEnoughCharacters](https://modrinth.com/mod/justenoughcharacters) | 16,676,616 | fabric | easy | 1 |
+| [Skyboxify](https://modrinth.com/mod/skyboxify) | 16,594,101 | fabric | partial | 49 |
+| [What Are They Up To (Watut)](https://modrinth.com/mod/what-are-they-up-to) | 16,423,497 |  | can't port (license) | 0 |
+| [Cardinal Components API](https://modrinth.com/mod/cardinal-components-api) | 16,334,734 | fabric | needs a person | 0 |
+| [BetterEnd](https://modrinth.com/mod/betterend) | 16,277,427 | fabric | needs a person | 401 |
+| [JamLib](https://modrinth.com/mod/jamlib) | 16,215,644 | fabric | partial | 19 |
+| [BisectHosting Server Integration Menu](https://modrinth.com/mod/bisect-mod) | 16,134,954 |  | can't port (license) | 0 |
+| [JourneyMap](https://modrinth.com/mod/journeymap) | 15,922,416 |  | can't port (license) | 0 |
+| [Immersive Aircraft](https://modrinth.com/mod/immersive-aircraft) | 15,907,707 | fabric | needs a person | 94 |
+| [ukulib](https://modrinth.com/mod/ukulib) | 15,839,800 | fabric | needs a person | 33 |
+| [Durability Tooltip](https://modrinth.com/mod/durability-tooltip) | 15,651,861 |  | can't port (license) | 0 |
+| [TxniLib](https://modrinth.com/mod/txnilib) | 15,479,583 | fabric | partial | 5 |
+| [First-person Model](https://modrinth.com/mod/first-person-model) | 15,330,657 | fabric | needs a person | 13 |
+| [IMBlocker](https://modrinth.com/mod/imblocker-original) | 15,258,200 | fabric | partial | 20 |
+| [Gamma Utils (Fullbright)](https://modrinth.com/mod/gamma-utils) | 15,213,141 | fabric | partial | 13 |
+| [Ping Wheel](https://modrinth.com/mod/ping-wheel) | 15,156,690 | fabric | partial | 35 |
+| [Nuit](https://modrinth.com/mod/nuit) | 15,088,890 | fabric | needs a person | 68 |
+| [Prickle](https://modrinth.com/mod/prickle) | 14,910,067 | fabric | partial | 8 |
+| [Easy Magic](https://modrinth.com/mod/easy-magic) | 14,894,495 | fabric | partial | 49 |
+| [Artifacts](https://modrinth.com/mod/artifacts) | 14,791,826 | fabric | needs a person | 173 |
+| [Boat Item View](https://modrinth.com/mod/boat-item-view) | 14,766,731 | fabric | easy | 1 |
+| [Axiom](https://modrinth.com/mod/axiom) | 14,758,947 |  | can't port (license) | 0 |
+| [Bad Wither No Cookie - Reloaded](https://modrinth.com/mod/bad-wither-no-cookie) | 14,534,250 | neoforge | partial | 12 |
+| [Resourcify](https://modrinth.com/mod/resourcify) | 14,497,400 | fabric | needs a person | 119 |
+| [CraftPresence](https://modrinth.com/mod/craftpresence) | 14,250,146 |  | error: response too big for into_string | 0 |
+| [Make Bubbles Pop](https://modrinth.com/mod/make_bubbles_pop) | 14,208,474 |  | can't port (license) | 0 |
+| [Guard Villagers](https://modrinth.com/mod/guard-villagers) | 14,199,721 |  | can't port (license) | 0 |
+| [Dynamic Trees](https://modrinth.com/mod/dynamictrees) | 14,177,621 | neoforge | needs a person | 339 |
+| [BetterNether](https://modrinth.com/mod/betternether) | 13,972,433 | fabric | needs a person | 335 |
+| [MmmMmmMmmMmm](https://modrinth.com/mod/mmmmmmmmmmmm) | 13,916,115 | fabric | partial | 70 |
+| [Smooth Scrolling](https://modrinth.com/mod/smooth-scroll) | 13,889,824 | fabric | needs a person | 24 |
+| [Leaves Be Gone](https://modrinth.com/mod/leaves-be-gone) | 13,886,356 | fabric | needs a person | 12 |
+| [RightClickHarvest](https://modrinth.com/mod/rightclickharvest) | 13,746,793 | fabric | partial | 12 |
+| [Flashback](https://modrinth.com/mod/flashback) | 13,603,250 |  | can't port (license) | 0 |
+| [Subtle Effects](https://modrinth.com/mod/subtle-effects) | 13,571,888 |  | can't port (license) | 0 |
+| [ModernFix-mVUS](https://modrinth.com/mod/modernfix-mvus) | 13,556,035 | fabric | needs a person | 133 |
+| [FallingTree](https://modrinth.com/mod/fallingtree) | 13,524,067 | fabric | partial | 21 |
+| [Shoulder Surfing Reloaded](https://modrinth.com/mod/shoulder-surfing-reloaded) | 13,333,375 | fabric | partial | 62 |
+| [BCLib](https://modrinth.com/mod/bclib) | 13,287,062 | fabric | needs a person | 229 |
+| [Sodium Extras](https://modrinth.com/mod/sodium-extras) | 13,266,335 | fabric | partial | 14 |
+| [Connector Extras](https://modrinth.com/mod/connector-extras) | 13,141,282 | neoforge | easy | 0 |
+| [Resource Pack Overrides](https://modrinth.com/mod/resource-pack-overrides) | 13,116,251 | fabric | needs a person | 23 |
+| [Explorer's Compass](https://modrinth.com/mod/explorers-compass) | 13,026,824 |  | can't port (license) | 0 |
+| [GraveStone Mod](https://modrinth.com/mod/gravestone-mod) | 13,024,680 |  | can't port (license) | 0 |
+| [Villager Names](https://modrinth.com/mod/villager-names-serilum) | 13,019,386 |  | can't port (license) | 0 |
+| [Better Block Entities](https://modrinth.com/mod/better-block-entities) | 12,729,857 | fabric | needs a person | 128 |
+| [Rebind Narrator](https://modrinth.com/mod/rebind-narrator) | 12,602,742 | fabric | easy | 0 |
+| [XaeroPlus](https://modrinth.com/mod/xaeroplus) | 12,597,263 | fabric | needs a person | 103 |
+| [Friends&Foes (Fabric/Quilt)](https://modrinth.com/mod/friends-and-foes) | 12,554,951 |  | can't port (license) | 0 |
+| [AzureLib](https://modrinth.com/mod/azurelib) | 12,542,271 | fabric | needs a person | 115 |
+| [LootJS: KubeJS Addon](https://modrinth.com/mod/lootjs) | 12,454,887 | neoforge | needs a person | 130 |
+| [Respackopts](https://modrinth.com/mod/respackopts) | 12,440,904 | fabric | needs a person | 26 |
+| [Carpet](https://modrinth.com/mod/carpet) | 12,159,484 | fabric | needs a person | 571 |
+| [Diagonal Fences](https://modrinth.com/mod/diagonal-fences) | 12,093,512 | fabric | easy | 0 |
+| [Macaw's Windows](https://modrinth.com/mod/macaws-windows) | 12,068,966 |  | can't port (license) | 0 |
+| [Naturalist](https://modrinth.com/mod/naturalist) | 12,020,205 |  | can't port (license) | 0 |
+| [Advanced Netherite](https://modrinth.com/mod/advanced-netherite) | 12,003,327 |  | can't port (license) | 0 |
+| [Do a Barrel Roll](https://modrinth.com/mod/do-a-barrel-roll) | 12,001,256 | fabric | needs a person | 30 |
+| [Blur+](https://modrinth.com/mod/blur-plus) | 11,895,807 | fabric | partial | 6 |
+| [Macaw's Fences and Walls](https://modrinth.com/mod/macaws-fences-and-walls) | 11,853,175 | fabric | needs a person | 10 |
+| [InventoryHUD+](https://modrinth.com/mod/inventoryhudplus) | 11,795,135 |  | can't port (license) | 0 |
+| [Paxi](https://modrinth.com/mod/paxi) | 11,764,981 | fabric | needs a person | 15 |
+| [Highlight](https://modrinth.com/mod/highlight) | 11,496,398 | fabric | needs a person | 0 |
+| [UniLib](https://modrinth.com/mod/unilib) | 11,391,914 | fabric | partial | 51 |
+| [Cull Leaves](https://modrinth.com/mod/cull-leaves) | 11,367,476 | fabric | needs a person | 9 |
+| [Legendary Tooltips](https://modrinth.com/mod/legendary-tooltips) | 11,281,639 |  | can't port (license) | 0 |
+| [Beautify: Refabricated](https://modrinth.com/mod/beautify-refabricated) | 11,124,654 | fabric | needs a person | 43 |
+| [Neruina - Ticking Entity Fixer](https://modrinth.com/mod/neruina) | 11,121,087 | fabric | needs a person | 40 |
+| [Nature's Spirit](https://modrinth.com/mod/natures-spirit) | 11,038,209 |  | can't port (license) | 0 |
+| [Neat](https://modrinth.com/mod/neat) | 11,028,732 |  | can't port (license) | 0 |
+| [Starter Kit](https://modrinth.com/mod/starter-kit) | 10,999,832 |  | can't port (license) | 0 |
+| [Just Zoom](https://modrinth.com/mod/just-zoom) | 10,960,356 |  | can't port (license) | 0 |
+| [Crafting Tweaks](https://modrinth.com/mod/crafting-tweaks) | 10,939,513 |  | can't port (license) | 0 |
+| [Client Tweaks](https://modrinth.com/mod/client-tweaks) | 10,930,039 |  | can't port (license) | 0 |
+| [uku's Armor HUD](https://modrinth.com/mod/ukus-armor-hud) | 10,904,926 | fabric | partial | 5 |
+| [Overflowing Bars](https://modrinth.com/mod/overflowing-bars) | 10,903,332 | fabric | partial | 7 |
+| [Better Mods Button](https://modrinth.com/mod/better-mods-button) | 10,762,793 | neoforge | needs a person | 32 |
+| [Nuit Interop](https://modrinth.com/mod/nuit-interop) | 10,721,370 | fabric | needs a person | 41 |
+| [Stoneworks](https://modrinth.com/mod/stoneworks) | 10,699,431 | fabric | partial | 11 |
+| [Fast Noise](https://modrinth.com/mod/zfastnoise) | 10,680,579 | fabric | needs a person | 34 |
+| [Fast Paintings](https://modrinth.com/mod/fast-paintings) | 10,656,451 |  | can't port (license) | 0 |
+| [Iron Furnaces](https://modrinth.com/mod/iron-furnaces) | 10,498,756 | neoforge | needs a person | 44 |
+| [Hardcore Revival](https://modrinth.com/mod/hardcore-revival) | 10,348,575 |  | can't port (license) | 0 |
+| [Regions Unexplored](https://modrinth.com/mod/regions-unexplored) | 10,341,829 | fabric | needs a person | 237 |
+| [Ambient Environment](https://modrinth.com/mod/ambient-environment) | 10,173,566 | fabric | needs a person | 8 |
+| [Macaw's Bridges](https://modrinth.com/mod/macaws-bridges) | 10,090,765 |  | can't port (license) | 0 |
+| [AsyncParticles](https://modrinth.com/mod/asyncparticles) | 10,051,523 | fabric | needs a person | 107 |
+| [No Resource Pack Warnings](https://modrinth.com/mod/no-resource-pack-warnings) | 10,010,009 | fabric | needs a person | 2 |
+| [The Bumblezone - Fabric](https://modrinth.com/mod/the-bumblezone-fabric) | 10,001,718 |  | can't port (license) | 0 |
+| [Trading Post](https://modrinth.com/mod/trading-post) | 9,846,323 | fabric | partial | 31 |
+| [Just Enough Effect Descriptions (JEED)](https://modrinth.com/mod/just-enough-effect-descriptions-jeed) | 9,839,283 |  | can't port (license) | 0 |
+| [bad packets](https://modrinth.com/mod/badpackets) | 9,816,416 | fabric | needs a person | 11 |
+| [Chef's Delight - Farmer's Delight Villagers](https://modrinth.com/mod/chefs-delight) | 9,725,653 | fabric | partial | 18 |
+| [Traveler's Titles](https://modrinth.com/mod/travelers-titles) | 9,709,031 | fabric | partial | 12 |
+| [Immersive Melodies](https://modrinth.com/mod/immersive-melodies) | 9,616,419 | fabric | needs a person | 34 |
+| [Xaero Zoomout](https://modrinth.com/mod/xaero-zoomout) | 9,579,056 | fabric | needs a person | 0 |
+| [Stendhal](https://modrinth.com/mod/stendhal) | 9,486,948 |  | can't port (license) | 0 |
+| [Rechiseled](https://modrinth.com/mod/rechiseled) | 9,459,118 |  | can't port (license) | 0 |
+| [Villages&Pillages](https://modrinth.com/mod/villages-and-pillages) | 9,428,220 |  | can't port (license) | 0 |
+| [VillagersPlus](https://modrinth.com/mod/villagersplus) | 9,417,039 | fabric | needs a person | 82 |
+| [Item Borders](https://modrinth.com/mod/item-borders) | 9,322,885 |  | can't port (license) | 0 |
+| [Smooth Swapping](https://modrinth.com/mod/smooth-swapping) | 9,166,054 | fabric | partial | 21 |
+| [Not Enough Recipe Book [NERB]](https://modrinth.com/mod/notenoughrecipebook) | 9,030,169 |  | can't port (license) | 0 |
+| [Noxesium](https://modrinth.com/mod/noxesium) | 8,995,405 | fabric | needs a person | 149 |
+| [Animal Feeding Trough](https://modrinth.com/mod/animal_feeding_trough) | 8,864,465 | fabric | partial | 31 |
+| [Particle Effects](https://modrinth.com/mod/particle-effects) | 8,829,576 |  | can't port (license) | 0 |
+| [Magnum Torch](https://modrinth.com/mod/magnum-torch) | 8,827,016 | fabric | partial | 16 |
+| [Enchanting Infuser](https://modrinth.com/mod/enchanting-infuser) | 8,785,803 | fabric | partial | 53 |
+| [Just Enough Breeding (JEBr)](https://modrinth.com/mod/justenoughbreeding) | 8,691,092 | fabric | partial | 22 |
+| [Macaw's Doors](https://modrinth.com/mod/macaws-doors) | 8,675,163 | fabric | easy | 4 |
+| [AdoraBuild: Structures](https://modrinth.com/mod/adorabuild-structures) | 8,651,137 |  | can't port (license) | 0 |
+| [ViaFabricPlus](https://modrinth.com/mod/viafabricplus) | 8,632,612 | fabric | needs a person | 374 |
+| [Ageing Spawners](https://modrinth.com/mod/ageing-spawners) | 8,604,525 | neoforge | partial | 13 |
+| [Cool Rain](https://modrinth.com/mod/coolrain) | 8,578,628 |  | can't port (license) | 0 |
+| [Illager Invasion](https://modrinth.com/mod/illager-invasion) | 8,540,475 | fabric | needs a person | 206 |
+| [Macaw's Roofs](https://modrinth.com/mod/macaws-roofs) | 8,535,985 |  | can't port (license) | 0 |
+| [kennytvs-epic-force-close-loading-screen-mod-for-fabric](https://modrinth.com/mod/forcecloseworldloadingscreen) | 8,514,723 | fabric | needs a person | 21 |
+| [TslatEntityStatus](https://modrinth.com/mod/tslatentitystatus) | 8,500,979 | fabric | needs a person | 99 |
+| [GPUBooster](https://modrinth.com/mod/gputape) | 8,479,273 | fabric | needs a person | 9 |
+| [Advanced Loot Info (ALI)](https://modrinth.com/mod/advanced-loot-info) | 8,438,345 | fabric | needs a person | 478 |
+| [Config Manager](https://modrinth.com/mod/configmanager) | 8,437,148 | fabric | easy | 0 |
+| [Snow! Real Magic! ⛄](https://modrinth.com/mod/snow-real-magic) | 8,433,401 | fabric | needs a person | 144 |
+| [Custom Villager Trades](https://modrinth.com/mod/custom-villager-trades) | 8,432,995 |  | can't port (license) | 0 |
+| [CobbleFurnies](https://modrinth.com/mod/cobblefurnies) | 8,423,292 | fabric | needs a person | 50 |
+| [Status Effect Bars](https://modrinth.com/mod/status-effect-bars) | 8,378,360 | fabric | partial | 7 |
+| [voxy](https://modrinth.com/mod/voxy) | 8,286,321 |  | can't port (license) | 0 |
+| [Tweakeroo](https://modrinth.com/mod/tweakeroo) | 8,273,703 | fabric | needs a person | 159 |
+| [Emotecraft](https://modrinth.com/mod/emotecraft) | 8,259,292 | fabric | needs a person | 151 |
+| [FPS Reducer](https://modrinth.com/mod/fps-reducer) | 8,213,115 |  | can't port (license) | 0 |
+| [Crawl](https://modrinth.com/mod/crawl) | 8,104,891 | fabric | needs a person | 17 |
+| [Kambrik](https://modrinth.com/mod/kambrik) | 8,095,783 | fabric | needs a person | 138 |
+| [Serene Seasons](https://modrinth.com/mod/serene-seasons) | 8,039,700 |  | can't port (license) | 0 |
+| [Nyf's Spiders](https://modrinth.com/mod/nyfs-spiders) | 8,000,729 | fabric | partial | 31 |
+| [Drip Sounds](https://modrinth.com/mod/dripsounds) | 7,928,625 | fabric | partial | 1 |
+| [Macaw's Stairs](https://modrinth.com/mod/macaws-stairs) | 7,890,316 |  | can't port (license) | 0 |
+| [Immersive Armors](https://modrinth.com/mod/immersive-armors) | 7,849,249 | fabric | needs a person | 43 |
+| [Punchy!](https://modrinth.com/mod/punchy-fpa) | 7,821,644 |  | can't port (license) | 0 |
+| [Simple Rich Discord Presence](https://modrinth.com/mod/srdp) | 7,818,800 |  | can't port (license) | 0 |
+| [Full Brightness Toggle](https://modrinth.com/mod/full-brightness-toggle) | 7,757,177 |  | can't port (license) | 0 |
+| [Macaw's Furniture](https://modrinth.com/mod/macaws-furniture) | 7,733,642 |  | can't port (license) | 0 |
+| [Cave Dust](https://modrinth.com/mod/cave-dust) | 7,729,968 | fabric | partial | 10 |
+| [Better Archeology](https://modrinth.com/mod/better-archeology) | 7,723,897 | fabric | needs a person | 146 |
+| [Library Ferret](https://modrinth.com/mod/library-ferret) | 7,708,292 |  | can't port (license) | 0 |
+| [Nvidium](https://modrinth.com/mod/nvidium) | 7,699,324 | fabric | needs a person | 24 |
+| [Bartering Station](https://modrinth.com/mod/bartering-station) | 7,681,005 | fabric | partial | 24 |
+| [Better Selection](https://modrinth.com/mod/better-selection) | 7,651,943 | fabric | easy | 0 |
+| [Auth Me](https://modrinth.com/mod/auth-me) | 7,650,042 | fabric | needs a person | 27 |
+| [LAN World Plug-n-Play (mcwifipnp)](https://modrinth.com/mod/mcwifipnp) | 7,605,920 | fabric | needs a person | 67 |
+| [Wakes](https://modrinth.com/mod/wakes) | 7,599,132 | fabric | partial | 64 |
+| [AdventureZ](https://modrinth.com/mod/adventurez) | 7,586,299 | fabric | needs a person | 243 |
+| [Better Compatibility Checker](https://modrinth.com/mod/better-compatibility-checker) | 7,557,526 |  | can't port (license) | 0 |
+| [Chat Patches](https://modrinth.com/mod/chatpatches) | 7,450,785 | fabric | needs a person | 68 |
+| [Just Enough Resources (JER)](https://modrinth.com/mod/just-enough-resources-jer) | 7,377,136 |  | can't port (license) | 0 |
+| [Every Compat (Wood Good)](https://modrinth.com/mod/every-compat) | 7,328,106 |  | can't port (license) | 0 |
+| [Show Me Your Skin!](https://modrinth.com/mod/show-me-your-skin) | 7,307,830 | fabric | partial | 29 |
+| [Dynamic Surroundings](https://modrinth.com/mod/dynamicsurroundingsfabric) | 7,305,636 | fabric | needs a person | 286 |
+| [Explosive Enhancement](https://modrinth.com/mod/explosive-enhancement) | 7,302,975 | fabric | partial | 26 |
+| [WalksyLib](https://modrinth.com/mod/walksylib) | 7,279,317 | fabric | needs a person | 116 |
+| [Difficulty Lock](https://modrinth.com/mod/difficulty-lock) | 7,279,302 |  | can't port (license) | 0 |
+| [Trade Cycling](https://modrinth.com/mod/trade-cycling) | 7,243,198 |  | can't port (license) | 0 |
+| [SmartBrainLib](https://modrinth.com/mod/smartbrainlib) | 7,217,006 | fabric | needs a person | 108 |
+| [Nether Chested](https://modrinth.com/mod/nether-chested) | 7,206,953 | fabric | partial | 62 |
+| [Sit](https://modrinth.com/mod/bl4cks-sit) | 7,191,468 | fabric | partial | 10 |
+| [YDM's Weapon Master](https://modrinth.com/mod/weaponmaster) | 7,188,390 | fabric | partial | 39 |
+| [Bridging Mod](https://modrinth.com/mod/bridging-mod) | 7,184,791 | fabric | partial | 22 |
+| [Jump Over Fences](https://modrinth.com/mod/jump-over-fences) | 7,168,260 | fabric | partial | 12 |
+| [Configured Defaults](https://modrinth.com/mod/configured-defaults) | 7,147,828 | fabric | needs a person | 0 |
+| [MiniHUD](https://modrinth.com/mod/minihud) | 7,144,394 | fabric | needs a person | 203 |
+| [Combat Roll](https://modrinth.com/mod/combat-roll) | 7,064,783 | fabric | partial | 22 |
+| [KleeSlabs](https://modrinth.com/mod/kleeslabs) | 7,021,900 |  | can't port (license) | 0 |
+| [TrashSlot](https://modrinth.com/mod/trashslot) | 7,021,635 |  | can't port (license) | 0 |
+| [Camera Overhaul](https://modrinth.com/mod/cameraoverhaul) | 7,019,570 | fabric | partial | 5 |
+| [Immersive UI](https://modrinth.com/mod/immersive-ui) | 6,941,500 |  | can't port (license) | 0 |
+| [Fast Scrolling](https://modrinth.com/mod/fast-scrolling) | 6,890,512 | fabric | needs a person | 0 |
+| [Sodium Options Mod Compat](https://modrinth.com/mod/sodium-options-mod-compat) | 6,816,205 |  | can't port (license) | 0 |
+| [Client Sort](https://modrinth.com/mod/clientsort) | 6,797,969 | fabric | partial | 52 |
+| [Sawmill](https://modrinth.com/mod/universal-sawmill) | 6,794,836 |  | can't port (license) | 0 |
+| [Explorations](https://modrinth.com/mod/explorations) | 6,760,622 |  | can't port (license) | 0 |
+| [YUNG's Menu Tweaks](https://modrinth.com/mod/yungs-menu-tweaks) | 6,758,492 | fabric | partial | 4 |
+| [Roughly Enough Professions (REP)](https://modrinth.com/mod/roughly-enough-professions-rep) | 6,749,818 | fabric | partial | 7 |
+| [Tool Stats](https://modrinth.com/mod/tool-stats) | 6,738,928 | fabric | partial | 2 |
+| [True Ending - Ender Dragon Overhaul](https://modrinth.com/mod/true-ending) | 6,723,971 |  | can't port (license) | 0 |
+| [Cape Provider](https://modrinth.com/mod/cape-provider) | 6,715,302 | fabric | needs a person | 59 |
+| [Sodium Leaf Culling](https://modrinth.com/mod/sodiumleafculling) | 6,631,215 | fabric | partial | 3 |
+| [Create: Enchantment Industry](https://modrinth.com/mod/create-enchantment-industry) | 6,567,973 | fabric | partial | 136 |
+| [Spell Engine](https://modrinth.com/mod/spell-engine) | 6,561,862 | fabric | needs a person | 255 |
+| [Applied Energistics 2](https://modrinth.com/mod/ae2) | 6,556,366 |  | can't port (license) | 0 |
+| [End Remastered](https://modrinth.com/mod/endrem) | 6,525,979 | fabric | needs a person | 28 |
+| [Krypton Reno](https://modrinth.com/mod/krypton-fnp) | 6,499,984 | neoforge | needs a person | 33 |
+| [Exordium](https://modrinth.com/mod/exordium) | 6,461,185 | fabric | needs a person | 9 |
+| [Animatica Refabricated](https://modrinth.com/mod/animaticarefabricated) | 6,409,725 | fabric | needs a person | 21 |
+| [Held Item Info](https://modrinth.com/mod/held-item-info) | 6,392,838 | fabric | partial | 29 |
+| [Cobweb](https://modrinth.com/mod/cobweb) | 6,375,362 |  | can't port (license) | 0 |
+| [Spell Power Attributes](https://modrinth.com/mod/spell-power) | 6,278,915 | fabric | needs a person | 32 |
+| [Simple Hats](https://modrinth.com/mod/simple-hats) | 6,266,675 |  | can't port (license) | 0 |
+| [Falling Leaves (NeoForge/Forge)](https://modrinth.com/mod/fallingleavesforge) | 6,265,670 | neoforge | needs a person | 44 |
+| [Hold My Items](https://modrinth.com/mod/hold-my-items) | 6,260,440 |  | can't port (license) | 0 |
+| [Gnetum](https://modrinth.com/mod/gnetum) | 6,258,496 | fabric | needs a person | 37 |
+| [Jade Addons (Neo/Forge)](https://modrinth.com/mod/jade-addons-forge) | 6,238,228 |  | can't port (license) | 0 |
+| [Camera Utils](https://modrinth.com/mod/camera-utils) | 6,199,420 |  | can't port (license) | 0 |
+| [Fadeless](https://modrinth.com/mod/fadeless) | 6,190,324 | fabric | partial | 7 |
+| [SecurityCraft](https://modrinth.com/mod/security-craft) | 6,133,886 | neoforge | needs a person | 588 |
+| [From The Fog](https://modrinth.com/mod/from-the-fog) | 6,130,022 |  | can't port (license) | 0 |
+| [Music Notification](https://modrinth.com/mod/music-notification) | 6,117,096 | fabric | needs a person | 59 |
+| [Ecologics](https://modrinth.com/mod/ecologics) | 6,104,124 |  | can't port (license) | 0 |
+| [Sophisticated Storage](https://modrinth.com/mod/sophisticated-storage) | 6,070,166 |  | can't port (license) | 0 |
+| [Particular ✨ Reforged](https://modrinth.com/mod/particular-reforged) | 6,064,851 | fabric | needs a person | 92 |
+| [In-Game Account Switcher](https://modrinth.com/mod/in-game-account-switcher) | 6,037,751 | fabric | needs a person | 46 |
+| [Redirected](https://modrinth.com/mod/redirected) | 6,012,173 | fabric | needs a person | 20 |
+| [Snowy Spirit](https://modrinth.com/mod/snowy-spirit) | 6,001,706 |  | can't port (license) | 0 |
+| [Easy Shulker Boxes](https://modrinth.com/mod/easy-shulker-boxes) | 5,982,773 | fabric | easy | 0 |
+| [Visuality: Reforged](https://modrinth.com/mod/visuality-forge) | 5,981,576 | neoforge | needs a person | 41 |
+| [Macaw's Paths and Pavings](https://modrinth.com/mod/macaws-paths-and-pavings) | 5,946,183 | fabric | easy | 0 |
+| [Better F1 Reborn](https://modrinth.com/mod/better-f1-reborn) | 5,868,293 | fabric | needs a person | 1 |
+| [Better Clouds](https://modrinth.com/mod/better-clouds) | 5,855,022 | fabric | needs a person | 118 |
+| [Better Days](https://modrinth.com/mod/betterdays) | 5,840,562 | fabric | partial | 17 |
+| [Promenade](https://modrinth.com/mod/promenade) | 5,797,867 |  | can't port (license) | 0 |
+| [Wizards (RPG Series)](https://modrinth.com/mod/wizards) | 5,771,684 |  | can't port (license) | 0 |
+| [The Graveyard (Fabric/Neoforge)](https://modrinth.com/mod/the-graveyard-fabric) | 5,738,192 | fabric | needs a person | 370 |
+| [Guard Villagers (Fabric/Quilt)](https://modrinth.com/mod/guard-villagers-fabricquilt) | 5,683,862 | fabric | needs a person | 113 |
+| [Silk](https://modrinth.com/mod/silk) | 5,667,772 | fabric | needs a person | 0 |
+| [MaFgLib](https://modrinth.com/mod/mafglib) | 5,666,329 | neoforge | needs a person | 356 |
+| [DragonLoot](https://modrinth.com/mod/dragonloot) | 5,638,263 | fabric | partial | 45 |
+| [Just Enough Professions (JEP)](https://modrinth.com/mod/just-enough-professions-jep) | 5,633,643 | fabric | partial | 6 |
+| [Search on MCMOD](https://modrinth.com/mod/search-on-mcmod) | 5,631,964 | fabric | easy | 1 |
+| [Mindful Darkness](https://modrinth.com/mod/mindful-darkness) | 5,627,592 | fabric | partial | 23 |
+| [Immersive Paintings](https://modrinth.com/mod/immersive-paintings) | 5,623,329 | fabric | partial | 43 |
+| [Wraith Waystones](https://modrinth.com/mod/fwaystones) | 5,614,173 | fabric | partial | 48 |
+| [Structure Gel API](https://modrinth.com/mod/structure-gel-api) | 5,607,667 |  | can't port (license) | 0 |
+| [Marlow's Crystal Optimizer](https://modrinth.com/mod/marlow-crystal-optimizer) | 5,565,158 | fabric | partial | 10 |
+| [Elytra Trims](https://modrinth.com/mod/elytra-trims) | 5,551,102 | fabric | needs a person | 99 |
+| [CC: Tweaked](https://modrinth.com/mod/cc-tweaked) | 5,519,386 |  | can't port (license) | 0 |
+| [VulkanMod](https://modrinth.com/mod/vulkanmod) | 5,519,212 | fabric | needs a person | 236 |
+| [Macaw's Paintings](https://modrinth.com/mod/macaws-paintings) | 5,510,660 |  | can't port (license) | 0 |
+| [Runes](https://modrinth.com/mod/runes) | 5,481,062 |  | can't port (license) | 0 |
+| [Chat Tools](https://modrinth.com/mod/chat-tools) | 5,476,110 | fabric | partial | 76 |
+| [Kaleidoscope World Liquor](https://modrinth.com/mod/kaleidoscope-world-liquor) | 5,455,310 |  | can't port (license) | 0 |
+| [Extreme sound muffler](https://modrinth.com/mod/extreme_sound_muffler) | 5,403,812 | fabric | partial | 31 |
+| [Ranged Weapon API](https://modrinth.com/mod/ranged-weapon-api) | 5,397,501 | fabric | needs a person | 24 |
+| [Mutant Monsters](https://modrinth.com/mod/mutant-monsters) | 5,385,755 | fabric | needs a person | 276 |
+| [Reacharound](https://modrinth.com/mod/reacharound) | 5,372,677 |  | can't port (license) | 0 |
+| [lazy-language-loader](https://modrinth.com/mod/lazy-language-loader) | 5,339,599 | fabric | needs a person | 5 |
+| [More Delight (for Farmer's Delight)](https://modrinth.com/mod/more-delight) | 5,327,837 | fabric | easy | 0 |
+| [Skyblocker • Hypixel Skyblock](https://modrinth.com/mod/skyblocker-liap) | 5,324,673 | fabric | needs a person | 513 |
+| [Friends&Foes (Forge/NeoForge)](https://modrinth.com/mod/friends-and-foes-forge) | 5,309,277 |  | can't port (license) | 0 |
+| [BedrockIfy](https://modrinth.com/mod/bedrockify) | 5,276,719 |  | can't port (license) | 0 |
+| [TotemCounter](https://modrinth.com/mod/totemcounter) | 5,245,687 | fabric | partial | 10 |
+| [SkyHanni for Hypixel SkyBlock](https://modrinth.com/mod/skyhanni) | 5,209,761 | fabric | needs a person | 391 |
+| [Macaw's Trapdoors](https://modrinth.com/mod/macaws-trapdoors) | 5,202,076 | fabric | easy | 1 |
+| [FPS - Display](https://modrinth.com/mod/fpsdisplay) | 5,190,048 | fabric | partial | 10 |
+| [Structure Pool API](https://modrinth.com/mod/structure-pool-api) | 5,184,233 | fabric | partial | 5 |
+| [Ok Zoomer - It's Zoom!](https://modrinth.com/mod/ok-zoomer) | 5,184,120 |  | can't port (license) | 0 |
+| [Towers of the Wild Modded](https://modrinth.com/mod/totw-modded) | 5,153,336 |  | can't port (license) | 0 |
+| [Entity View Distance](https://modrinth.com/mod/entity-view-distance) | 5,065,733 | fabric | partial | 31 |
+| [Huge Structure Blocks](https://modrinth.com/mod/huge-structure-blocks) | 5,042,561 | fabric | needs a person | 6 |
+| [Yuushya Townscape](https://modrinth.com/mod/yuushya-townscape) | 5,011,800 |  | can't port (license) | 0 |
+| [Net Music](https://modrinth.com/mod/net-music) | 5,008,748 |  | can't port (license) | 0 |
+| [VoidZ](https://modrinth.com/mod/voidz) | 4,977,712 | fabric | partial | 24 |
+| [No Chat Restrictions](https://modrinth.com/mod/no-chat-restrictions) | 4,957,532 | fabric | needs a person | 5 |
+| [Jade Addons (Fabric)](https://modrinth.com/mod/jade-addons-fabric) | 4,941,243 |  | can't port (license) | 0 |
+| [Corpse](https://modrinth.com/mod/corpse) | 4,935,775 |  | can't port (license) | 0 |
+| [Man of Many Planes](https://modrinth.com/mod/man-of-many-planes) | 4,932,678 |  | can't port (license) | 0 |
+| [Better Tridents](https://modrinth.com/mod/better-tridents) | 4,925,398 | fabric | partial | 51 |
+| [Jewelry (RPG Series)](https://modrinth.com/mod/jewelry) | 4,899,130 |  | can't port (license) | 0 |
+| [Pufferfish's Skills](https://modrinth.com/mod/skills) | 4,894,708 |  | can't port (license) | 0 |
+| [Thermoo](https://modrinth.com/mod/thermoo) | 4,894,200 | fabric | needs a person | 84 |
+| [PlayerRevive](https://modrinth.com/mod/playerrevive) | 4,887,660 | neoforge | partial | 38 |
+| [Dark Loading Screen](https://modrinth.com/mod/dark-loading-screen) | 4,877,342 | fabric | needs a person | 13 |
+| [Prefab](https://modrinth.com/mod/prefab) | 4,870,652 | fabric | needs a person | 112 |
+| [Toni's Immersive Lanterns](https://modrinth.com/mod/immersive-lanterns) | 4,870,211 |  | can't port (license) | 0 |
+| [Colorful Hearts](https://modrinth.com/mod/colorful-hearts) | 4,867,903 | fabric | partial | 26 |
+| [Fragmentum](https://modrinth.com/mod/fragmentum) | 4,867,676 |  | can't port (license) | 0 |
+| [Shield Statuses](https://modrinth.com/mod/shield-statuses) | 4,865,638 | fabric | needs a person | 17 |
+| [Macaw's Holidays](https://modrinth.com/mod/macaws-holidays) | 4,837,076 |  | can't port (license) | 0 |
+| [Detail Armor Bar Reconstructed](https://modrinth.com/mod/detail-armor-bar-reconstructed) | 4,835,528 | fabric | needs a person | 18 |
+| [Nicer Skies](https://modrinth.com/mod/nicer-skies) | 4,829,563 | fabric | needs a person | 35 |
+| [Snow](https://modrinth.com/mod/snow) | 4,816,812 |  | can't port (license) | 0 |
+| [YUNG's Cave Biomes](https://modrinth.com/mod/yungs-cave-biomes) | 4,812,105 |  | can't port (license) | 0 |
+| [Move Subtitles](https://modrinth.com/mod/move-subtitles) | 4,806,626 | fabric | easy | 0 |
+| [Common Network](https://modrinth.com/mod/common-network) | 4,779,530 | fabric | partial | 12 |
+| [Frostiful](https://modrinth.com/mod/frostiful) | 4,778,844 | fabric | needs a person | 285 |
+| [Sounds Be Gone!](https://modrinth.com/mod/soundsbegone) | 4,761,250 | fabric | partial | 7 |
+| [Polymer](https://modrinth.com/mod/polymer) | 4,754,879 | fabric | needs a person | 0 |
+| [Carved Wood](https://modrinth.com/mod/carved-wood) | 4,742,626 |  | can't port (license) | 0 |
+| [Dungeons and Taverns Ancient City Overhaul](https://modrinth.com/mod/dungeons-and-taverns-ancient-city-overhaul) | 4,728,203 |  | can't port (license) | 0 |
+| [L2 Library](https://modrinth.com/mod/l2library) | 4,684,812 | neoforge | easy | 0 |
+| [Better Than Mending](https://modrinth.com/mod/better-than-mending) | 4,657,963 | fabric | partial | 2 |
+| [ToadLib](https://modrinth.com/mod/toadlib) | 4,622,130 | fabric | partial | 48 |
+| [Longer Chat History](https://modrinth.com/mod/longer-chat-history) | 4,610,564 |  | can't port (license) | 0 |
+| [MezzConfig](https://modrinth.com/mod/mezzconfig) | 4,565,517 | fabric | easy | 2 |
+| [Distraction Free Recipes (EMI / REI / JEI)](https://modrinth.com/mod/distraction-free-recipes) | 4,541,818 |  | can't port (license) | 0 |
+| [Diagonal Walls](https://modrinth.com/mod/diagonal-walls) | 4,531,060 | fabric | easy | 0 |
+| [Moar Concrete](https://modrinth.com/mod/moar-concrete) | 4,527,448 | fabric | partial | 10 |
+| [Status Effect Timer](https://modrinth.com/mod/statuseffecttimer) | 4,527,045 | fabric | easy | 0 |
+| [Diagonal Windows](https://modrinth.com/mod/diagonal-windows) | 4,508,864 | fabric | easy | 0 |
+| [Storage Drawers](https://modrinth.com/mod/storagedrawers) | 4,492,588 | fabric | needs a person | 128 |
+| [Accurate Block Placement Reborn](https://modrinth.com/mod/accurate-block-placement-reborn) | 4,485,890 | fabric | partial | 20 |
+| [Universal Bone Meal](https://modrinth.com/mod/universal-bone-meal) | 4,478,954 | fabric | needs a person | 54 |
+| [WTHIT](https://modrinth.com/mod/wthit) | 4,466,589 |  | can't port (license) | 0 |
+| [Server Pinger Fixer](https://modrinth.com/mod/serverpingerfixer) | 4,451,917 | fabric | needs a person | 0 |
+| [Macaw's Lights and Lamps](https://modrinth.com/mod/macaws-lights-and-lamps) | 4,420,383 |  | can't port (license) | 0 |
+| [LibZ](https://modrinth.com/mod/libz) | 4,414,758 | fabric | partial | 13 |
+| [MacOS Input Fixes](https://modrinth.com/mod/macos-input-fixes) | 4,398,756 | fabric | needs a person | 0 |
+| [Shield Fixes](https://modrinth.com/mod/complete-shield-fixes) | 4,396,877 | fabric | partial | 4 |
+| [The Bumblezone - NeoForge/Forge](https://modrinth.com/mod/the-bumblezone) | 4,354,710 |  | can't port (license) | 0 |
+| [No Telemetry](https://modrinth.com/mod/no-telemetry) | 4,349,012 | fabric | needs a person | 5 |
+| [Medieval Buildings](https://modrinth.com/mod/medieval-buildings) | 4,336,483 |  | can't port (license) | 0 |
+| [MCA Reborn](https://modrinth.com/mod/minecraft-comes-alive-reborn) | 4,317,136 |  | error: response too big for into_string | 0 |
+| [BetterHurtCam](https://modrinth.com/mod/betterhurtcam) | 4,287,330 | fabric | easy | 0 |
+| [Grind enchantments](https://modrinth.com/mod/grind-enchantments) | 4,282,094 | fabric | partial | 31 |
+| [Plasmo Voice](https://modrinth.com/mod/plasmo-voice) | 4,265,670 | fabric | needs a person | 165 |
+| [Joy of Painting](https://modrinth.com/mod/joy-of-painting) | 4,208,338 | fabric | partial | 47 |
+| [CraterLib](https://modrinth.com/mod/craterlib) | 4,194,434 | fabric | needs a person | 66 |
+| [Armor Statues](https://modrinth.com/mod/armor-statues) | 4,186,610 | fabric | partial | 10 |
+| [Fast Item Frames](https://modrinth.com/mod/fast-item-frames) | 4,183,971 | fabric | needs a person | 66 |
+| [Better ModList](https://modrinth.com/mod/better-modlist) | 4,161,566 | neoforge | needs a person | 113 |
+| [Female Gender Mod](https://modrinth.com/mod/female-gender) | 4,158,045 | fabric | needs a person | 144 |
+| [Faux Custom Entity Data](https://modrinth.com/mod/faux-custom-entity-data) | 4,152,510 | fabric | easy | 0 |
+| [Autochef's Delight](https://modrinth.com/mod/autochefs-delight) | 4,127,585 |  | can't port (license) | 0 |
+| [Lighty](https://modrinth.com/mod/lighty) | 4,117,055 | fabric | needs a person | 37 |
