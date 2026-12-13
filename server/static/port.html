@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{NAME}} · Finished ports · Hopper</title>
+<meta name="description" content="{{DESCRIPTION}}">
+<link rel="icon" href="/logo.png">
+<link rel="stylesheet" href="/site.css">
+<style>
+  .back { display: inline-block; margin-bottom: 18px; color: var(--muted); font-size: 14px; text-decoration: none; }
+  .back:hover { color: var(--ink); }
+  .head { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
+  .head .logo { width: 88px; height: 88px; border-radius: 18px; background: var(--card); object-fit: cover; }
+  .head .logo.letter { display: grid; place-items: center; background: var(--accent); color: var(--accent-ink); font-size: 38px; font-weight: 700; }
+  .head h1 { margin: 6px 0 0; }
+  .head .from { color: var(--muted); }
+  .notes { max-width: 640px; margin: 20px auto 0; text-align: center; }
+  .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 18px; }
+  .chip { font-size: 13px; color: var(--muted); background: var(--card); border: 1px solid var(--line); border-radius: 99px; padding: 2px 10px; }
+  .buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 22px; }
+  .btn { display: inline-block; padding: 9px 16px; border-radius: 8px; font-weight: 600; font-size: 15px; text-decoration: none; border: 1px solid var(--line); color: var(--ink); background: var(--bg); }
+  .btn:hover { border-color: var(--muted); }
+  .btn.main { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .how { max-width: 640px; margin: 28px auto 0; text-align: center; color: var(--muted); font-size: 14px; }
+</style>
+</head>
+<body>
+<!--NAV-->
+<main>
+  <a class="back" href="/ports">← All finished ports</a>
+  <div id="port"><div class="head"><h1>{{NAME}}</h1></div></div>
+</main>
+<!--FOOTER-->
+<script>
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function link(cls, text, href) {
+  const a = el("a", cls, text);
+  a.href = href;
+  return a;
+}
+const id = decodeURIComponent(location.pathname.split("/")[2] || "");
+fetch("/api/ports").then((r) => r.json()).then((l) => {
+  const p = l.ports.find((x) => x.id === id);
+  if (!p) return;
+  const name = p.horizon.name || p.id;
+  const original = p.original.name || p.original.modrinth;
+  const head = el("div", "head");
+  let logo;
+  if (p.icon) {
+    logo = el("img", "logo");
+    logo.src = "/ports/" + encodeURIComponent(p.id) + "/icon.png";
+    logo.alt = "";
+  } else {
+    logo = el("div", "logo letter", name.charAt(0).toUpperCase());
+  }
+  head.append(logo, el("h1", "", name), el("div", "from", "For players of " + original));
+  const out = [head];
+  if (p.info.notes) out.push(el("p", "notes", p.info.notes));
+  const chips = el("div", "chips");
+  chips.append(el("span", "chip", "Works on " + p.horizon.builds), el("span", "chip", "Tested " + p.info.tested), el("span", "chip", "By " + p.info.ported_by));
+  out.push(chips);
+  const links = el("div", "buttons");
+  if (p.horizon.registry) {
+    links.append(link("btn main", "Registry entry", "https://gitlab.com/horizon-rust/horizon-mods/-/blob/main/mods/" + encodeURIComponent(p.horizon.registry) + ".toml"));
+  } else {
+    links.append(link("btn main", "Download", p.horizon.download), link("btn", "Source", p.horizon.source));
+  }
+  links.append(link("btn", original + " on Modrinth", "https://modrinth.com/mod/" + encodeURIComponent(p.original.modrinth)));
+  out.push(links);
+  out.push(el("p", "how", p.horizon.registry
+    ? "Install it from the Horizon launcher's mod list."
+    : "It isn't on the Horizon registry: download it from its release."));
+  document.getElementById("port").replaceChildren(...out);
+}).catch(() => {});
+</script>
+</body>
+</html>

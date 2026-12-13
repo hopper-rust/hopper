@@ -10,19 +10,15 @@
 <style>
   h1 { text-align: center; }
   .lead { color: var(--muted); margin: 8px auto 24px; max-width: 640px; text-align: center; }
-  .list { display: grid; gap: 12px; }
-  .port { display: flex; gap: 16px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
-  .port .logo { flex: none; width: 64px; height: 64px; border-radius: 12px; background: var(--bg); object-fit: cover; }
-  .port .logo.letter { display: grid; place-items: center; background: var(--accent); color: var(--accent-ink); font-size: 28px; font-weight: 700; }
-  .port .body { min-width: 0; flex: 1; }
-  .port h2 { margin: 0; font-size: 19px; }
-  .port .from { color: var(--muted); font-size: 14px; margin-top: 2px; }
-  .port p { margin: 8px 0 0; font-size: 14px; }
-  .port .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
-  .port .chip { font-size: 13px; color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-radius: 99px; padding: 2px 10px; }
-  .port .links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-  .port .links .btn { padding: 6px 12px; font-size: 14px; }
-  @media (max-width: 520px) { .port { flex-direction: column; } }
+  .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
+  .tile { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 12px 14px; color: var(--ink); text-decoration: none; }
+  .tile:hover { border-color: var(--accent); }
+  .tile .logo { width: 56px; height: 56px; border-radius: 12px; background: var(--bg); object-fit: cover; }
+  .tile .logo.letter { display: grid; place-items: center; background: var(--accent); color: var(--accent-ink); font-size: 24px; font-weight: 700; }
+  .tile strong { font-size: 16px; margin-top: 4px; }
+  .tile .from { color: var(--muted); font-size: 13px; }
+  .tile .chip { font-size: 12px; color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-radius: 99px; padding: 1px 9px; margin-top: 4px; }
+  .list .empty { grid-column: 1 / -1; }
   .empty { background: var(--card); border: 1px dashed var(--line); border-radius: 12px; padding: 28px 20px; text-align: center; color: var(--muted); }
   .empty strong { display: block; color: var(--ink); font-size: 17px; margin-bottom: 4px; }
   .empty .icon { font-size: 30px; line-height: 1; margin-bottom: 10px; }
@@ -44,7 +40,7 @@
 <!--NAV-->
 <main>
   <h1>Finished ports</h1>
-  <p class="lead">Fabric and NeoForge mods someone already ported to Horizon and tested in game. Install them from the Horizon launcher's mod list, or download the ones that aren't on the Horizon registry from their release.</p>
+  <p class="lead">Fabric and NeoForge mods someone already ported to Horizon and tested in game. Click one to see what it does and where to get it.</p>
   <div id="list" class="list"><div class="empty">Loading…</div></div>
 
   <h2 class="center">How a mod gets here</h2>
@@ -81,8 +77,8 @@ fetch("/api/ports").then((r) => r.json()).then((l) => {
   }
   for (const p of l.ports) {
     const name = p.horizon.name || p.id;
-    const original = p.original.name || p.original.modrinth;
-    const box = el("div", "port");
+    const tile = el("a", "tile");
+    tile.href = "/ports/" + encodeURIComponent(p.id);
     let logo;
     if (p.icon) {
       logo = el("img", "logo");
@@ -91,29 +87,8 @@ fetch("/api/ports").then((r) => r.json()).then((l) => {
     } else {
       logo = el("div", "logo letter", name.charAt(0).toUpperCase());
     }
-    const body = el("div", "body");
-    body.append(el("h2", "", name), el("div", "from", "For players of " + original));
-    if (p.info.notes) body.append(el("p", "", p.info.notes));
-    const chips = el("div", "chips");
-    chips.append(el("span", "chip", "Works on " + p.horizon.builds), el("span", "chip", "Tested " + p.info.tested), el("span", "chip", "By " + p.info.ported_by));
-    const links = el("div", "links");
-    if (!p.horizon.registry) {
-      const dl = el("a", "btn main", "Download");
-      dl.href = p.horizon.download;
-      const src = el("a", "btn", "Source");
-      src.href = p.horizon.source;
-      links.append(dl, src);
-    } else {
-      const reg = el("a", "btn main", "Registry entry");
-      reg.href = "https://gitlab.com/horizon-rust/horizon-mods/-/blob/main/mods/" + encodeURIComponent(p.horizon.registry) + ".toml";
-      links.append(reg);
-    }
-    const orig = el("a", "btn", original + " on Modrinth");
-    orig.href = "https://modrinth.com/mod/" + encodeURIComponent(p.original.modrinth);
-    links.append(orig);
-    body.append(chips, links);
-    box.append(logo, body);
-    list.append(box);
+    tile.append(logo, el("strong", "", name), el("span", "from", "For players of " + (p.original.name || p.original.modrinth)), el("span", "chip", p.horizon.builds));
+    list.append(tile);
   }
 }).catch(() => {
   document.getElementById("list").replaceChildren(el("div", "empty", "Couldn't load the list."));

@@ -31,6 +31,7 @@ use tokio::sync::Semaphore;
 const CHECK_PAGE: &str = include_str!("../static/index.html");
 const DOCS_PAGE: &str = include_str!("../static/docs.html");
 const PORTS_PAGE: &str = include_str!("../static/ports.html");
+const PORT_PAGE: &str = include_str!("../static/port.html");
 const LIBRARY_PAGE: &str = include_str!("../static/library.html");
 const SURVEY_PAGE: &str = include_str!("../static/survey.html");
 const ROADMAP_PAGE: &str = include_str!("../static/roadmap.html");
@@ -291,6 +292,28 @@ async fn port_icon(State(app): State<Arc<App>>, Path(id): Path<String>) -> Respo
     }
 }
 
+/// One finished port's own page, `/ports/<id>`: its name and first sentence go in the title and
+/// the link preview, and the page's script shows the rest. An unknown id gets the list, as a 404.
+async fn port_page(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
+    let Some(port) = app.ports.get(&id) else {
+        return (StatusCode::NOT_FOUND, html(&app.pages.ports)).into_response();
+    };
+    html(&port_html(&app.pages.port, port))
+}
+
+/// The port page's template with this port's name, description and address filled in.
+fn port_html(template: &str, port: &hopper_core::ports::Port) -> String {
+    let name = if port.horizon.name.is_empty() { &port.id } else { &port.horizon.name };
+    let original = if port.original.name.is_empty() { &port.original.modrinth } else { &port.original.name };
+    let first = port.info.notes.split_inclusive(". ").next().unwrap_or("").trim();
+    let description =
+        if first.is_empty() { format!("{name}, a Horizon port for players of {original}.") } else { first.to_string() };
+    template
+        .replace(&format!("{SITE}/ports\""), &format!("{SITE}/ports/{}\"", roadmap::escape(&port.id)))
+        .replace("{{NAME}}", &roadmap::escape(name))
+        .replace("{{DESCRIPTION}}", &roadmap::escape(&description))
+}
+
 /// `www.<site>` sends visitors to the same page on `<site>`, so there's one address to share.
 async fn no_www(request: Request, next: Next) -> Response {
     let host = request.headers().get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("");
@@ -306,6 +329,8 @@ struct Pages {
     check: String,
     docs: String,
     ports: String,
+    /// The template of a port's own page; see `port_html`.
+    port: String,
     library: String,
     survey: String,
     roadmap: String,
@@ -375,12 +400,15 @@ const ABOUT: &str = r#"<script type="application/ld+json">
 /// Every page, for search engines.
 const SITEMAP_PATHS: &[&str] = &["", "library", "survey", "docs", "ports", "roadmap"];
 
-async fn sitemap() -> Response {
+async fn sitemap(State(app): State<Arc<App>>) -> Response {
     let mut xml = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n",
     );
     for path in SITEMAP_PATHS {
         xml += &format!("  <url><loc>{SITE}/{path}</loc></url>\n");
+    }
+    for port in &app.ports.ports {
+        xml += &format!("  <url><loc>{SITE}/ports/{}</loc></url>\n", roadmap::escape(&port.id));
     }
     xml += "</urlset>\n";
     ([(header::CONTENT_TYPE, "application/xml; charset=utf-8"), (header::CACHE_CONTROL, "public, max-age=86400")], xml)
@@ -498,6 +526,7 @@ async fn main() -> Result<(), String> {
         check: layout(CHECK_PAGE, "check"),
         docs: layout(DOCS_PAGE, "docs"),
         ports: layout(PORTS_PAGE, "ports"),
+        port: layout(PORT_PAGE, "ports"),
         library: layout(LIBRARY_PAGE, "library"),
         survey: layout(SURVEY_PAGE, "survey"),
         roadmap: layout(&roadmap::render(ROADMAP).fill(ROADMAP_PAGE), "roadmap"),
@@ -540,6 +569,7 @@ async fn main() -> Result<(), String> {
         .route("/web/hopper_web_bg.wasm", get(web_wasm))
         .route("/web/check-worker.js", get(check_worker))
         .route("/api/ports", get(port_list))
+        .route("/ports/{id}", get(port_page))
         .route("/ports/{id}/icon.png", get(port_icon))
         .route("/api/builds", get(build_list))
         .layer(middleware::from_fn(no_www))
@@ -588,6 +618,22 @@ mod tests {
             let d = page.split_once("name=\"description\" content=\"").unwrap().1.split_once('"').unwrap().0;
             assert!(d.contains("Minecraft") && !d.contains('\''), "{d}");
         }
+    }
+
+    #[test]
+    fn a_port_page_has_its_own_title_and_address() {
+        let ports = Ports::load(std::path::Path::new("../ports")).unwrap();
+        let port = ports.ports.first().expect("a port in ports/");
+        let page = port_html(&layout(PORT_PAGE, "ports"), port);
+        let name = roadmap::escape(if port.horizon.name.is_empty() { &port.id } else { &port.horizon.name });
+        assert!(page.contains(&format!("<title>{name} · Finished ports · Hopper</title>")), "{name}");
+        assert!(page.contains(&format!("og:title\" content=\"{name} · Finished ports · Hopper\"")));
+        assert!(page.contains(&format!("<link rel=\"canonical\" href=\"https://usehopper.dev/ports/{}\">", port.id)));
+        assert!(page.contains(&format!("og:url\" content=\"https://usehopper.dev/ports/{}\"", port.id)));
+        assert!(!page.contains("{{"), "every placeholder is filled");
+        assert!(!page.contains("og:description\" content=\"\""));
+        // The menu still marks Finished ports as the current page.
+        assert!(page.contains("data-page=\"ports\" aria-current=\"page\""));
     }
 
     #[test]
