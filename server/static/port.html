@@ -66,16 +66,18 @@ fetch("/api/ports").then((r) => r.json()).then((l) => {
   chips.append(el("span", "chip", "Works on " + p.horizon.builds), el("span", "chip", "Tested " + p.info.tested), el("span", "chip", "By " + p.info.ported_by));
   out.push(chips);
   const links = el("div", "buttons");
+  if (p.horizon.download) links.append(link("btn main", "Download", p.horizon.download));
   if (p.horizon.registry) {
-    links.append(link("btn main", "Registry entry", "https://gitlab.com/horizon-rust/horizon-mods/-/blob/main/mods/" + encodeURIComponent(p.horizon.registry) + ".toml"));
-  } else {
-    links.append(link("btn main", "Download", p.horizon.download), link("btn", "Source", p.horizon.source));
+    links.append(link(p.horizon.download ? "btn" : "btn main", "Registry entry", "https://github.com/horizon-rust/horizon-mods/blob/main/mods/" + encodeURIComponent(p.horizon.registry) + ".toml"));
   }
+  if (p.horizon.source) links.append(link("btn", "Source", p.horizon.source));
   links.append(link("btn", original + " on Modrinth", "https://modrinth.com/mod/" + encodeURIComponent(p.original.modrinth)));
   out.push(links);
   out.push(el("p", "how", p.horizon.registry
-    ? "Install it from the Horizon launcher's mod list."
-    : "It isn't on the Horizon registry: download it from its release."));
+    ? (p.horizon.download
+      ? "Install it from the Horizon launcher's mod list, or download the .hmod and add it in the launcher."
+      : "Install it from the Horizon launcher's mod list.")
+    : "It isn't on the Horizon registry: download the .hmod from its release and add it in the launcher."))
   document.getElementById("port").replaceChildren(...out);
 }).catch(() => {});
 </script>
