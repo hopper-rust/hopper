@@ -9,17 +9,18 @@
 <nav class="site-nav" aria-label="Site">
   <div class="in">
     <a class="brand" href="/"><img src="/logo.png" alt="">Hopper</a>
-    <div class="links" id="site-links">
+    <div class="nav-links" id="site-links">
       <a href="/" data-page="check">Check a mod</a>
       <a href="/library" data-page="library">Library</a>
       <a href="/survey" data-page="survey">Survey</a>
       <a href="/docs" data-page="docs">Docs</a>
       <a href="/ports" data-page="ports">Finished ports</a>
       <a href="/roadmap" data-page="roadmap">Roadmap</a>
-      <a href="https://github.com/hopper-rust/hopper">GitHub</a>
-      <a href="https://discord.gg/kKqTbptz2T">Discord</a>
+      <span class="nav-sep" aria-hidden="true"></span>
+      <a class="out" href="https://github.com/hopper-rust/hopper">GitHub</a>
+      <a class="out" href="https://discord.gg/kKqTbptz2T">Discord</a>
     </div>
-    <button type="button" class="menu" aria-expanded="false" aria-controls="site-links" aria-label="Menu"><span></span></button>
+    <button type="button" class="menu" aria-expanded="false" aria-controls="site-links" aria-label="Open the menu"><span></span></button>
     <div class="mode" role="group" aria-label="Detail">
       <button type="button" data-mode="normal" title="Plain words, only what you need">Normal</button>
       <button type="button" data-mode="expert" title="Every class, mapping and mixin">Expert</button>
@@ -40,12 +41,20 @@
     });
   });
   show();
-  // The menu button, on phones: opens and closes the links.
-  var menu = document.querySelector(".site-nav .menu");
-  menu.addEventListener("click", function () {
-    var open = menu.getAttribute("aria-expanded") !== "true";
+  // The menu button, on narrow screens: opens and closes the links. Escape, a click outside
+  // and picking a link close it too.
+  var nav = document.querySelector(".site-nav");
+  var menu = nav.querySelector(".menu");
+  function setOpen(open) {
+    nav.classList.toggle("open", open);
     menu.setAttribute("aria-expanded", String(open));
-    document.querySelector(".site-nav").classList.toggle("open", open);
+    menu.setAttribute("aria-label", open ? "Close the menu" : "Open the menu");
+  }
+  menu.addEventListener("click", function () { setOpen(!nav.classList.contains("open")); });
+  nav.querySelectorAll(".nav-links a").forEach(function (a) { a.addEventListener("click", function () { setOpen(false); }); });
+  document.addEventListener("click", function (e) { if (!nav.contains(e.target)) setOpen(false); });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && nav.classList.contains("open")) { setOpen(false); menu.focus(); }
   });
 })();
 </script>
