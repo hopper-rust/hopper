@@ -295,8 +295,11 @@ pub fn scan(library: &Library, jar: &[u8]) -> Result<Scan, CheckError> {
             rows.entry(e.id.clone()).or_insert_with(|| row(e, r, "call"));
         }
     }
-    // A class whose members all mapped, or that only appears as a type, isn't unknown on its own.
-    unknown.retain(|class, members| !(members.is_empty() && rows.values().any(|m| m.fabric.starts_with(class.as_str()))));
+    // A class named alone (only as a type) is unknown only when the library knows nothing about it:
+    // no entry for the class, one of its members or a class nested in it. The modder ports the calls
+    // made on it, and those are reported by member.
+    let known = library.known_classes();
+    unknown.retain(|class, members| !(members.is_empty() && known.contains(class.as_str())));
 
     for (class, method) in &mixin_uses {
         if compat_target(class) {
