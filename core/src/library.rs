@@ -2,6 +2,7 @@
 
 use crate::builds::Target;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -172,6 +173,21 @@ impl Library {
         Ok(Self { entries })
     }
 
+    /// Every class the library has an entry for: the class itself, one of its members or a class nested
+    /// in it (`Outer$Inner` makes `Outer` known too).
+    pub fn known_classes(&self) -> BTreeSet<&str> {
+        let mut known = BTreeSet::new();
+        for (class, _) in self.entries.iter().flat_map(Entry::keys) {
+            let mut c = class;
+            known.insert(c);
+            while let Some((outer, _)) = c.rsplit_once('$') {
+                known.insert(outer);
+                c = outer;
+            }
+        }
+        known
+    }
+
     /// Every entry for `class` (and `member`): an entry with no member answers for the whole class.
     pub fn find(&self, class: &str, member: Option<&str>) -> Vec<&Entry> {
         self.entries.iter().filter(|e| e.keys().any(|(c, m)| c == class && (m.is_none() || m == member))).collect()
@@ -184,6 +200,39 @@ mod tests {
 
     fn library() -> Library {
         Library::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../library")).unwrap()
+    }
+
+    fn entry(class: &str, member: Option<&str>, aliases: &[&str]) -> Entry {
+        let member = member.map(|m| format!("member = \"{m}\"\n")).unwrap_or_default();
+        let aliases = aliases.iter().map(|a| format!("\"{a}\"")).collect::<Vec<_>>().join(", ");
+        toml::from_str(&format!(
+            "[from]\nloader = \"fabric\"\nclass = \"{class}\"\n{member}aliases = [{aliases}]\n\n[to]\nrust = \"x\"\n\n\
+             [info]\nstatus = \"partial\"\nnotes = \"x\"\nsince_api = \"0.1\"\n"
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn known_classes_match_whole_names() {
+        let lib = Library {
+            entries: vec![
+                entry("com.mojang.datafixers.Products$P2", Some("apply"), &["com.mojang.datafixers.Products$P3#apply"]),
+                entry("net.minecraft.world.item.Items", None, &[]),
+                entry("net.minecraft.client.gui.Gui", Some("render"), &[]),
+            ],
+        };
+        let known = lib.known_classes();
+        // Every name an entry matched through, not only its first one.
+        assert!(known.contains("com.mojang.datafixers.Products$P2"));
+        assert!(known.contains("com.mojang.datafixers.Products$P3"));
+        // A class with an entry for one of its nested classes or members.
+        assert!(known.contains("com.mojang.datafixers.Products"));
+        assert!(known.contains("net.minecraft.client.gui.Gui"));
+        // Whole names only: Items doesn't make Item known, P3 doesn't make P30 known.
+        assert!(known.contains("net.minecraft.world.item.Items"));
+        assert!(!known.contains("net.minecraft.world.item.Item"));
+        assert!(!known.contains("com.mojang.datafixers.Products$P30"));
+        assert!(!known.contains("com.mojang.datafixers"));
     }
 
     #[test]
