@@ -217,7 +217,9 @@ function render(c) {
     const st = el("div", "stats expert section");
     st.append(el("span", "", s.loader === "neoforge" ? "NeoForge" : "Fabric"), el("span", "", s.classes + " classes"), el("span", "", s.mixins + " mixins"),
       el("span", "", "side: " + (s.environment === "*" ? "client and server" : s.environment)));
-    if (s.bundled.length) st.append(el("span", "", "bundles " + s.bundled.length + " jars (not checked)"));
+    const read = s.bundled_read || [];
+    if (read.length) st.append(el("span", "", "read from " + read.length + " bundled jars: " + read.join(", ")));
+    if (s.bundled.length > read.length) st.append(el("span", "", "bundles " + (s.bundled.length - read.length) + " jars (not checked)"));
     card.append(st);
 
     card.append(el("h3", "expert", "Maps to Horizon (" + s.mapped.length + ")"));
