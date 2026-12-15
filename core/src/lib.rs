@@ -74,8 +74,12 @@ pub struct Scan {
     pub environment: String,
     pub classes: usize,
     pub mixins: usize,
-    /// Jars bundled inside (jar-in-jar), not read.
+    /// Jars bundled inside (jar-in-jar).
     pub bundled: Vec<String>,
+    /// The bundled jars read as the mod: only when the jar has no code of its own, the copy for
+    /// the newest Horizon build's Minecraft and the jars shared by every copy.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bundled_read: Vec<String>,
     pub obfuscated: bool,
     /// One row per library entry the mod uses.
     pub mapped: Vec<Mapped>,
@@ -157,14 +161,76 @@ fn compat_target(class: &str) -> bool {
     !GAME_PACKAGES.iter().any(|p| class.starts_with(p))
 }
 
+/// What reading a jar's classes gathers.
+#[derive(Default)]
+struct Reading {
+    classes: usize,
+    mixins: usize,
+    refs: BTreeSet<Ref>,
+    mixin_uses: BTreeSet<(String, String)>,
+    own_names: Vec<String>,
+    neoforge_dist: Option<Vec<String>>,
+}
+
+impl Reading {
+    /// Reads one class file of the mod.
+    fn class(&mut self, data: &[u8]) {
+        let Ok(class) = classfile::parse(data) else { return };
+        self.classes += 1;
+        self.own_names.push(class.name.clone());
+        if let Some(dist) = class.neoforge_mod {
+            self.neoforge_dist.get_or_insert(dist);
+        }
+        if let Some(m) = &class.mixin {
+            self.mixins += 1;
+            for t in &m.targets {
+                if m.methods.is_empty() {
+                    self.mixin_uses.insert((t.clone(), String::new()));
+                }
+                for method in &m.methods {
+                    self.mixin_uses.insert((t.clone(), method.clone()));
+                }
+            }
+        }
+        self.refs.extend(class.refs.into_iter().filter(|r| mapped(&r.class)));
+    }
+
+    /// Reads a bundled jar's classes when its `fabric.mod.json` says it is for `game` (or for
+    /// any game). False when it isn't, or isn't a Fabric mod: a library, or a copy of the mod for
+    /// another Minecraft.
+    fn bundled(&mut self, jar: &[u8], game: &str) -> bool {
+        let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(jar)) else { return false };
+        let Some(json) = read_text(&mut zip, "fabric.mod.json") else { return false };
+        let Ok(json) = serde_json::from_str::<serde_json::Value>(&json) else { return false };
+        if !meta::accepts(&json["depends"]["minecraft"], game) {
+            return false;
+        }
+        for i in 0..zip.len() {
+            let Ok(mut file) = zip.by_index(i) else { continue };
+            if file.name().ends_with(".class") && !file.name().starts_with("META-INF/") {
+                let mut data = Vec::with_capacity(file.size() as usize);
+                if file.read_to_end(&mut data).is_ok() {
+                    self.class(&data);
+                }
+            }
+        }
+        true
+    }
+}
+
+fn read_text<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, name: &str) -> Option<String> {
+    let mut file = zip.by_name(name).ok()?;
+    let mut text = String::new();
+    file.read_to_string(&mut text).ok()?;
+    Some(text)
+}
+
 pub fn scan(library: &Library, jar: &[u8]) -> Result<Scan, CheckError> {
     let mut zip = zip::ZipArchive::new(Cursor::new(jar)).map_err(|e| CheckError(format!("not a jar: {e}")))?;
     let mut scan = Scan::default();
-    let mut refs: BTreeSet<Ref> = BTreeSet::new();
-    let mut mixin_uses: BTreeSet<(String, String)> = BTreeSet::new();
-    let mut own_names = Vec::new();
+    let mut read = Reading::default();
     let mut files = meta::Files::default();
-    let mut neoforge_dist: Option<Vec<String>> = None;
+    let mut inner: Vec<(String, Vec<u8>)> = Vec::new();
 
     for i in 0..zip.len() {
         let mut file = zip.by_index(i).map_err(|e| CheckError(e.to_string()))?;
@@ -174,30 +240,33 @@ pub fn scan(library: &Library, jar: &[u8]) -> Result<Scan, CheckError> {
             file.read_to_end(&mut bytes).map_err(|e| CheckError(format!("{name}: {e}")))?;
             files.add(&name, String::from_utf8_lossy(&bytes).into_owned());
         } else if name.starts_with("META-INF/jars/") && name.ends_with(".jar") {
-            scan.bundled.push(name.rsplit('/').next().unwrap_or(&name).to_string());
+            let short = name.rsplit('/').next().unwrap_or(&name).to_string();
+            if file.size() > 0 {
+                let mut bytes = Vec::with_capacity(file.size() as usize);
+                file.read_to_end(&mut bytes).map_err(|e| CheckError(format!("{name}: {e}")))?;
+                inner.push((short.clone(), bytes));
+            }
+            scan.bundled.push(short);
         } else if name.ends_with(".class") && !name.starts_with("META-INF/") {
             let mut data = Vec::with_capacity(file.size() as usize);
             file.read_to_end(&mut data).map_err(|e| CheckError(e.to_string()))?;
-            let Ok(class) = classfile::parse(&data) else { continue };
-            scan.classes += 1;
-            own_names.push(class.name.clone());
-            if let Some(dist) = class.neoforge_mod {
-                neoforge_dist.get_or_insert(dist);
-            }
-            if let Some(m) = &class.mixin {
-                scan.mixins += 1;
-                for t in &m.targets {
-                    if m.methods.is_empty() {
-                        mixin_uses.insert((t.clone(), String::new()));
-                    }
-                    for method in &m.methods {
-                        mixin_uses.insert((t.clone(), method.clone()));
-                    }
-                }
-            }
-            refs.extend(class.refs.into_iter().filter(|r| mapped(&r.class)));
+            read.class(&data);
         }
     }
+    // A jar with no code of its own that bundles the mod: one copy per Minecraft version, often
+    // with a shared core. The copy for the newest Horizon build's game and the shared jars are
+    // read as the mod.
+    if read.classes == 0 {
+        let game = &builds::newest(builds::Target::Horizon).game;
+        for (name, jar) in &inner {
+            if read.bundled(jar, game) {
+                scan.bundled_read.push(name.clone());
+            }
+        }
+    }
+    let Reading { classes, mixins, refs, mixin_uses, own_names, neoforge_dist } = read;
+    scan.classes = classes;
+    scan.mixins = mixins;
 
     let mut meta = meta::read(&files).map_err(CheckError)?;
     if meta.loader == meta::Loader::NeoForge {
@@ -339,5 +408,88 @@ mod tests {
         assert!(!compat_target("com.mojang.blaze3d.systems.RenderSystem"));
         assert!(!compat_target("org.lwjgl.glfw.GLFW"));
         assert!(!compat_target("java.lang.Thread"));
+    }
+
+    /// A class `name` that calls `net.minecraft.client.Minecraft.<member>()`.
+    fn class(name: &str, member: &str) -> Vec<u8> {
+        let utf8 = |s: &str| [&[1u8][..], &(s.len() as u16).to_be_bytes(), s.as_bytes()].concat();
+        let mut c = vec![0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 65, 0, 9];
+        c.extend(utf8(name));
+        c.extend([7, 0, 1]);
+        c.extend(utf8("net/minecraft/client/Minecraft"));
+        c.extend([7, 0, 3]);
+        c.extend(utf8(member));
+        c.extend(utf8("()V"));
+        c.extend([12, 0, 5, 0, 6, 10, 0, 4, 0, 7]);
+        // Access, this, super, then no interfaces, fields, methods or attributes.
+        c.extend([0, 33, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        c
+    }
+
+    fn jar(entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
+        let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, bytes) in entries {
+            out.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+            std::io::Write::write_all(&mut out, bytes).unwrap();
+        }
+        out.finish().unwrap().into_inner()
+    }
+
+    fn mod_json(id: &str, minecraft: Option<&str>) -> Vec<u8> {
+        let depends = minecraft.map(|m| format!(r#","depends":{{"minecraft":"{m}"}}"#)).unwrap_or_default();
+        format!(r#"{{"id":"{id}","version":"1.0"{depends}}}"#).into_bytes()
+    }
+
+    fn members(scan: &Scan) -> Vec<String> {
+        scan.unknown.iter().flat_map(|u| u.members.clone()).collect()
+    }
+
+    #[test]
+    fn reads_the_copy_a_bundle_has_for_the_newest_game() {
+        let game = &builds::newest(builds::Target::Horizon).game;
+        let bundle = jar(&[
+            ("fabric.mod.json", mod_json("demo-bundle", None)),
+            (
+                "META-INF/jars/demo-core.jar",
+                jar(&[("fabric.mod.json", mod_json("demo-core", None)), ("demo/Core.class", class("demo/Core", "getInstance"))]),
+            ),
+            (
+                "META-INF/jars/demo-f0.jar",
+                jar(&[("fabric.mod.json", mod_json("demo", Some("~1.21"))), ("demo/Old.class", class("demo/Old", "oldName"))]),
+            ),
+            (
+                "META-INF/jars/demo-f4.jar",
+                jar(&[
+                    ("fabric.mod.json", mod_json("demo", Some(&format!("~{game}")))),
+                    ("demo/New.class", class("demo/New", "getWindow")),
+                ]),
+            ),
+            ("META-INF/jars/library.jar", jar(&[("lib/Lib.class", class("lib/Lib", "libraryName"))])),
+        ]);
+        // As the site and the command line read it: slimmed first.
+        let slim = mod_page::slim(Cursor::new(&bundle)).unwrap();
+        let scan = scan(&Library::default(), &slim).unwrap();
+        assert_eq!(scan.bundled_read, ["demo-core.jar", "demo-f4.jar"]);
+        assert_eq!(scan.bundled.len(), 4);
+        assert_eq!(scan.classes, 2);
+        assert_eq!(members(&scan), ["getInstance", "getWindow"]);
+        assert_eq!(scan.mod_id, "demo-bundle");
+    }
+
+    #[test]
+    fn a_jar_with_its_own_code_reads_no_bundled_jar() {
+        let with_code = jar(&[
+            ("fabric.mod.json", mod_json("demo", None)),
+            ("demo/Main.class", class("demo/Main", "getInstance")),
+            (
+                "META-INF/jars/other-mod.jar",
+                jar(&[("fabric.mod.json", mod_json("other", None)), ("o/O.class", class("o/O", "getWindow"))]),
+            ),
+        ]);
+        let slim = mod_page::slim(Cursor::new(&with_code)).unwrap();
+        let scan = scan(&Library::default(), &slim).unwrap();
+        assert!(scan.bundled_read.is_empty());
+        assert_eq!(scan.bundled, ["other-mod.jar"]);
+        assert_eq!(members(&scan), ["getInstance"]);
     }
 }

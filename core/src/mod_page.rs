@@ -197,20 +197,37 @@ fn kept(name: &str) -> bool {
 
 /// A copy of `jar` with only the entries Hopper reads, still compressed as they were (nothing
 /// is unpacked). Bundled jars (`META-INF/jars/*.jar`) are kept by name only, empty: the checker
-/// lists them, it doesn't read them.
+/// lists them. When the jar has no code of its own, it only bundles the mod (a copy per
+/// Minecraft version, a shared core): its bundled Fabric mods are kept, slimmed the same way, for
+/// the checker to read.
 pub fn slim(jar: impl Read + std::io::Seek) -> Result<Vec<u8>, String> {
     let mut zip = zip::ZipArchive::new(jar).map_err(|e| format!("not a jar: {e}"))?;
+    let own_code = zip.file_names().any(|n| n.ends_with(".class") && !n.starts_with("META-INF/"));
     let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     for i in 0..zip.len() {
-        let file = zip.by_index_raw(i).map_err(|e| e.to_string())?;
-        let name = file.name().to_string();
+        let name = zip.by_index_raw(i).map_err(|e| e.to_string())?.name().to_string();
         if kept(&name) {
+            let file = zip.by_index_raw(i).map_err(|e| e.to_string())?;
             out.raw_copy_file(file).map_err(|e| format!("{name}: {e}"))?;
         } else if name.starts_with("META-INF/jars/") && name.ends_with(".jar") {
-            out.start_file(name, zip::write::SimpleFileOptions::default()).map_err(|e| e.to_string())?;
+            let inner = if own_code { None } else { bundled_mod(&mut zip, i) };
+            let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+            out.start_file(name, stored).map_err(|e| e.to_string())?;
+            if let Some(inner) = inner {
+                std::io::Write::write_all(&mut out, &inner).map_err(|e| e.to_string())?;
+            }
         }
     }
     Ok(out.finish().map_err(|e| e.to_string())?.into_inner())
+}
+
+/// The bundled jar at `index`, slimmed, when it is a Fabric mod (a library isn't kept).
+fn bundled_mod<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, index: usize) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    zip.by_index(index).ok()?.read_to_end(&mut bytes).ok()?;
+    let inner = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).ok()?;
+    inner.index_for_name("fabric.mod.json")?;
+    slim(std::io::Cursor::new(&bytes)).ok()
 }
 
 /// The report for a downloaded jar.

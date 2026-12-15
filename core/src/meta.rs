@@ -147,9 +147,84 @@ fn neoforge(text: &str, manifest: Option<&str>) -> Result<Meta, String> {
     })
 }
 
+/// Whether a `fabric.mod.json` dependency on Minecraft (`depends.minecraft`) allows `game`:
+/// a version or an array of them (any one will do), each a list of predicates that must all
+/// hold (`>=26.1 <26.4`, `~26.3`, `^26.1`, `26.3.x`, `26.3`, `*`). No dependency allows any game.
+pub fn accepts(dependency: &serde_json::Value, game: &str) -> bool {
+    match dependency {
+        serde_json::Value::Null => true,
+        serde_json::Value::String(s) => s.split_whitespace().all(|p| predicate(p, game)),
+        serde_json::Value::Array(any) => any.iter().any(|d| accepts(d, game)),
+        _ => false,
+    }
+}
+
+/// The numbers of a version, without its pre-release or build part (`26.1-alpha.9+x` is 26, 1).
+/// A wildcard (`x`, `X`, `*`) ends it: the second value says one was there.
+fn numbers(version: &str) -> (Vec<u64>, bool) {
+    let core = version.split(['-', '+']).next().unwrap_or("");
+    let mut out = Vec::new();
+    for part in core.split('.') {
+        if matches!(part, "x" | "X" | "*") {
+            return (out, true);
+        }
+        let Ok(n) = part.parse() else { break };
+        out.push(n);
+    }
+    (out, false)
+}
+
+fn compare(a: &[u64], b: &[u64]) -> std::cmp::Ordering {
+    let len = a.len().max(b.len());
+    let at = |v: &[u64], i: usize| v.get(i).copied().unwrap_or(0);
+    (0..len).map(|i| at(a, i).cmp(&at(b, i))).find(|o| o.is_ne()).unwrap_or(std::cmp::Ordering::Equal)
+}
+
+fn predicate(p: &str, game: &str) -> bool {
+    use std::cmp::Ordering::*;
+    let (game, _) = numbers(game);
+    let (op, version) = match p.find(|c: char| c.is_ascii_digit() || c == '*' || c == 'x' || c == 'X') {
+        Some(i) => p.split_at(i),
+        None => return false,
+    };
+    let (v, wildcard) = numbers(version);
+    if wildcard {
+        return matches!(op, "" | "=") && game.len() >= v.len() && game[..v.len()] == v[..];
+    }
+    if v.is_empty() {
+        return false;
+    }
+    let ord = compare(&game, &v);
+    match op {
+        "" | "=" => ord == Equal,
+        ">=" => ord != Less,
+        ">" => ord == Greater,
+        "<=" => ord != Greater,
+        "<" => ord == Less,
+        // ~1.2.3: 1.2.x from 1.2.3; ~1: 1.x. ^1.2: 1.x from 1.2.
+        "~" | "^" => {
+            let keep = if op == "~" && v.len() >= 2 { 2 } else { 1 };
+            ord != Less && game.len() >= keep && game[..keep] == v[..keep]
+        }
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_minecraft_dependencies() {
+        let yes = |d: serde_json::Value| accepts(&d, "26.3");
+        use serde_json::json;
+        assert!(yes(json!(null)) && yes(json!("*")) && yes(json!("26.3")) && yes(json!("26.3.x")) && yes(json!("~26.3")));
+        assert!(yes(json!(">=26.3 <26.4")) && yes(json!(">=26.1-")) && yes(json!("^26.1")) && yes(json!(["1.21.11", "26.3"])));
+        assert!(yes(json!(["~1.20.1", ">=26.3 <26.4-"])) && yes(json!(">=26.2 <26.4")) && yes(json!(">=26.1")));
+        assert!(!yes(json!("~26.1")) && !yes(json!("~26.1.2")) && !yes(json!("~26.2-")) && !yes(json!("26.1")));
+        assert!(!yes(json!(">=1.16.1 <26")) && !yes(json!(">=26.2 <26.3")) && !yes(json!("1.21.x")) && !yes(json!("<26.1")));
+        assert!(!yes(json!(">=26.4 <26.5")) && !yes(json!(["1.21.1", "1.21"])) && !yes(json!(7)));
+    }
 
     #[test]
     fn reads_neoforge_mods_toml() {
