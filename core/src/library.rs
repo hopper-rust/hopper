@@ -63,6 +63,10 @@ pub struct Info {
     pub status: Status,
     pub notes: String,
     pub since_api: String,
+    /// Only with [`Status::Missing`]: a port does the same job with it left out, so it doesn't
+    /// make the verdict *needs a person*.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub minor: bool,
     #[serde(default)]
     pub seen_in: Vec<String>,
 }
