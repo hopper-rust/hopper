@@ -33,6 +33,57 @@ pub struct Meta {
     /// `client`, `server` or `*` (both). Fabric says it in `fabric.mod.json`; NeoForge mods say
     /// it with `@Mod(dist = Dist.CLIENT)`, which the scan reads from the classes.
     pub environment: String,
+    /// The ids of the mods this one can't run without, sorted: not the game, its loader or Java
+    /// (see [`part_of_the_loader`]), nor the mod itself.
+    pub requires: Vec<String>,
+}
+
+/// Whether a required id is the game, a loader, its own API or a language adapter, rather than
+/// another mod a port would have to replace.
+fn part_of_the_loader(id: &str) -> bool {
+    let fabric_module =
+        id.strip_prefix("fabric-").and_then(|m| m.rsplit_once("-v")).is_some_and(|(_, v)| v.parse::<u8>().is_ok());
+    fabric_module
+        || matches!(
+            id,
+            "minecraft"
+                | "java"
+                | "fabric"
+                | "fabric-api"
+                | "fabric-api-base"
+                | "fabricloader"
+                | "fabric-loader"
+                | "fabric-language-kotlin"
+                | "quilt_loader"
+                | "mixinextras"
+                | "neoforge"
+                | "forge"
+                | "kotlinforforge"
+        )
+}
+
+fn other_mods<'a>(own: &str, ids: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let ids: std::collections::BTreeSet<&str> =
+        ids.filter(|id| !id.is_empty() && *id != own && !part_of_the_loader(id)).collect();
+    ids.into_iter().map(str::to_string).collect()
+}
+
+/// The mods a `fabric.mod.json` requires: the ids in its `depends`.
+pub fn fabric_requires(json: &serde_json::Value) -> Vec<String> {
+    let own = json.get("id").and_then(|x| x.as_str()).unwrap_or_default();
+    let depends = json.get("depends").and_then(|d| d.as_object());
+    other_mods(own, depends.into_iter().flat_map(|d| d.keys()).map(String::as_str))
+}
+
+/// The mods a `neoforge.mods.toml` requires: the `[[dependencies.<own>]]` of type `required`,
+/// which is also what no type means.
+fn neoforge_requires(toml: &toml::Table, own: &str) -> Vec<String> {
+    let dependencies = toml.get("dependencies").and_then(|d| d.get(own)).and_then(|d| d.as_array());
+    let required = dependencies.into_iter().flatten().filter(|d| {
+        let kind = d.get("type").and_then(|t| t.as_str()).unwrap_or("required");
+        kind.eq_ignore_ascii_case("required")
+    });
+    other_mods(own, required.filter_map(|d| d.get("modId")?.as_str()))
 }
 
 /// The metadata files of a jar, as far as [`read`] needs them.
@@ -113,6 +164,7 @@ fn fabric(json: &str) -> Result<Meta, String> {
         description: text("description"),
         authors,
         environment: v.get("environment").and_then(|x| x.as_str()).unwrap_or("*").to_string(),
+        requires: fabric_requires(&v),
     })
 }
 
@@ -144,6 +196,7 @@ fn neoforge(text: &str, manifest: Option<&str>) -> Result<Meta, String> {
         description: text("description"),
         authors,
         environment: "*".into(),
+        requires: neoforge_requires(&v, &text("modId")),
     })
 }
 
@@ -241,6 +294,25 @@ authors = "Ana, Bo"
 description = '''
 Zooms in.
 '''
+
+[[dependencies.zoomer]]
+modId = "neoforge"
+type = "required"
+
+[[dependencies.zoomer]]
+modId = "geckolib"
+type = "required"
+
+[[dependencies.zoomer]]
+modId = "architectury"
+
+[[dependencies.zoomer]]
+modId = "jei"
+type = "optional"
+
+[[dependencies.other]]
+modId = "curios"
+type = "required"
 "#;
         let files = Files {
             neoforge: Some(toml.into()),
@@ -252,6 +324,18 @@ Zooms in.
         assert_eq!((m.id.as_str(), m.name.as_str(), m.version.as_str()), ("zoomer", "Zoomer", "2.1.0"));
         assert_eq!(m.authors, ["Ana", "Bo"]);
         assert_eq!(m.description, "Zooms in.");
+        assert_eq!(m.requires, ["architectury", "geckolib"]);
+    }
+
+    #[test]
+    fn reads_the_mods_a_fabric_mod_requires() {
+        let json = r#"{"id":"a","depends":{"minecraft":"~26.3","java":">=25","fabricloader":"*","fabric-api":"*",
+            "fabric-rendering-v1":"*","fabric-language-kotlin":"*","geckolib":">=5","architectury":"*","a":"*"},
+            "recommends":{"modmenu":"*"},"suggests":{"sodium":"*"}}"#;
+        let m = read(&Files { fabric: Some(json.into()), ..Files::default() }).unwrap();
+        assert_eq!(m.requires, ["architectury", "geckolib"]);
+        let none = read(&Files { fabric: Some(r#"{"id":"a"}"#.into()), ..Files::default() }).unwrap();
+        assert!(none.requires.is_empty());
     }
 
     #[test]

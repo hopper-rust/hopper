@@ -221,6 +221,11 @@ function render(c) {
     if (read.length) st.append(el("span", "", "read from " + read.length + " bundled jars: " + read.join(", ")));
     if (s.bundled.length > read.length) st.append(el("span", "", "bundles " + (s.bundled.length - read.length) + " jars (not checked)"));
     card.append(st);
+    const other = (s.requires || []).filter((x) => !x.known).map((x) => x.id);
+    if (other.length) {
+      card.append(el("p", "notes section", "This mod also requires other mods: " + other.join(", ") +
+        ". Hopper doesn't check what it uses of them, and the verdict doesn't count them. A port needs something in their place."));
+    }
 
     card.append(el("h3", "expert", "Maps to Horizon (" + s.mapped.length + ")"));
     const ul = el("ul", "expert");
