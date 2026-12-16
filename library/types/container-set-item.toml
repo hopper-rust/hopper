@@ -8,5 +8,8 @@ api = "BlockEntityRef::set_item_slot"
 
 [info]
 status = "partial"
-notes = "On the server, host.transaction(|host, tx| entity.set_item_slot(host, tx, slot, Some(stack))) writes a slot of your own block's container. Vanilla containers have no slot write here."
+notes = "On the server, for any block with a container (chests and furnaces too): host.container_insert and container_extract put in and take out by slot, as a hopper would, inside host.transaction. For your own block, entity.set_item_slot(host, tx, slot, Some(stack)) sets the slot itself."
 since_api = "0.2"
+
+[sunrise]
+notes = "On the server, for any block with a container (chests and furnaces too): host.container_insert and container_extract put in and take out by slot, as a hopper would, inside a transaction. For your own block entity, its view's set_item_slot sets the slot itself."
