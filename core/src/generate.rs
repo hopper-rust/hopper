@@ -870,6 +870,14 @@ fn readme(
         }
         s.push('\n');
     }
+    let other: Vec<String> = scan.requires.iter().filter(|r| !r.known).map(|r| format!("`{}`", r.id)).collect();
+    if !other.is_empty() {
+        let _ = writeln!(
+            s,
+            "Other mods this one requires: {}. Hopper doesn't read what it uses of them, so check that yourself: the port needs something in their place.\n",
+            other.join(", ")
+        );
+    }
     if !scan.bundled_read.is_empty() {
         let _ = writeln!(s, "Read from these bundled jars (the jar has no code of its own): {}\n", scan.bundled_read.join(", "));
     }

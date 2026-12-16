@@ -91,6 +91,16 @@ pub struct Scan {
     /// Mixins into another mod's classes (or the mod's own): compatibility patches, needed only next to
     /// that other mod, so they don't count towards the verdict. `Class#method`.
     pub compat_mixins: Vec<String>,
+    /// The other mods this one can't run without, from its metadata. They don't change the
+    /// verdict: Hopper only says the port needs something in their place.
+    pub requires: Vec<RequiredMod>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct RequiredMod {
+    pub id: String,
+    /// The library maps this mod's names, so what the mod uses of it is in the report.
+    pub known: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -144,6 +154,17 @@ fn mapped(class: &str) -> bool {
     MAPPED_PACKAGES.iter().any(|p| class.starts_with(p))
 }
 
+/// The ids of the library mods in [`MAPPED_PACKAGES`], as mods write them in their metadata.
+const MAPPED_MODS: &[&str] = &[
+    "cloth-config",
+    "cloth-config2",
+    "cloth_config",
+    "autoconfig1u",
+    "yet_another_config_lib_v3",
+    "yet-another-config-lib",
+    "modmenu",
+];
+
 /// The game, its loaders, Java and its libraries: a mixin into these patches the game itself, so it counts.
 const GAME_PACKAGES: &[&str] = &[
     "net.minecraft.",
@@ -173,6 +194,10 @@ struct Reading {
     mixin_uses: BTreeSet<(String, String)>,
     own_names: Vec<String>,
     neoforge_dist: Option<Vec<String>>,
+    /// The mods the bundled copies that were read require.
+    requires: BTreeSet<String>,
+    /// The ids of those copies: one needing another isn't needing another mod.
+    ids: BTreeSet<String>,
 }
 
 impl Reading {
@@ -208,6 +233,8 @@ impl Reading {
         if !meta::accepts(&json["depends"]["minecraft"], game) {
             return false;
         }
+        self.requires.extend(meta::fabric_requires(&json));
+        self.ids.extend(json["id"].as_str().map(str::to_string));
         for i in 0..zip.len() {
             let Ok(mut file) = zip.by_index(i) else { continue };
             if file.name().ends_with(".class") && !file.name().starts_with("META-INF/") {
@@ -267,7 +294,7 @@ pub fn scan(library: &Library, jar: &[u8]) -> Result<Scan, CheckError> {
             }
         }
     }
-    let Reading { classes, mixins, refs, mixin_uses, own_names, neoforge_dist } = read;
+    let Reading { classes, mixins, refs, mixin_uses, own_names, neoforge_dist, mut requires, ids } = read;
     scan.classes = classes;
     scan.mixins = mixins;
 
@@ -280,6 +307,9 @@ pub fn scan(library: &Library, jar: &[u8]) -> Result<Scan, CheckError> {
     scan.name = meta.name;
     scan.version = meta.version;
     scan.environment = meta.environment;
+    requires.extend(meta.requires);
+    requires.retain(|id| *id != scan.mod_id && !ids.contains(id));
+    scan.requires = requires.into_iter().map(|id| RequiredMod { known: MAPPED_MODS.contains(&id.as_str()), id }).collect();
     scan.obfuscated = obfuscated(&own_names);
 
     // Code references: one row per entry; a class reference alone counts only when no member of it matched.
@@ -483,6 +513,40 @@ mod tests {
     fn mod_json(id: &str, minecraft: Option<&str>) -> Vec<u8> {
         let depends = minecraft.map(|m| format!(r#","depends":{{"minecraft":"{m}"}}"#)).unwrap_or_default();
         format!(r#"{{"id":"{id}","version":"1.0"{depends}}}"#).into_bytes()
+    }
+
+    fn requiring(id: &str, mods: &[&str]) -> Vec<u8> {
+        let depends: Vec<String> = mods.iter().map(|m| format!(r#""{m}":"*""#)).collect();
+        format!(r#"{{"id":"{id}","version":"1.0","depends":{{{}}}}}"#, depends.join(",")).into_bytes()
+    }
+
+    #[test]
+    fn lists_required_mods_and_leaves_the_verdict_alone() {
+        let code = || ("demo/Main.class", class("demo/Main", "getInstance"));
+        let with = jar(&[("fabric.mod.json", requiring("demo", &["minecraft", "geckolib", "cloth-config"])), code()]);
+        let without = jar(&[("fabric.mod.json", requiring("demo", &["minecraft"])), code()]);
+        let read = |jar: &[u8]| scan(&Library::default(), &mod_page::slim(Cursor::new(jar)).unwrap()).unwrap();
+        let (with, without) = (read(&with), read(&without));
+        let found: Vec<(&str, bool)> = with.requires.iter().map(|r| (r.id.as_str(), r.known)).collect();
+        assert_eq!(found, [("cloth-config", true), ("geckolib", false)]);
+        assert!(without.requires.is_empty());
+        assert_eq!(judge(&with), judge(&without));
+    }
+
+    #[test]
+    fn a_bundle_lists_what_its_copies_require() {
+        let bundle = jar(&[
+            ("fabric.mod.json", requiring("demo-bundle", &["demo-core"])),
+            (
+                "META-INF/jars/demo-core.jar",
+                jar(&[
+                    ("fabric.mod.json", requiring("demo-core", &["geckolib"])),
+                    ("demo/Core.class", class("demo/Core", "getInstance")),
+                ]),
+            ),
+        ]);
+        let scan = scan(&Library::default(), &mod_page::slim(Cursor::new(&bundle)).unwrap()).unwrap();
+        assert_eq!(scan.requires, [RequiredMod { id: "geckolib".into(), known: false }]);
     }
 
     fn members(scan: &Scan) -> Vec<String> {

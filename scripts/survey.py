@@ -168,6 +168,7 @@ def main():
     classes = collections.defaultdict(set)  # class -> mods using it
     members = collections.defaultdict(set)  # Class#member -> mods
     mixins = collections.defaultdict(set)  # mixin target -> mods
+    required = collections.defaultdict(set)  # id of a mod the library doesn't map -> mods requiring it
     missing = collections.defaultdict(set)  # library entry with no API yet -> mods
     rows = []
     for m in mods:
@@ -183,6 +184,9 @@ def main():
                 members[f"{u['class']}#{name.split('(')[0]}"].add(m["slug"])
         for t in scan.get("unknown_mixins", []):
             mixins[t].add(m["slug"])
+        for q in scan.get("requires", []):
+            if not q["known"]:
+                required[q["id"]].add(m["slug"])
         for row in scan.get("mapped", []):
             if row["status"] == "missing":
                 missing[row["entry"]].add(m["slug"])
@@ -203,6 +207,7 @@ def main():
         "unknown_members": ranked(members)[:300],
         "unknown_mixins": ranked(mixins)[:300],
         "missing_apis": ranked(missing)[:300],
+        "required_mods": ranked(required)[:300],
     }
     (out / "survey.json").write_text(json.dumps(summary, indent=1), encoding="utf-8", newline="\n")
 
@@ -253,6 +258,9 @@ def main():
     lines += [f"| `{t}` | {n} |" for t, n in ranked(mixins, True)[:30]]
     lines += ["", "## Library mods the ports would depend on", "", "Classes from other mods (config libraries, APIs), by how many mods use them.", "", "| Class | Mods |", "| --- | --- |"]
     lines += [f"| `{c}` | {n} |" for c, n in [(c, n) for c, n in ranked(classes) if not c.startswith(MAPPABLE)][:20]]
+    if required:
+        lines += ["", "## Other mods they require", "", "Mods the library doesn't map yet, by their id and how many mods can't run without them.", "", "| Mod id | Mods |", "| --- | --- |"]
+        lines += [f"| `{q}` | {n} |" for q, n in ranked(required)[:40]]
     lines += ["", "## Mapped, but no Horizon API yet", "", "| Library entry | Mods |", "| --- | --- |"]
     lines += [f"| `{e}` | {n} |" for e, n in ranked(missing)[:20]]
     lines += ["", "## Mods", ""]

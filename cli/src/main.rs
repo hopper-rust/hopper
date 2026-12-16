@@ -123,6 +123,11 @@ fn print(title: &str, file: Option<&str>, report: &Report, all: bool) {
         if s.obfuscated {
             println!("  obfuscated");
         }
+        if !s.requires.is_empty() {
+            let ids: Vec<String> =
+                s.requires.iter().map(|r| if r.known { r.id.clone() } else { format!("{} (not checked)", r.id) }).collect();
+            println!("  requires other mods: {}", ids.join(", "));
+        }
         println!();
         println!("Maps to Horizon:");
         if s.mapped.is_empty() {
