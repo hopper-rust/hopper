@@ -8,22 +8,39 @@
 <link rel="icon" href="/logo.png">
 <link rel="stylesheet" href="/site.css">
 <style>
-  h1 { text-align: center; }
-  .lead { color: var(--muted); margin: 8px auto 24px; max-width: 640px; text-align: center; }
-  .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
-  .tile { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 12px 14px; color: var(--ink); text-decoration: none; }
-  .tile:hover { border-color: var(--accent); }
-  .tile .logo { width: 56px; height: 56px; border-radius: 12px; background: var(--bg); object-fit: cover; }
-  .tile .logo.letter { display: grid; place-items: center; background: var(--accent); color: var(--accent-ink); font-size: 24px; font-weight: 700; }
-  .tile strong { font-size: 16px; margin-top: 4px; }
-  .tile .from { color: var(--muted); font-size: 13px; }
-  .tile .chip { font-size: 12px; color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-radius: 99px; padding: 1px 9px; margin-top: 4px; }
-  .list .empty { grid-column: 1 / -1; }
-  .empty { background: var(--card); border: 1px dashed var(--line); border-radius: 12px; padding: 28px 20px; text-align: center; color: var(--muted); }
-  .empty strong { display: block; color: var(--ink); font-size: 17px; margin-bottom: 4px; }
-  .empty .icon { font-size: 30px; line-height: 1; margin-bottom: 10px; }
-  .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 16px; }
-  .btn { display: inline-block; padding: 9px 16px; border-radius: 8px; font-weight: 600; font-size: 15px; text-decoration: none; border: 1px solid var(--line); color: var(--ink); background: var(--bg); }
+  main { max-width: 1000px; }
+  .lead { color: var(--muted); margin: 6px 0 22px; }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+  .search { flex: 0 1 360px; min-width: 0; font: inherit; font-size: 15px; padding: 9px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); }
+  .search:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .bar .links { display: flex; gap: 8px; }
+  /* The filter and the order: a tray of buttons, the picked one filled. */
+  .seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 4px; border-radius: 9px; background: var(--card); border: 1px solid var(--line); }
+  .seg button { font: inherit; font-size: 14px; padding: 4px 11px; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; white-space: nowrap; }
+  .seg button:hover { color: var(--ink); }
+  .seg button[aria-pressed="true"] { background: var(--ink); color: var(--bg); font-weight: 600; }
+  .seg .n { margin-left: 5px; opacity: .7; font-weight: 400; }
+  .count { color: var(--muted); font-size: 14px; margin: 14px 0 8px; }
+  /* One row per port, all in one box. */
+  .list { background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+  .row { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 2px 16px; align-items: center; padding: 14px 18px; color: var(--ink); text-decoration: none; }
+  .row + .row { border-top: 1px solid var(--line); }
+  .row:hover { background: var(--soft); }
+  .row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .row .logo { width: 44px; height: 44px; border-radius: 9px; background: var(--bg); object-fit: cover; }
+  .row .logo.letter { display: grid; place-items: center; background: var(--accent); color: var(--accent-ink); font-size: 20px; font-weight: 700; }
+  .row .what { color: var(--muted); font-size: 14px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .row .side { text-align: right; color: var(--muted); font-size: 13px; white-space: nowrap; }
+  .row .side span { display: block; }
+  @media (max-width: 640px) {
+    .search { flex: 1 1 100%; }
+    .row { padding: 12px 14px; align-items: start; }
+    .row .side { grid-column: 2; text-align: left; white-space: normal; margin-top: 2px; }
+    .row .side span { display: inline; }
+    .row .side span + span::before { content: " · "; }
+  }
+  .empty { padding: 28px 20px; text-align: center; color: var(--muted); }
+  .btn { display: inline-block; padding: 8px 14px; border-radius: 8px; font-weight: 600; font-size: 15px; text-decoration: none; border: 1px solid var(--line); color: var(--ink); background: var(--bg); }
   .btn:hover { border-color: var(--muted); }
   .btn.main { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
   h2.center { text-align: center; margin: 44px 0 4px; font-size: 20px; }
@@ -40,8 +57,24 @@
 <!--NAV-->
 <main>
   <h1>Finished ports</h1>
-  <p class="lead">Fabric and NeoForge mods someone already ported to Horizon and tested in game. Click one to see what it does and where to get it.</p>
-  <div id="list" class="list"><div class="empty">Loading…</div></div>
+  <p class="lead">Fabric and NeoForge mods someone already ported to Horizon and tested in game.</p>
+  <div class="bar">
+    <input id="q" class="search" type="search" placeholder="Search finished ports" autocomplete="off" spellcheck="false" aria-label="Search finished ports">
+    <div class="links">
+      <a class="btn" href="/survey#ready">Find a mod to port</a>
+      <a class="btn main" href="https://github.com/hopper-rust/hopper/blob/main/ports/README.md">Add yours</a>
+    </div>
+  </div>
+  <div class="bar">
+    <div class="seg" role="group" aria-label="Where to get it" data-key="where">
+      <button type="button" data-v="all" aria-pressed="true">All</button><button type="button" data-v="registry" aria-pressed="false">On the Horizon registry</button><button type="button" data-v="download" aria-pressed="false">Download only</button>
+    </div>
+    <div class="seg" role="group" aria-label="Order" data-key="order">
+      <button type="button" data-v="tested" aria-pressed="true">Last tested</button><button type="button" data-v="name" aria-pressed="false">Name</button>
+    </div>
+  </div>
+  <div id="count" class="count" role="status">Loading…</div>
+  <div id="list" class="list" hidden></div>
 
   <h2 class="center">How a mod gets here</h2>
   <p class="sub-lead">Anyone can port a mod. Hopper does the first part for you.</p>
@@ -59,40 +92,70 @@ function el(tag, cls, text) {
   if (text !== undefined) e.textContent = text;
   return e;
 }
+const list = document.getElementById("list"), count = document.getElementById("count"), q = document.getElementById("q");
+const state = { where: "all", order: "tested" };
+let ports = [];
+
+const nameOf = (p) => p.horizon.name || p.id;
+const originalOf = (p) => p.original.name || p.original.modrinth;
+const WHERE = { all: () => true, registry: (p) => !!p.horizon.registry, download: (p) => !p.horizon.registry };
+const ORDER = {
+  tested: (a, b) => b.info.tested.localeCompare(a.info.tested) || nameOf(a).localeCompare(nameOf(b)),
+  name: (a, b) => nameOf(a).localeCompare(nameOf(b)),
+};
+
+/// The first sentence of a port's notes: what the mod does.
+function firstSentence(notes) {
+  const end = notes.indexOf(". ");
+  return end < 0 ? notes : notes.slice(0, end + 1);
+}
+
+function row(p) {
+  const name = nameOf(p), original = originalOf(p);
+  const a = el("a", "row");
+  a.href = "/ports/" + encodeURIComponent(p.id);
+  let logo;
+  if (p.icon) {
+    logo = el("img", "logo");
+    logo.src = "/ports/" + encodeURIComponent(p.id) + "/icon.png";
+    logo.alt = "";
+  } else {
+    logo = el("div", "logo letter", name.charAt(0).toUpperCase());
+  }
+  const text = el("div");
+  text.append(el("strong", "", name), el("div", "what", p.info.notes ? firstSentence(p.info.notes) : "For players of " + original + "."));
+  const side = el("div", "side");
+  side.append(el("span", "", p.horizon.builds), el("span", "", (original === name ? "" : "For " + original + " players · ") + "by " + p.info.ported_by));
+  a.append(logo, text, side);
+  return a;
+}
+
+function draw() {
+  const words = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const found = ports.filter((p) => {
+    const text = [nameOf(p), p.id, originalOf(p), p.original.modrinth, p.info.ported_by, p.info.notes || ""].join(" ").toLowerCase();
+    return WHERE[state.where](p) && words.every((w) => text.includes(w));
+  }).sort(ORDER[state.order]);
+  count.textContent = found.length + (found.length === 1 ? " port" : " ports");
+  list.hidden = false;
+  if (found.length) list.replaceChildren(...found.map(row));
+  else list.replaceChildren(el("div", "empty", ports.length ? "No finished port matches that." : "No finished ports yet. Yours could be the first."));
+}
+
+document.querySelectorAll(".seg").forEach((g) => g.addEventListener("click", (ev) => {
+  const b = ev.target.closest("button");
+  if (!b) return;
+  state[g.dataset.key] = b.dataset.v;
+  g.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", x === b));
+  draw();
+}));
+q.addEventListener("input", draw);
+
 fetch("/api/ports").then((r) => r.json()).then((l) => {
-  const list = document.getElementById("list");
-  list.replaceChildren();
-  if (!l.ports.length) {
-    const box = el("div", "empty");
-    box.append(el("div", "icon", "🛠️"), el("strong", "", "No finished ports yet"), "The first ones are being tested. Yours could be the first on the list.");
-    const actions = el("div", "actions");
-    const find = el("a", "btn main", "Find a mod to port");
-    find.href = "/survey#ready";
-    const add = el("a", "btn", "Add your port");
-    add.href = "https://github.com/hopper-rust/hopper/blob/main/ports/README.md";
-    actions.append(find, add);
-    box.append(actions);
-    list.append(box);
-    return;
-  }
-  for (const p of l.ports) {
-    const name = p.horizon.name || p.id;
-    const tile = el("a", "tile");
-    tile.href = "/ports/" + encodeURIComponent(p.id);
-    let logo;
-    if (p.icon) {
-      logo = el("img", "logo");
-      logo.src = "/ports/" + encodeURIComponent(p.id) + "/icon.png";
-      logo.alt = "";
-    } else {
-      logo = el("div", "logo letter", name.charAt(0).toUpperCase());
-    }
-    tile.append(logo, el("strong", "", name), el("span", "from", "For players of " + (p.original.name || p.original.modrinth)), el("span", "chip", p.horizon.builds));
-    list.append(tile);
-  }
-}).catch(() => {
-  document.getElementById("list").replaceChildren(el("div", "empty", "Couldn't load the list."));
-});
+  ports = l.ports;
+  document.querySelectorAll('[data-key="where"] button').forEach((b) => b.append(el("span", "n", ports.filter(WHERE[b.dataset.v]).length)));
+  draw();
+}).catch(() => { count.textContent = "Couldn't load the list."; });
 </script>
 </body>
 </html>
