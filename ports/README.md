@@ -17,7 +17,8 @@ versions = ["1.4.0"]          # optional: the original's versions it covers
 [horizon]
 registry = "showfps"          # its id on the Horizon registry
 name = "ShowFPS"              # optional: the port's name
-builds = "Nov 22+"            # the Horizon builds it works on, in words
+version = "1.0.0"             # optional: the port's newest version
+builds = "Nightly Dec 13 (7ec3f5b)"   # the Horizon build it's made for, with its commit
 
 [info]
 ported_by = "your-name"
@@ -35,9 +36,10 @@ Rules:
 download = "https://github.com/hopper-rust/ports/releases/tag/logical_zoom-v1.0.0"
 source = "https://github.com/hopper-rust/ports/tree/main/logical_zoom"
 name = "Logical Zoom"
-builds = "Dec 6 build (11cd443)"
+version = "1.0.0"
+builds = "Nightly Dec 6 (11cd443)"
 ```
 
-- It was tested in game; update `tested` and `builds` when you test it on a newer build.
+- It was tested in game; update `tested`, `version` and `builds` when you release it for a newer build. The page compares the commit in `builds` with the newest one Hopper knows, and shows "Latest Nightly" or "Older Nightly".
 - It credits the original mod and keeps its license, like every Hopper port.
 - A mod "inspired by" a closed-license mod can be listed too: say so in `notes`.

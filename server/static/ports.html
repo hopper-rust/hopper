@@ -31,13 +31,15 @@
   .row .logo.letter { display: grid; place-items: center; background: var(--accent); color: var(--accent-ink); font-size: 20px; font-weight: 700; }
   .row .what { color: var(--muted); font-size: 14px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   .row .side { text-align: right; color: var(--muted); font-size: 13px; white-space: nowrap; }
-  .row .side span { display: block; }
+  .row .side > span { display: block; }
+  .tag { display: inline-block; margin-left: 8px; padding: 0 8px; border-radius: 99px; font-size: 12px; font-weight: 600; white-space: nowrap; color: var(--partial); background: var(--partial-bg); }
+  .tag.latest { color: var(--direct); background: var(--direct-bg); }
   @media (max-width: 640px) {
     .search { flex: 1 1 100%; }
     .row { padding: 12px 14px; align-items: start; }
     .row .side { grid-column: 2; text-align: left; white-space: normal; margin-top: 2px; }
-    .row .side span { display: inline; }
-    .row .side span + span::before { content: " · "; }
+    .row .side > span { display: inline; }
+    .row .side > span + span::before { content: " · "; }
   }
   .empty { padding: 28px 20px; text-align: center; color: var(--muted); }
   .btn { display: inline-block; padding: 8px 14px; border-radius: 8px; font-weight: 600; font-size: 15px; text-decoration: none; border: 1px solid var(--line); color: var(--ink); background: var(--bg); }
@@ -94,7 +96,7 @@ function el(tag, cls, text) {
 }
 const list = document.getElementById("list"), count = document.getElementById("count"), q = document.getElementById("q");
 const state = { where: "all", order: "tested" };
-let ports = [];
+let ports = [], newest = "";
 
 const nameOf = (p) => p.horizon.name || p.id;
 const originalOf = (p) => p.original.name || p.original.modrinth;
@@ -110,6 +112,16 @@ function firstSentence(notes) {
   return end < 0 ? notes : notes.slice(0, end + 1);
 }
 
+/// Whether a port is made for the newest Nightly Hopper knows, by the commit in its build.
+function channel(p) {
+  const commit = (p.horizon.builds.match(/\b[0-9a-f]{7,40}\b/) || [])[0];
+  if (!commit || !newest) return null;
+  const latest = newest.startsWith(commit);
+  const tag = el("span", latest ? "tag latest" : "tag", latest ? "Latest Nightly" : "Older Nightly");
+  tag.title = latest ? "Made for the newest Horizon Nightly Hopper knows." : "Made for an older Horizon Nightly. It may still work on the newest one.";
+  return tag;
+}
+
 function row(p) {
   const name = nameOf(p), original = originalOf(p);
   const a = el("a", "row");
@@ -123,9 +135,11 @@ function row(p) {
     logo = el("div", "logo letter", name.charAt(0).toUpperCase());
   }
   const text = el("div");
-  text.append(el("strong", "", name), el("div", "what", p.info.notes ? firstSentence(p.info.notes) : "For players of " + original + "."));
+  const title = el("div");
+  title.append(el("strong", "", name), channel(p) || "");
+  text.append(title, el("div", "what", p.info.notes ? firstSentence(p.info.notes) : "For players of " + original + "."));
   const side = el("div", "side");
-  side.append(el("span", "", p.horizon.builds), el("span", "", (original === name ? "" : "For " + original + " players · ") + "by " + p.info.ported_by));
+  side.append(el("span", "", (p.horizon.version ? p.horizon.version + " · " : "") + p.horizon.builds), el("span", "", (original === name ? "" : "For " + original + " players · ") + "by " + p.info.ported_by));
   a.append(logo, text, side);
   return a;
 }
@@ -151,8 +165,12 @@ document.querySelectorAll(".seg").forEach((g) => g.addEventListener("click", (ev
 }));
 q.addEventListener("input", draw);
 
-fetch("/api/ports").then((r) => r.json()).then((l) => {
+Promise.all([
+  fetch("/api/ports").then((r) => r.json()),
+  fetch("/api/builds").then((r) => r.json()).catch(() => null), // without it, the rows have no Nightly tag
+]).then(([l, builds]) => {
   ports = l.ports;
+  newest = ((builds && builds.horizon.find((b) => b.newest)) || { commit: "" }).commit;
   document.querySelectorAll('[data-key="where"] button').forEach((b) => b.append(el("span", "n", ports.filter(WHERE[b.dataset.v]).length)));
   draw();
 }).catch(() => { count.textContent = "Couldn't load the list."; });

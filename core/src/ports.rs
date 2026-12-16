@@ -53,7 +53,11 @@ pub struct Horizon {
     /// The port's name ("Earshot"); the file name when empty.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
-    /// The Horizon builds it works on, in words ("Nov 22+").
+    /// The port's newest version ("2.1.6").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub version: String,
+    /// The Horizon build it's made for, in words, with its commit: "Nightly Dec 13 (7ec3f5b)". The
+    /// website compares the commit with the newest build to say whether it's the latest Nightly.
     pub builds: String,
 }
 
