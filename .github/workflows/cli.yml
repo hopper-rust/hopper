@@ -1,0 +1,68 @@
+name: cli
+
+# Builds the `hopper` command for Windows and Linux, with its library, and puts it in the
+# `cli-latest` release, so nobody has to build it. On a pull request it only builds and tests.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "cli/**"
+      - "core/**"
+      - "library/**"
+      - "Cargo.*"
+      - "LICENSE"
+      - "scripts/package_cli.py"
+      - ".github/workflows/cli.yml"
+  pull_request:
+    paths:
+      - "cli/**"
+      - "Cargo.*"
+      - "scripts/package_cli.py"
+      - ".github/workflows/cli.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# As in server.yml: a newer push cancels an older build, so the newest one is what stays.
+concurrency:
+  group: cli-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        # The oldest Ubuntu there is: what it builds also runs on newer Linuxes.
+        os: [windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --release --locked -p hopper-cli
+        env:
+          # On Windows, needs no Visual C++ runtime installed.
+          RUSTFLAGS: ${{ matrix.os == 'windows-latest' && '-C target-feature=+crt-static' || '' }}
+      - run: python scripts/package_cli.py --out dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.os }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view cli-latest >/dev/null 2>&1 || gh release create cli-latest --target "$GITHUB_SHA" --title "Hopper command line (latest)" --notes "The \`hopper\` command for Windows and Linux (64-bit), with its library. Unpack it, open a terminal in the folder and run \`hopper\`. How to use it: https://usehopper.dev/docs#cli. Built again whenever Hopper changes, so download it again to update."
+          gh release upload cli-latest dist/* --clobber
