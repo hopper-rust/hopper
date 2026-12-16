@@ -63,7 +63,8 @@ fetch("/api/ports").then((r) => r.json()).then((l) => {
   const out = [head];
   if (p.info.notes) out.push(el("p", "notes", p.info.notes));
   const chips = el("div", "chips");
-  chips.append(el("span", "chip", "Works on " + p.horizon.builds), el("span", "chip", "Tested " + p.info.tested), el("span", "chip", "By " + p.info.ported_by));
+  if (p.horizon.version) chips.append(el("span", "chip", "Version " + p.horizon.version));
+  chips.append(el("span", "chip", "Made for " + p.horizon.builds), el("span", "chip", "Tested " + p.info.tested), el("span", "chip", "By " + p.info.ported_by));
   out.push(chips);
   const links = el("div", "buttons");
   if (p.horizon.download) links.append(link("btn main", "Download", p.horizon.download));
