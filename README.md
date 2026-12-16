@@ -69,6 +69,11 @@
 
 <h2 align="center">On the command line</h2>
 
+<p align="center">
+  Download it for <a href="https://github.com/hopper-rust/hopper/releases/download/cli-latest/hopper-windows-x64.zip"><b>Windows</b></a> or <a href="https://github.com/hopper-rust/hopper/releases/download/cli-latest/hopper-linux-x64.tar.gz"><b>Linux</b></a>, unpack it and run <code>hopper</code> in a terminal. <a href="https://usehopper.dev/docs#cli">How to use it</a><br>
+  Or build it from this repository:
+</p>
+
 ```sh
 cargo run -q -p hopper-cli -- check https://modrinth.com/mod/commandkeys
 cargo run -q -p hopper-cli -- port https://modrinth.com/mod/commandkeys --out commandkeys-horizon

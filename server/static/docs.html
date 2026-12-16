@@ -146,16 +146,22 @@
     <p>Your choice is remembered in this browser.</p>
 
     <h2 id="cli">Command line</h2>
-    <p>Everything the site does also runs on your own computer. You need <a href="https://rustup.rs">Rust</a>:</p>
-<pre><code>git clone https://github.com/hopper-rust/hopper
-cd hopper
-cargo run -q -p hopper-cli -- check https://modrinth.com/mod/commandkeys
-cargo run -q -p hopper-cli -- port https://modrinth.com/mod/commandkeys --out commandkeys-horizon
-cargo run -q -p hopper-cli -- port https://modrinth.com/mod/commandkeys --build 8f83e5c --out old-build
-cargo run -q -p hopper-cli -- port https://modrinth.com/mod/commandkeys --target sunrise --out commandkeys-sunrise
-cargo run -q -p hopper-cli -- builds
-cargo run -q -p hopper-cli -- convert path/to/mod/src</code></pre>
-    <p><code>check</code> also takes a <code>.jar</code> file. <code>convert</code> shows what the converter makes of Java source, for trying out rules.</p>
+    <p>Everything the site does also runs on your own computer, and <code>hopper port</code> also converts some of the mod's public source code.</p>
+    <p>Download it for <a href="https://github.com/hopper-rust/hopper/releases/download/cli-latest/hopper-windows-x64.zip"><strong>Windows</strong></a> or <a href="https://github.com/hopper-rust/hopper/releases/download/cli-latest/hopper-linux-x64.tar.gz"><strong>Linux</strong></a> (64-bit). There is nothing to install:</p>
+    <ol>
+      <li>Unpack the download. Keep the <code>library</code> folder next to <code>hopper</code>: that is what Hopper knows.</li>
+      <li>Open a terminal in the <code>hopper</code> folder. On Windows, right-click the folder and choose <strong>Open in Terminal</strong>. Double-clicking <code>hopper.exe</code> only flashes a window, since it is a command.</li>
+      <li>Run one of these. On Linux, write <code>./hopper</code> instead of <code>.\hopper</code>.</li>
+    </ol>
+<pre><code>.\hopper check https://modrinth.com/mod/commandkeys
+.\hopper port https://modrinth.com/mod/commandkeys --out commandkeys-horizon
+.\hopper port https://modrinth.com/mod/commandkeys --build 8f83e5c --out old-build
+.\hopper port https://modrinth.com/mod/commandkeys --target sunrise --out commandkeys-sunrise
+.\hopper builds
+.\hopper convert path/to/mod/src</code></pre>
+    <p>Windows may warn that it doesn't know the app, because the file isn't signed. It is built from <a href="https://github.com/hopper-rust/hopper">the public code</a> by GitHub, again after every change: download it again to update. Building the project <code>port</code> writes needs <a href="https://rustup.rs">Rust</a>.</p>
+    <p>On a Mac, or to build it yourself, you need <a href="https://rustup.rs">Rust</a>: get the code with <code>git clone https://github.com/hopper-rust/hopper</code>, and in its folder write <code>cargo run -q -p hopper-cli --</code> in place of <code>.\hopper</code>.</p>
+    <p>The commands take the mod's newest file. Add <code>--game 26.3</code> for the one made for Minecraft 26.3, the version Horizon and Sunrise are. <code>check</code> also takes a <code>.jar</code> file, with <code>--license</code> and its license (such as <code>MIT</code>). <code>convert</code> shows what the converter makes of Java source, for trying out rules.</p>
 
     <h3>API</h3>
     <p>The site has a small JSON API: <code>/api/check?mod=&lt;link or slug&gt;&amp;game=26.3</code> (the report), <code>/api/builds</code> (the Horizon and Sunrise builds), <code>/api/ports</code> (finished ports) and <code>/api/library</code> (library size). Please be gentle with it.</p>
