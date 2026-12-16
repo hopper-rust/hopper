@@ -101,6 +101,9 @@ pub struct Mapped {
     pub fabric: String,
     pub horizon: String,
     pub status: Status,
+    /// Missing, but the port can leave it out (see [`library::Info::minor`]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub minor: bool,
     pub notes: String,
     /// How it is used: `call` (a reference in the code) or `mixin`.
     pub via: &'static str,
@@ -331,7 +334,15 @@ fn row(e: &library::Entry, r: &Ref, via: &'static str) -> Mapped {
         Some(m) => format!("{}#{m}", r.class),
         None => r.class.clone(),
     };
-    Mapped { entry: e.id.clone(), fabric, horizon: e.target(), status: e.info.status, notes: e.info.notes.clone(), via }
+    Mapped {
+        entry: e.id.clone(),
+        fabric,
+        horizon: e.target(),
+        status: e.info.status,
+        minor: e.info.minor,
+        notes: e.info.notes.clone(),
+        via,
+    }
 }
 
 /// `@Mod(dist = ...)` as an environment: `client` or `server` when it names one side only.
@@ -369,6 +380,7 @@ fn judge(scan: &Scan) -> (Overall, String) {
     let count = |s: Status| scan.mapped.iter().filter(|m| m.status == s).count();
     let (direct, partial, missing) = (count(Status::Direct), count(Status::Partial), count(Status::Missing));
     let unknown = scan.unknown.len() + scan.unknown_mixins.len();
+    let minor = scan.mapped.iter().filter(|m| m.status == Status::Missing && m.minor).count();
     let known = direct + partial;
     let total = known + missing + unknown;
     let mut summary = format!(
@@ -385,16 +397,19 @@ fn judge(scan: &Scan) -> (Overall, String) {
     let verdict = if total == 0 {
         summary = "This mod uses nothing Hopper maps: it may not need Minecraft at all, or it only bundles other mods.".into();
         Overall::NeedsAPerson
-    } else if missing > 0 {
+    } else if missing > minor {
         summary += " Something it does has no Horizon API yet.";
         Overall::NeedsAPerson
-    } else if known * 10 >= total * 9 {
+    } else if known * 10 >= total * 9 && minor == 0 {
         Overall::Easy
     } else if known * 10 >= total * 6 {
         Overall::Partial
     } else {
         Overall::NeedsAPerson
     };
+    if minor > 0 && missing == minor {
+        summary += " What has no Horizon API yet is small: a port can leave it out.";
+    }
     (verdict, summary)
 }
 
@@ -411,6 +426,33 @@ mod tests {
         assert!(!compat_target("com.mojang.blaze3d.systems.RenderSystem"));
         assert!(!compat_target("org.lwjgl.glfw.GLFW"));
         assert!(!compat_target("java.lang.Thread"));
+    }
+
+    #[test]
+    fn only_a_minor_missing_api_can_be_partial() {
+        let mapped = |status, minor| Mapped {
+            entry: String::new(),
+            fabric: String::new(),
+            horizon: String::new(),
+            status,
+            minor,
+            notes: String::new(),
+            via: "call",
+        };
+        let verdict = |known: usize, missing: &[bool], unknown: usize| {
+            let mut scan = Scan::default();
+            scan.mapped.extend((0..known).map(|_| mapped(Status::Direct, false)));
+            scan.mapped.extend(missing.iter().map(|&minor| mapped(Status::Missing, minor)));
+            scan.unknown.extend((0..unknown).map(|_| Unknown { class: String::new(), members: vec![] }));
+            judge(&scan).0
+        };
+        assert_eq!(verdict(99, &[], 1), Overall::Easy);
+        // Something is still missing: partial at best, even when all the rest is known.
+        assert_eq!(verdict(99, &[true], 0), Overall::Partial);
+        assert_eq!(verdict(99, &[false], 0), Overall::NeedsAPerson);
+        assert_eq!(verdict(99, &[true, false], 0), Overall::NeedsAPerson);
+        // Too little known is still too little.
+        assert_eq!(verdict(5, &[true], 5), Overall::NeedsAPerson);
     }
 
     /// A class `name` that calls `net.minecraft.client.Minecraft.<member>()`.
