@@ -18,6 +18,7 @@ pub mod modrinth;
 pub mod port;
 pub mod ports;
 
+use builds::Target;
 use classfile::Ref;
 use library::{Library, Status};
 use license::{LicenseCheck, Verdict};
@@ -52,6 +53,32 @@ pub struct Report {
     /// asked anyway (see [`LicenseCheck::private`]).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub private: bool,
+    /// The same mod on Sunrise: the rest of the report is for Horizon. Missing when the jar isn't
+    /// read, and in a report [`Report::for_game`] made.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sunrise: Option<OnSunrise>,
+}
+
+/// What a report says differently on Sunrise: some entries map to something else there, or have
+/// another status, which can change the verdict.
+#[derive(Debug, Serialize)]
+pub struct OnSunrise {
+    pub verdict: Overall,
+    pub summary: String,
+    /// [`Scan::mapped`], as it reads on Sunrise.
+    pub mapped: Vec<Mapped>,
+}
+
+impl Report {
+    /// The report for one game only: its verdict, summary and mappings, where Horizon's are.
+    pub fn for_game(mut self, game: Target) -> Report {
+        if let (Target::Sunrise, Some(on), Some(scan)) = (game, self.sunrise.take(), &mut self.scan) {
+            self.verdict = on.verdict;
+            self.summary = on.summary;
+            scan.mapped = on.mapped;
+        }
+        self
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -103,12 +130,13 @@ pub struct RequiredMod {
     pub known: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Mapped {
     pub entry: String,
     /// The name the mod uses (`Class#member`), Fabric, NeoForge or Minecraft. Called `fabric` in
     /// the JSON the website reads, from when Hopper read Fabric mods only.
     pub fabric: String,
+    /// What it becomes: on Sunrise in [`OnSunrise::mapped`], else on Horizon.
     pub horizon: String,
     pub status: Status,
     /// Missing, but the port can leave it out (see [`library::Info::minor`]).
@@ -140,14 +168,50 @@ pub fn check_for(library: &Library, license: &str, jar: Option<&[u8]>, private: 
     let license = license::check(license);
     let private = license.verdict == Verdict::Stop && private && license.private;
     if license.verdict == Verdict::Stop && !private {
-        return Ok(Report { summary: license.reason.clone(), license, scan: None, verdict: Overall::CantPort, private });
+        return Ok(Report {
+            summary: license.reason.clone(),
+            license,
+            scan: None,
+            verdict: Overall::CantPort,
+            private,
+            sunrise: None,
+        });
     }
     let Some(jar) = jar else {
         return Err(CheckError("the license allows porting, but no jar was given".into()));
     };
     let scan = scan(library, jar)?;
-    let (verdict, summary) = judge(&scan);
-    Ok(Report { license, scan: Some(scan), verdict, summary, private })
+    let (verdict, summary) = judge(&scan, &scan.mapped, Target::Horizon);
+    let mapped = on_sunrise(library, &scan.mapped);
+    let (on_verdict, on_summary) = judge(&scan, &mapped, Target::Sunrise);
+    let sunrise = Some(OnSunrise { verdict: on_verdict, summary: on_summary, mapped });
+    Ok(Report { license, scan: Some(scan), verdict, summary, private, sunrise })
+}
+
+/// A scan's mappings as they are on Sunrise, sorted the same way.
+fn on_sunrise(library: &Library, mapped: &[Mapped]) -> Vec<Mapped> {
+    let entries: BTreeMap<&str, &library::Entry> = library.entries.iter().map(|e| (e.id.as_str(), e)).collect();
+    let mut rows: Vec<Mapped> = mapped
+        .iter()
+        .filter_map(|m| {
+            let e = entries.get(m.entry.as_str())?;
+            let on = e.on(Target::Sunrise);
+            Some(Mapped {
+                horizon: Target::Sunrise.words(&on.shown),
+                status: on.status,
+                minor: e.info.minor && on.status == Status::Missing,
+                notes: Target::Sunrise.words(on.notes),
+                ..m.clone()
+            })
+        })
+        .collect();
+    sort_rows(&mut rows);
+    rows
+}
+
+/// What works first, then by entry.
+fn sort_rows(rows: &mut [Mapped]) {
+    rows.sort_by(|a, b| a.status.cmp(&b.status).then(a.entry.cmp(&b.entry)));
 }
 
 fn mapped(class: &str) -> bool {
@@ -351,7 +415,7 @@ pub fn scan(library: &Library, jar: &[u8]) -> Result<Scan, CheckError> {
     }
 
     scan.mapped = rows.into_values().collect();
-    scan.mapped.sort_by(|a, b| a.status.cmp(&b.status).then(a.entry.cmp(&b.entry)));
+    sort_rows(&mut scan.mapped);
     let mut unknown: Vec<Unknown> =
         unknown.into_iter().map(|(class, members)| Unknown { class, members: members.into_iter().collect() }).collect();
     unknown.sort_by(|a, b| b.members.len().cmp(&a.members.len()).then(a.class.cmp(&b.class)));
@@ -400,17 +464,18 @@ fn obfuscated(names: &[String]) -> bool {
     short * 2 > names.len()
 }
 
-fn judge(scan: &Scan) -> (Overall, String) {
+/// The verdict and summary for a scan, with its mappings on `game`.
+fn judge(scan: &Scan, mapped: &[Mapped], game: Target) -> (Overall, String) {
     if scan.obfuscated {
         return (
             Overall::CantPort,
             "Most of this mod's classes have one- or two-letter names: it is obfuscated, so Hopper doesn't port it.".into(),
         );
     }
-    let count = |s: Status| scan.mapped.iter().filter(|m| m.status == s).count();
+    let count = |s: Status| mapped.iter().filter(|m| m.status == s).count();
     let (direct, partial, missing) = (count(Status::Direct), count(Status::Partial), count(Status::Missing));
     let unknown = scan.unknown.len() + scan.unknown_mixins.len();
-    let minor = scan.mapped.iter().filter(|m| m.status == Status::Missing && m.minor).count();
+    let minor = mapped.iter().filter(|m| m.status == Status::Missing && m.minor).count();
     let known = direct + partial;
     let total = known + missing + unknown;
     let mut summary = format!(
@@ -428,7 +493,7 @@ fn judge(scan: &Scan) -> (Overall, String) {
         summary = "This mod uses nothing Hopper maps: it may not need Minecraft at all, or it only bundles other mods.".into();
         Overall::NeedsAPerson
     } else if missing > minor {
-        summary += " Something it does has no Horizon API yet.";
+        summary += &format!(" Something it does has no {} API yet.", game.name());
         Overall::NeedsAPerson
     } else if known * 10 >= total * 9 && minor == 0 {
         Overall::Easy
@@ -438,7 +503,7 @@ fn judge(scan: &Scan) -> (Overall, String) {
         Overall::NeedsAPerson
     };
     if minor > 0 && missing == minor {
-        summary += " What has no Horizon API yet is small: a port can leave it out.";
+        summary += &format!(" What has no {} API yet is small: a port can leave it out.", game.name());
     }
     (verdict, summary)
 }
@@ -474,7 +539,7 @@ mod tests {
             scan.mapped.extend((0..known).map(|_| mapped(Status::Direct, false)));
             scan.mapped.extend(missing.iter().map(|&minor| mapped(Status::Missing, minor)));
             scan.unknown.extend((0..unknown).map(|_| Unknown { class: String::new(), members: vec![] }));
-            judge(&scan).0
+            judge(&scan, &scan.mapped, Target::Horizon).0
         };
         assert_eq!(verdict(99, &[], 1), Overall::Easy);
         // Something is still missing: partial at best, even when all the rest is known.
@@ -483,6 +548,55 @@ mod tests {
         assert_eq!(verdict(99, &[true, false], 0), Overall::NeedsAPerson);
         // Too little known is still too little.
         assert_eq!(verdict(5, &[true], 5), Overall::NeedsAPerson);
+    }
+
+    #[test]
+    fn a_report_has_sunrises_own_answers() {
+        let entry = |member: &str, rest: &str| {
+            let mut e: library::Entry = toml::from_str(&format!(
+                "[from]\nloader = \"fabric\"\nclass = \"net.minecraft.client.Minecraft\"\nmember = \"{member}\"\n\n{rest}"
+            ))
+            .unwrap();
+            e.id = member.into();
+            e
+        };
+        let info = |status: &str| format!("[info]\nstatus = \"{status}\"\nnotes = \"Horizon does it.\"\nsince_api = \"0.2\"\n");
+        let library = Library {
+            entries: vec![
+                entry("same", &format!("[to]\nhost = \"host.same\"\n\n{}", info("direct"))),
+                entry(
+                    "toast",
+                    &format!(
+                        "[to]\nmissing = \"unrequested\"\n\n{}\n[sunrise]\nhost = \"host.add_toast\"\nstatus = \"direct\"\nnotes = \"Its own.\"\n",
+                        info("missing")
+                    ),
+                ),
+            ],
+        };
+        let jar = jar(&[
+            ("fabric.mod.json", mod_json("demo", None)),
+            ("demo/A.class", class("demo/A", "same")),
+            ("demo/B.class", class("demo/B", "toast")),
+        ]);
+        let report = || check(&library, "MIT", Some(&jar)).unwrap();
+        let r = report();
+        assert_eq!(r.verdict, Overall::NeedsAPerson);
+        assert!(r.summary.contains("no Horizon API yet"));
+        let on = r.sunrise.as_ref().unwrap();
+        assert_eq!(on.verdict, Overall::Easy);
+        let rows: Vec<(&str, &str)> = on.mapped.iter().map(|m| (m.horizon.as_str(), m.notes.as_str())).collect();
+        assert_eq!(rows, [("host.same", "Sunrise does it."), ("host.add_toast", "Its own.")]);
+
+        // For one game, its answers take the main place and the other's are gone.
+        let sunrise = report().for_game(Target::Sunrise);
+        assert_eq!((sunrise.verdict, sunrise.sunrise.is_none()), (Overall::Easy, true));
+        assert_eq!(sunrise.scan.unwrap().mapped.len(), 2);
+        let horizon = report().for_game(Target::Horizon);
+        assert_eq!((horizon.verdict, horizon.sunrise.is_none()), (Overall::NeedsAPerson, true));
+        // A license that stops the check says the same for both.
+        let stopped = check(&library, "ARR", None).unwrap();
+        assert!(stopped.sunrise.is_none());
+        assert_eq!(stopped.for_game(Target::Sunrise).verdict, Overall::CantPort);
     }
 
     /// A class `name` that calls `net.minecraft.client.Minecraft.<member>()`.
@@ -530,7 +644,8 @@ mod tests {
         let found: Vec<(&str, bool)> = with.requires.iter().map(|r| (r.id.as_str(), r.known)).collect();
         assert_eq!(found, [("cloth-config", true), ("geckolib", false)]);
         assert!(without.requires.is_empty());
-        assert_eq!(judge(&with), judge(&without));
+        let verdict = |s: &Scan| judge(s, &s.mapped, Target::Horizon);
+        assert_eq!(verdict(&with), verdict(&without));
     }
 
     #[test]

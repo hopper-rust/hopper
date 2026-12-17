@@ -40,6 +40,12 @@
   .mod h2 { margin: 0; font-size: 20px; }
   .mod a { color: inherit; }
   .small { font-size: 14px; color: var(--muted); }
+  /* Horizon or Sunrise: which game the result is for. */
+  .for { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; font-size: 14px; color: var(--muted); }
+  .games { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .games button { font-size: 14px; padding: 6px 14px; border-radius: 0; background: var(--card); color: var(--ink); font-weight: 400; }
+  .games button[aria-pressed="true"] { background: var(--ink); color: var(--bg); font-weight: 600; }
+  .games button:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
   .verdict { margin: 18px 0 4px; font-size: 22px; font-weight: 700; }
   /* The result's header and verdict panel. */
   .mod { justify-content: space-between; flex-wrap: wrap; }
@@ -172,10 +178,14 @@ const MEANING = {
   cant_port: "This mod can't be ported: its license doesn't allow it, or it's obfuscated. You can still write your own mod inspired by it.",
 };
 
-function render(c) {
+// `picked`: the game just switched to (else the remembered one).
+function render(c, picked) {
   const out = $("out");
   out.replaceChildren();
   const r = c.report, card = el("div", "card");
+  // What the report says for the game picked: the verdict, its summary and the mappings.
+  const game = r.sunrise ? picked || pickedGame() : "horizon";
+  const on = game === "sunrise" ? r.sunrise : { verdict: r.verdict, summary: r.summary, mapped: r.scan ? r.scan.mapped : [] };
   const mod = el("div", "mod"), who = el("div", "who");
   if (c.icon_url) { const i = el("img"); i.src = c.icon_url; i.alt = ""; who.append(i); }
   const name = el("div");
@@ -184,7 +194,7 @@ function render(c) {
   name.append(h);
   if (c.file) name.append(el("div", "small", c.version + " · " + c.file));
   who.append(name);
-  mod.append(who, el("span", "pill p-" + r.verdict, VERDICT[r.verdict] || r.verdict));
+  mod.append(who, el("span", "pill p-" + on.verdict, VERDICT[on.verdict] || on.verdict));
   card.append(mod);
   for (const p of portsOf(c.slug)) card.append(portedBanner(p));
 
@@ -195,13 +205,15 @@ function render(c) {
       "Its license doesn't let Hopper make a port to publish. The starter project copies nothing from the mod (no code, language file or license), and you must not publish or share it.");
     card.append(box);
   }
+  const ported = r.scan && on.verdict !== "cant_port";
+  if (ported && r.sunrise) card.append(gameSwitch(c, game));
   const panel = el("div", "panel");
-  panel.append(el("div", "verdict v-" + r.verdict, VERDICT[r.verdict] || r.verdict));
-  panel.append(el("p", "plain normal", MEANING[r.verdict] || ""));
-  panel.append(el("div", "small expert", r.summary));
-  if (r.scan && r.verdict !== "cant_port") panel.append(knownMeter(r.scan));
+  panel.append(el("div", "verdict v-" + on.verdict, VERDICT[on.verdict] || on.verdict));
+  panel.append(el("p", "plain normal", MEANING[on.verdict] || ""));
+  panel.append(el("div", "small expert", on.summary));
+  if (ported) panel.append(knownMeter(r.scan, on.mapped, GAMES[game]));
   card.append(panel);
-  if (r.scan && r.verdict !== "cant_port") card.append(portButton(c, !!r.private));
+  if (ported) card.append(portButton(c, !!r.private, game));
 
   const licBox = el("div", "section");
   licBox.append(el("h3", "", "License"));
@@ -227,10 +239,10 @@ function render(c) {
         ". Hopper doesn't check what it uses of them, and the verdict doesn't count them. A port needs something in their place."));
     }
 
-    card.append(el("h3", "expert", "Maps to Horizon (" + s.mapped.length + ")"));
+    card.append(el("h3", "expert", "Maps to " + GAMES[game] + " (" + on.mapped.length + ")"));
     const ul = el("ul", "expert");
-    if (!s.mapped.length) ul.append(el("li", "small", "Nothing yet."));
-    for (const m of s.mapped) {
+    if (!on.mapped.length) ul.append(el("li", "small", "Nothing yet."));
+    for (const m of on.mapped) {
       const li = el("li");
       const line = el("div");
       line.append(el("span", "badge b-" + m.status, m.status), " ", el("code", "", m.fabric),
@@ -272,25 +284,25 @@ function render(c) {
   out.append(card);
 }
 
-// A bar of what the mod uses: names that work on Horizon, ones with no Horizon API yet, and new ones.
-function knownMeter(s) {
-  const ok = s.mapped.filter((m) => m.status !== "missing").length;
-  const missing = s.mapped.length - ok;
+// A bar of what the mod uses: names that work on the game, ones with no API there yet, and new ones.
+function knownMeter(s, mapped, game) {
+  const ok = mapped.filter((m) => m.status !== "missing").length;
+  const missing = mapped.length - ok;
   const unknown = s.unknown.length + s.unknown_mixins.length;
   const total = ok + missing + unknown;
   const box = el("div", "known");
   if (!total) { box.append(el("div", "line small", "Hopper found nothing it reads in this mod's code.")); return box; }
   const line = el("div", "line");
-  line.append(el("b", "", Math.round((ok / total) * 100) + "%"), " of what this mod uses works on Horizon (" + ok + " of " + total + ")");
+  line.append(el("b", "", Math.round((ok / total) * 100) + "%"), " of what this mod uses works on " + game + " (" + ok + " of " + total + ")");
   const meter = el("div", "meter");
   meter.setAttribute("role", "img");
-  meter.setAttribute("aria-label", ok + " work, " + missing + " have no Horizon API yet, " + unknown + " are new to Hopper");
+  meter.setAttribute("aria-label", ok + " work, " + missing + " have no " + game + " API yet, " + unknown + " are new to Hopper");
   for (const [cls, n] of [["m-ok", ok], ["m-missing", missing], ["m-new", unknown]]) {
     if (!n) continue;
     const i = el("i", cls); i.style.width = (n / total) * 100 + "%"; meter.append(i);
   }
   const legend = el("div", "legend");
-  for (const [color, n, text] of [["var(--direct)", ok, "work"], ["var(--missing)", missing, "no Horizon API yet"], ["color-mix(in srgb, var(--unknown) 50%, transparent)", unknown, "new to Hopper"]]) {
+  for (const [color, n, text] of [["var(--direct)", ok, "work"], ["var(--missing)", missing, "no " + game + " API yet"], ["color-mix(in srgb, var(--unknown) 50%, transparent)", unknown, "new to Hopper"]]) {
     if (!n) continue;
     const sp = el("span", "", n + " " + text); sp.style.setProperty("--k", color); legend.append(sp);
   }
@@ -335,38 +347,45 @@ let BUILDS = {};
 const buildsLoaded = fetch("/api/builds").then((r) => r.json()).then((l) => { BUILDS = l || {}; }).catch(() => {});
 function remember(key, value) { try { localStorage.setItem(key, value); } catch (e) {} }
 function recall(key) { try { return localStorage.getItem(key) || ""; } catch (e) { return ""; } }
-// The game picker, and the build picker it fills: each remembered per browser.
-function buildPicker() {
-  const gameLabel = el("label", "", "For");
-  const game = el("select");
-  game.title = "The game the project is for. Sunrise is a fork of Horizon with the same kind of mod API.";
+const pickedGame = () => recall("hopper-game") === "sunrise" ? "sunrise" : "horizon";
+// The game the result and the starter project are for, remembered per browser. The report has both
+// games' answers, so switching shows the other one at once.
+function gameSwitch(c, game) {
+  const box = el("div", "for");
+  const games = el("div", "games");
+  games.setAttribute("role", "group");
+  games.setAttribute("aria-label", "The game to port to");
   for (const [id, name] of Object.entries(GAMES)) {
-    if (!(BUILDS[id] || []).length) continue;
-    const o = el("option", "", name);
-    o.value = id;
-    if (id === recall("hopper-game")) o.selected = true;
-    game.append(o);
+    const b = el("button", "", name);
+    b.type = "button";
+    b.dataset.game = id;
+    b.setAttribute("aria-pressed", String(id === game));
+    b.addEventListener("click", () => {
+      if (id === game) return;
+      remember("hopper-game", id);
+      render(c, id);
+      $("out").querySelector('.games [data-game="' + id + '"]').focus();
+    });
+    games.append(b);
   }
-  gameLabel.append(game);
+  box.append("Port to", games);
+  return box;
+}
+// The build picker, remembered per browser and game.
+function buildPicker(game) {
   const label = el("label", "", "Build");
   const pick = el("select");
-  function fill() {
-    const t = game.value;
-    pick.title = "The " + GAMES[t] + " build the project is pinned to. Pick the one you play on.";
-    const saved = recall("hopper-build-" + t);
-    pick.replaceChildren();
-    for (const b of BUILDS[t] || []) {
-      const o = el("option", "", b.label + (b.newest ? ", newest" : ""));
-      o.value = b.short;
-      if (b.short === saved) o.selected = true;
-      pick.append(o);
-    }
+  pick.title = "The " + GAMES[game] + " build the project is pinned to. Pick the one you play on.";
+  const saved = recall("hopper-build-" + game);
+  for (const b of BUILDS[game] || []) {
+    const o = el("option", "", b.label + (b.newest ? ", newest" : ""));
+    o.value = b.short;
+    if (b.short === saved) o.selected = true;
+    pick.append(o);
   }
-  fill();
-  game.addEventListener("change", () => { remember("hopper-game", game.value); fill(); });
-  pick.addEventListener("change", () => remember("hopper-build-" + game.value, pick.value));
+  pick.addEventListener("change", () => remember("hopper-build-" + game, pick.value));
   label.append(pick);
-  return { gameLabel, game, label, pick };
+  return { label, pick };
 }
 
 // For a custom or unknown license: check the mod anyway, for a private port. Only in this
@@ -385,25 +404,27 @@ function privateButton(c) {
 }
 
 // The starting project, made in this browser by the worker: an error shows here instead of a download.
-function portButton(c, priv) {
+function portButton(c, priv, game) {
   const box = el("div", "port");
   const b = el("button", "", "Download starter project");
   b.type = "button";
-  const { gameLabel, game, label, pick } = buildPicker();
-  const hint = () => priv
-    ? "A private " + GAMES[game.value] + " project for your own use: the hooks and TODOs, nothing copied from the mod."
-    : "A " + GAMES[game.value] + " project with the hooks in place and TODOs for the logic, pinned to the build you pick.";
-  const msg = el("span", "msg", hint());
-  game.addEventListener("change", () => { msg.className = "msg"; msg.textContent = hint(); });
+  const { label, pick } = buildPicker(game);
+  const hint = priv
+    ? "A private " + GAMES[game] + " project for your own use: the hooks and TODOs, nothing copied from the mod."
+    : "A " + GAMES[game] + " project with the hooks in place and TODOs for the logic, pinned to the build you pick.";
+  const msg = el("span", "msg", hint);
   b.addEventListener("click", async () => {
-    b.disabled = true; msg.className = "msg"; msg.textContent = "Writing the project…";
+    // Switching the game would draw a new button while this project is being written.
+    const others = [...$("out").querySelectorAll(".games button")];
+    for (const x of [b, ...others]) x.disabled = true;
+    msg.className = "msg"; msg.textContent = "Writing the project…";
     try {
-      // The Minecraft version box, not the game picker (`game`), which says Horizon or Sunrise.
+      // The Minecraft version box, not `game`, which says Horizon or Sunrise.
       const minecraft = $("game").value.trim();
       const say = (text) => { msg.textContent = text; };
       let made;
       try {
-        made = await checkHere(c.slug, minecraft, say, { target: game.value || "horizon", build: pick.value || "" }, priv);
+        made = await checkHere(c.slug, minecraft, say, { target: game, build: pick.value || "" }, priv);
       } catch (e) {
         if (e instanceof Unreachable) throw new Error("Modrinth or Hopper's library didn't answer this browser, so it couldn't write the project. Try again in a minute, or use a newer browser.");
         throw e;
@@ -417,11 +438,11 @@ function portButton(c, priv) {
     } catch (e) {
       msg.className = "msg bad"; msg.textContent = e.message;
     } finally {
-      b.disabled = false;
+      for (const x of [b, ...others]) x.disabled = false;
     }
   });
   box.append(b);
-  if ((BUILDS.horizon || []).length) box.append(gameLabel, label);
+  if ((BUILDS[game] || []).length) box.append(label);
   box.append(msg);
   return box;
 }
