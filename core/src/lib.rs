@@ -464,6 +464,11 @@ fn obfuscated(names: &[String]) -> bool {
     short * 2 > names.len()
 }
 
+/// `1 mixin`, `2 mixins`.
+pub fn counted(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
 /// The verdict and summary for a scan, with its mappings on `game`.
 fn judge(scan: &Scan, mapped: &[Mapped], game: Target) -> (Overall, String) {
     if scan.obfuscated {
@@ -479,15 +484,15 @@ fn judge(scan: &Scan, mapped: &[Mapped], game: Target) -> (Overall, String) {
     let known = direct + partial;
     let total = known + missing + unknown;
     let mut summary = format!(
-        "{direct} direct, {partial} partial and {missing} missing mappings; {} classes and {} mixin targets the library doesn't know yet.",
-        scan.unknown.len(),
-        scan.unknown_mixins.len()
+        "{direct} direct, {partial} partial and {missing} missing mappings; {} and {} the library doesn't know yet.",
+        counted(scan.unknown.len(), "class", "classes"),
+        counted(scan.unknown_mixins.len(), "mixin target", "mixin targets")
     );
     if !scan.compat_mixins.is_empty() {
-        summary += &format!(
-            " {} mixins patch other mods (for when those are installed too); they aren't counted.",
-            scan.compat_mixins.len()
-        );
+        summary += &match scan.compat_mixins.len() {
+            1 => " 1 mixin patches another mod (for when it is installed too); it isn't counted.".to_string(),
+            n => format!(" {n} mixins patch other mods (for when those are installed too); they aren't counted."),
+        };
     }
     let verdict = if total == 0 {
         summary = "This mod uses nothing Hopper maps: it may not need Minecraft at all, or it only bundles other mods.".into();

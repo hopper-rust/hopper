@@ -2,7 +2,7 @@
 //! Sunrise); `hopper port` also writes a starting Horizon (or Sunrise) project for it.
 
 use hopper_core::library::{Library, Status};
-use hopper_core::{Overall, Report};
+use hopper_core::{Overall, Report, counted};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -117,7 +117,12 @@ fn print(title: &str, file: Option<&str>, report: &Report, game: hopper_core::bu
     if let Some(s) = &report.scan {
         println!();
         println!("Loader: {}", s.loader.name());
-        println!("Size: {} classes, {} mixins, side: {}", s.classes, s.mixins, s.environment);
+        println!(
+            "Size: {}, {}, side: {}",
+            counted(s.classes, "class", "classes"),
+            counted(s.mixins, "mixin", "mixins"),
+            s.environment
+        );
         if !s.bundled.is_empty() {
             println!("  bundles (not checked): {}", s.bundled.join(", "));
         }
@@ -147,7 +152,7 @@ fn print(title: &str, file: Option<&str>, report: &Report, game: hopper_core::bu
         }
         let shown = if all { s.unknown.len() } else { 15.min(s.unknown.len()) };
         println!();
-        println!("Not in the library yet: {} classes", s.unknown.len());
+        println!("Not in the library yet: {}", counted(s.unknown.len(), "class", "classes"));
         for u in &s.unknown[..shown] {
             let members = if u.members.is_empty() { "used as a type".to_string() } else { u.members.join(", ") };
             println!("  {} ({members})", u.class);

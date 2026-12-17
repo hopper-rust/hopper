@@ -69,7 +69,7 @@ async function text(res) {
 
 async function modrinth(url) {
   const res = await get(url);
-  if (res.status === 404) { res.quiet.done(); throw new Error("not found on Modrinth"); }
+  if (res.status === 404) { res.quiet.done(); throw new Error("This mod isn't on Modrinth. Check the name, or paste the link of its Modrinth page."); }
   if (!res.ok) { res.quiet.done(); throw new Unreachable(); }
   return res;
 }

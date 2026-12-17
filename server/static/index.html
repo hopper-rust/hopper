@@ -111,7 +111,7 @@
 </head>
 <body>
 <!--NAV-->
-<main>
+<main id="content" tabindex="-1">
   <div class="hero">
     <img src="/logo.png" alt="">
     <div>
@@ -136,6 +136,8 @@
   <div class="examples">Try <a href="?mod=no-mining-cooldown">No Mining Cooldown</a>, <a href="?mod=commandkeys">CommandKeys</a> or <a href="?mod=sodium">Sodium</a>.</div>
 
   <div id="out"></div>
+  <!-- What a screen reader says when a check starts and ends: the result itself is too long to read out. -->
+  <div id="status" class="sr-only" role="status"></div>
 
   <div id="intro">
     <h2>How it works</h2>
@@ -175,8 +177,11 @@ const MEANING = {
   easy: "Hopper knows almost everything this mod uses. A modder can port it with the starter project: most of the work is filling in a few TODOs.",
   partial: "Hopper knows a good part of this mod. The starter project is a real head start, but some of it has to be written by hand.",
   needs_a_person: "Hopper knows too little of this mod to help much yet. Porting it is mostly hand-work for a modder.",
-  cant_port: "This mod can't be ported: its license doesn't allow it, or it's obfuscated. You can still write your own mod inspired by it.",
+  cant_port: "Hopper can't port this mod: its license doesn't allow it. You can still write your own mod inspired by it.",
+  obfuscated: "Hopper can't port this mod: its code is obfuscated (its names are scrambled). You can still write your own mod inspired by it.",
 };
+// `1 mixin`, `2 mixins`.
+const counted = (n, one, many) => n + " " + (n === 1 ? one : many || one + "s");
 
 // `picked`: the game just switched to (else the remembered one).
 function render(c, picked) {
@@ -209,7 +214,7 @@ function render(c, picked) {
   if (ported && r.sunrise) card.append(gameSwitch(c, game));
   const panel = el("div", "panel");
   panel.append(el("div", "verdict v-" + on.verdict, VERDICT[on.verdict] || on.verdict));
-  panel.append(el("p", "plain normal", MEANING[on.verdict] || ""));
+  panel.append(el("p", "plain normal", MEANING[r.scan && r.scan.obfuscated ? "obfuscated" : on.verdict] || ""));
   panel.append(el("div", "small expert", on.summary));
   if (ported) panel.append(knownMeter(r.scan, on.mapped, GAMES[game]));
   card.append(panel);
@@ -227,11 +232,11 @@ function render(c, picked) {
   if (s) {
     card.append(el("p", "small normal section", "Switch to Expert at the top for every name this mod uses and what it maps to."));
     const st = el("div", "stats expert section");
-    st.append(el("span", "", s.loader === "neoforge" ? "NeoForge" : "Fabric"), el("span", "", s.classes + " classes"), el("span", "", s.mixins + " mixins"),
+    st.append(el("span", "", s.loader === "neoforge" ? "NeoForge" : "Fabric"), el("span", "", counted(s.classes, "class", "classes")), el("span", "", counted(s.mixins, "mixin")),
       el("span", "", "side: " + (s.environment === "*" ? "client and server" : s.environment)));
     const read = s.bundled_read || [];
-    if (read.length) st.append(el("span", "", "read from " + read.length + " bundled jars: " + read.join(", ")));
-    if (s.bundled.length > read.length) st.append(el("span", "", "bundles " + (s.bundled.length - read.length) + " jars (not checked)"));
+    if (read.length) st.append(el("span", "", "read from " + counted(read.length, "bundled jar") + ": " + read.join(", ")));
+    if (s.bundled.length > read.length) st.append(el("span", "", "bundles " + counted(s.bundled.length - read.length, "jar") + " (not checked)"));
     card.append(st);
     const other = (s.requires || []).filter((x) => !x.known).map((x) => x.id);
     if (other.length) {
@@ -255,7 +260,7 @@ function render(c, picked) {
 
     if (s.unknown.length) {
       const d = el("details", "expert");
-      d.append(el("summary", "", "Not in the library yet: " + s.unknown.length + " classes"));
+      d.append(el("summary", "", "Not in the library yet: " + counted(s.unknown.length, "class", "classes")));
       const u = el("ul");
       for (const x of s.unknown) {
         const li = el("li");
@@ -364,6 +369,7 @@ function gameSwitch(c, game) {
       if (id === game) return;
       remember("hopper-game", id);
       render(c, id);
+      $("status").textContent = "On " + name + ": " + $("out").querySelector(".pill").textContent + ".";
       $("out").querySelector('.games [data-game="' + id + '"]').focus();
     });
     games.append(b);
@@ -522,7 +528,7 @@ fetch("/api/survey").then((r) => r.json()).then((d) => {
   $("tiles").replaceChildren();
   $("ready").replaceChildren();
   const v = d.verdicts, total = Object.values(v).reduce((a, b) => a + b, 0);
-  $("survey-lead").textContent = "On " + d.date + ", Hopper checked all " + total.toLocaleString() + " Fabric and NeoForge mods for Minecraft 26.x that run on the client.";
+  $("survey-lead").textContent = "On " + d.date + ", Hopper checked all " + total.toLocaleString() + " Fabric and NeoForge mods for Minecraft 26.x that run on the client. The verdicts are for Horizon." + (v.error ? " " + counted(v.error, "mod") + " couldn't be read." : "");
   for (const [cls, n, label] of [["t-easy", v.easy, "easy"], ["t-partial", v.partial, "partial"], ["t-needs", v.needs_a_person, "need a person"], ["t-license", v.cant_port, "stopped by their license"]]) {
     const t = el("a", "tile " + cls);
     t.href = "/survey";
@@ -546,6 +552,7 @@ async function check(target, game, priv) {
   const go = $("go"), out = $("out");
   go.disabled = true; go.textContent = "Checking…";
   const say = (text) => out.replaceChildren(el("div", "card small", text));
+  $("status").textContent = "Checking the mod…";
   say("Asking Modrinth and reading the mod…");
   try {
     let body;
@@ -560,8 +567,11 @@ async function check(target, game, priv) {
     await portsLoaded;
     await buildsLoaded;
     render(body);
+    const pill = out.querySelector(".pill");
+    $("status").textContent = "Checked " + body.title + ": " + pill.textContent + ".";
   } catch (e) {
     out.replaceChildren(el("div", "card error", e.message));
+    $("status").textContent = e.message;
   } finally {
     go.disabled = false; go.textContent = "Check";
   }
