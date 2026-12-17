@@ -20,7 +20,9 @@ fn get(url: &str) -> Result<ureq::Response, String> {
             .build()
     });
     AGENT.get(url).call().map_err(|e| match e {
-        ureq::Error::Status(404, _) => "not found on Modrinth".to_string(),
+        ureq::Error::Status(404, _) => {
+            "This mod isn't on Modrinth. Check the name, or paste the link of its Modrinth page.".to_string()
+        }
         ureq::Error::Status(code, _) => format!("Modrinth answered {code}"),
         _ => "couldn't reach Modrinth".to_string(),
     })
