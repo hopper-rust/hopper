@@ -115,8 +115,11 @@ pub fn project_url(slug: &str) -> String {
 }
 
 /// The address of `project`'s Fabric and NeoForge versions, for Minecraft `game` when given.
+/// Without the changelogs: Hopper doesn't use them, and with them a mod with many versions is
+/// tens of megabytes.
 pub fn versions_url(project: &Project, game: Option<&str>) -> String {
-    let mut url = format!("{API}/project/{}/version?loaders=%5B%22fabric%22,%22neoforge%22%5D", project.slug);
+    let mut url =
+        format!("{API}/project/{}/version?loaders=%5B%22fabric%22,%22neoforge%22%5D&include_changelog=false", project.slug);
     if let Some(g) = game {
         url += &format!("&game_versions=%5B%22{g}%22%5D");
     }
