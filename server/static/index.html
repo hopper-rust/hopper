@@ -119,7 +119,7 @@
       <p class="tag">Port Fabric and NeoForge client mods to Horizon and Sunrise.</p>
     </div>
   </div>
-  <p class="note">Paste a Modrinth link. Hopper checks the license first, then reads the names the mod uses and says which parts map to Horizon's and Sunrise's mod APIs. The starter project is made in your browser too, with the hooks in place and TODOs for the logic; Hopper's command line also converts what it can of the mod's public source code, only when the license allows it. Hopper is not an official Horizon or Sunrise project. <a href="/docs">How it works</a></p>
+  <p class="note">Paste a Modrinth link. Hopper checks the license, shows how much of the mod works on each game, and gives you a starter project. Not an official Horizon or Sunrise project. <a href="/docs">How it works</a></p>
 
   <form id="form">
     <input id="mod" name="mod" placeholder="https://modrinth.com/mod/..." autocomplete="off" required aria-label="Modrinth link or project name">
@@ -140,11 +140,13 @@
   <div id="status" class="sr-only" role="status"></div>
 
   <div id="intro">
+    <div id="how">
     <h2>How it works</h2>
     <div class="steps">
       <div class="step"><b>Paste a link</b><p>Any Fabric or NeoForge mod on Modrinth, by its link or its name.</p></div>
       <div class="step"><b>Get a verdict</b><p>Hopper checks the license, then says how much of the mod it knows: easy, partial or needs a person.</p></div>
       <div class="step"><b>Start the port</b><p>Download a Horizon or Sunrise project with the hooks in place and TODOs for the rest.</p></div>
+    </div>
     </div>
 
     <!-- Shown from the start with empty tiles and rows of the same size, so the footer doesn't jump when the numbers arrive. -->
@@ -623,7 +625,8 @@ fetch("/api/survey").then((r) => r.json()).then((d) => {
 }).catch(noSurvey);
 
 async function check(target, game, priv) {
-  $("intro").hidden = true;
+  // The survey and the mods ready to port stay, under the result.
+  $("how").hidden = true;
   const go = $("go"), out = $("out");
   go.disabled = true; go.textContent = "Checking…";
   const say = (text) => out.replaceChildren(el("div", "card small", text));
