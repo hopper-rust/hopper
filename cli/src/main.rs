@@ -1,5 +1,5 @@
-//! Hopper on the command line: `hopper check` reports what of a Fabric or NeoForge mod maps to Horizon;
-//! `hopper port` also writes a starting Horizon (or Sunrise) project for it.
+//! Hopper on the command line: `hopper check` reports what of a Fabric or NeoForge mod maps to Horizon (or
+//! Sunrise); `hopper port` also writes a starting Horizon (or Sunrise) project for it.
 
 use hopper_core::library::{Library, Status};
 use hopper_core::{Overall, Report};
@@ -19,7 +19,7 @@ Options:
   --out <folder>      where `port` writes the project (must not exist yet)
   --license <SPDX>    the license of a local jar (required for a jar)
   --game <version>    check the newest Fabric (else NeoForge) file for this Minecraft version
-  --target <game>     what `port` writes a project for: horizon (the default) or sunrise
+  --target <game>     the game to check or port for: horizon (the default) or sunrise
   --build <commit>    the build `port` targets (default: the newest; `builds` lists them)
   --library <dir>     the library folder (default: ./library, or the repo's)
   --json              print the report as JSON
@@ -35,7 +35,7 @@ struct Args {
     license: Option<String>,
     game: Option<String>,
     build: Option<String>,
-    /// The game port writes a project for.
+    /// The game `check` answers for and `port` writes a project for.
     for_game: hopper_core::builds::Target,
     library: Option<PathBuf>,
     json: bool,
@@ -103,7 +103,8 @@ fn library_dir(given: Option<PathBuf>) -> PathBuf {
     exe.ancestors().map(|d| d.join("library")).find(|d| d.is_dir()).unwrap_or(here)
 }
 
-fn print(title: &str, file: Option<&str>, report: &Report, all: bool) {
+/// Prints a report made for `game` (see [`Report::for_game`]).
+fn print(title: &str, file: Option<&str>, report: &Report, game: hopper_core::builds::Target, all: bool) {
     println!("{title}");
     if let Some(f) = file {
         println!("  file: {f}");
@@ -129,7 +130,7 @@ fn print(title: &str, file: Option<&str>, report: &Report, all: bool) {
             println!("  requires other mods: {}", ids.join(", "));
         }
         println!();
-        println!("Maps to Horizon:");
+        println!("Maps to {}:", game.name());
         if s.mapped.is_empty() {
             println!("  nothing yet");
         }
@@ -210,10 +211,11 @@ fn run() -> Result<(), String> {
         let c = hopper_core::modrinth::fetch(&library, &a.target, a.game.as_deref(), MAX_JAR, a.private)?.checked;
         (c.title, c.file, c.report)
     };
+    let report = report.for_game(a.for_game);
     if a.json {
         println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
     } else {
-        print(&title, file.as_deref(), &report, a.all);
+        print(&title, file.as_deref(), &report, a.for_game, a.all);
     }
     Ok(())
 }
@@ -270,7 +272,7 @@ fn port(library: &Library, a: &Args) -> Result<(), String> {
     let build = hopper_core::builds::find(a.for_game, a.build.as_deref().unwrap_or(""))
         .ok_or(format!("--build: not a {} build Hopper knows (run `hopper builds`)", a.for_game.name()))?;
     let ported = hopper_core::port::port(library, &a.target, a.game.as_deref(), build, MAX_JAR, a.private)?;
-    let (c, project) = (&ported.checked, &ported.project);
+    let (c, project) = (ported.checked, &ported.project);
     for (path, bytes) in &project.files {
         let path = out.join(path);
         if let Some(dir) = path.parent() {
@@ -278,7 +280,7 @@ fn port(library: &Library, a: &Args) -> Result<(), String> {
         }
         std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     }
-    print(&c.title, c.file.as_deref(), &c.report, false);
+    print(&c.title, c.file.as_deref(), &c.report.for_game(a.for_game), a.for_game, false);
     println!();
     if let Some(note) = &ported.source_note {
         println!("{note}");

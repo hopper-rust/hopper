@@ -50,6 +50,16 @@ impl Target {
         }
     }
 
+    /// Library text (written for Horizon) as it reads for the target: Sunrise's macro and name.
+    /// Entries where Sunrise differs have their own `[sunrise]` note; the others say the same of
+    /// both games (checked against Sunrise's mod API), so only the name changes.
+    pub fn words(self, text: &str) -> String {
+        match self {
+            Target::Horizon => text.to_string(),
+            Target::Sunrise => text.replace("#[mod_api::horizon_mod]", "#[mod_api::sunrise_mod]").replace("Horizon", "Sunrise"),
+        }
+    }
+
     /// The hook signatures of the target's newest build: name → `fn name(&self, ...)`.
     pub fn hooks(self) -> &'static [(String, String)] {
         static HORIZON: OnceLock<Vec<(String, String)>> = OnceLock::new();

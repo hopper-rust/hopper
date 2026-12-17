@@ -454,14 +454,9 @@ mixins = {mixins}
     )
 }
 
-/// Library text (written for Horizon) as it reads for the target: Sunrise's macro and name.
-/// Entries where Sunrise differs have their own `[sunrise]` note; the others say the same of
-/// both games (checked against Sunrise's mod API), so only the name changes.
+/// Library text as it reads for the build's game (see [`Target::words`]).
 fn for_target(text: &str, build: &Build) -> String {
-    match build.target {
-        Target::Horizon => text.to_string(),
-        Target::Sunrise => text.replace("#[mod_api::horizon_mod]", "#[mod_api::sunrise_mod]").replace("Horizon", "Sunrise"),
-    }
+    build.target.words(text)
 }
 
 /// What the library says of a name the mod uses, on the target: what it becomes, the note, and
