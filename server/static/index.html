@@ -41,29 +41,29 @@
   .mod a { color: inherit; }
   .small { font-size: 14px; color: var(--muted); }
   /* Horizon or Sunrise: which game the result is for. */
-  .for { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; font-size: 14px; color: var(--muted); }
   .games { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
   .games button { font-size: 14px; padding: 6px 14px; border-radius: 0; background: var(--card); color: var(--ink); font-weight: 400; }
   .games button[aria-pressed="true"] { background: var(--ink); color: var(--bg); font-weight: 600; }
   .games button:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
   .verdict { margin: 18px 0 4px; font-size: 22px; font-weight: 700; }
-  /* The result's header and verdict panel. */
+  /* The result's header. */
   .mod { justify-content: space-between; flex-wrap: wrap; }
   .mod .who { display: flex; gap: 14px; align-items: center; min-width: 0; }
-  .pill { padding: 4px 12px; border-radius: 99px; font-weight: 700; font-size: 14px; }
-  .p-easy { color: var(--direct); background: var(--direct-bg); } .p-partial { color: var(--partial); background: var(--partial-bg); }
-  .p-needs_a_person { color: var(--accent); background: var(--soft); } .p-cant_port { color: var(--missing); background: var(--missing-bg); }
-  .panel { margin-top: 16px; padding: 16px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); }
-  .panel .verdict { margin: 0 0 4px; }
-  .panel .plain { margin: 0; }
   .known { margin-top: 14px; }
-  .known .line { font-size: 14px; margin-bottom: 6px; }
-  .known .line b { font-size: 16px; }
   .meter { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: var(--soft); }
   .meter i { display: block; height: 100%; }
   .meter .m-ok { background: var(--direct); } .meter .m-missing { background: var(--missing); } .meter .m-new { background: var(--unknown); opacity: .5; }
   .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: 13px; color: var(--muted); }
   .legend span::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; background: var(--k); }
+  /* The verdict on the left, how much works on the right. */
+  .judged { display: flex; align-items: flex-start; gap: 16px; margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line); }
+  .judged .says { flex: 1; min-width: 0; }
+  .judged .verdict { margin: 0 0 2px; font-size: 24px; line-height: 1.25; }
+  .judged .plain { margin: 0; }
+  .share { flex: none; text-align: right; font-size: 14px; color: var(--muted); }
+  .share b { display: block; font-size: 30px; line-height: 1.1; color: var(--ink); }
+  .allowed { color: var(--direct); }
+  @media (max-width: 560px) { .mod .games { width: 100%; } .mod .games button { flex: 1; } }
   .section { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
   .section h3 { margin: 0 0 6px; }
   .v-easy { color: var(--direct); } .v-partial { color: var(--partial); } .v-needs_a_person { color: var(--accent); } .v-cant_port { color: var(--missing); }
@@ -197,9 +197,14 @@ function render(c, picked) {
   const h = el("h2"); const a = el("a", "", c.title);
   a.href = "https://modrinth.com/mod/" + encodeURIComponent(c.slug); h.append(a);
   name.append(h);
-  if (c.file) name.append(el("div", "small", c.version + " · " + c.file));
+  const about = el("div", "small", [c.version, r.scan && (r.scan.loader === "neoforge" ? "NeoForge" : "Fabric")].filter(Boolean).join(" · "));
+  if (c.file) about.title = c.file;
+  if (r.license.verdict === "ok") about.append(about.textContent ? " · " : "", el("span", "allowed", "✓ " + r.license.id + ", porting allowed"));
+  name.append(about);
   who.append(name);
-  mod.append(who, el("span", "pill p-" + on.verdict, VERDICT[on.verdict] || on.verdict));
+  const ported = r.scan && on.verdict !== "cant_port";
+  mod.append(who);
+  if (ported && r.sunrise) mod.append(gameSwitch(c, game));
   card.append(mod);
   for (const p of portsOf(c.slug)) card.append(portedBanner(p));
 
@@ -210,15 +215,11 @@ function render(c, picked) {
       "Its license doesn't let Hopper make a port to publish. The starter project copies nothing from the mod (no code, language file or license), and you must not publish or share it.");
     card.append(box);
   }
-  const ported = r.scan && on.verdict !== "cant_port";
-  if (ported && r.sunrise) card.append(gameSwitch(c, game));
-  const panel = el("div", "panel");
-  panel.append(el("div", "verdict v-" + on.verdict, VERDICT[on.verdict] || on.verdict));
-  panel.append(el("p", "plain normal", MEANING[r.scan && r.scan.obfuscated ? "obfuscated" : on.verdict] || ""));
-  panel.append(el("div", "small expert", on.summary));
-  if (ported) panel.append(knownMeter(r.scan, on.mapped, GAMES[game]));
-  card.append(panel);
-  if (ported) card.append(portButton(c, !!r.private, game));
+  const judged = el("div", "judged"), says = el("div", "says");
+  says.append(el("div", "verdict v-" + on.verdict, VERDICT[on.verdict] || on.verdict), el("p", "plain normal", meaning(r, on, GAMES[game])), el("div", "small expert", on.summary));
+  judged.append(says);
+  card.append(judged);
+  if (ported) card.append(knownMeter(r.scan, on.mapped, GAMES[game], judged), portButton(c, !!r.private, game));
 
   const licBox = el("div", "section");
   licBox.append(el("h3", "", "License"));
@@ -226,7 +227,7 @@ function render(c, picked) {
   lic.append(el("span", "badge b-" + r.license.verdict, LICENSE[r.license.verdict]), " ", el("code", "", r.license.id || "none"));
   licBox.append(lic, el("p", "notes", r.license.reason));
   if (r.license.private && !r.scan) licBox.append(privateButton(c));
-  card.append(licBox);
+  if (r.license.verdict !== "ok") card.append(licBox);
 
   const s = r.scan;
   if (s) {
@@ -290,15 +291,92 @@ function render(c, picked) {
 }
 
 // A bar of what the mod uses: names that work on the game, ones with no API there yet, and new ones.
-function knownMeter(s, mapped, game) {
+// What has no API yet on one of the games, in plain words ("Horizon can't ... yet"), with the library
+// entries it stands for. An entry that isn't here is counted, not named.
+const CANT = {
+  "show toasts": ["draw/gui-toast-manager", "missing/system-toast-add"],
+  "read the server's brand": ["draw/packet-listener-server-brand"],
+  "award advancements": ["draw/player-advancements-award"],
+  "add blocks that work as scaffolding": ["events/neoforge-block-extension-is-scaffolding"],
+  "change a block's map color": ["events/neoforge-block-extension-map-color"],
+  "hook into how chunks are saved": ["events/neoforge-chunk-data-events"],
+  "change the rain's splashes and sound": ["events/neoforge-custom-weather-tick-rain"],
+  "hide a player from an enderman's gaze": ["events/neoforge-item-extension-gaze-disguise"],
+  "change name tags": ["events/neoforge-render-name-tag-parts", "generated/neoforge/render-name-tag-event"],
+  "add data to how an entity is drawn": ["events/neoforge-render-state-modifiers"],
+  "refresh crafting results": ["generated/minecraft/abstract-container-menu-slots-changed"],
+  "tell which slot the mouse is over": ["generated/minecraft/abstract-container-screen-get-hovered-slot"],
+  "look up a fluid's bucket or sounds": ["generated/minecraft/bucket-item-play-empty-sound", "generated/minecraft/fluid-get-bucket", "generated/minecraft/fluid-get-pickup-sound"],
+  "compare two fluids": ["generated/minecraft/fluid-is-same"],
+  "read how far a chunk is loaded": ["generated/minecraft/chunk-holder-get-full-status"],
+  "set a player's view distance": ["generated/minecraft/chunk-map-get-player-view-distance"],
+  "read which way a painting or item frame faces": ["generated/minecraft/hanging-entity-get-direction"],
+  "recheck a block's light": ["generated/minecraft/level-light-engine-check-block"],
+  "use the world's own random numbers": ["generated/minecraft/level-random"],
+  "check for sky from under water": ["generated/minecraft/level-reader-can-see-sky-from-below-water"],
+  "read the server's tick times": ["generated/minecraft/minecraft-server-get-tick-times-nanos"],
+  "set a TNT's fuse": ["generated/minecraft/primed-tnt-set-fuse"],
+  "move players between teams": ["generated/minecraft/scoreboard-add-player-to-team", "generated/minecraft/scoreboard-remove-player-from-team"],
+  "open a dialog for a player": ["generated/minecraft/server-player-open-dialog"],
+  "shear a mob": ["generated/minecraft/shearable-shear"],
+  "list what keeps a chunk loaded": ["generated/minecraft/ticket-storage-get-tickets"],
+  "draw its own overlay for being inside a block": ["generated/neoforge/custom-block-screen-effect-renderer"],
+  "decide where players can swim": ["generated/neoforge/i-living-entity-extension-can-swim-in-fluid-type"],
+  "check saved chunk tickets": ["generated/neoforge/loading-validation-callback"],
+  "open files or folders": ["missing/blaze3d-open-path"],
+  "open web links": ["missing/blaze3d-open-uri"],
+  "change a block's shape depending on who touches it": ["missing/collision-context"],
+  "work with raw mesh data": ["missing/mesh-data"],
+  "change how a block is mirrored": ["missing/mirror-get-rotation"],
+  "add new potions": ["missing/potion-init"],
+  "talk to the graphics card directly": ["missing/render-system-get-device"],
+  "reach the server's own chunk map": ["missing/server-chunk-cache-chunk-map"],
+  "switch inventory slots on and off": ["missing/slot-is-active"],
+  "make up a click on a block": ["missing/use-on-context-init"],
+  "move or turn the camera": ["mixins/camera-extract-render-state", "mixins/camera-set-rotation"],
+  "show your own body in first person": ["mixins/camera-is-detached"],
+  "suggest words in chat": ["mixins/command-suggestions-update-command-info"],
+  "hide or tint worn armor and held items": ["mixins/custom-head-layer-submit", "mixins/equipment-layer-renderer-render-layers", "mixins/humanoid-armor-layer-render-armor-piece", "mixins/humanoid-armor-layer-submit", "mixins/item-in-hand-layer-submit-arm-with-item", "mixins/wings-layer-submit"],
+  "replace the hearts on the HUD": ["mixins/hud-extract-hearts"],
+  "change how a player's body moves": ["mixins/humanoid-model-setup-anim", "mixins/player-model-setup-anim"],
+  "add its own kind of item model": ["mixins/item-model-resolver-append-item-layers"],
+  "change the weather or sky for one player": ["mixins/level-get-rain-level", "mixins/sky-renderer-extract-render-state"],
+  "make the world fully bright": ["mixins/lightmap-render-state-extractor-extract", "mixins/lightmap-render"],
+  "restyle the loading screen": ["mixins/loading-overlay-extract-render-state"],
+  "grab or release the mouse": ["mixins/mouse-handler-grab-mouse", "mixins/mouse-handler-release-mouse"],
+  "change the ping icon in the player list": ["mixins/player-tab-overlay-extract-ping-icon"],
+  "draw on the server list": ["mixins/server-selection-list-online-server-entry-extract-content"],
+  "read environment attributes": ["types/environment-attribute-system"],
+  "write to the server's log": ["types/log-utils-get-logger"],
+  "take screenshots": ["types/screenshot"],
+};
+const CANT_BY_ENTRY = Object.fromEntries(Object.entries(CANT).flatMap(([words, ids]) => ids.map((id) => [id, words])));
+// The verdict in a sentence, and what is in the way.
+function meaning(r, on, game) {
+  if (r.scan && r.scan.obfuscated) return MEANING.obfuscated;
+  const gone = on.mapped.filter((m) => m.status === "missing" && !m.minor);
+  if (on.verdict === "needs_a_person" && gone.length) {
+    const works = on.mapped.filter((m) => m.status !== "missing").length;
+    const total = on.mapped.length + r.scan.unknown.length + r.scan.unknown_mixins.length;
+    const names = new Set(gone.map((m) => CANT_BY_ENTRY[m.entry] || m.entry));
+    const known = [...names].filter((n) => n in CANT), shown = known.slice(0, 2), rest = names.size - shown.length;
+    if (rest) shown.push(shown.length ? "do " + counted(rest, "other thing") : rest === 1 ? "do something it needs" : "do " + rest + " things it needs");
+    const what = game + " can't " + shown.join(", ").replace(/, ([^,]*)$/, " or $1") + " yet.";
+    if (works / total >= 0.6) return "Most of it works, but " + what;
+  }
+  return MEANING[on.verdict] || "";
+}
+function knownMeter(s, mapped, game, judged) {
   const ok = mapped.filter((m) => m.status !== "missing").length;
   const missing = mapped.length - ok;
   const unknown = s.unknown.length + s.unknown_mixins.length;
   const total = ok + missing + unknown;
   const box = el("div", "known");
   if (!total) { box.append(el("div", "line small", "Hopper found nothing it reads in this mod's code.")); return box; }
-  const line = el("div", "line");
-  line.append(el("b", "", Math.round((ok / total) * 100) + "%"), " of what this mod uses works on " + game + " (" + ok + " of " + total + ")");
+  const share = el("div", "share");
+  share.title = ok + " of the " + total + " names this mod uses work on " + game;
+  share.append(el("b", "", Math.round((ok / total) * 100) + "%"), "works");
+  judged.append(share);
   const meter = el("div", "meter");
   meter.setAttribute("role", "img");
   meter.setAttribute("aria-label", ok + " work, " + missing + " have no " + game + " API yet, " + unknown + " are new to Hopper");
@@ -311,7 +389,7 @@ function knownMeter(s, mapped, game) {
     if (!n) continue;
     const sp = el("span", "", n + " " + text); sp.style.setProperty("--k", color); legend.append(sp);
   }
-  box.append(line, meter, legend);
+  box.append(meter, legend);
   return box;
 }
 
@@ -356,7 +434,6 @@ const pickedGame = () => recall("hopper-game") === "sunrise" ? "sunrise" : "hori
 // The game the result and the starter project are for, remembered per browser. The report has both
 // games' answers, so switching shows the other one at once.
 function gameSwitch(c, game) {
-  const box = el("div", "for");
   const games = el("div", "games");
   games.setAttribute("role", "group");
   games.setAttribute("aria-label", "The game to port to");
@@ -369,13 +446,12 @@ function gameSwitch(c, game) {
       if (id === game) return;
       remember("hopper-game", id);
       render(c, id);
-      $("status").textContent = "On " + name + ": " + $("out").querySelector(".pill").textContent + ".";
+      $("status").textContent = "On " + name + ": " + $("out").querySelector(".verdict").textContent + ".";
       $("out").querySelector('.games [data-game="' + id + '"]').focus();
     });
     games.append(b);
   }
-  box.append("Port to", games);
-  return box;
+  return games;
 }
 // The build picker, remembered per browser and game.
 function buildPicker(game) {
@@ -567,8 +643,7 @@ async function check(target, game, priv) {
     await portsLoaded;
     await buildsLoaded;
     render(body);
-    const pill = out.querySelector(".pill");
-    $("status").textContent = "Checked " + body.title + ": " + pill.textContent + ".";
+    $("status").textContent = "Checked " + body.title + ": " + out.querySelector(".verdict").textContent + ".";
   } catch (e) {
     out.replaceChildren(el("div", "card error", e.message));
     $("status").textContent = e.message;
