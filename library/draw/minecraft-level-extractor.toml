@@ -1,0 +1,17 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.client.Minecraft"
+member = "levelExtractor"
+aliases = ["net.minecraft.client.renderer.extract.LevelExtractor#allChanged", "net.minecraft.client.renderer.extract.LevelExtractor#setSectionDirty", "net.minecraft.client.renderer.extract.LevelExtractor#setSectionDirtyWithNeighbors", "net.minecraft.client.renderer.extract.LevelExtractor#setBlocksDirty"]
+
+[to]
+host = "host.refresh_render_visibility"
+
+[info]
+status = "partial"
+notes = "No LevelExtractor object, and no call to remesh chosen sections or force a full rebuild. host.refresh_render_visibility() remeshes every loaded section only when your block_render_visibility answers changed. host.refresh_biome_colors() does the same only when your biome_colors answers changed."
+since_api = "0.2"
+
+[sunrise]
+host = "host.set_blocks_dirty"
+notes = "No LevelExtractor object: host.set_section_dirty(section, with_neighbors) takes section coordinates, host.set_blocks_dirty(min, max) takes block positions. There is no allChanged call; host.refresh_render_visibility() and host.refresh_biome_colors() rebuild for their own hooks."

@@ -2,15 +2,15 @@
 loader = "fabric"
 class = "net.minecraft.client.particle.SingleQuadParticle"
 member = "<init>"
-aliases = ["net.minecraft.client.particle.SpriteSet#get", "net.minecraft.client.particle.SingleQuadParticle$Layer#TRANSLUCENT", "net.minecraft.client.particle.SpriteSet#first", "net.minecraft.client.particle.SingleQuadParticle#tick"]
+aliases = ["net.minecraft.client.particle.SpriteSet#get", "net.minecraft.client.particle.SingleQuadParticle$Layer#TRANSLUCENT", "net.minecraft.client.particle.SpriteSet#first", "net.minecraft.client.particle.SingleQuadParticle#tick", "net.minecraft.client.particle.SingleQuadParticle$Layer#OPAQUE"]
 
 [to]
 hook = "register_particle_providers"
 
 [info]
 status = "partial"
-notes = "No particle class: register a ParticleProvider for the type's name, and its tick edits a ModParticle (position, velocity, size, rgba, lifetime). The sprites are the list in assets/<id>/particles/<name>.json, and frame picks one. There is no render layer to choose, and a tick can't read the world."
+notes = "No particle class: register a ParticleProvider for the type's name, and its tick edits a ModParticle (position, velocity, size, rgba, lifetime). The sprites are the list in assets/<id>/particles/<name>.json, and frame picks one. The layer isn't per particle: to draw a type opaque or translucent, list it in a ParticleGroup with that blend in register_particle_groups. A tick can't read the world."
 since_api = "0.2"
 
 [sunrise]
-notes = "Register the type's provider with register_sprite_set in register_particle_providers. Its create_particle returns a CustomParticle, which holds the particle's own state."
+notes = "Register the type's provider with register_sprite_set in register_particle_providers. Its create_particle returns a CustomParticle, which holds the particle's own state. For the layer, register a group in register_particle_groups with ParticleBlend::Opaque or Translucent, or set a ParticleQuad's layer in extract."
