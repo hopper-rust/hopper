@@ -1,0 +1,14 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.network.protocol.Packet"
+
+[to]
+rust = "typed payloads, or packet bytes"
+
+[info]
+status = "partial"
+notes = "No Packet objects. A mod's own messages are typed payloads (#[derive(PayloadCodec)]). Vanilla packets are a type id and body bytes: in the client, host.send_packet(ServerboundPlayPacket::new(id, body)) and the client_packet and client_packet_send hooks; on the server, host.player_send_packet(player, ClientboundPlayPacket::new(id, body)) and the server_packet and serverbound_packet hooks. Decoded fields are not given."
+since_api = "0.2"
+
+[sunrise]
+notes = "No Packet objects. A mod's own messages are typed payloads (#[derive(Wire)]). In the client, host.send_packet(ServerboundPlayPacket::new(id, body)) sends a vanilla packet as bytes, and the client_packet and client_packet_send hooks see each packet's type id (and a custom payload's bytes). There is no such raw packet call or hook for the server; for a plugin channel, use play_raw on the payload registrar."
