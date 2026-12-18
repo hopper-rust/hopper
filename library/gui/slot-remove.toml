@@ -1,0 +1,16 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.world.inventory.Slot"
+member = "remove"
+
+[to]
+api = "MenuRef::slot_backing"
+
+[info]
+status = "partial"
+notes = "No Slot objects, and no call that takes from a menu slot by its number. Server side: read the stack with menu.slot(host, index), split it with stack.split(count) (it gives the part taken and the remainder), and write the remainder back where menu.slot_backing(host, index) says it lives: player.set_inventory_slot for MenuSlotBacking::Player, or a block entity's set_item_slot inside a transaction."
+since_api = "0.2"
+
+[sunrise]
+api = "ItemPlace::extract"
+notes = "No Slot objects. Server side: ItemPlace::MenuSlot { menu, slot }.extract(host, tx, &resource, count), inside a transaction, takes up to count from a slot of an open menu, under the slot's own rules, and says how many came. resource is what you expect there: ItemResource::of(&stack) of the stack menu.slot reads. Nothing comes out of the crafting result."
