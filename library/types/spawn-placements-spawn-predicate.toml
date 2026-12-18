@@ -1,0 +1,15 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.world.entity.SpawnPlacements$SpawnPredicate"
+
+[to]
+hook = "mob_spawn_placement_check"
+
+[info]
+status = "partial"
+notes = "A spawn test written in code goes in the mob_spawn_placement_check hook: check event.kind, then set the result to SpawnCheck::Succeed or Fail. It runs after vanilla's own test, whose answer is in default_result. It gets no random source: answer from its inputs and the level. A rule that is only ground, light and biome can be data: r.declare_spawn_placement."
+since_api = "0.2"
+
+[sunrise]
+api = "Registrar::register_spawn_placement"
+notes = "The test is a closure of (kind, context, reason, pos) that returns true or false, registered with r.register_spawn_placement. Draw random numbers from the context it is lent. The mob_spawn_placement_check hook can still change the answer afterwards."
