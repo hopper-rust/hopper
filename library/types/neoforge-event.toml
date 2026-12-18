@@ -1,0 +1,15 @@
+[from]
+loader = "neoforge"
+class = "net.neoforged.bus.api.Event"
+
+[to]
+rust = "a plain struct and function calls"
+
+[info]
+status = "partial"
+notes = "Game events are hooks: implement the hook's method on the mod's Hooks impl. Horizon has no event bus for events a mod declares itself: inside your mod, make the event a plain struct and call the functions that want it. Other mods can't listen to it."
+since_api = "0.2"
+
+[sunrise]
+api = "mod_api::Event"
+notes = "Game events are hooks on the mod's Hooks impl. A mod's own event: #[derive(mod_api::Event)] with #[event(id = \"mymod:name\", ...)], post it with host.post(&mut event), and listen with r.add_listener(priority, Self::method) in the register hook."
