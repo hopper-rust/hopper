@@ -1,0 +1,15 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.server.network.ServerGamePacketListenerImpl"
+member = "handleCustomPayload"
+
+[to]
+api = "PayloadRegistrar::play_to_server_typed"
+
+[info]
+status = "partial"
+notes = "To receive your own payload, declare it in the register hook: r.payload_handlers().registrar(\"1\").play_to_server_typed with a #[derive(PayloadCodec)] struct; the handler gets the sender in context.player(). For a payload on a channel no mod registered, serverbound_packet gives its channel and bytes."
+since_api = "0.2"
+
+[sunrise]
+notes = "To receive your own payload, declare it in the register hook: r.payload_handlers().registrar(\"1\").play_to_server_typed with a #[derive(Wire)] struct; the handler gets the sender in context.player(). Sunrise has no hook for other channels' raw packets."
