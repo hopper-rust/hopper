@@ -123,8 +123,12 @@ fn print(title: &str, file: Option<&str>, report: &Report, game: hopper_core::bu
             counted(s.mixins, "mixin", "mixins"),
             s.environment
         );
-        if !s.bundled.is_empty() {
-            println!("  bundles (not checked): {}", s.bundled.join(", "));
+        if !s.bundled_read.is_empty() {
+            println!("  read from bundled jars: {}", s.bundled_read.join(", "));
+        }
+        let unread = s.bundled_unread();
+        if !unread.is_empty() {
+            println!("  bundles (not checked): {}", unread.join(", "));
         }
         if s.obfuscated {
             println!("  obfuscated");

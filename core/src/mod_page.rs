@@ -199,9 +199,9 @@ fn kept(name: &str) -> bool {
 }
 
 /// A copy of `jar` with only the entries Hopper reads, still compressed as they were (nothing
-/// is unpacked). Bundled jars ([`crate::meta::Loader::bundles`]) are kept by name only, empty: the checker
-/// lists them. When the jar has no code of its own, it only bundles the mod (a copy per
-/// Minecraft version, a shared core): its bundled Fabric mods are kept, slimmed the same way, for
+/// is unpacked). Bundled jars ([`crate::meta::Loader::bundles`]) are kept by name only, empty:
+/// the checker lists them. When the jar has no code of its own, it only bundles the mod (a copy
+/// per Minecraft version, a shared core): its bundled mods are kept, slimmed the same way, for
 /// the checker to read.
 pub fn slim(jar: impl Read + std::io::Seek) -> Result<Vec<u8>, String> {
     let mut zip = zip::ZipArchive::new(jar).map_err(|e| format!("not a jar: {e}"))?;
@@ -214,7 +214,7 @@ pub fn slim(jar: impl Read + std::io::Seek) -> Result<Vec<u8>, String> {
             let file = zip.by_index_raw(i).map_err(|e| e.to_string())?;
             out.raw_copy_file(file).map_err(|e| format!("{name}: {e}"))?;
         } else if loader.bundles(&name) {
-            let inner = if own_code { None } else { bundled_mod(&mut zip, i) };
+            let inner = if own_code { None } else { bundled_mod(&mut zip, i, loader) };
             let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
             out.start_file(name, stored).map_err(|e| e.to_string())?;
             if let Some(inner) = inner {
@@ -225,12 +225,16 @@ pub fn slim(jar: impl Read + std::io::Seek) -> Result<Vec<u8>, String> {
     Ok(out.finish().map_err(|e| e.to_string())?.into_inner())
 }
 
-/// The bundled jar at `index`, slimmed, when it is a Fabric mod (a library isn't kept).
-fn bundled_mod<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, index: usize) -> Option<Vec<u8>> {
+/// The bundled jar at `index`, slimmed, when it is a mod for `loader` (a library isn't kept).
+fn bundled_mod<R: Read + std::io::Seek>(
+    zip: &mut zip::ZipArchive<R>,
+    index: usize,
+    loader: crate::meta::Loader,
+) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     zip.by_index(index).ok()?.read_to_end(&mut bytes).ok()?;
     let inner = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).ok()?;
-    inner.index_for_name("fabric.mod.json")?;
+    inner.index_for_name(loader.metadata_file())?;
     slim(std::io::Cursor::new(&bytes)).ok()
 }
 
