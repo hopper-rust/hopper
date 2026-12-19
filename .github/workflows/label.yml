@@ -1,0 +1,18 @@
+name: Label
+
+# Adds labels to a pull request from the files it changes; the rules are in .github/labeler.yml.
+# pull_request_target lets this label PRs from forks too. It is safe here because it never
+# checks out or runs the PR's code: it only reads the list of changed files.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/labeler@v6
