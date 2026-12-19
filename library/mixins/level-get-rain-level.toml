@@ -2,15 +2,17 @@
 loader = "fabric"
 class = "net.minecraft.world.level.Level"
 member = "getRainLevel"
+aliases = ["net.minecraft.world.level.Level#getThunderLevel"]
 
 [to]
 hook = "sky_environment"
 
 [info]
 status = "partial"
-notes = "sky_environment: the time and the rain and thunder levels this client draws. Set event.rain to show other weather to this player only; the level's real weather and gameplay don't change."
+notes = "sky_environment: the time and the rain and thunder levels this client draws. Set event.rain or event.thunder to show other weather to this player only; the level's real weather and gameplay don't change."
 since_api = "0.2"
 
 [sunrise]
-status = "missing"
-notes = "Sunrise has no sky_environment hook."
+host = "level.weather"
+status = "partial"
+notes = "level.weather(host) reads the rain and thunder levels on either side. level.set_weather_levels(host, rain, thunder) changes them on the server, for everyone. To only stop rain and snow being drawn, host.apply_render_controls with RenderControlsChange weather set to Some(false) (this writes the player's saved graphics settings, so put back what you changed; also answer register_render_controls so it is kept after a restart). A client can't show different weather levels to one player only."
