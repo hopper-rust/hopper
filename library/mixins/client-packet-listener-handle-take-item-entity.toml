@@ -1,0 +1,16 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.client.multiplayer.ClientPacketListener"
+member = "handleTakeItemEntity"
+
+[to]
+hook = "client_packet"
+
+[info]
+status = "partial"
+notes = "client_packet with event.packet.id minecraft:take_item_entity: heard just before the game handles it, read-only; which item, who took it and how many can't be read. On the server, item_picked_up_post tells a whole stack picked up by a player, item_picked_up_partial part of one."
+since_api = "0.2"
+
+[sunrise]
+hook = "client_take_item_entity"
+notes = "client_take_item_entity gives collected, collector and amount before the client removes the item; it can't stop it. Only on a client of another server (a LAN guest included), and only for an entity this client tracks. In a single-player or hosted world use the server's item_picked_up_post, pickup_xp and player_pickup_arrow."
