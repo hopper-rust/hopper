@@ -1,0 +1,41 @@
+# Labels that .github/workflows/label.yml adds to a pull request, from the files it changes.
+# Format: https://github.com/actions/labeler#match-object
+# A PR can get more than one label. Labels added by hand are kept.
+
+library:
+  - changed-files:
+      - any-glob-to-any-file: ['library/**', 'schema/**', 'survey/**']
+
+ports:
+  - changed-files:
+      - any-glob-to-any-file: 'ports/**'
+
+core:
+  - changed-files:
+      # Everything in core/ except the converter, which has its own label.
+      - any-glob-to-any-file: ['core/*', 'core/data/**', 'core/src/*']
+
+converter:
+  - changed-files:
+      - any-glob-to-any-file: 'core/src/convert/**'
+
+cli:
+  - changed-files:
+      - any-glob-to-any-file: 'cli/**'
+
+website:
+  - changed-files:
+      - any-glob-to-any-file: ['server/**', 'web/**']
+
+tooling:
+  - changed-files:
+      - any-glob-to-any-file: ['.github/**', 'scripts/**']
+
+dependencies:
+  - changed-files:
+      - any-glob-to-any-file: ['Cargo.lock', '**/Cargo.toml']
+
+# Only when the PR changes nothing but docs.
+documentation:
+  - changed-files:
+      - any-glob-to-all-files: '{**/*.md,LICENSE}'
