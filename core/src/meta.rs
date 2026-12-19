@@ -20,6 +20,16 @@ impl Loader {
             Loader::NeoForge => "NeoForge",
         }
     }
+
+    /// Whether `name`, an entry of a jar made for this loader, is a jar it bundles: each loader
+    /// has its own folder for them.
+    pub fn bundles(self, name: &str) -> bool {
+        let folder = match self {
+            Loader::Fabric => "META-INF/jars/",
+            Loader::NeoForge => "META-INF/jarjar/",
+        };
+        name.starts_with(folder) && name.ends_with(".jar")
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -116,7 +126,11 @@ impl Files {
 
 /// The loader a jar is made for, from its metadata files alone. None when it is neither.
 pub fn loader_of(jar: &[u8]) -> Option<Loader> {
-    let zip = zip::ZipArchive::new(std::io::Cursor::new(jar)).ok()?;
+    loader_in(&zip::ZipArchive::new(std::io::Cursor::new(jar)).ok()?)
+}
+
+/// [`loader_of`], for a jar that is already open.
+pub fn loader_in<R: std::io::Read + std::io::Seek>(zip: &zip::ZipArchive<R>) -> Option<Loader> {
     let has = |name: &str| zip.file_names().any(|n| n == name);
     if has("fabric.mod.json") {
         Some(Loader::Fabric)

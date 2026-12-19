@@ -325,6 +325,7 @@ pub fn scan(library: &Library, jar: &[u8]) -> Result<Scan, CheckError> {
     let mut read = Reading::default();
     let mut files = meta::Files::default();
     let mut inner: Vec<(String, Vec<u8>)> = Vec::new();
+    let loader = meta::loader_in(&zip).unwrap_or_default();
 
     for i in 0..zip.len() {
         let mut file = zip.by_index(i).map_err(|e| CheckError(e.to_string()))?;
@@ -333,7 +334,7 @@ pub fn scan(library: &Library, jar: &[u8]) -> Result<Scan, CheckError> {
             let mut bytes = Vec::new();
             file.read_to_end(&mut bytes).map_err(|e| CheckError(format!("{name}: {e}")))?;
             files.add(&name, String::from_utf8_lossy(&bytes).into_owned());
-        } else if name.starts_with("META-INF/jars/") && name.ends_with(".jar") {
+        } else if loader.bundles(&name) {
             let short = name.rsplit('/').next().unwrap_or(&name).to_string();
             if file.size() > 0 {
                 let mut bytes = Vec::with_capacity(file.size() as usize);
@@ -720,5 +721,28 @@ mod tests {
         assert!(scan.bundled_read.is_empty());
         assert_eq!(scan.bundled, ["other-mod.jar"]);
         assert_eq!(members(&scan), ["getInstance"]);
+    }
+
+    fn neoforge_toml(id: &str, rest: &str) -> Vec<u8> {
+        format!("[[mods]]\nmodId = \"{id}\"\nversion = \"1.0\"\n{rest}").into_bytes()
+    }
+
+    #[test]
+    fn lists_the_jars_a_neoforge_mod_bundles() {
+        let with_code = jar(&[
+            ("META-INF/neoforge.mods.toml", neoforge_toml("demo", "")),
+            ("demo/Main.class", class("demo/Main", "getInstance")),
+            ("META-INF/jarjar/metadata.json", b"{}".to_vec()),
+            ("META-INF/jarjar/library.jar", jar(&[("lib/Lib.class", class("lib/Lib", "libraryName"))])),
+            // Fabric's folder: NeoForge doesn't load it.
+            ("META-INF/jars/fabric-only.jar", jar(&[("f/F.class", class("f/F", "fabricName"))])),
+        ]);
+        let slim = mod_page::slim(Cursor::new(&with_code)).unwrap();
+        for jar in [&with_code, &slim] {
+            let scan = scan(&Library::default(), jar).unwrap();
+            assert_eq!(scan.bundled, ["library.jar"]);
+            assert!(scan.bundled_read.is_empty());
+            assert_eq!(members(&scan), ["getInstance"]);
+        }
     }
 }
