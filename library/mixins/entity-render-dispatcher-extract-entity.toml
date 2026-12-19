@@ -1,0 +1,16 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.client.renderer.entity.EntityRenderDispatcher"
+member = "extractEntity"
+
+[to]
+hook = "render_living_pre"
+
+[info]
+status = "partial"
+notes = "No hook changes an entity's render state. render_living_pre is told each mob and player in view with its state, and can skip the drawing (Flow::Cancel); entity_outline sets the outline and render_name_tag the name tag. Other entities have no general hook."
+since_api = "0.2"
+
+[sunrise]
+hook = "register_render_state_modifiers"
+notes = "register_render_state_modifiers attaches your own data to an entity's render state right after vanilla extracts it, for your own renderers and layers to read. To hide a mob or player, return Flow::Cancel from render_living_pre (its shadow and flames still draw). Native mods only."
