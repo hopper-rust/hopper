@@ -1,11 +1,15 @@
 name: Label
 
 # Adds labels to a pull request from the files it changes; the rules are in .github/labeler.yml.
-# pull_request_target lets this label PRs from forks too. It is safe here because it never
-# checks out or runs the PR's code: it only reads the list of changed files.
+#
+# It runs after the Check workflow finishes on a pull request, so PRs from forks get labels too.
+# GitHub blocks pull_request_target on public repos, and a pull_request workflow from a fork
+# can't add labels, so this is the way that works for both. It never checks out or runs the
+# PR's code: it only reads the list of changed files through the GitHub API.
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened]
+  workflow_run:
+    workflows: [Check]
+    types: [completed]
 
 permissions:
   contents: read
@@ -13,6 +17,25 @@ permissions:
 
 jobs:
   label:
+    if: github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/labeler@v6
+      # A fork's PR isn't listed in the workflow_run event, so find it from its branch.
+      # The branch name comes from the PR, so it's passed through env, never pasted into the script.
+      - name: Find the pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          number=$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f head="$OWNER:$BRANCH" \
+            --jq '.[] | "\(.number) \(.head.sha)"' | awk -v sha="$SHA" '$2 == sha { print $1; exit }')
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+          echo "Pull request: ${number:-none (closed, or a newer commit was pushed)}"
+
+      - if: steps.pr.outputs.number != ''
+        uses: actions/labeler@v6
+        with:
+          pr-number: ${{ steps.pr.outputs.number }}
