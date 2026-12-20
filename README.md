@@ -107,3 +107,4 @@ cargo run -q -p hopper-cli -- convert path/to/mod/src   # try the converter's ru
 </p>
 
 <p align="center"><sub><a href="LICENSE">MIT License</a> · © 2026 the Hopper contributors</sub></p>
+
