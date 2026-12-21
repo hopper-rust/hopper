@@ -194,6 +194,24 @@ mod tests {
     }
 
     #[test]
+    fn a_newer_build_lacks_nothing_an_older_one_has() {
+        for w in all(Target::Horizon).windows(2) {
+            let regressed: Vec<&String> = w[1].lacks.iter().filter(|n| !w[0].lacks.contains(n)).collect();
+            assert!(regressed.is_empty(), "{} lacks {regressed:?}, which the older {} has", w[1].label(), w[0].label());
+        }
+    }
+
+    #[test]
+    fn hooks_named_like_other_methods_are_new_in_the_build_that_declares_them() {
+        // `map_color` and `mirror` are also plain methods of Horizon's types, so older builds
+        // looked as if they had the hooks.
+        for name in ["map_color", "mirror"] {
+            assert!(!find(Target::Horizon, "7ec3f5b").unwrap().has(name), "{name} came after 7ec3f5b");
+            assert!(newest(Target::Horizon).has(name));
+        }
+    }
+
+    #[test]
     fn labels() {
         let b = Build {
             commit: "f1bb66f353".into(),
