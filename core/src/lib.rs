@@ -123,6 +123,13 @@ pub struct Scan {
     pub requires: Vec<RequiredMod>,
 }
 
+impl Scan {
+    /// The bundled jars that weren't read.
+    pub fn bundled_unread(&self) -> Vec<&str> {
+        self.bundled.iter().filter(|b| !self.bundled_read.contains(b)).map(String::as_str).collect()
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct RequiredMod {
     pub id: String,
@@ -287,18 +294,15 @@ impl Reading {
         self.refs.extend(class.refs.into_iter().filter(|r| mapped(&r.class)));
     }
 
-    /// Reads a bundled jar's classes when its `fabric.mod.json` says it is for `game` (or for
-    /// any game). False when it isn't, or isn't a Fabric mod: a library, or a copy of the mod for
-    /// another Minecraft.
-    fn bundled(&mut self, jar: &[u8], game: &str) -> bool {
+    /// Reads a bundled jar's classes when its metadata says it is a mod for `loader` and for `game`
+    /// (or for any game). False when it isn't: a library, or a copy of the mod for another
+    /// Minecraft.
+    fn bundled(&mut self, jar: &[u8], loader: meta::Loader, game: &str) -> bool {
         let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(jar)) else { return false };
-        let Some(json) = read_text(&mut zip, "fabric.mod.json") else { return false };
-        let Ok(json) = serde_json::from_str::<serde_json::Value>(&json) else { return false };
-        if !meta::accepts(&json["depends"]["minecraft"], game) {
-            return false;
-        }
-        self.requires.extend(meta::fabric_requires(&json));
-        self.ids.extend(json["id"].as_str().map(str::to_string));
+        let Some(text) = read_text(&mut zip, loader.metadata_file()) else { return false };
+        let Some(own) = meta::bundled(loader, &text, game) else { return false };
+        self.requires.extend(own.requires);
+        self.ids.insert(own.id);
         for i in 0..zip.len() {
             let Ok(mut file) = zip.by_index(i) else { continue };
             if file.name().ends_with(".class") && !file.name().starts_with("META-INF/") {
@@ -325,6 +329,7 @@ pub fn scan(library: &Library, jar: &[u8]) -> Result<Scan, CheckError> {
     let mut read = Reading::default();
     let mut files = meta::Files::default();
     let mut inner: Vec<(String, Vec<u8>)> = Vec::new();
+    let loader = meta::loader_in(&zip).unwrap_or_default();
 
     for i in 0..zip.len() {
         let mut file = zip.by_index(i).map_err(|e| CheckError(e.to_string()))?;
@@ -333,7 +338,7 @@ pub fn scan(library: &Library, jar: &[u8]) -> Result<Scan, CheckError> {
             let mut bytes = Vec::new();
             file.read_to_end(&mut bytes).map_err(|e| CheckError(format!("{name}: {e}")))?;
             files.add(&name, String::from_utf8_lossy(&bytes).into_owned());
-        } else if name.starts_with("META-INF/jars/") && name.ends_with(".jar") {
+        } else if loader.bundles(&name) {
             let short = name.rsplit('/').next().unwrap_or(&name).to_string();
             if file.size() > 0 {
                 let mut bytes = Vec::with_capacity(file.size() as usize);
@@ -353,7 +358,7 @@ pub fn scan(library: &Library, jar: &[u8]) -> Result<Scan, CheckError> {
     if read.classes == 0 {
         let game = &builds::newest(builds::Target::Horizon).game;
         for (name, jar) in &inner {
-            if read.bundled(jar, game) {
+            if read.bundled(jar, loader, game) {
                 scan.bundled_read.push(name.clone());
             }
         }
@@ -720,5 +725,75 @@ mod tests {
         assert!(scan.bundled_read.is_empty());
         assert_eq!(scan.bundled, ["other-mod.jar"]);
         assert_eq!(members(&scan), ["getInstance"]);
+    }
+
+    fn neoforge_toml(id: &str, rest: &str) -> Vec<u8> {
+        format!("[[mods]]\nmodId = \"{id}\"\nversion = \"1.0\"\n{rest}").into_bytes()
+    }
+
+    #[test]
+    fn lists_the_jars_a_neoforge_mod_bundles() {
+        let with_code = jar(&[
+            ("META-INF/neoforge.mods.toml", neoforge_toml("demo", "")),
+            ("demo/Main.class", class("demo/Main", "getInstance")),
+            ("META-INF/jarjar/metadata.json", b"{}".to_vec()),
+            ("META-INF/jarjar/library.jar", jar(&[("lib/Lib.class", class("lib/Lib", "libraryName"))])),
+            // Fabric's folder: NeoForge doesn't load it.
+            ("META-INF/jars/fabric-only.jar", jar(&[("f/F.class", class("f/F", "fabricName"))])),
+        ]);
+        let slim = mod_page::slim(Cursor::new(&with_code)).unwrap();
+        for jar in [&with_code, &slim] {
+            let scan = scan(&Library::default(), jar).unwrap();
+            assert_eq!(scan.bundled, ["library.jar"]);
+            assert!(scan.bundled_read.is_empty());
+            assert_eq!(members(&scan), ["getInstance"]);
+        }
+    }
+
+    /// A bundled NeoForge mod `id` for the Minecraft versions in `range`, requiring `mods`.
+    fn neoforge_copy(id: &str, range: &str, mods: &[&str], classes: &[(&str, Vec<u8>)]) -> Vec<u8> {
+        let mut rest = format!("[[dependencies.{id}]]\nmodId = \"minecraft\"\ntype = \"required\"\nversionRange = \"{range}\"\n");
+        for m in mods {
+            rest += &format!("[[dependencies.{id}]]\nmodId = \"{m}\"\ntype = \"required\"\n");
+        }
+        let mut entries = vec![("META-INF/neoforge.mods.toml", neoforge_toml(id, &rest))];
+        entries.extend(classes.iter().cloned());
+        jar(&entries)
+    }
+
+    #[test]
+    fn reads_the_mods_a_neoforge_bundle_holds() {
+        let game = &builds::newest(builds::Target::Horizon).game;
+        let bundle = jar(&[
+            ("META-INF/neoforge.mods.toml", neoforge_toml("demo_bundle", "")),
+            ("META-INF/jarjar/metadata.json", b"{}".to_vec()),
+            (
+                "META-INF/jarjar/demo-core.jar",
+                neoforge_copy("demo_core", "[26,)", &["geckolib"], &[("demo/Core.class", class("demo/Core", "getInstance"))]),
+            ),
+            (
+                "META-INF/jarjar/demo-screen.jar",
+                neoforge_copy(
+                    "demo_screen",
+                    &format!("[{game}]"),
+                    &["demo_core"],
+                    &[("demo/Screen.class", class("demo/Screen", "getWindow"))],
+                ),
+            ),
+            (
+                "META-INF/jarjar/demo-old.jar",
+                neoforge_copy("demo_old", "[1.21,1.22)", &["curios"], &[("demo/Old.class", class("demo/Old", "oldName"))]),
+            ),
+            ("META-INF/jarjar/library.jar", jar(&[("lib/Lib.class", class("lib/Lib", "libraryName"))])),
+        ]);
+        let slim = mod_page::slim(Cursor::new(&bundle)).unwrap();
+        let scan = scan(&Library::default(), &slim).unwrap();
+        assert_eq!(scan.loader, meta::Loader::NeoForge);
+        assert_eq!(scan.mod_id, "demo_bundle");
+        assert_eq!(scan.bundled_read, ["demo-core.jar", "demo-screen.jar"]);
+        assert_eq!(scan.bundled_unread(), ["demo-old.jar", "library.jar"]);
+        assert_eq!(scan.classes, 2);
+        assert_eq!(members(&scan), ["getInstance", "getWindow"]);
+        assert_eq!(scan.requires, [RequiredMod { id: "geckolib".into(), known: false }]);
     }
 }

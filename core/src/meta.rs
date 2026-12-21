@@ -20,6 +20,24 @@ impl Loader {
             Loader::NeoForge => "NeoForge",
         }
     }
+
+    /// Whether `name`, an entry of a jar made for this loader, is a jar it bundles: each loader
+    /// has its own folder for them.
+    pub fn bundles(self, name: &str) -> bool {
+        let folder = match self {
+            Loader::Fabric => "META-INF/jars/",
+            Loader::NeoForge => "META-INF/jarjar/",
+        };
+        name.starts_with(folder) && name.ends_with(".jar")
+    }
+
+    /// The file in a jar that says it is a mod for this loader.
+    pub fn metadata_file(self) -> &'static str {
+        match self {
+            Loader::Fabric => "fabric.mod.json",
+            Loader::NeoForge => "META-INF/neoforge.mods.toml",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -75,15 +93,44 @@ pub fn fabric_requires(json: &serde_json::Value) -> Vec<String> {
     other_mods(own, depends.into_iter().flat_map(|d| d.keys()).map(String::as_str))
 }
 
-/// The mods a `neoforge.mods.toml` requires: the `[[dependencies.<own>]]` of type `required`,
-/// which is also what no type means.
-fn neoforge_requires(toml: &toml::Table, own: &str) -> Vec<String> {
+/// The `[[dependencies.<own>]]` of a `neoforge.mods.toml` of type `required`, which is also what no
+/// type means: each one's mod id and version range.
+fn neoforge_dependencies<'a>(toml: &'a toml::Table, own: &str) -> impl Iterator<Item = (&'a str, &'a str)> {
     let dependencies = toml.get("dependencies").and_then(|d| d.get(own)).and_then(|d| d.as_array());
-    let required = dependencies.into_iter().flatten().filter(|d| {
-        let kind = d.get("type").and_then(|t| t.as_str()).unwrap_or("required");
-        kind.eq_ignore_ascii_case("required")
-    });
-    other_mods(own, required.filter_map(|d| d.get("modId")?.as_str()))
+    dependencies.into_iter().flatten().filter_map(|d| {
+        let text = |k: &str| d.get(k).and_then(|x| x.as_str());
+        let required = text("type").unwrap_or("required").eq_ignore_ascii_case("required");
+        required.then_some((text("modId")?, text("versionRange").unwrap_or_default()))
+    })
+}
+
+/// The mods a `neoforge.mods.toml` requires.
+fn neoforge_requires(toml: &toml::Table, own: &str) -> Vec<String> {
+    other_mods(own, neoforge_dependencies(toml, own).map(|(id, _)| id))
+}
+
+/// A mod bundled in another one's jar: its id and the mods it requires.
+pub struct Bundled {
+    pub id: String,
+    pub requires: Vec<String>,
+}
+
+/// Reads a bundled mod's metadata file (`text`, the one [`Loader::metadata_file`] names). None when
+/// it can't be read or the mod isn't for Minecraft `game`.
+pub fn bundled(loader: Loader, text: &str, game: &str) -> Option<Bundled> {
+    match loader {
+        Loader::Fabric => {
+            let json: serde_json::Value = serde_json::from_str(text).ok()?;
+            let id = json["id"].as_str().unwrap_or_default().to_string();
+            accepts(&json["depends"]["minecraft"], game).then(|| Bundled { id, requires: fabric_requires(&json) })
+        }
+        Loader::NeoForge => {
+            let toml: toml::Table = text.trim_start_matches('\u{feff}').parse().ok()?;
+            let id = toml.get("mods")?.as_array()?.first()?.get("modId")?.as_str()?.to_string();
+            let accepts = neoforge_dependencies(&toml, &id).all(|(on, range)| on != "minecraft" || in_range(range, game));
+            accepts.then(|| Bundled { requires: neoforge_requires(&toml, &id), id })
+        }
+    }
 }
 
 /// The metadata files of a jar, as far as [`read`] needs them.
@@ -116,7 +163,11 @@ impl Files {
 
 /// The loader a jar is made for, from its metadata files alone. None when it is neither.
 pub fn loader_of(jar: &[u8]) -> Option<Loader> {
-    let zip = zip::ZipArchive::new(std::io::Cursor::new(jar)).ok()?;
+    loader_in(&zip::ZipArchive::new(std::io::Cursor::new(jar)).ok()?)
+}
+
+/// [`loader_of`], for a jar that is already open.
+pub fn loader_in<R: std::io::Read + std::io::Seek>(zip: &zip::ZipArchive<R>) -> Option<Loader> {
     let has = |name: &str| zip.file_names().any(|n| n == name);
     if has("fabric.mod.json") {
         Some(Loader::Fabric)
@@ -212,6 +263,34 @@ pub fn accepts(dependency: &serde_json::Value, game: &str) -> bool {
     }
 }
 
+/// Whether a NeoForge `versionRange` holds `game`. It is written Maven's way: `[26.2,27)`, `[26,)`,
+/// `[26.3]`, or several (`[1.21,1.22),[26.3,)`). No range allows any game, and so does a version
+/// without brackets: it is what the mod would like, not a limit.
+fn in_range(range: &str, game: &str) -> bool {
+    use std::cmp::Ordering::*;
+    let (game, _) = numbers(game);
+    // One end of a range; an empty one has no limit.
+    let holds = |end: &str, inside: std::cmp::Ordering, included: bool| {
+        let (v, _) = numbers(end.trim());
+        let ord = compare(&game, &v);
+        end.trim().is_empty() || (!v.is_empty() && (ord == inside || (included && ord == Equal)))
+    };
+    let mut rest = range.trim();
+    if !rest.starts_with(['[', '(']) {
+        return true;
+    }
+    while rest.starts_with(['[', '(']) {
+        let Some(close) = rest.find([']', ')']) else { return false };
+        let ends = &rest[1..close];
+        let (low, high) = ends.split_once(',').unwrap_or((ends, ends));
+        if holds(low, Greater, rest.starts_with('[')) && holds(high, Less, rest[close..].starts_with(']')) {
+            return true;
+        }
+        rest = rest[close + 1..].trim_start_matches([',', ' ']);
+    }
+    false
+}
+
 /// The numbers of a version, without its pre-release or build part (`26.1-alpha.9+x` is 26, 1).
 /// A wildcard (`x`, `X`, `*`) ends it: the second value says one was there.
 fn numbers(version: &str) -> (Vec<u64>, bool) {
@@ -277,6 +356,17 @@ mod tests {
         assert!(!yes(json!("~26.1")) && !yes(json!("~26.1.2")) && !yes(json!("~26.2-")) && !yes(json!("26.1")));
         assert!(!yes(json!(">=1.16.1 <26")) && !yes(json!(">=26.2 <26.3")) && !yes(json!("1.21.x")) && !yes(json!("<26.1")));
         assert!(!yes(json!(">=26.4 <26.5")) && !yes(json!(["1.21.1", "1.21"])) && !yes(json!(7)));
+    }
+
+    #[test]
+    fn reads_maven_version_ranges() {
+        let yes = |range: &str| in_range(range, "26.3");
+        assert!(yes("[26.2,27)") && yes("[26,)") && yes("[26.3]") && yes("[26.3,26.4)") && yes("(,26.3]") && yes("[26.1, 27)"));
+        assert!(yes("[1.21,1.22),[26.3,)") && yes("(26.2,26.4)") && yes("[26.3-rc-1,)") && yes("(,)"));
+        // A bare version is what the mod would like, not a limit; no range allows any version.
+        assert!(yes("26.1") && yes("*") && yes(""));
+        assert!(!yes("[26.4,26.5)") && !yes("[26.1,26.3)") && !yes("(26.3,)") && !yes("[26.2]") && !yes("(,26.2]"));
+        assert!(!yes("[1.21,1.22),[26.4,)") && !yes("[26.3") && !yes("[a,b]"));
     }
 
     #[test]

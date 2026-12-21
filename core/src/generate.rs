@@ -876,7 +876,7 @@ fn readme(
     if !scan.bundled_read.is_empty() {
         let _ = writeln!(s, "Read from these bundled jars (the jar has no code of its own): {}\n", scan.bundled_read.join(", "));
     }
-    let unread: Vec<&str> = scan.bundled.iter().filter(|b| !scan.bundled_read.contains(b)).map(String::as_str).collect();
+    let unread = scan.bundled_unread();
     if !unread.is_empty() {
         let _ = writeln!(s, "Bundled jars Hopper didn't check: {}\n", unread.join(", "));
     }
