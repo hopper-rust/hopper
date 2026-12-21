@@ -1,0 +1,15 @@
+[from]
+loader = "neoforge"
+class = "net.neoforged.neoforge.common.world.chunk.LoadingValidationCallback"
+
+[to]
+hook = "validate_tickets"
+
+[info]
+status = "direct"
+notes = "Register the controller with r.register_ticket_controller(name, true), and validate_tickets runs for each controller registered with a validator that has saved tickets in a level, after level_load and before its first tick. event.validation holds that controller's tickets, block and entity owners apart: remove the ones that no longer hold, and they stop forcing their chunks."
+since_api = "0.2"
+
+[sunrise]
+api = "Registrar::register_ticket_controller"
+notes = "No hook: pass the validator as r.register_ticket_controller(name, Some(Arc::new(|host, level, tickets| ...))). It runs once after level_load and before the level's first tick, only when the controller has saved tickets there. tickets.block_tickets() and entity_tickets() list them; remove_block_tickets(pos), remove_entity_tickets(uuid), remove_block_ticket and remove_entity_ticket drop the stale ones."

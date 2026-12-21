@@ -3,9 +3,13 @@ loader = "fabric"
 class = "com.mojang.authlib.GameProfile"
 
 [to]
-host = "host.player_name"
+host = "host.player_profile"
 
 [info]
 status = "partial"
-notes = "No profile object: host.player_name(player) is name(), and player.uuid() is id(), as a u128. Skin properties have no Horizon API."
+notes = "Server side, host.player_profile(player) gives a GameProfile: uuid (a u128) for id(), name for name(), and properties for getProperties(), the login properties with the skin's textures (base64 value and signature). An offline-mode player has none. On the client, host.player_skin(entity) gives where a player's skin and cape are in the GUI atlas and whether the model is slim, not the profile."
 since_api = "0.2"
+
+[sunrise]
+host = "host.player_profile"
+notes = "Server side, host.player_profile(player) gives a GameProfile: uuid (a u128) for id(), name for name(), and properties() for getProperties(), the login properties with the skin's textures. An offline-mode player has none. On the client, host.client_session().client_player_skins() gives each listed player's skin texture path and whether it's slim, not the profile."
