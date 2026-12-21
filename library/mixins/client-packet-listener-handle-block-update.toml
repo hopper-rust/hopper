@@ -4,11 +4,11 @@ class = "net.minecraft.client.multiplayer.ClientPacketListener"
 member = "handleBlockUpdate"
 
 [to]
-hook = "client_packet"
+hook = "client_block_changed"
 
 [info]
 status = "partial"
-notes = "client_packet with event.packet.id minecraft:block_update: heard just before the game handles it, read-only, so it can't be stopped or changed and its fields can't be read. On the server, an integrated world's included, block_changed tells each changed block."
+notes = "client_block_changed: after a block in the client's level changed, it gives the dimension, pos, old and new state, and predicted (true for the client's own guess, false for a server update or correction). It is told after the write and can't stop or change it. Equal states and whole chunk packets are not heard, and an update held back by a prediction is heard when it changes the level. On the server, block_changed tells each changed block."
 since_api = "0.2"
 
 [sunrise]
