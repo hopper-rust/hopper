@@ -116,6 +116,9 @@ When a new Horizon build comes out:
 3. Run `scripts/update_sunrise.py` again on the newest Sunrise SDK (see below). Sunrise's
    `core/data/sunrise/builds.toml` lists the Horizon hooks Sunrise doesn't have, so it goes stale
    whenever `core/data/hooks.txt` changes.
+4. `scripts/closed_missing.py` lists the entries that are `missing` on Horizon while the Horizon issue
+   they link is closed. The new build often has what such an issue asked for: read its SDK and
+   rewrite those entries. Also search the new hooks for what the `unrequested` ones need.
 
 When a new Sunrise SDK comes out (a release `sdk-<commit>` of sunrise-org/sunrise): download its
 `sdk.json` and `api-source.tar.xz`, unpack the archive next to `sdk.json`, and run
