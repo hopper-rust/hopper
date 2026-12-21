@@ -113,6 +113,9 @@ When a new Horizon build comes out:
    people can pick on the site, from the SDK sources the Horizon launcher keeps
    (`%APPDATA%/horizon-launcher/native` on Windows). Each build is written as the newest one minus
    the hooks and host functions it doesn't have yet.
+3. Run `scripts/update_sunrise.py` again on the newest Sunrise SDK (see below). Sunrise's
+   `core/data/sunrise/builds.toml` lists the Horizon hooks Sunrise doesn't have, so it goes stale
+   whenever `core/data/hooks.txt` changes.
 
 When a new Sunrise SDK comes out (a release `sdk-<commit>` of sunrise-org/sunrise): download its
 `sdk.json` and `api-source.tar.xz`, unpack the archive next to `sdk.json`, and run

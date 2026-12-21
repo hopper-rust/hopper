@@ -223,4 +223,15 @@ mod tests {
         };
         assert_eq!(b.label(), "Nov 22 (f1bb66f)");
     }
+
+    #[test]
+    fn sunrise_lacks_the_horizon_hooks_it_has_no_signature_for() {
+        let sunrise = newest(Target::Sunrise);
+        let own: Vec<&str> = Target::Sunrise.hooks().iter().map(|(n, _)| n.as_str()).collect();
+        let unlisted: Vec<&str> =
+            Target::Horizon.hooks().iter().map(|(n, _)| n.as_str()).filter(|n| !own.contains(n) && sunrise.has(n)).collect();
+        assert!(unlisted.is_empty(), "Sunrise's `lacks` misses Horizon hooks it doesn't have: {unlisted:?}");
+        let listed: Vec<&str> = own.iter().copied().filter(|n| !sunrise.has(n)).collect();
+        assert!(listed.is_empty(), "Sunrise's `lacks` lists hooks its own SDK has: {listed:?}");
+    }
 }
