@@ -23,8 +23,8 @@
     </div>
     <button type="button" class="menu" aria-expanded="false" aria-controls="site-links" aria-label="Open the menu"><span></span></button>
     <div class="mode" role="group" aria-label="Detail">
-      <button type="button" data-mode="normal" title="Plain words, only what you need">Normal</button>
-      <button type="button" data-mode="expert" title="Every class, mapping and mixin">Expert</button>
+      <button type="button" data-mode="normal" title="Check results, the Library and the Survey in plain words">Normal</button>
+      <button type="button" data-mode="expert" title="Check results, the Library and the Survey with every class, mapping and mixin">Expert</button>
     </div>
   </div>
 </nav>
@@ -42,6 +42,9 @@
     });
   });
   show();
+  // Only the check, the Library and the Survey change with it: elsewhere the switch would do nothing.
+  var here = document.querySelector('.nav-links [aria-current="page"]');
+  if (!here || ["check", "library", "survey"].indexOf(here.dataset.page) < 0) document.querySelector(".site-nav .mode").hidden = true;
   // The menu button, on narrow screens: opens and closes the links. Escape, a click outside
   // and picking a link close it too.
   var nav = document.querySelector(".site-nav");
