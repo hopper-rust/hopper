@@ -302,7 +302,9 @@ impl Reading {
         let Some(text) = read_text(&mut zip, loader.metadata_file()) else { return false };
         let Some(own) = meta::bundled(loader, &text, game) else { return false };
         self.requires.extend(own.requires);
-        self.ids.insert(own.id);
+        if !own.id.is_empty() {
+            self.ids.insert(own.id);
+        }
         for i in 0..zip.len() {
             let Ok(mut file) = zip.by_index(i) else { continue };
             if file.name().ends_with(".class") && !file.name().starts_with("META-INF/") {
