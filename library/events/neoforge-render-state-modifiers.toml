@@ -3,11 +3,11 @@ loader = "neoforge"
 class = "net.neoforged.neoforge.client.renderstate.RegisterRenderStateModifiersEvent"
 
 [to]
-missing = "https://github.com/horizon-rust/horizon/issues/21573"
+hook = "register_entity_render_state_modifiers"
 
 [info]
-status = "missing"
-notes = "Horizon has no way to add your own data to an entity's render state."
+status = "partial"
+notes = "In register_entity_render_state_modifiers, call event.modifiers.register(entity_type, modifier) with the entity type's id (\"minecraft:zombie\"), not a Java class. The modifier's modify(host, entity, values) reads the entity through the host and writes your own values with values.set(key, tag); your renderer and layers read them in the same frame. Values are NBT Tags rebuilt each time the entity is prepared for drawing, and a modifier cannot change the render state's own fields. An error or panic in a modifier turns it off until the next resource reload."
 since_api = "0.2"
 
 [sunrise]

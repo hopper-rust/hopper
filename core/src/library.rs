@@ -245,10 +245,10 @@ mod tests {
         let entry = |id: &str| lib.entries.iter().find(|e| e.id == id).unwrap();
 
         // Sunrise has an API Horizon lacks: another mapping and status there.
-        let toast = entry("missing/system-toast-add");
-        assert_eq!(toast.on(Target::Horizon).status, Status::Missing);
-        let on = toast.on(Target::Sunrise);
-        assert_eq!((on.host, on.status), (Some("host.add_toast"), Status::Partial));
+        let open_uri = entry("missing/blaze3d-open-uri");
+        assert_eq!(open_uri.on(Target::Horizon).status, Status::Missing);
+        let on = open_uri.on(Target::Sunrise);
+        assert_eq!((on.host, on.status), (Some("host.confirm_link"), Status::Partial));
 
         // A table with only notes and status keeps the mapping.
         let failure = entry("draw/command-source-stack-send-failure");
