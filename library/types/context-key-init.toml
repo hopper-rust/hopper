@@ -4,11 +4,11 @@ class = "net.minecraft.util.context.ContextKey"
 member = "<init>"
 
 [to]
-missing = "https://github.com/horizon-rust/horizon/issues/21573"
+hook = "register_entity_render_state_modifiers"
 
 [info]
-status = "missing"
-notes = "Horizon has no way to add your own data to an entity's render state, which is what client mods mostly make a ContextKey for."
+status = "partial"
+notes = "For render-state data, the key is a string you pick, such as \"mymod:glow\". In register_entity_render_state_modifiers, register a modifier for the entity type that calls values.set(key, tag); your renderer and layers read it from the &EntityRenderState they get, as entity.values.get(key), in the same frame. Values are NBT Tags rebuilt each frame, not any Java type. A ContextKey used for anything else, such as loot context parameters, has no such key."
 since_api = "0.2"
 
 [sunrise]
