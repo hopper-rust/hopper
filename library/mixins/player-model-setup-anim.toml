@@ -4,11 +4,11 @@ class = "net.minecraft.client.model.player.PlayerModel"
 member = "setupAnim"
 
 [to]
-missing = "https://github.com/horizon-rust/horizon/issues/21571"
+hook = "living_model_posed"
 
 [info]
-status = "missing"
-notes = "No hook inside PlayerModel.setupAnim: arm poses of the mod's own go through get_arm_pose and arm_pose_transform, render_living_post reads the posed parts to attach things, and other part rotations can't be changed."
+status = "partial"
+notes = "living_model_posed, not inside PlayerModel.setupAnim: it runs after all of vanilla's posing (the base animation, arm_pose_transform, the attack swing and any resource-pack animation), so a listener has the last word. Check layer is minecraft:player#main, then set_pose or set_pose_by_name writes each part's position, rotation and scale. There is no hook before the arm poses. Arm poses of the mod's own items still go through get_arm_pose and arm_pose_transform."
 since_api = "0.2"
 
 [sunrise]

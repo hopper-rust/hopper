@@ -7,10 +7,10 @@ hook = "screen_init_post"
 
 [info]
 status = "partial"
-notes = "No hook before a screen builds its widgets: screen_init_post runs after, where you can add or remove them."
+notes = "screen_init_pre is asked before screen_init_post for the same open or resize, but only to look: it gets a read-only view of the screen, cannot cancel it and cannot add or remove widgets. To change the screen's own widgets use screen_init_post (screen_init_post_v2 can remove a built control); a mod's own widgets are drawn from a render-stage hook such as screen_render_pre or added as buttons with screen_widgets."
 since_api = "0.2"
 
 [sunrise]
 hook = "screen_init_pre"
 status = "direct"
-notes = "screen_init_pre runs before the screen builds its widgets; cancel it to stop vanilla's own init."
+notes = "screen_init_pre runs before the screen builds its default widgets: event.widgets mounts widgets before the screen's own or removes ones earlier listeners added. Cancel it to leave out the screen's own widgets only; the background, slots and pages still draw, and screen_init_post still fires."

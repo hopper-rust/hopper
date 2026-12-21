@@ -5,11 +5,11 @@ member = "getRotation"
 aliases = ["net.minecraft.world.level.block.state.BlockBehaviour#mirror"]
 
 [to]
-missing = "https://github.com/horizon-rust/horizon/issues/21569"
+hook = "mirror"
 
 [info]
-status = "missing"
-notes = "Horizon has no mirror hook: mirroring a block in a structure template always uses the game's own table. The rotate hook gets the state after it was mirrored."
+status = "partial"
+notes = "No Block.mirror override: the mirror hook on your block's parts is asked when a structure template places the block, and the rotate hook is asked next with the state it gives. event.mirror is a StructureMirror (None, LeftRight swaps north and south, FrontBack east and west); read a property with context.state_property(event.state, \"facing\") and set event.mirrored with context.state_with_property. Mirror#getRotation itself has no call. Runs on worldgen threads and the server thread with no Host."
 since_api = "0.2"
 
 [sunrise]
