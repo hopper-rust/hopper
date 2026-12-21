@@ -83,6 +83,6 @@ host = "host.mod_key_mapping"
 notes = "host.mod_key_mapping(mod_id, key_id) gives the key mapping; call .consume_click(host) on it in client_tick_post."
 ```
 
-`check_library.py` checks that a `[sunrise]` hook is one of Sunrise's (`core/data/sunrise/hooks.txt`). Check other Sunrise names against its mod API (`sunrise-mod-vocab` in the SDK's `api-source.tar.xz`), or [Sunrise's modding book](https://playsunrise.net/docs/).
+`check_library.py` checks that a `[sunrise]` hook is one of Sunrise's (`core/data/sunrise/hooks.txt`), and that an entry has a `[sunrise]` table when Sunrise lacks the hook it maps to or a hook its `notes` name. Check other Sunrise names against its mod API (`sunrise-mod-vocab` in the SDK's `api-source.tar.xz`), or [Sunrise's modding book](https://playsunrise.net/docs/).
 
 Entries are checked against [`schema/entry.schema.json`](../schema/entry.schema.json) on every push and pull request. Run the same check locally with `pip install jsonschema` and `python scripts/check_library.py`.

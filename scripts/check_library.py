@@ -1,5 +1,6 @@
 """Checks every library entry: valid TOML, matches the schema, a kebab-case
-file name, a hook the Horizon SDK has (and the Sunrise SDK, for a [sunrise] hook), and no two entries mapping the same
+file name, a hook the Horizon SDK has (and the Sunrise SDK, for a [sunrise] hook), a [sunrise] answer where
+Sunrise lacks the hook an entry maps to or names in its notes, and no two entries mapping the same
 Fabric or NeoForge thing the same way. Also checks the finished ports in ports/."""
 import json
 import pathlib
@@ -17,6 +18,8 @@ def hook_names(path):
 
 hooks = hook_names(root / "core" / "data" / "hooks.txt")
 sunrise_hooks = hook_names(root / "core" / "data" / "sunrise" / "hooks.txt")
+# Only names with an underscore: a hook like `screen` or `zoom` is also a plain word in the notes.
+horizon_only = {h for h in hooks - sunrise_hooks if "_" in h}
 seen = {}
 errors = []
 files = sorted((root / "library").rglob("*.toml"))
@@ -35,9 +38,15 @@ for path in files:
     hook = entry.get("to", {}).get("hook")
     if hook and hook not in hooks:
         errors.append(f"{name}: no hook {hook} in core/data/hooks.txt (the Horizon SDK's hooks)")
-    sunrise_hook = entry.get("sunrise", {}).get("hook")
+    sunrise = entry.get("sunrise", {})
+    sunrise_hook = sunrise.get("hook")
     if sunrise_hook and sunrise_hook not in sunrise_hooks:
         errors.append(f"{name}: no hook {sunrise_hook} in core/data/sunrise/hooks.txt (the Sunrise SDK's hooks)")
+    if hook in hooks - sunrise_hooks and not sunrise.keys() & {"hook", "host", "api", "status"}:
+        errors.append(f"{name}: Sunrise has no hook {hook}: add a [sunrise] table with what it becomes there, or its status")
+    if "notes" not in sunrise:
+        for word in sorted(horizon_only.intersection(re.findall(r"\w+", entry.get("info", {}).get("notes", "")))):
+            errors.append(f"{name}: the notes name {word}, a hook Sunrise doesn't have: add a [sunrise] table with its own notes")
     key = (entry.get("from", {}).get("class"), entry.get("from", {}).get("member"), json.dumps(entry.get("to"), sort_keys=True))
     if key in seen:
         errors.append(f"{name}: same mapping as {seen[key]}")
