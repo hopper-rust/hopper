@@ -17,6 +17,26 @@ reviews:
   in_progress_fortune: false
   poem: false
 
+  # CodeRabbit only comments: it never approves, and never pushes to a PR by itself. People decide merges.
+  # Don't use `@coderabbitai autofix`: no setting here turns that command off.
+  auto_approvals:
+    enabled: false
+  finishing_touches:
+    unit_tests:
+      enabled: false
+    simplify:
+      enabled: false
+    autofix:
+      enabled: false
+    fix_ci:
+      enabled: false
+    resolve_merge_conflict:
+      enabled: false
+
+  # AGENTS.md welcomes agent-written PRs that say how each name was checked, so no "low quality" warning on them.
+  slop_detection:
+    enabled: false
+
   path_filters:
     # Written by scripts/generate_library.py, never by hand: nothing to review.
     - "!library/generated/**"
@@ -63,6 +83,9 @@ reviews:
   auto_review:
     enabled: true
     drafts: false
+    # Free reviews are counted per PR author. Re-reviewing every fix-up push would use up the
+    # review of their next PR, so a push isn't reviewed again: comment `@coderabbitai review` for that.
+    auto_incremental_review: false
 
 knowledge_base:
   code_guidelines:
