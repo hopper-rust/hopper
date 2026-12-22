@@ -4,12 +4,13 @@ class = "net.fabricmc.fabric.api.client.screen.v1.Screens"
 member = "getWidgets"
 
 [to]
-hook = "screen_render_post"
+hook = "screen_init_post_v2"
 
 [info]
 status = "partial"
-notes = "Horizon doesn't expose a vanilla screen's widget list. Draw extra controls in screen_render_post (draw.widget_button, draw.widget_text_field) and handle clicks in screen_mouse_button_pressed_pre."
+notes = "screen_init_post_v2's event.children lists the screen's own built controls (id, label, bounds, active), and removing one hides it. To add controls, draw them in screen_render_post (draw.widget_button, draw.widget_text_field) and handle clicks in screen_mouse_button_pressed_pre."
 since_api = "0.2"
 
 [sunrise]
-notes = "Sunrise doesn't expose a vanilla screen's widget list. Draw extra controls in screen_render_post and handle clicks in screen_mouse_button_pressed_pre."
+host = "host.screen_widgets"
+notes = "host.screen_widgets()?.children() lists the screen's widgets, vanilla's too. To add one, call widgets.add_widget(Box::new(..)) in screen_init_post."
