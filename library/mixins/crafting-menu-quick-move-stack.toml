@@ -1,0 +1,16 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.world.inventory.CraftingMenu"
+member = "quickMoveStack"
+
+[to]
+hook = "container_mouse_input_pre"
+
+[info]
+status = "partial"
+notes = "Client only: container_mouse_input_pre hears the mouse on an open crafting table before the screen does. Check event.menu is one (menu.kind(host) is minecraft:crafting) and Shift is held (event.modifiers & 1), find the slot with menu.hovered_slot(host), then return Flow::Cancel and do the clicks yourself with menu.click. There is no server hook for this shift-click (container_click isn't asked for a crafting table)."
+since_api = "0.2"
+
+[sunrise]
+hook = "screen_mouse_button_pressed_pre"
+notes = "Client only: screen_mouse_button_pressed_pre, for every screen: check event.screen.menu is minecraft:crafting and return Flow::Cancel to stop a shift-click (shift is modifiers & 1). menu_clicked and menu_quick_move don't hear the vanilla crafting table block."
