@@ -2,6 +2,8 @@
 //! mixin annotations. Only the constant pool and annotations are read; method bodies are skipped,
 //! so nothing here decompiles or keeps the mod's code.
 
+use crate::limits::Limits;
+
 /// A class, field or method the class refers to. Class names use dots (`net.minecraft.client.Minecraft`).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Ref {
@@ -26,6 +28,9 @@ pub struct ClassInfo {
     /// `DEDICATED_SERVER`), empty for both.
     pub neoforge_mod: Option<Vec<String>>,
 }
+
+/// The [`ParseError`] of a class that is past a limit rather than broken.
+pub(crate) const TOO_DEEP: &str = "annotation nested too deep";
 
 #[derive(Debug)]
 pub struct ParseError(pub &'static str);
@@ -99,6 +104,10 @@ fn flatten(v: &Value, out: &mut Vec<String>) {
     }
 }
 
+/// How deep annotations and their lists may nest: far more than any real one, and little enough for
+/// the stack.
+const MAX_NESTING: u8 = 32;
+
 const MIXIN: &str = "Lorg/spongepowered/asm/mixin/Mixin;";
 const NEOFORGE_MOD: &str = "Lnet/neoforged/fml/common/Mod;";
 
@@ -132,7 +141,9 @@ fn names_target_method(ty: &str) -> Option<&'static str> {
     }
 }
 
-pub fn parse(data: &[u8]) -> Result<ClassInfo, ParseError> {
+/// Reads a class file. Every use of a name is counted in `limits`: a small class can use a long one often.
+pub(crate) fn parse(data: &[u8], limits: &Limits) -> Result<ClassInfo, ParseError> {
+    limits.class();
     let mut r = Reader { data, at: 0 };
     if r.u4()? != 0xCAFE_BABE {
         return Err(ParseError("not a class file"));
@@ -140,14 +151,15 @@ pub fn parse(data: &[u8]) -> Result<ClassInfo, ParseError> {
     r.u2()?;
     r.u2()?;
     let count = r.u2()? as usize;
-    let mut pool: Vec<Const> = Vec::with_capacity(count);
+    let mut pool: Vec<Const> = Vec::new();
     pool.push(Const::Other);
     while pool.len() < count {
         let tag = r.u1()?;
         let c = match tag {
             1 => {
                 let len = r.u2()? as usize;
-                Const::Utf8(String::from_utf8_lossy(r.bytes(len)?).into_owned())
+                // Names go into comments and lists, one per line.
+                Const::Utf8(crate::meta::one_line(&String::from_utf8_lossy(r.bytes(len)?)))
             }
             3 | 4 => {
                 r.u4()?;
@@ -189,7 +201,7 @@ pub fn parse(data: &[u8]) -> Result<ClassInfo, ParseError> {
         pool.push(c);
     }
     let utf8 = |i: u16| match pool.get(i as usize) {
-        Some(Const::Utf8(s)) => Some(s.as_str()),
+        Some(Const::Utf8(s)) => limits.name(s).then_some(s.as_str()),
         _ => None,
     };
     let class_name = |i: u16| match pool.get(i as usize) {
@@ -239,6 +251,9 @@ pub fn parse(data: &[u8]) -> Result<ClassInfo, ParseError> {
             let desc = r.u2()?;
             if pass == 1 {
                 for class in neoforge_params(utf8(desc).unwrap_or_default()) {
+                    if !limits.name(&class) {
+                        break;
+                    }
                     info.refs.push(Ref { class, member: None });
                 }
             }
@@ -253,10 +268,12 @@ pub fn parse(data: &[u8]) -> Result<ClassInfo, ParseError> {
         if a.ty == MIXIN {
             let mut targets: Vec<String> = a.strings("value");
             targets.extend(a.strings("targets"));
-            let targets = targets
+            let mut targets: Vec<String> = targets
                 .into_iter()
                 .map(|t| t.strip_prefix('L').and_then(|t| t.strip_suffix(';')).unwrap_or(&t).replace('/', "."))
                 .collect();
+            targets.sort();
+            targets.dedup();
             info.mixin = Some(MixinInfo { targets, methods: Vec::new() });
         } else if a.ty == NEOFORGE_MOD {
             info.neoforge_mod = Some(a.strings("dist"));
@@ -290,25 +307,27 @@ fn attributes<'a>(r: &mut Reader<'a>, utf8: &dyn Fn(u16) -> Option<&'a str>) -> 
             let mut a = Reader { data: body, at: 0 };
             let count = a.u2()?;
             for _ in 0..count {
-                out.push(annotation(&mut a, utf8)?);
+                out.push(annotation(&mut a, utf8, MAX_NESTING)?);
             }
         }
     }
     Ok(out)
 }
 
-fn annotation<'a>(r: &mut Reader<'a>, utf8: &dyn Fn(u16) -> Option<&'a str>) -> Result<Annotation, ParseError> {
+/// Reads an annotation whose values may nest `depth` deep.
+fn annotation<'a>(r: &mut Reader<'a>, utf8: &dyn Fn(u16) -> Option<&'a str>, depth: u8) -> Result<Annotation, ParseError> {
     let ty = utf8(r.u2()?).unwrap_or_default().to_string();
     let pairs = r.u2()?;
     let mut values = Vec::new();
     for _ in 0..pairs {
         let key = utf8(r.u2()?).unwrap_or_default().to_string();
-        values.push((key, value(r, utf8)?));
+        values.push((key, value(r, utf8, depth)?));
     }
     Ok(Annotation { ty, values })
 }
 
-fn value<'a>(r: &mut Reader<'a>, utf8: &dyn Fn(u16) -> Option<&'a str>) -> Result<Value, ParseError> {
+fn value<'a>(r: &mut Reader<'a>, utf8: &dyn Fn(u16) -> Option<&'a str>, depth: u8) -> Result<Value, ParseError> {
+    let deeper = depth.checked_sub(1).ok_or(ParseError(TOO_DEEP))?;
     Ok(match r.u1()? {
         b's' => Value::Str(utf8(r.u2()?).unwrap_or_default().to_string()),
         b'c' => Value::Class(utf8(r.u2()?).unwrap_or_default().to_string()),
@@ -321,14 +340,18 @@ fn value<'a>(r: &mut Reader<'a>, utf8: &dyn Fn(u16) -> Option<&'a str>) -> Resul
             Value::Enum(utf8(r.u2()?).unwrap_or_default().to_string())
         }
         b'@' => {
-            annotation(r, utf8)?;
+            annotation(r, utf8, deeper)?;
             Value::Other
         }
         b'[' => {
             let n = r.u2()?;
-            let mut items = Vec::with_capacity(n as usize);
+            let mut items = Vec::new();
             for _ in 0..n {
-                items.push(value(r, utf8)?);
+                // A list can hold 65,000 numbers, and nothing reads them.
+                match value(r, utf8, deeper)? {
+                    Value::Other => {}
+                    item => items.push(item),
+                }
             }
             Value::Array(items)
         }
@@ -338,7 +361,16 @@ fn value<'a>(r: &mut Reader<'a>, utf8: &dyn Fn(u16) -> Option<&'a str>) -> Resul
 
 #[cfg(test)]
 mod tests {
-    use super::neoforge_params;
+    use super::{MAX_NESTING, Reader, neoforge_params, value};
+
+    #[test]
+    fn stops_at_annotations_nested_without_end() {
+        let nested = |depth: usize| {
+            let data = [b"[\0\x01".repeat(depth), b"[\0\0".to_vec()].concat();
+            value(&mut Reader { data: &data, at: 0 }, &|_| None, MAX_NESTING).is_ok()
+        };
+        assert!(nested(5) && !nested(100_000));
+    }
 
     #[test]
     fn reads_neoforge_listener_params() {

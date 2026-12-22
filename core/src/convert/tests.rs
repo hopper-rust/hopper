@@ -432,3 +432,230 @@ public class Keys {
     assert_eq!(c.key_defaults["key.lazy.open"], "key.keyboard.k");
     assert_eq!(c.hooks["client_tick_post"][0].lines[0], "while host.consume_click(ID, \"open\") {");
 }
+
+/// One way to nest Java `n` deep, as a statement the converter has rules for at every level.
+type Shape = (&'static str, fn(usize) -> String);
+
+const SHAPES: &[Shape] = &[
+    ("blocks", |n| format!("{}return;{}", "{".repeat(n), "}".repeat(n))),
+    ("ifs", |n| format!("{}return;", "if (true) ".repeat(n))),
+    ("ifs with blocks", |n| format!("{}return;{}", "if (true) {".repeat(n), "}".repeat(n))),
+    ("elses", |n| format!("{}return;", "if (true) return; else { ".repeat(n)) + &"}".repeat(n)),
+    ("else ifs", |n| format!("if (true) return;{}", " else if (true) return;".repeat(n))),
+    ("whiles", |n| format!("{}return;{}", "while (true) {".repeat(n), "}".repeat(n))),
+    ("parentheses", |n| format!("if ({}true{}) return;", "(".repeat(n), ")".repeat(n))),
+    ("unary", |n| format!("if ({}true) return;", "!".repeat(n))),
+    ("plus", |n| format!("if (1{} > 0) return;", "+1".repeat(n))),
+    ("text plus", |n| chat(&format!("Text.literal(\"a\"{})", "+\"a\"".repeat(n)))),
+    ("method chain", |n| chat(&styled(n))),
+    ("calls in calls", |n| chat(&format!("{}\"a\"{}", "Text.literal(".repeat(n), ")".repeat(n)))),
+    ("equals", |n| format!("if ({}1{}) return;", "Objects.equals(".repeat(n), ", 1)".repeat(n))),
+    ("key getters", |n| format!("while (KEY{}.consumeClick()) return;", ".get()".repeat(n))),
+    ("lambdas", |n| format!("{}return;{}", "client.execute(() -> {".repeat(n), "});".repeat(n))),
+    ("drawing", |n| format!("{}1{};", "context.drawString(font, \"a\", 0, 0, ".repeat(n), ")".repeat(n))),
+];
+
+fn chat(text: &str) -> String {
+    format!("client.player.sendMessage({text}, false);")
+}
+
+fn styled(n: usize) -> String {
+    format!("Text.literal(\"a\"){}", ".formatted(Formatting.RED)".repeat(n))
+}
+
+/// A file with `listener` on the tick, or on the HUD when it draws.
+fn listening(listener: &str) -> String {
+    let event = if listener.contains("context") { "HudRenderCallback.EVENT" } else { "ClientTickEvents.END_CLIENT_TICK" };
+    format!(
+        r#"
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+class Deep {{
+    static final KeyMapping KEY = new KeyMapping("key.deep.key", GLFW.GLFW_KEY_K, "deep");
+    void init() {{ {event}.register({listener}); }}
+}}"#
+    )
+}
+
+fn in_block(statement: &str) -> String {
+    listening(&format!("{} -> {{ {statement} }}", if statement.contains("context") { "(context, counter)" } else { "client" }))
+}
+
+/// `run` on a thread with the smallest stack Hopper gets (a Windows program's own: 1 MB).
+fn run_small(java: String) -> Converted {
+    std::thread::Builder::new().stack_size(1 << 20).spawn(move || run(&java)).unwrap().join().unwrap()
+}
+
+/// How high the first statement of the file's listener is, as the converter counts it.
+fn statement_height(java: &str) -> usize {
+    let tree = parser().parse(java, None).unwrap();
+    assert!(!tree.root_node().has_error(), "{java}");
+    let mut nodes = Vec::new();
+    walk(tree.root_node(), &mut nodes);
+    let body = nodes.iter().find(|n| n.kind() == "lambda_expression").unwrap().child_by_field_name("body").unwrap();
+    java::height(if body.kind() == "block" { body.named_child(0).unwrap() } else { body }, usize::MAX)
+}
+
+/// Every shape at the limit exactly: some go up two or five levels at a time, so `if`s around it make up the rest.
+fn at_limit(nest: fn(usize) -> String) -> String {
+    let height = |n| statement_height(&in_block(&nest(n)));
+    let n = (1..).take_while(|n| height(*n) <= java::MAX_HEIGHT).last().unwrap();
+    "if (true) ".repeat(java::MAX_HEIGHT - height(n)) + &nest(n)
+}
+
+fn lines(c: &Converted) -> &[String] {
+    assert_eq!(c.hooks.len(), 1);
+    &c.hooks.values().next().unwrap()[0].lines
+}
+
+#[test]
+fn deep_java_converts_up_to_the_limit() {
+    for (name, nest) in SHAPES {
+        let deepest = at_limit(*nest);
+        assert_eq!(statement_height(&in_block(&deepest)), java::MAX_HEIGHT, "{name}");
+        let c = run_small(in_block(&deepest));
+        assert_eq!(c.statements, c.converted, "{name}");
+        assert!(!lines(&c).iter().any(|l| l.contains("TODO")), "{name}: {:?}", lines(&c));
+
+        // One level more, and it stays Java; the statement before it still converts.
+        let c = run_small(in_block(&format!("client.player.sendMessage(Text.literal(\"a\"), false); if (true) {deepest}")));
+        assert!(lines(&c).last().unwrap().starts_with("// TODO (Java): if (true) "), "{name}");
+        assert_eq!((c.statements, lines(&c).len()), (2, 2), "{name}");
+    }
+}
+
+#[test]
+fn far_too_deep_java_stays_java() {
+    for (name, nest) in SHAPES {
+        let c = run_small(in_block(&nest(5_000)));
+        assert_eq!((c.statements, c.converted), (1, 0), "{name}");
+        assert!(matches!(lines(&c), [l] if l.starts_with("// TODO (Java): ")), "{name}");
+    }
+}
+
+#[test]
+fn deep_java_in_a_lambda_without_a_block() {
+    let listener = |n: usize| listening(&format!("client -> {}", chat(&styled(n)).trim_end_matches(';')));
+    let n = (1..).take_while(|n| statement_height(&listener(*n)) <= java::MAX_HEIGHT).last().unwrap();
+    let c = run_small(listener(n));
+    assert_eq!((c.statements, c.converted), (1, 1));
+    for n in [n + 1, 5_000] {
+        let c = run_small(listener(n));
+        assert_eq!((c.statements, c.converted), (1, 0));
+        assert!(matches!(lines(&c), [l] if l.starts_with("// TODO (Java): client.player.sendMessage(")));
+    }
+}
+
+#[test]
+fn walk_goes_through_the_file_in_order() {
+    fn recursive<'t>(node: Node<'t>, out: &mut Vec<Node<'t>>) {
+        out.push(node);
+        let mut c = node.walk();
+        for child in node.children(&mut c) {
+            recursive(child, out);
+        }
+    }
+    let java = SHAPES.iter().map(|(_, nest)| in_block(&nest(3))).collect::<String>();
+    let tree = parser().parse(&java, None).unwrap();
+    let (mut expected, mut found) = (Vec::new(), Vec::new());
+    recursive(tree.root_node(), &mut expected);
+    walk(tree.root_node(), &mut found);
+    assert!(found.len() > 1000);
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn else_if_without_a_rule_keeps_its_block() {
+    let c = run(&in_block(
+        "if (true) { if (true) return; else if (foo) { bar(); } else { return; } } else if (false) return; else if (foo) bar();",
+    ));
+    assert_eq!(
+        lines(&c),
+        &[
+            "if true {",
+            "    if true {",
+            "        return;",
+            "    } else {",
+            "        // TODO (Java): if (foo) { bar(); } else { return; }",
+            "    }",
+            "} else if false {",
+            "    return;",
+            "} else {",
+            "    // TODO (Java): if (foo) bar();",
+            "}",
+        ]
+    );
+}
+
+#[test]
+fn drawing_in_drawing_does_not_double() {
+    // Its first two arguments are written twice each: 20 deep, that is a million times.
+    let nested = |first: &str, n: usize| format!("{}1{};", first.repeat(n), ", 0, 0, 0, 0)".repeat(n));
+    for first in ["context.fill(", "context.fill(0 + "] {
+        let c = run(&in_block(&nested(first, 20)));
+        assert_eq!((c.statements, c.converted), (1, 0));
+        assert!(matches!(lines(&c), [l] if l.starts_with("// TODO (Java): context.fill(")));
+    }
+}
+
+fn size(blocks: &BTreeMap<String, Vec<Block>>) -> usize {
+    blocks.values().flatten().flat_map(|b| &b.lines).map(String::len).sum()
+}
+
+#[test]
+fn listeners_in_listeners_end_at_the_limit() {
+    let n = 700;
+    let statement = format!("{}return;{}", "ClientTickEvents.END_CLIENT_TICK.register(client -> { ".repeat(n), " });".repeat(n));
+    let c = run(&in_block(&statement));
+    assert!(size(&c.hooks) < MAX_CODE + n * 200, "{}", size(&c.hooks));
+    // Every listener is there, with its code or a line that says it was left out.
+    let blocks = &c.hooks["client_tick_post"];
+    assert_eq!(blocks.len(), n + 1);
+    let left_out = blocks.iter().filter(|b| b.lines == [LEFT_OUT]).count();
+    assert!(left_out > 0 && left_out < n, "{left_out}");
+    assert_eq!((c.statements, c.converted), (n + 1, 0));
+}
+
+#[test]
+fn commands_running_one_method_end_at_the_limit() {
+    let n = 80;
+    let java = format!(
+        r#"
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+class Many {{
+    void init() {{
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, access) -> {{ {} }});
+    }}
+    int run(CommandContext context) {{ {} return 1; }}
+}}"#,
+        r#"dispatcher.register(ClientCommands.literal("a").executes(this::run));"#.repeat(n),
+        "foo();\n".repeat(3000)
+    );
+    let c = run(&java);
+    assert!(size(&c.hooks) + size(&c.sunrise) < 2 * MAX_CODE + n * 400, "{}", size(&c.hooks) + size(&c.sunrise));
+    for lines in [&c.hooks["command"][0].lines, &c.sunrise["register_client_commands"][0].lines] {
+        assert_eq!(lines.last().unwrap(), LEFT_OUT);
+    }
+}
+
+#[test]
+fn a_command_of_too_many_words_is_left_out() {
+    let command = |words: usize| {
+        let tree = "ClientCommands.literal(\"a\").then(".repeat(words - 1);
+        let java = format!(
+            r#"
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+class Long {{
+    void init() {{
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, access) -> {{
+            dispatcher.register({tree}ClientCommands.literal("a").executes(context -> {{ return 1; }}){});
+        }});
+    }}
+}}"#,
+            ")".repeat(words - 1)
+        );
+        run(&java).hooks["command"][0].lines.clone()
+    };
+    assert!(!command(64).iter().any(|l| l == LEFT_OUT));
+    assert_eq!(command(65), &[LEFT_OUT]);
+}

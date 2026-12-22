@@ -163,7 +163,7 @@ impl Files {
 
 /// The loader a jar is made for, from its metadata files alone. None when it is neither.
 pub fn loader_of(jar: &[u8]) -> Option<Loader> {
-    loader_in(&zip::ZipArchive::new(std::io::Cursor::new(jar)).ok()?)
+    loader_in(&crate::limits::Limits::default().open(std::io::Cursor::new(jar)).ok()?)
 }
 
 /// [`loader_of`], for a jar that is already open.
@@ -178,13 +178,32 @@ pub fn loader_in<R: std::io::Read + std::io::Seek>(zip: &zip::ZipArchive<R>) -> 
     }
 }
 
+/// `text` with a space for every line break and other control character.
+pub(crate) fn one_line(text: &str) -> String {
+    text.replace(char::is_control, " ")
+}
+
+impl Meta {
+    /// A jar's names go into comments, credits and the terminal, so each stays on one line. The
+    /// description may have several: it is only written as a quoted string.
+    fn on_one_line(self) -> Self {
+        Self {
+            id: one_line(&self.id),
+            name: one_line(&self.name),
+            version: one_line(&self.version),
+            authors: self.authors.iter().map(|a| one_line(a)).collect(),
+            ..self
+        }
+    }
+}
+
 /// Reads the jar's metadata: Fabric's when the jar has both.
 pub fn read(files: &Files) -> Result<Meta, String> {
     if let Some(json) = &files.fabric {
-        return fabric(json);
+        return fabric(json).map(Meta::on_one_line);
     }
     if let Some(toml) = &files.neoforge {
-        return neoforge(toml, files.manifest.as_deref());
+        return neoforge(toml, files.manifest.as_deref()).map(Meta::on_one_line);
     }
     if files.forge {
         return Err("this is a Forge mod: Hopper reads Fabric and NeoForge mods. Most Forge mods also have a NeoForge or Fabric version: check that one".into());
@@ -426,6 +445,17 @@ type = "required"
         assert_eq!(m.requires, ["architectury", "geckolib"]);
         let none = read(&Files { fabric: Some(r#"{"id":"a"}"#.into()), ..Files::default() }).unwrap();
         assert!(none.requires.is_empty());
+    }
+
+    #[test]
+    fn names_stay_on_one_line() {
+        let fabric = r#"{"id":"a","name":"Toy\npub fn x() {}","authors":["Ana\u001b[31m"],"description":"One.\nTwo."}"#;
+        let m = read(&Files { fabric: Some(fabric.into()), ..Files::default() }).unwrap();
+        assert_eq!((m.name.as_str(), m.authors[0].as_str()), ("Toy pub fn x() {}", "Ana [31m"));
+        assert_eq!(m.description, "One.\nTwo.");
+        let neoforge = "[[mods]]\nmodId=\"a\"\ndisplayName=\"Toy\\npub fn x() {}\"\nauthors=\"Ana\\nBo\"\n";
+        let m = read(&Files { neoforge: Some(neoforge.into()), ..Files::default() }).unwrap();
+        assert_eq!((m.name.as_str(), m.authors[0].as_str()), ("Toy pub fn x() {}", "Ana Bo"));
     }
 
     #[test]

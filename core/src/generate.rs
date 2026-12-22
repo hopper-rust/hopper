@@ -8,10 +8,11 @@
 use crate::builds::{self, Build, Target};
 use crate::library::{Entry, Library, Status};
 use crate::license::Verdict;
+use crate::limits::{Limits, MAX_FILE};
 use crate::{Mapped, Scan};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
-use std::io::{Cursor, Read};
+use std::io::Cursor;
 
 /// Where the project's files come from, besides the jar.
 pub struct Source<'a> {
@@ -236,27 +237,24 @@ pub fn generate(library: &Library, source: &Source, jar: &[u8]) -> Result<Projec
         return Err("This mod is obfuscated, so Hopper doesn't port it.".into());
     }
 
-    let mut zip = zip::ZipArchive::new(Cursor::new(jar)).map_err(|e| format!("not a jar: {e}"))?;
-    let mut read = |name: &str| -> Option<Vec<u8>> {
-        let mut f = zip.by_name(name).ok()?;
-        let mut out = Vec::new();
-        f.read_to_end(&mut out).ok()?;
-        Some(out)
-    };
+    let limits = Limits::default();
+    let mut zip = limits.open(Cursor::new(jar))?;
     let mut meta_files = crate::meta::Files::default();
     for name in ["fabric.mod.json", "META-INF/neoforge.mods.toml", "META-INF/MANIFEST.MF"] {
-        if let Some(bytes) = read(name) {
+        if let Some(bytes) = zip.by_name(name).ok().and_then(|f| limits.metadata(name, f).ok()) {
             meta_files.add(name, String::from_utf8_lossy(&bytes).into_owned());
         }
     }
     // The scan already read it, so this succeeds; its environment also knows NeoForge's `@Mod(dist)`.
     let mut meta = crate::meta::read(&meta_files)?;
     meta.environment = scan.environment.clone();
+    let mut read = |name: &str| -> Option<Vec<u8>> { limits.unpack(zip.by_name(name).ok()?, MAX_FILE).ok() };
     let lang = read(&format!("assets/{}/lang/en_us.json", meta.id));
     let license_text = ["LICENSE", "LICENSE.txt", "LICENSE.md", "COPYING", "COPYING.txt"]
         .iter()
         .find_map(|n| read(n))
         .or_else(|| read(&format!("LICENSE_{}", meta.id)));
+    limits.check()?;
 
     let id = horizon_id(&meta.id);
     let name = if meta.name.is_empty() { source.title.to_string() } else { meta.name.clone() };
@@ -906,14 +904,38 @@ mod tests {
         }
     }
 
-    /// A jar with only a `fabric.mod.json`: enough for the generator.
     fn jar() -> Vec<u8> {
+        jar_named("Keys")
+    }
+
+    /// A jar with only a `fabric.mod.json`: enough for the generator.
+    fn jar_named(name: &str) -> Vec<u8> {
         use std::io::Write;
         let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         let o = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
         z.start_file("fabric.mod.json", o).unwrap();
-        z.write_all(br#"{"id":"keys","name":"Keys","environment":"client"}"#).unwrap();
+        write!(z, r#"{{"id":"keys","name":"{name}","environment":"client"}}"#).unwrap();
         z.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn a_jars_name_adds_no_code_to_the_project() {
+        let source = Source {
+            title: "Keys",
+            url: "https://modrinth.com/mod/keys",
+            license: "MIT",
+            converted: None,
+            unconverted: None,
+            source_code: None,
+            build: builds::newest(Target::Horizon),
+            private: false,
+        };
+        let code = |name: &str| {
+            let p = generate(&Library::default(), &source, &jar_named(name)).unwrap();
+            let lib = String::from_utf8(p.files.into_iter().find(|(n, _)| n == "src/lib.rs").unwrap().1).unwrap();
+            lib.lines().filter(|l| !l.trim_start().starts_with("//")).map(str::to_string).collect::<Vec<_>>()
+        };
+        assert_eq!(code("Keys"), code(r"Keys\npub const FROM_THE_NAME: u8 = 1; //"));
     }
 
     #[test]

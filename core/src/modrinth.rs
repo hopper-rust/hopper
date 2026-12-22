@@ -3,6 +3,7 @@
 //! `modrinth` feature (it needs the network).
 
 use crate::library::Library;
+use crate::limits::Limits;
 use std::io::Read;
 
 pub use crate::mod_page::*;
@@ -133,6 +134,9 @@ fn other_loader_folder(segment: &str, loader: crate::meta::Loader) -> bool {
     }
 }
 
+/// Java files larger than this aren't read.
+const MAX_SOURCE: u64 = 1 << 20;
+
 /// The Java files of a GitHub repository's default branch: path and text, without tests and
 /// without the folders of other loaders than `loader` in a multi-loader project. At most `max`
 /// bytes are downloaded.
@@ -149,21 +153,25 @@ pub fn java_sources(source_url: &str, loader: crate::meta::Loader, max: u64) -> 
     if bytes.len() as u64 > max {
         return Err("the source is larger than Hopper downloads".into());
     }
-    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| format!("the source isn't a zip: {e}"))?;
+    // A repository holds far more files than a jar.
+    let limits = Limits::default();
+    limits.list.set(64 << 20);
+    limits.files.set(500_000);
+    let mut zip = limits.open(std::io::Cursor::new(bytes)).map_err(|e| format!("can't read the source: {e}"))?;
     let mut out = Vec::new();
     for i in 0..zip.len() {
-        let mut f = zip.by_index(i).map_err(|e| e.to_string())?;
+        let f = zip.by_index(i).map_err(|e| e.to_string())?;
         // Paths start with the `<repo>-<branch>/` folder.
         let name = f.name().split_once('/').map_or("", |(_, rest)| rest).to_string();
         let skip = name.split('/').any(|seg| matches!(seg, "test" | "tests") || other_loader_folder(seg, loader));
-        if !name.ends_with(".java") || skip || f.size() > 1 << 20 {
+        if !name.ends_with(".java") || skip || f.size() > MAX_SOURCE {
             continue;
         }
-        let mut text = String::new();
-        if f.read_to_string(&mut text).is_ok() {
+        if let Some(text) = limits.unpack(f, MAX_SOURCE).ok().and_then(|t| String::from_utf8(t).ok()) {
             out.push((name, text));
         }
     }
+    limits.check()?;
     Ok(out)
 }
 
