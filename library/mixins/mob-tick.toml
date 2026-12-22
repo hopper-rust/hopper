@@ -2,12 +2,15 @@
 loader = "fabric"
 class = "net.minecraft.world.entity.Mob"
 member = "tick"
-aliases = ["net.minecraft.world.entity.monster.Monster#tick", "net.minecraft.world.entity.PathfinderMob#tick", "net.minecraft.world.entity.monster.zombie.Zombie#tick"]
+aliases = ["net.minecraft.world.entity.monster.Monster#tick", "net.minecraft.world.entity.PathfinderMob#tick", "net.minecraft.world.entity.monster.zombie.Zombie#tick", "net.minecraft.world.entity.npc.villager.Villager#tick"]
 
 [to]
 hook = "entity_tick_pre"
 
 [info]
 status = "partial"
-notes = "entity_tick_pre and entity_tick_post: an entity is about to tick or has ticked on the server, with event.entity, event.kind (minecraft:zombie) and event.dimension; check kind. Setting event.cancelled in entity_tick_pre skips the tick."
+notes = "entity_tick_pre and entity_tick_post: an entity is about to tick or has ticked on the server, with event.entity, event.kind (minecraft:zombie) and event.dimension; check kind. Also set event.listened in entity_tick_listened, or they aren't called. Return Flow::Cancel from entity_tick_pre to skip the tick."
 since_api = "0.2"
+
+[sunrise]
+notes = "entity_tick_pre and entity_tick_post: an entity is about to tick or has ticked, on the server and for the mobs a client ticks (the host says which side). Check event.kind (minecraft:zombie). Return Flow::Cancel from entity_tick_pre to skip the tick."
