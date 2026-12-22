@@ -211,7 +211,7 @@ def main():
     }
     (out / "survey.json").write_text(json.dumps(summary, indent=1), encoding="utf-8", newline="\n")
 
-    names = {"easy": "easy", "partial": "partial", "needs_a_person": "needs a person", "cant_port": "can't port (license)", "error": "error"}
+    names = {"easy": "easy", "partial": "partial", "needs_a_person": "hard", "cant_port": "can't port (license)", "error": "error"}
     lines = [
         "# Library survey",
         "",

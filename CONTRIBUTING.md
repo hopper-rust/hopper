@@ -61,7 +61,7 @@ Good entries:
 most downloaded client mods use them. `scripts/survey.py` makes it: it runs the checker on the top mods
 on Modrinth (build the CLI with `cargo build --release -p hopper-cli` first) and keeps each mod's report
 in `survey/reports/`, so a second run only checks new mods. After adding entries, run it with `--fresh
---compare survey/baseline.json` to see which mods moved from *needs a person* to *partial* or *easy*.
+--compare survey/baseline.json` to see which mods moved from *hard* to *partial* or *easy*.
 
 The big survey checks every mod instead of the top 100: `--mods all --scope client-only` (about 6,800
 mods) or `--scope client` (about 15,900, mods for both sides too). That takes many hours, so it's run on
