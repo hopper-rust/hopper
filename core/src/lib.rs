@@ -611,6 +611,29 @@ mod tests {
         assert_eq!(stopped.for_game(Target::Sunrise).verdict, Overall::CantPort);
     }
 
+    #[test]
+    fn what_sunrise_lacks_does_not_show_horizons_name() {
+        let entry = |to: &str, status: &str, sunrise: &str| -> library::Entry {
+            toml::from_str(&format!(
+                "[from]\nloader = \"fabric\"\nclass = \"net.minecraft.client.Minecraft\"\n\n[to]\n{to}\n\n\
+                 [info]\nstatus = \"{status}\"\nnotes = \"A note.\"\nsince_api = \"0.2\"\n{sunrise}"
+            ))
+            .unwrap()
+        };
+        // Only Horizon has it.
+        let e = entry("hook = \"some_hook\"", "partial", "\n[sunrise]\nstatus = \"missing\"\nnotes = \"Not here.\"\n");
+        assert_eq!(e.on(Target::Horizon).shown, "hook some_hook");
+        let on = e.on(Target::Sunrise);
+        assert_eq!((on.hook, on.host, on.shown.as_str(), on.notes), (None, None, "no Sunrise API yet", "Not here."));
+        // Neither has it, and Horizon was asked for it.
+        let e = entry("missing = \"https://example.com/issues/1\"", "missing", "");
+        assert_eq!(e.on(Target::Horizon).shown, "no Horizon API yet (https://example.com/issues/1)");
+        assert_eq!(e.on(Target::Sunrise).shown, "no Sunrise API yet");
+        // A table with only notes keeps the mapping.
+        let e = entry("hook = \"some_hook\"", "partial", "\n[sunrise]\nnotes = \"Differs.\"\n");
+        assert_eq!(e.on(Target::Sunrise).hook, Some("some_hook"));
+    }
+
     /// A class `name` that calls `net.minecraft.client.Minecraft.<member>()`.
     fn class(name: &str, member: &str) -> Vec<u8> {
         let utf8 = |s: &str| [&[1u8][..], &(s.len() as u16).to_be_bytes(), s.as_bytes()].concat();

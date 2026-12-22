@@ -99,7 +99,7 @@ impl Entry {
     }
 
     /// What it becomes on `target`, and what to read about it there. A `[sunrise]` table with
-    /// only `notes` (and `status`) keeps the mapping of `[to]`.
+    /// only `notes` (and `status`) keeps the mapping of `[to]`, unless Sunrise has nothing for it.
     pub fn on(&self, target: Target) -> On<'_> {
         let horizon = On {
             hook: self.to.hook.as_deref(),
@@ -108,10 +108,15 @@ impl Entry {
             notes: &self.info.notes,
             status: self.info.status,
         };
+        let status = self.sunrise.as_ref().and_then(|s| s.status).unwrap_or(self.info.status);
+        if target == Target::Sunrise && status == Status::Missing {
+            // Horizon's name, or the issue that asks Horizon for it, would mislead here.
+            let notes = self.sunrise.as_ref().map_or(self.info.notes.as_str(), |s| &s.notes);
+            return On { hook: None, host: None, shown: "no Sunrise API yet".to_string(), notes, status };
+        }
         match (target, &self.sunrise) {
             (Target::Sunrise, Some(s)) => {
                 let notes = &s.notes;
-                let status = s.status.unwrap_or(self.info.status);
                 match (&s.hook, s.host.as_ref().or(s.api.as_ref())) {
                     (Some(h), _) => On { hook: Some(h), host: None, shown: format!("hook {h}"), notes, status },
                     (None, Some(h)) => On { hook: None, host: Some(h), shown: h.clone(), notes, status },
