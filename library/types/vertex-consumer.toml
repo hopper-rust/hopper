@@ -1,6 +1,7 @@
 [from]
 loader = "fabric"
 class = "com.mojang.blaze3d.vertex.VertexConsumer"
+aliases = ["net.minecraft.client.renderer.MultiBufferSource", "net.minecraft.client.renderer.MultiBufferSource$BufferSource"]
 
 [to]
 hook = "submit_custom_geometry"
@@ -9,3 +10,6 @@ hook = "submit_custom_geometry"
 status = "partial"
 notes = "No vertex-by-vertex building: you hand over whole quads and lines. In the world, submit_custom_geometry gives event.draw: event.draw.quads(&[WorldQuad::new(corners, argb, WorldDepth::Tested)]) and event.draw.lines(&[WorldLine { .. }]), in world coordinates. These are unlit and untextured, one colour each, with no setUv, setNormal, setLight or setOverlay. For a mod block entity, block_entity_submit's event.draw.quad(sprite, corners, uv, tint) draws a textured quad; the game handles light and normals."
 since_api = "0.2"
+
+[sunrise]
+notes = "Hand over whole quads and lines in submit_custom_geometry: event.draw.quads and event.draw.lines, in world coordinates. For vertices of your own, give a RenderPipeline a vertex format (vertex_binding) and draw their bytes with event.draw.draw_vertices. A block entity's event.draw.quad(sprite, corners, uv, tint) draws a textured quad."
