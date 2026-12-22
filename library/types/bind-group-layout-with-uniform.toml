@@ -1,0 +1,16 @@
+[from]
+loader = "fabric"
+class = "com.mojang.renderpearl.api.pipeline.BindGroupLayout$Builder"
+member = "withUniform"
+
+[to]
+api = "mod_api::RenderPipeline::reads_buffer"
+
+[info]
+status = "partial"
+notes = "No layout to build: RenderPipeline's reads_buffer(name, size) gives your shader a buffer of your own, seen as array<vec4<f32>> (not a std140 block), filled with draw.write_pipeline_buffer in a world drawing hook such as submit_custom_geometry. A pipeline reads at most 4."
+since_api = "0.2"
+
+[sunrise]
+api = "mod_api::RenderPipeline::uniform_buffer"
+notes = "RenderPipeline's uniform_buffer(name, size) declares a std140 uniform block (texel_buffer(name, format) for a texel buffer), and each draw_mesh or draw_vertices call binds it in its DrawBindings."

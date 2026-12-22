@@ -1,0 +1,15 @@
+[from]
+loader = "fabric"
+class = "com.mojang.blaze3d.buffers.Std140Builder"
+
+[to]
+host = "draw.write_pipeline_buffer"
+
+[info]
+status = "partial"
+notes = "No builder: lay the bytes out yourself (to_le_bytes). A pipeline reads them from a buffer declared with RenderPipeline's reads_buffer(name, size), which the shader sees as array<vec4<f32>>, not as a std140 block; write it with draw.write_pipeline_buffer in a world drawing hook such as submit_custom_geometry (offset and length multiples of 4)."
+since_api = "0.2"
+
+[sunrise]
+host = "host.create_uniform_buffer"
+notes = "No builder: lay the std140 bytes out yourself. Keep them in a buffer from host.create_uniform_buffer(bytes) and change it with its write(host, offset, bytes), or pass them for one draw as UniformValue::Inline. The pipeline declares the block with uniform_buffer(name, size)."
