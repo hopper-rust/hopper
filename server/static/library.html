@@ -26,8 +26,8 @@
   .m summary { list-style: none; cursor: pointer; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: center; padding: 9px 14px; }
   .m summary::-webkit-details-marker { display: none; }
   .m summary:hover { background: var(--soft); }
-  .m .name { font-weight: 600; overflow-wrap: anywhere; }
-  .m .name::before { content: "▸"; display: inline-block; width: 14px; color: var(--muted); font-size: 12px; transition: transform .15s; }
+  .m .name { position: relative; padding-left: 14px; font-weight: 600; overflow-wrap: anywhere; }
+  .m .name::before { content: "▸"; position: absolute; left: 0; top: .15em; width: 10px; color: var(--muted); font-size: 12px; transition: transform .15s; }
   .m[open] .name::before { transform: rotate(90deg); }
   .m .tags { display: flex; gap: 8px; align-items: center; justify-self: end; }
   .m .loader { color: var(--muted); font-size: 12px; }
@@ -35,8 +35,8 @@
   .m .to code { font-size: 12.5px; color: var(--ink); }
   .m[open] .to { white-space: normal; }
   .m .body { padding: 0 14px 12px 28px; }
-  .m .full { color: var(--muted); font-size: 13px; }
-  .m p { margin: 4px 0 0; font-size: 14px; color: var(--ink); }
+  .m .full { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+  .m p { margin: 4px 0 0; font-size: 14px; color: var(--ink); overflow-wrap: anywhere; }
   .m .more { margin-top: 6px; font-size: 13px; color: var(--muted); }
   .badge { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: 13px; font-weight: 600; white-space: nowrap; }
   .b-direct { color: var(--direct); background: var(--direct-bg); }
@@ -115,12 +115,22 @@ function card(e) {
   const tags = el("span", "tags");
   tags.append(el("span", "loader", e.loader === "neoforge" ? "NeoForge" : "Fabric"), el("span", "badge b-" + s.status, LABEL[s.status]));
   const to = el("div", "to");
-  to.append(s.status === "missing" ? "" : "→ ", el("code", "", s.to));
+  // What has no API yet can carry the issue that asks for it: "no Horizon API yet (https://...)".
+  // Horizon's issue says nothing about Sunrise, so the link only shows on its own game.
+  const asked = s.to.match(/^(.*) \((https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/(\d+))\)$/);
+  to.append(s.status === "missing" ? "" : "→ ", el("code", "", asked ? asked[1] : s.to));
   top.append(el("span", "name", short(e.names[0])), tags, to);
   box.append(top);
   const body = el("div", "body");
   body.append(el("div", "full expert", e.names[0]));
   if (s.notes) body.append(el("p", "", s.notes));
+  if (asked && asked[2].includes("/" + state.game)) {
+    const p = el("p", "", "Requested on GitHub: ");
+    const a = el("a", "", "issue " + asked[3]);
+    a.href = asked[2];
+    p.append(a);
+    body.append(p);
+  }
   box.append(body);
   const more = el("div", "more expert");
   if (e.names.length > 1) more.append("Also answers for: " + e.names.slice(1).map(short).join(", ") + ". ");
