@@ -302,11 +302,16 @@ fn text<'a>(node: Node, src: &'a str) -> &'a str {
     node.utf8_text(src.as_bytes()).unwrap_or("")
 }
 
+/// `node` and everything in it, each before what is in it, in the order of the file. A loop, since
+/// Java nested deep enough would overflow the stack.
 fn walk<'t>(node: Node<'t>, out: &mut Vec<Node<'t>>) {
-    out.push(node);
-    let mut c = node.walk();
-    for child in node.children(&mut c) {
-        walk(child, out);
+    let mut stack = vec![node];
+    while let Some(n) = stack.pop() {
+        out.push(n);
+        let first = stack.len();
+        let mut c = n.walk();
+        stack.extend(n.children(&mut c));
+        stack[first..].reverse();
     }
 }
 
@@ -378,6 +383,16 @@ fn key_mappings(files: &[(String, &str, tree_sitter::Tree)]) -> (BTreeMap<String
     (vars, defaults)
 }
 
+/// The most code one mod's listeners may become, in bytes; what comes after it is left out. The same Java
+/// can be written many times: a listener inside others is part of each one's code.
+const MAX_CODE: usize = 4 << 20;
+/// Written in place of a listener's or a command's code once that is reached.
+const LEFT_OUT: &str = "// TODO: code left out here, since this mod's converted code is too long. Port it by hand.";
+
+fn code_size(lines: &[String]) -> usize {
+    lines.iter().map(|l| l.len() + 1).sum()
+}
+
 /// Converts what it can of `files`. `key_id` turns a key mapping's lang key into the id the
 /// generator registers it under.
 pub fn convert(_library: &Library, files: &[JavaFile], key_id: &dyn Fn(&str) -> String) -> Converted {
@@ -389,6 +404,7 @@ pub fn convert(_library: &Library, files: &[JavaFile], key_id: &dyn Fn(&str) -> 
     // Each listener's code as Sunrise has it, and the hooks where that differs from Horizon's.
     let mut sunrise_hooks: BTreeMap<String, Vec<Block>> = BTreeMap::new();
     let mut sunrise_differs = std::collections::BTreeSet::new();
+    let mut room = MAX_CODE;
 
     for (path, src, tree) in &parsed {
         let root = tree.root_node();
@@ -415,7 +431,7 @@ pub fn convert(_library: &Library, files: &[JavaFile], key_id: &dyn Fn(&str) -> 
                     let mut c = args.walk();
                     let Some(listener) = args.named_children(&mut c).next() else { continue };
                     let Some((_, body)) = listener_body(listener, root, src) else { continue };
-                    let found = commands::commands(body, root, src, &key_vars, key_id);
+                    let found = commands::commands(body, root, src, &key_vars, key_id, &mut room);
                     out.statements += found.seen;
                     out.converted += found.done;
                     if !found.register.is_empty() {
@@ -466,6 +482,13 @@ pub fn convert(_library: &Library, files: &[JavaFile], key_id: &dyn Fn(&str) -> 
             if !done_bodies.insert(body.start_byte()) {
                 continue;
             }
+            if room == 0 {
+                let block = Block { file: path.clone(), lines: vec![LEFT_OUT.to_string()] };
+                sunrise_hooks.entry(shape.hook.into()).or_default().push(block.clone());
+                out.hooks.entry(shape.hook.into()).or_default().push(block);
+                out.statements += 1;
+                continue;
+            }
             let roles: BTreeMap<String, Role> = params.iter().zip(shape.params.iter()).map(|(p, r)| (p.clone(), *r)).collect();
             let guarded = |guard: Option<String>, lines: Vec<String>| match guard {
                 Some(guard) => std::iter::once(format!("if {guard} {{"))
@@ -484,6 +507,7 @@ pub fn convert(_library: &Library, files: &[JavaFile], key_id: &dyn Fn(&str) -> 
             } else {
                 lines.clone()
             };
+            room = room.saturating_sub(code_size(&lines));
             let hook = shape.hook.to_string();
             if sunrise != lines {
                 sunrise_differs.insert(hook.clone());

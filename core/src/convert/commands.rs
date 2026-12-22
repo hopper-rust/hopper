@@ -6,9 +6,12 @@
 //! type has no rule is left out, and its code stays Java.
 
 use super::java::{Translator, snake};
-use super::{HookShape, Role, listener_body, text};
+use super::{HookShape, LEFT_OUT, Role, code_size, listener_body, text};
 use std::collections::BTreeMap;
 use tree_sitter::Node;
+
+/// The most words and arguments of a command written: each line of its code is indented by their number.
+const MAX_PARTS: usize = 64;
 
 /// One word of a usage: a literal, or an argument with its Horizon kind.
 #[derive(Clone, Debug)]
@@ -165,8 +168,16 @@ pub struct Commands {
     pub done: usize,
 }
 
-/// The commands a `ClientCommandRegistrationCallback` listener registers.
-pub fn commands(body: Node, root: Node, src: &str, keys: &BTreeMap<String, String>, key_id: &dyn Fn(&str) -> String) -> Commands {
+/// The commands a `ClientCommandRegistrationCallback` listener registers. `room` is how much more code
+/// may be written, in bytes.
+pub fn commands(
+    body: Node,
+    root: Node,
+    src: &str,
+    keys: &BTreeMap<String, String>,
+    key_id: &dyn Fn(&str) -> String,
+    room: &mut usize,
+) -> Commands {
     let mut out = Commands { register: Vec::new(), run: Vec::new(), sunrise: Vec::new(), seen: 0, done: 0 };
     let mut stack = vec![body];
     let mut found = Vec::new();
@@ -181,6 +192,11 @@ pub fn commands(body: Node, root: Node, src: &str, keys: &BTreeMap<String, Strin
     for executes in found {
         out.seen += 1;
         let Some(parts) = usage(executes, src) else { continue };
+        if *room == 0 || parts.len() > MAX_PARTS {
+            out.run.push(LEFT_OUT.into());
+            out.sunrise.push(LEFT_OUT.into());
+            continue;
+        }
         let Some(listener) = executes.child_by_field_name("arguments").and_then(|a| named(a).into_iter().next()) else {
             continue;
         };
@@ -188,6 +204,7 @@ pub fn commands(body: Node, root: Node, src: &str, keys: &BTreeMap<String, Strin
         out.done += 1;
         let line = usage_text(&parts);
         out.register.push(format!("event.commands.push(Command::new({line:?}));"));
+        *room = room.saturating_sub(line.len());
 
         // The code, with its arguments as Rust values bound below.
         let args: BTreeMap<String, String> = parts
@@ -202,6 +219,7 @@ pub fn commands(body: Node, root: Node, src: &str, keys: &BTreeMap<String, Strin
         let roles = params.iter().map(|p| (p.clone(), Role::Command)).collect();
         let mut t = Translator::new(src, roles, keys, key_id, shape).with_args(args);
         let mut code_lines = t.body(code);
+        *room = room.saturating_sub(code_size(&code_lines) + code_lines.len() * parts.len() * 4);
         out.seen += t.seen;
         out.done += t.done;
         if !code_lines.last().is_some_and(|l| l.starts_with("return")) {

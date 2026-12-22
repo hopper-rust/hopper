@@ -20,6 +20,8 @@ pub const LOOKUP: Duration = Duration::from_secs(10 * 60);
 const UNUSED: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// At most this many results are kept in memory; the oldest go first.
 const IN_MEMORY: usize = 500;
+/// Larger results stay on disk only. Real reports are at most 0.3 MB.
+const MAX_IN_MEMORY: usize = 1 << 20;
 
 pub struct Cache {
     dir: Option<PathBuf>,
@@ -106,6 +108,9 @@ impl Cache {
     }
 
     fn remember(&self, key: &str, body: Arc<Vec<u8>>) {
+        if self.dir.is_some() && body.len() > MAX_IN_MEMORY {
+            return;
+        }
         let mut memory = self.memory.lock().unwrap_or_else(|e| e.into_inner());
         if memory.len() >= IN_MEMORY && !memory.contains_key(key) {
             if let Some(oldest) = memory.iter().min_by_key(|(_, (at, _))| *at).map(|(k, _)| k.clone()) {
@@ -164,6 +169,18 @@ mod tests {
         let c = Cache::new(Some(dir.clone()), "bbb".into());
         assert!(c.get("mod/v1/check.json").is_none());
         assert!(!dir.join("aaa").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn large_results_stay_on_disk() {
+        let dir = std::env::temp_dir().join(format!("hopper-large-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let c = Cache::new(Some(dir.clone()), "aaa".into());
+        c.put("small", vec![0; 10]);
+        c.put("large", vec![0; MAX_IN_MEMORY + 1]);
+        assert_eq!(c.get("large").map(|b| b.len()), Some(MAX_IN_MEMORY + 1));
+        assert_eq!(c.memory.lock().unwrap().keys().collect::<Vec<_>>(), ["small"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

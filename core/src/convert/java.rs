@@ -5,6 +5,10 @@ use super::{HookShape, Role, text};
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
+/// The most levels a statement in a listener may have; a deeper one stays Java, since each level takes
+/// stack. A debug build has room for 130 in 1 MB, a Windows program's stack.
+pub(super) const MAX_HEIGHT: usize = 64;
+
 pub struct Translator<'a> {
     src: &'a str,
     roles: BTreeMap<String, Role>,
@@ -50,6 +54,22 @@ pub fn snake(name: &str) -> String {
 fn named<'t>(node: Node<'t>) -> Vec<Node<'t>> {
     let mut c = node.walk();
     node.named_children(&mut c).filter(|n| n.kind() != "line_comment" && n.kind() != "block_comment").collect()
+}
+
+/// How many levels of Java are nested in `node`, itself included, counted up to `most`. A loop, so
+/// that it can't overflow the stack itself.
+pub(super) fn height(node: Node, most: usize) -> usize {
+    let mut found = 0;
+    let mut stack = vec![(node, 1)];
+    while let Some((n, level)) = stack.pop() {
+        found = found.max(level);
+        if found >= most {
+            break;
+        }
+        let mut c = n.walk();
+        stack.extend(n.children(&mut c).map(|child| (child, level + 1)));
+    }
+    found
 }
 
 impl<'a> Translator<'a> {
@@ -99,10 +119,21 @@ impl<'a> Translator<'a> {
         self.find_reassigned(body);
         self.body = Some(body.id());
         if body.kind() == "block" {
-            let lines = self.block(body, 0);
+            let mut lines = Vec::new();
+            for s in named(body) {
+                if height(s, MAX_HEIGHT + 1) > MAX_HEIGHT {
+                    self.seen += 1;
+                    lines.extend(self.keep_java(s, 0));
+                } else {
+                    lines.extend(self.statement(s, 0));
+                }
+            }
             self.tidy_lets(lines)
         } else {
             self.seen += 1;
+            if height(body, MAX_HEIGHT + 1) > MAX_HEIGHT {
+                return self.keep_java(body, 0);
+            }
             if self.shape.cancel && self.is_cancel(body) {
                 self.done += 1;
                 return vec!["return Flow::Cancel;".to_string()];
@@ -238,6 +269,13 @@ impl<'a> Translator<'a> {
                 if let Some(other) = s.child_by_field_name("alternative") {
                     if other.kind() == "if_statement" {
                         let mut rest = self.statement(other, depth);
+                        // Kept as Java, it is only comments: they go in a block of their own.
+                        if rest.first().is_some_and(|l| l.trim_start().starts_with("//")) {
+                            out.push(format!("{pad}}} else {{"));
+                            out.extend(rest.into_iter().map(|l| format!("    {l}")));
+                            out.push(format!("{pad}}}"));
+                            return out;
+                        }
                         if let Some(first) = rest.first_mut() {
                             *first = format!("{pad}}} else {}", first.trim_start());
                         }
@@ -765,6 +803,9 @@ impl<'a> Translator<'a> {
                 Some(Role::Message) => Some("event.message".into()),
                 Some(Role::Overlay) => Some("event.overlay".into()),
                 Some(_) => None,
+                // `fill` gives nothing back. And its Rust has two arguments twice: one in another
+                // would double at each level.
+                None if self.t(e.child_by_field_name("name")?) == "fill" => None,
                 None => self.call(e).filter(|(_, result)| !result).map(|(r, _)| r),
             },
             _ => None,

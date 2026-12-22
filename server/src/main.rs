@@ -80,7 +80,7 @@ struct App {
     cache: Cache,
     /// Link and Minecraft version → what Modrinth said, for [`cache::LOOKUP`].
     lookups: Mutex<HashMap<String, (Instant, Arc<Resolved>)>>,
-    turns: Semaphore,
+    turns: Arc<Semaphore>,
     /// How often each visitor may make Hopper ask Modrinth or download a mod.
     limiter: limit::Limiter,
 }
@@ -148,18 +148,20 @@ async fn result(app: Arc<App>, client: String, q: CheckQuery) -> Response {
     }
     // One request does the work; the others wait for it, then find it kept.
     let lock = app.cache.once(&key);
-    let _working = lock.lock().await;
+    let working = lock.lock_owned().await;
     if let Some(body) = app.cache.get(&key) {
         return answer(&body, true);
     }
     if !app.limiter.allow(&client) {
         return too_many();
     }
-    let Ok(_turn) = app.turns.acquire().await else {
+    let Ok(turn) = app.turns.clone().acquire_owned().await else {
         return error(StatusCode::SERVICE_UNAVAILABLE, "Hopper is shutting down.");
     };
     let worker = app.clone();
     let done = tokio::task::spawn_blocking(move || -> Result<Arc<Vec<u8>>, String> {
+        // Held until the work ends, which a visitor who leaves doesn't stop.
+        let _held = (working, turn);
         let jar = modrinth::download(&version, MAX_JAR)?;
         let checked = modrinth::report(&worker.library, &project, &version, &jar, false)?;
         Ok(worker.cache.put(&key, serde_json::to_vec(&checked).map_err(|e| e.to_string())?))
@@ -544,7 +546,7 @@ async fn main() -> Result<(), String> {
         ports,
         cache: Cache::new(a.cache, stamp),
         lookups: Mutex::default(),
-        turns: Semaphore::new(AT_ONCE),
+        turns: Arc::new(Semaphore::new(AT_ONCE)),
         limiter: limit::Limiter::default(),
     });
     let router = Router::new()

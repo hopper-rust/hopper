@@ -10,6 +10,7 @@ pub mod convert;
 pub mod generate;
 pub mod library;
 pub mod license;
+mod limits;
 pub mod meta;
 pub mod mod_page;
 #[cfg(feature = "modrinth")]
@@ -22,9 +23,10 @@ use builds::Target;
 use classfile::Ref;
 use library::{Library, Status};
 use license::{LicenseCheck, Verdict};
+use limits::{Limits, MAX_FILE};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{Cursor, Read};
+use std::io::Cursor;
 
 /// Packages whose names the library maps. Anything else (the mod's own code, Java, Kotlin,
 /// other libraries) is left out of the report.
@@ -263,7 +265,8 @@ struct Reading {
     mixins: usize,
     refs: BTreeSet<Ref>,
     mixin_uses: BTreeSet<(String, String)>,
-    own_names: Vec<String>,
+    /// The classes with a name of one or two letters.
+    short_names: usize,
     neoforge_dist: Option<Vec<String>>,
     /// The mods the bundled copies that were read require.
     requires: BTreeSet<String>,
@@ -273,44 +276,66 @@ struct Reading {
 
 impl Reading {
     /// Reads one class file of the mod.
-    fn class(&mut self, data: &[u8]) {
-        let Ok(class) = classfile::parse(data) else { return };
+    fn class(&mut self, data: &[u8], limits: &Limits) {
+        let class = match classfile::parse(data, limits) {
+            Ok(class) => class,
+            Err(e) => {
+                // A broken class is skipped; one past a limit would be missing from the report.
+                if e.0 == classfile::TOO_DEEP {
+                    limits.stop("its annotations nest too deeply");
+                }
+                return;
+            }
+        };
         self.classes += 1;
-        self.own_names.push(class.name.clone());
+        self.short_names += usize::from(short(&class.name));
         if let Some(dist) = class.neoforge_mod {
             self.neoforge_dist.get_or_insert(dist);
         }
         if let Some(m) = &class.mixin {
             self.mixins += 1;
             for t in &m.targets {
-                if m.methods.is_empty() {
-                    self.mixin_uses.insert((t.clone(), String::new()));
-                }
-                for method in &m.methods {
-                    self.mixin_uses.insert((t.clone(), method.clone()));
+                // With no injectors, the target alone is listed.
+                for method in m.methods.iter().map(String::as_str).chain(m.methods.is_empty().then_some("")) {
+                    // Each pair takes time, so all are counted as names; only new ones go into the report.
+                    if !limits.name(t) || !limits.name(method) {
+                        return;
+                    }
+                    let used = (t.clone(), method.to_string());
+                    if !self.mixin_uses.contains(&used) {
+                        if !limits.report(t.len() + method.len()) {
+                            return;
+                        }
+                        self.mixin_uses.insert(used);
+                    }
                 }
             }
         }
-        self.refs.extend(class.refs.into_iter().filter(|r| mapped(&r.class)));
+        for r in class.refs.into_iter().filter(|r| mapped(&r.class)) {
+            let length = r.class.len() + r.member.as_ref().map_or(0, String::len);
+            if !self.refs.contains(&r) && limits.report(length) {
+                self.refs.insert(r);
+            }
+        }
     }
 
     /// Reads a bundled jar's classes when its metadata says it is a mod for `loader` and for `game`
     /// (or for any game). False when it isn't: a library, or a copy of the mod for another
     /// Minecraft.
-    fn bundled(&mut self, jar: &[u8], loader: meta::Loader, game: &str) -> bool {
-        let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(jar)) else { return false };
-        let Some(text) = read_text(&mut zip, loader.metadata_file()) else { return false };
+    fn bundled(&mut self, jar: &[u8], loader: meta::Loader, game: &str, limits: &Limits) -> bool {
+        let Ok(mut zip) = limits.open(Cursor::new(jar)) else { return false };
+        let text = zip.by_name(loader.metadata_file()).ok().and_then(|f| limits.metadata(loader.metadata_file(), f).ok());
+        let Some(text) = text.and_then(|t| String::from_utf8(t).ok()) else { return false };
         let Some(own) = meta::bundled(loader, &text, game) else { return false };
         self.requires.extend(own.requires);
         if !own.id.is_empty() {
             self.ids.insert(own.id);
         }
         for i in 0..zip.len() {
-            let Ok(mut file) = zip.by_index(i) else { continue };
+            let Ok(file) = zip.by_index(i) else { continue };
             if file.name().ends_with(".class") && !file.name().starts_with("META-INF/") {
-                let mut data = Vec::with_capacity(file.size() as usize);
-                if file.read_to_end(&mut data).is_ok() {
-                    self.class(&data);
+                if let Ok(data) = limits.unpack(file, MAX_FILE) {
+                    self.class(&data, limits);
                 }
             }
         }
@@ -318,40 +343,38 @@ impl Reading {
     }
 }
 
-fn read_text<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, name: &str) -> Option<String> {
-    let mut file = zip.by_name(name).ok()?;
-    let mut text = String::new();
-    file.read_to_string(&mut text).ok()?;
-    Some(text)
+fn unreadable(name: &str, e: std::io::Error) -> CheckError {
+    CheckError(format!("{}: {e}", meta::one_line(name)))
 }
 
 pub fn scan(library: &Library, jar: &[u8]) -> Result<Scan, CheckError> {
-    let mut zip = zip::ZipArchive::new(Cursor::new(jar)).map_err(|e| CheckError(format!("not a jar: {e}")))?;
+    scan_within(library, jar, &Limits::default())
+}
+
+fn scan_within(library: &Library, jar: &[u8], limits: &Limits) -> Result<Scan, CheckError> {
+    let mut zip = limits.open(Cursor::new(jar)).map_err(CheckError)?;
     let mut scan = Scan::default();
     let mut read = Reading::default();
     let mut files = meta::Files::default();
-    let mut inner: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut inner: Vec<(String, usize)> = Vec::new();
     let loader = meta::loader_in(&zip).unwrap_or_default();
 
     for i in 0..zip.len() {
-        let mut file = zip.by_index(i).map_err(|e| CheckError(e.to_string()))?;
+        let file = zip.by_index(i).map_err(|e| CheckError(limits.check().err().unwrap_or(e.to_string())))?;
         let name = file.name().to_string();
         if meta::Files::wants(&name) {
-            let mut bytes = Vec::new();
-            file.read_to_end(&mut bytes).map_err(|e| CheckError(format!("{name}: {e}")))?;
+            let bytes = limits.metadata(&name, file).map_err(|e| unreadable(&name, e))?;
             files.add(&name, String::from_utf8_lossy(&bytes).into_owned());
         } else if loader.bundles(&name) {
-            let short = name.rsplit('/').next().unwrap_or(&name).to_string();
+            let short = meta::one_line(name.rsplit('/').next().unwrap_or(&name));
             if file.size() > 0 {
-                let mut bytes = Vec::with_capacity(file.size() as usize);
-                file.read_to_end(&mut bytes).map_err(|e| CheckError(format!("{name}: {e}")))?;
-                inner.push((short.clone(), bytes));
+                inner.push((short.clone(), i));
             }
-            scan.bundled.push(short);
+            if limits.report(short.len()) {
+                scan.bundled.push(short);
+            }
         } else if name.ends_with(".class") && !name.starts_with("META-INF/") {
-            let mut data = Vec::with_capacity(file.size() as usize);
-            file.read_to_end(&mut data).map_err(|e| CheckError(e.to_string()))?;
-            read.class(&data);
+            read.class(&limits.unpack(file, MAX_FILE).map_err(|e| unreadable(&name, e))?, limits);
         }
     }
     // A jar with no code of its own that bundles the mod: one copy per Minecraft version, often
@@ -359,13 +382,16 @@ pub fn scan(library: &Library, jar: &[u8]) -> Result<Scan, CheckError> {
     // read as the mod.
     if read.classes == 0 {
         let game = &builds::newest(builds::Target::Horizon).game;
-        for (name, jar) in &inner {
-            if read.bundled(jar, loader, game) {
-                scan.bundled_read.push(name.clone());
+        for (name, i) in inner {
+            let file = zip.by_index(i).map_err(|e| CheckError(limits.check().err().unwrap_or(e.to_string())))?;
+            let jar = limits.unpack(file, u64::MAX).map_err(|e| unreadable(&name, e))?;
+            if read.bundled(&jar, loader, game, limits) {
+                scan.bundled_read.push(name);
             }
         }
     }
-    let Reading { classes, mixins, refs, mixin_uses, own_names, neoforge_dist, mut requires, ids } = read;
+    limits.check().map_err(CheckError)?;
+    let Reading { classes, mixins, refs, mixin_uses, short_names, neoforge_dist, mut requires, ids } = read;
     scan.classes = classes;
     scan.mixins = mixins;
 
@@ -380,8 +406,12 @@ pub fn scan(library: &Library, jar: &[u8]) -> Result<Scan, CheckError> {
     scan.environment = meta.environment;
     requires.extend(meta.requires);
     requires.retain(|id| *id != scan.mod_id && !ids.contains(id));
-    scan.requires = requires.into_iter().map(|id| RequiredMod { known: MAPPED_MODS.contains(&id.as_str()), id }).collect();
-    scan.obfuscated = obfuscated(&own_names);
+    scan.requires = requires
+        .into_iter()
+        .map(|id| RequiredMod { known: MAPPED_MODS.contains(&id.as_str()), id: meta::one_line(&id) })
+        .collect();
+    // Most of the mod's own classes named with one or two letters (`a`, `b`, `ab`): an obfuscator ran.
+    scan.obfuscated = classes >= 10 && short_names * 2 > classes;
 
     // Code references: one row per entry; a class reference alone counts only when no member of it matched.
     let mut rows: BTreeMap<String, Mapped> = BTreeMap::new();
@@ -455,20 +485,10 @@ pub(crate) fn neoforge_environment(dist: &[String]) -> &'static str {
     }
 }
 
-/// Most of the mod's own classes named with one or two letters (`a`, `b`, `ab`): an obfuscator ran.
-fn obfuscated(names: &[String]) -> bool {
-    if names.len() < 10 {
-        return false;
-    }
-    let short = names
-        .iter()
-        .filter(|n| {
-            let simple = n.rsplit('.').next().unwrap_or(n);
-            let simple = simple.split('$').next().unwrap_or(simple);
-            simple.len() <= 2
-        })
-        .count();
-    short * 2 > names.len()
+/// Whether a class has a name of one or two letters.
+fn short(class: &str) -> bool {
+    let simple = class.rsplit('.').next().unwrap_or(class);
+    simple.split('$').next().unwrap_or(simple).len() <= 2
 }
 
 /// `1 mixin`, `2 mixins`.
@@ -669,6 +689,189 @@ mod tests {
         format!(r#"{{"id":"{id}","version":"1.0","depends":{{{}}}}}"#, depends.join(",")).into_bytes()
     }
 
+    /// A jar of a mod `id` with one class, and `more`.
+    fn small_mod(id: &str, more: Vec<(&str, Vec<u8>)>) -> Vec<u8> {
+        jar(&[vec![("fabric.mod.json", mod_json(id, None)), ("demo/Main.class", class("demo/Main", "getInstance"))], more]
+            .concat())
+    }
+
+    #[test]
+    fn a_jar_over_a_limit_has_no_report() {
+        // With a file after the class: the error says what is too much, not that the next file can't be read.
+        let demo = small_mod("demo", vec![("demo/Other.class", class("demo/Other", "getInstance"))]);
+        let bundle = jar(&[("fabric.mod.json", mod_json("bundle", None)), ("META-INF/jars/demo.jar", demo.clone())]);
+        let with = |jar: &[u8], set: &dyn Fn(&Limits)| {
+            let limits = Limits::default();
+            set(&limits);
+            scan_within(&Library::default(), jar, &limits).map(|s| s.classes).map_err(|e| e.0)
+        };
+        for jar in [&demo, &bundle] {
+            assert_eq!(with(jar, &|_| ()), Ok(2));
+            let over: [(&dyn Fn(&Limits), &str); 5] = [
+                (&|l| l.list.set(100), "list of files"),
+                (&|l| l.unpacked.set(150), "unpacks to too much"),
+                (&|l| l.metadata.set(20), "too long together"),
+                (&|l| l.names.set(100), "use too many names"),
+                (&|l| l.report.set(50), "too many names for a report"),
+            ];
+            for (set, why) in over {
+                let error = with(jar, set).unwrap_err();
+                assert!(error.contains(why), "{error}");
+            }
+        }
+        // Room for just what the outer jar takes of a list and a report: enough for it with an empty
+        // bundled jar, so what stops the other one is in the bundled jar.
+        let empty = jar(&[("fabric.mod.json", mod_json("bundle", None)), ("META-INF/jars/demo.jar", Vec::new())]);
+        let listed = |jar: &[u8]| {
+            let limits = Limits::default();
+            limits.open(Cursor::new(jar)).unwrap();
+            Limits::default().list.get() - limits.list.get()
+        };
+        let lists: &dyn Fn(&Limits) = &|l| l.list.set(listed(&bundle));
+        let report: &dyn Fn(&Limits) = &|l| l.report.set("demo.jar".len() as u64 + 64);
+        for (set, why) in [(lists, "list of files"), (report, "too many names for a report")] {
+            assert!(with(&empty, set).is_ok());
+            assert!(with(&bundle, set).unwrap_err().contains(why));
+        }
+        // The bundled jar's list and metadata count together with the outer jar's.
+        let both = mod_json("bundle", None).len() + mod_json("demo", None).len();
+        assert_eq!(with(&bundle, &|l| l.metadata.set(both as u64)), Ok(2));
+        assert!(with(&bundle, &|l| l.metadata.set(both as u64 - 1)).is_err());
+    }
+
+    #[test]
+    fn metadata_nested_too_deeply_is_refused() {
+        // The parser limits the parts of a key and the tables in a value apart, not the two together.
+        let key = vec!["a"; 79].join(".");
+        let mut value = "1".to_string();
+        for _ in 0..79 {
+            value = format!("{{{key}={value}}}");
+        }
+        let toml = format!("[[mods]]\nmodId=\"demo\"\n[x]\n{key}={value}\n").into_bytes();
+        let demo = jar(&[("META-INF/neoforge.mods.toml", toml)]);
+        let bundle =
+            jar(&[("META-INF/neoforge.mods.toml", neoforge_toml("bundle", "")), ("META-INF/jarjar/demo.jar", demo.clone())]);
+        for jar in [demo, bundle] {
+            assert!(scan(&Library::default(), &jar).is_err_and(|e| e.0.contains("nests too deeply")));
+        }
+    }
+
+    /// A mixin class of `targets` classes, with an injector naming `methods` and, when `depth` isn't 0, a
+    /// value nested that deep.
+    fn mixin(targets: u16, methods: u16, depth: usize) -> Vec<u8> {
+        let utf8 = |s: &str| [&[1u8][..], &(s.len() as u16).to_be_bytes(), s.as_bytes()].concat();
+        let number = |n: usize| (n as u16).to_be_bytes();
+        let annotations = |ty: u16, key: u16, value: Vec<u8>| {
+            let body = [&number(1)[..], &ty.to_be_bytes(), &number(1), &key.to_be_bytes(), &value].concat();
+            [&number(3)[..], &(body.len() as u32).to_be_bytes(), &body].concat()
+        };
+        let list = |of: Vec<Vec<u8>>| [&[b'['][..], &number(of.len()), &of.concat()].concat();
+        // The constant of the `i`th method or, after them, target.
+        let constant = |tag: u8, i: u16| [&[tag][..], &number(9 + usize::from(i))].concat();
+
+        let mut c = vec![0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 65];
+        c.extend(number(9 + usize::from(methods + targets)));
+        c.extend(utf8("demo/Mixin"));
+        c.extend([7, 0, 1]);
+        for s in ["RuntimeInvisibleAnnotations", "Lorg/spongepowered/asm/mixin/Mixin;", "value", "()V", "Lx/Inject;", "method"] {
+            c.extend(utf8(s));
+        }
+        (0..methods).for_each(|i| c.extend(utf8(&format!("m{i}"))));
+        (0..targets).for_each(|i| c.extend(utf8(&format!("La/B{i};"))));
+        // Access, this, super, no interfaces or fields, and one method with the injector.
+        c.extend([0, 33, 0, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 5, 0, 6, 0, 1]);
+        c.extend(annotations(7, 8, list((0..methods).map(|i| constant(b's', i)).collect())));
+        let mut values: Vec<_> = (0..targets).map(|i| constant(b'c', methods + i)).collect();
+        if depth > 0 {
+            values.push([b"[\0\x01".repeat(depth), b"s\0\x05".to_vec()].concat());
+        }
+        c.extend(number(1));
+        c.extend(annotations(4, 5, list(values)));
+        c
+    }
+
+    #[test]
+    fn a_mixin_named_twice_is_listed_once() {
+        let demo = |classes: &[(&str, Vec<u8>)]| jar(&[&[("fabric.mod.json", mod_json("demo", None))], classes].concat());
+        // Room in the report for the one use of the mixin, not for two.
+        let twice = demo(&[("demo/A.class", mixin(1, 0, 0)), ("demo/B.class", mixin(1, 0, 0))]);
+        let limits = Limits::default();
+        limits.report.set(100);
+        assert_eq!(scan_within(&Library::default(), &twice, &limits).map(|s| s.mixins).map_err(|e| e.0), Ok(2));
+
+        // A small class can pair many targets with many methods, and the next one do it again: every pair
+        // takes time, so each counts, new or not.
+        let pairs = demo(&[("demo/A.class", mixin(100, 100, 0))]);
+        let limits = Limits::default();
+        assert!(scan_within(&Library::default(), &pairs, &limits).is_ok());
+        assert!(Limits::default().names.get() - limits.names.get() > 1 << 20);
+    }
+
+    #[test]
+    fn annotations_nested_too_deeply_are_refused() {
+        let demo = |depth| small_mod("demo", vec![("demo/A.class", mixin(1, 1, depth))]);
+        assert!(scan(&Library::default(), &demo(3)).is_ok());
+        assert!(scan(&Library::default(), &demo(1000)).is_err_and(|e| e.0.contains("annotations nest too deeply")));
+    }
+
+    #[test]
+    fn a_bundled_jar_counts_once() {
+        // Bytes that don't pack, so both ways of storing the bundled jar take about its size.
+        let mut seed = 1u32;
+        let noise: Vec<u8> = std::iter::repeat_with(|| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed as u8
+        })
+        .take(1 << 20)
+        .collect();
+        let demo = small_mod("demo", vec![("assets/noise.bin", noise)]);
+        for method in [zip::CompressionMethod::Stored, zip::CompressionMethod::Deflated] {
+            let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+            let options = zip::write::SimpleFileOptions::default().compression_method(method);
+            for (name, bytes) in [("fabric.mod.json", mod_json("bundle", None)), ("META-INF/jars/demo.jar", demo.clone())] {
+                out.start_file(name, options).unwrap();
+                std::io::Write::write_all(&mut out, &bytes).unwrap();
+            }
+            let bundle = out.finish().unwrap().into_inner();
+            let room = || {
+                let limits = Limits::default();
+                limits.unpacked.set(bundle.len() as u64 * 3 / 2);
+                limits
+            };
+            assert_eq!(scan_within(&Library::default(), &bundle, &room()).map(|s| s.classes).map_err(|e| e.0), Ok(1));
+            assert!(mod_page::slim_within(Cursor::new(&bundle), &room()).is_ok());
+        }
+    }
+
+    #[test]
+    fn only_the_top_of_a_manifest_is_read() {
+        let manifest = [b"Implementation-Version: 1.2\n".to_vec(), vec![b'x'; 1 << 20]].concat();
+        let toml = neoforge_toml("demo", "").iter().map(|&b| b as char).collect::<String>().replace("1.0", "${file.jarVersion}");
+        let jar = jar(&[("META-INF/neoforge.mods.toml", toml.into_bytes()), ("META-INF/MANIFEST.MF", manifest)]);
+        assert_eq!(scan(&Library::default(), &jar).unwrap().version, "1.2");
+    }
+
+    #[test]
+    fn names_in_a_jar_stay_on_one_line() {
+        let code = class("demo/Main", "get\npub fn x() {}");
+        let entries = [
+            ("fabric.mod.json", requiring("demo", &[r"other\nmod"])),
+            ("META-INF/jars/a\nb.jar", vec![]),
+            ("demo/Main.class", code),
+        ];
+        let found = scan(&Library::default(), &jar(&entries)).unwrap();
+        assert_eq!(found.unknown[0].members, ["get pub fn x() {}"]);
+        assert_eq!((found.requires[0].id.as_str(), found.bundled[0].as_str()), ("other mod", "a b.jar"));
+    }
+
+    #[test]
+    fn a_title_from_modrinth_stays_on_one_line() {
+        let page = serde_json::json!({ "project_type": "mod", "title": "Toy\npub fn x() {}" });
+        assert_eq!(mod_page::read_project(&page, "toy").unwrap().title, "Toy pub fn x() {}");
+    }
+
     #[test]
     fn lists_required_mods_and_leaves_the_verdict_alone() {
         let code = || ("demo/Main.class", class("demo/Main", "getInstance"));
@@ -733,6 +936,34 @@ mod tests {
         assert_eq!(scan.classes, 2);
         assert_eq!(members(&scan), ["getInstance", "getWindow"]);
         assert_eq!(scan.mod_id, "demo-bundle");
+    }
+
+    #[test]
+    fn jars_bundled_in_a_bundled_jar_are_left_out() {
+        let deepest = small_mod("deepest", vec![("META-INF/jars/not-a-jar.jar", b"broken".to_vec())]);
+        let nested = (0..300)
+            .fold(deepest, |inner, _| jar(&[("fabric.mod.json", mod_json("demo", None)), ("META-INF/jars/inner.jar", inner)]));
+        let slim = mod_page::slim(Cursor::new(&nested)).unwrap();
+        let mut zip = zip::ZipArchive::new(Cursor::new(&slim)).unwrap();
+        let inner = Limits::default().unpack(zip.by_name("META-INF/jars/inner.jar").unwrap(), 1 << 20).unwrap();
+        let names: Vec<String> = zip::ZipArchive::new(Cursor::new(&inner)).unwrap().file_names().map(str::to_string).collect();
+        assert_eq!(names, ["fabric.mod.json"]);
+        for jar in [&nested, &slim] {
+            let found = scan(&Library::default(), jar).unwrap();
+            assert_eq!((found.classes, found.bundled_read), (0, vec!["inner.jar".to_string()]));
+        }
+    }
+
+    #[test]
+    fn slimming_counts_what_it_copies_and_unpacks() {
+        let demo = small_mod("demo", vec![]);
+        let bundle = jar(&[("fabric.mod.json", mod_json("bundle", None)), ("META-INF/jars/demo.jar", demo.clone())]);
+        for jar in [&demo, &bundle] {
+            let limits = Limits::default();
+            assert!(mod_page::slim_within(Cursor::new(jar), &limits).is_ok());
+            limits.unpacked.set(150);
+            assert!(mod_page::slim_within(Cursor::new(jar), &limits).unwrap_err().contains("unpacks to too much"));
+        }
     }
 
     #[test]

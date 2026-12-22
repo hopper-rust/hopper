@@ -4,8 +4,11 @@
 
 use crate::Report;
 use crate::library::Library;
+use crate::limits::Limits;
+use crate::meta::Loader;
 use serde::Serialize;
-use std::io::Read;
+use std::io::{Read, Seek};
+use zip::ZipArchive;
 
 const API: &str = "https://api.modrinth.com/v2";
 
@@ -133,7 +136,7 @@ pub fn read_project(p: &serde_json::Value, slug: &str) -> Result<Project, String
     }
     let slug = p["slug"].as_str().unwrap_or(slug).to_string();
     Ok(Project {
-        title: p["title"].as_str().unwrap_or(&slug).to_string(),
+        title: crate::meta::one_line(p["title"].as_str().unwrap_or(&slug)),
         icon_url: p["icon_url"].as_str().map(str::to_string),
         license: p["license"]["id"].as_str().unwrap_or_default().to_string(),
         source_url: p["source_url"].as_str().map(str::to_string),
@@ -203,9 +206,21 @@ fn kept(name: &str) -> bool {
 /// the checker lists them. When the jar has no code of its own, it only bundles the mod (a copy
 /// per Minecraft version, a shared core): its bundled mods are kept, slimmed the same way, for
 /// the checker to read.
-pub fn slim(jar: impl Read + std::io::Seek) -> Result<Vec<u8>, String> {
-    let mut zip = zip::ZipArchive::new(jar).map_err(|e| format!("not a jar: {e}"))?;
+pub fn slim(jar: impl Read + Seek) -> Result<Vec<u8>, String> {
+    slim_within(jar, &Limits::default())
+}
+
+pub(crate) fn slim_within(jar: impl Read + Seek, limits: &Limits) -> Result<Vec<u8>, String> {
+    let zip = limits.open(jar)?;
     let loader = crate::meta::loader_in(&zip).unwrap_or_default();
+    let small = copy(zip, loader, limits, true);
+    limits.check()?;
+    small
+}
+
+/// What Hopper reads of an open jar. The jars bundled in it are left out when `bundles` is false: in a
+/// bundled jar nothing reads them.
+fn copy<R: Read + Seek>(mut zip: ZipArchive<R>, loader: Loader, limits: &Limits, bundles: bool) -> Result<Vec<u8>, String> {
     let own_code = zip.file_names().any(|n| n.ends_with(".class") && !n.starts_with("META-INF/"));
     let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     for i in 0..zip.len() {
@@ -213,8 +228,8 @@ pub fn slim(jar: impl Read + std::io::Seek) -> Result<Vec<u8>, String> {
         if kept(&name) {
             let file = zip.by_index_raw(i).map_err(|e| e.to_string())?;
             out.raw_copy_file(file).map_err(|e| format!("{name}: {e}"))?;
-        } else if loader.bundles(&name) {
-            let inner = if own_code { None } else { bundled_mod(&mut zip, i, loader) };
+        } else if bundles && loader.bundles(&name) {
+            let inner = if own_code { None } else { bundled_mod(&mut zip, i, loader, limits) };
             let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
             out.start_file(name, stored).map_err(|e| e.to_string())?;
             if let Some(inner) = inner {
@@ -226,16 +241,11 @@ pub fn slim(jar: impl Read + std::io::Seek) -> Result<Vec<u8>, String> {
 }
 
 /// The bundled jar at `index`, slimmed, when it is a mod for `loader` (a library isn't kept).
-fn bundled_mod<R: Read + std::io::Seek>(
-    zip: &mut zip::ZipArchive<R>,
-    index: usize,
-    loader: crate::meta::Loader,
-) -> Option<Vec<u8>> {
-    let mut bytes = Vec::new();
-    zip.by_index(index).ok()?.read_to_end(&mut bytes).ok()?;
-    let inner = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).ok()?;
+fn bundled_mod<R: Read + Seek>(zip: &mut ZipArchive<R>, index: usize, loader: Loader, limits: &Limits) -> Option<Vec<u8>> {
+    let bytes = limits.unpack(zip.by_index(index).ok()?, u64::MAX).ok()?;
+    let inner = limits.open(std::io::Cursor::new(&bytes)).ok()?;
     inner.index_for_name(loader.metadata_file())?;
-    slim(std::io::Cursor::new(&bytes)).ok()
+    copy(inner, loader, limits, false).ok()
 }
 
 /// The report for a downloaded jar.
