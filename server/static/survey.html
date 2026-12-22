@@ -117,7 +117,7 @@ function stats() {
   const v = data.verdicts, total = Object.values(v).reduce((a, b) => a + b, 0);
   document.getElementById("lead").textContent = "On " + data.date + ", Hopper checked all " + total.toLocaleString() + " Fabric and NeoForge mods for Minecraft 26.x that run on the client. The verdicts are for Horizon." + (v.error ? " " + v.error.toLocaleString() + (v.error === 1 ? " mod" : " mods") + " couldn't be read." : "");
   const box = document.getElementById("stats");
-  for (const [cls, n, label] of [["s-easy", v.easy, "easy"], ["s-partial", v.partial, "partial"], ["s-needs", v.needs_a_person, "need a person"], ["s-license", v.cant_port, "stopped by their license"]]) {
+  for (const [cls, n, label] of [["s-easy", v.easy, "easy"], ["s-partial", v.partial, "partial"], ["s-needs", v.needs_a_person, "hard"], ["s-license", v.cant_port, "stopped by their license"]]) {
     const s = el("div", "stat " + cls);
     s.append(el("b", "", (n || 0).toLocaleString()), el("span", "", label));
     box.append(s);
@@ -195,7 +195,7 @@ document.querySelectorAll(".seg").forEach((g) => g.addEventListener("click", (ev
   draw();
 }));
 // Looking up any surveyed mod: the server searches all of them (/api/survey/find).
-const VERDICT = { easy: "Easy", partial: "Partial", needs_a_person: "Needs a person", cant_port: "Can't port", error: "Couldn't read" };
+const VERDICT = { easy: "Easy", partial: "Partial", needs_a_person: "Hard", cant_port: "Can't port", error: "Couldn't read" };
 let finding = 0, findTimer;
 document.getElementById("find").addEventListener("input", (ev) => {
   clearTimeout(findTimer);

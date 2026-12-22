@@ -144,7 +144,7 @@
     <h2>How it works</h2>
     <div class="steps">
       <div class="step"><b>Paste a link</b><p>Any Fabric or NeoForge mod on Modrinth, by its link or its name.</p></div>
-      <div class="step"><b>Get a verdict</b><p>Hopper checks the license, then says how much of the mod it knows: easy, partial or needs a person.</p></div>
+      <div class="step"><b>Get a verdict</b><p>Hopper checks the license, then says how much of the mod it knows: easy, partial or hard.</p></div>
       <div class="step"><b>Start the port</b><p>Download a Horizon or Sunrise project with the hooks in place and TODOs for the rest.</p></div>
     </div>
     </div>
@@ -172,7 +172,7 @@ function el(tag, cls, text) {
   if (text !== undefined) e.textContent = text;
   return e;
 }
-const VERDICT = { easy: "Easy", partial: "Partial", needs_a_person: "Needs a person", cant_port: "Can't port" };
+const VERDICT = { easy: "Easy", partial: "Partial", needs_a_person: "Hard", cant_port: "Can't port" };
 const LICENSE = { ok: "OK", careful: "Careful", stop: "Stop" };
 // What a verdict means, in Normal mode.
 const MEANING = {
@@ -607,7 +607,7 @@ fetch("/api/survey").then((r) => r.json()).then((d) => {
   $("ready").replaceChildren();
   const v = d.verdicts, total = Object.values(v).reduce((a, b) => a + b, 0);
   $("survey-lead").textContent = "On " + d.date + ", Hopper checked all " + total.toLocaleString() + " Fabric and NeoForge mods for Minecraft 26.x that run on the client. The verdicts are for Horizon." + (v.error ? " " + counted(v.error, "mod") + " couldn't be read." : "");
-  for (const [cls, n, label] of [["t-easy", v.easy, "easy"], ["t-partial", v.partial, "partial"], ["t-needs", v.needs_a_person, "need a person"], ["t-license", v.cant_port, "stopped by their license"]]) {
+  for (const [cls, n, label] of [["t-easy", v.easy, "easy"], ["t-partial", v.partial, "partial"], ["t-needs", v.needs_a_person, "hard"], ["t-license", v.cant_port, "stopped by their license"]]) {
     const t = el("a", "tile " + cls);
     t.href = "/survey";
     t.append(el("b", "", (n || 0).toLocaleString()), el("span", "", label));

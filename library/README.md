@@ -62,7 +62,7 @@ seen_in = ["https://github.com/selfmonoraque5/skyblock-hud"]   # a tested port t
   - `direct`: same idea, a port only changes names.
   - `partial`: it maps, but something works differently. Say what in `notes`.
   - `missing`: no Horizon API. `to.missing` must be set. Unless it's `minor`, also add a few plain words for it to `CANT` in `server/static/index.html` ("show toasts"), so a result can say what is in the way.
-- `info.minor`: optional, only with `missing`. `true` when a port does the same job with it left out, like the mouse cursor's shape. Any other missing API makes the verdict *needs a person*; a minor one leaves it at *partial* at best. Don't use it for a lost feature, like a button that would do nothing.
+- `info.minor`: optional, only with `missing`. `true` when a port does the same job with it left out, like the mouse cursor's shape. Any other missing API makes the verdict *hard*; a minor one leaves it at *partial* at best. Don't use it for a lost feature, like a button that would do nothing.
 - `info.notes`: what a porter needs to know, in a sentence or two.
 - `info.since_api`: the mod API version you checked it on.
 - `info.seen_in`: optional, links to tested ports that use this mapping.
