@@ -102,7 +102,7 @@
           "pattern": "^\\d+\\.\\d+$"
         },
         "minor": {
-          "description": "Only with status missing: a port does the same job with it left out, so the verdict can still be partial.",
+          "description": "Only with status missing, on either game: a port does the same job with it left out, so the verdict can still be partial.",
           "const": true
         },
         "seen_in": {
@@ -178,13 +178,6 @@
   },
   "else": {
     "properties": {
-      "info": {
-        "not": {
-          "required": [
-            "minor"
-          ]
-        }
-      },
       "to": {
         "not": {
           "required": [
@@ -193,5 +186,18 @@
         }
       }
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "info": { "required": ["minor"] } }
+      },
+      "then": {
+        "anyOf": [
+          { "properties": { "info": { "properties": { "status": { "const": "missing" } } } } },
+          { "required": ["sunrise"], "properties": { "sunrise": { "required": ["status"], "properties": { "status": { "const": "missing" } } } } }
+        ]
+      }
+    }
+  ]
 }
