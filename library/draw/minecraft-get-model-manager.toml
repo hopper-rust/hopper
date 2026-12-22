@@ -2,12 +2,15 @@
 loader = "fabric"
 class = "net.minecraft.client.Minecraft"
 member = "getModelManager"
-aliases = ["net.minecraft.client.resources.model.ModelManager#getBlockStateModelSet", "net.minecraft.client.renderer.block.BlockStateModelSet#get", "net.minecraft.client.renderer.block.BlockStateModelSet#getParticleMaterial", "net.minecraft.client.renderer.block.dispatch.BlockStateModel#collectParts", "net.minecraft.client.renderer.block.dispatch.BlockStateModel#particleMaterial", "net.minecraft.client.resources.model.geometry.BakedQuad#materialInfo", "net.minecraft.client.renderer.block.dispatch.BlockStateModelPart#getQuads", "net.minecraft.client.resources.model.geometry.BakedQuad#direction", "net.minecraft.client.resources.model.geometry.BakedQuad$MaterialInfo#sprite"]
+aliases = ["net.minecraft.client.resources.model.ModelManager#getBlockStateModelSet", "net.minecraft.client.renderer.block.BlockStateModelSet#get", "net.minecraft.client.renderer.block.BlockStateModelSet#getParticleMaterial", "net.minecraft.client.renderer.block.dispatch.BlockStateModel#collectParts", "net.minecraft.client.renderer.block.dispatch.BlockStateModel#particleMaterial", "net.minecraft.client.resources.model.geometry.BakedQuad#materialInfo", "net.minecraft.client.renderer.block.dispatch.BlockStateModelPart#getQuads", "net.minecraft.client.resources.model.geometry.BakedQuad#direction", "net.minecraft.client.resources.model.geometry.BakedQuad$MaterialInfo#sprite", "net.minecraft.client.resources.model.geometry.BakedQuad$MaterialInfo#layer"]
 
 [to]
 host = "host.block_sprites"
 
 [info]
 status = "partial"
-notes = "No model objects or baked quads. host.block_sprites(&[state]) gives, for each block state, its faces with their sprites, tint and whether they are cut out, translucent or animated, plus its particle sprite and whether it is a plain cube. It reads the state's first random variant only. To draw a block's model, use draw.terrain_model in a draw hook."
+notes = "No Java-like model objects. host.block_sprites(&[state]) gives each block state's faces with their sprites and tint, whether they are cut out (face.sprite.cutout), translucent or animated, its particle sprite and whether it is a plain cube; it reads the first random variant only. Native mods read and change the quads in modify_baking_result (BakedModels: model, visit_block_state, edit_quads). To draw a block's model, resolve render_assets().block_state_model(state) and use draw.terrain_model."
 since_api = "0.2"
+
+[sunrise]
+notes = "No Java-like model objects. host.block_sprites(&[state]) gives each block state's faces with their sprites and tint, whether they are cut out (face.sprite.cutout), translucent or animated, its particle sprite and whether it is a plain cube; it reads the first random variant only. To read the quads, take render_assets().block_state_models(state), then baked_model(key).quads(). To draw a block's model, resolve render_assets().block_state_model(state) and use draw.terrain_model."
