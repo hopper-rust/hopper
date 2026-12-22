@@ -1,0 +1,17 @@
+[from]
+loader = "fabric"
+class = "com.mojang.renderpearl.api.commands.CommandEncoder"
+member = "writeToBuffer"
+aliases = ["com.mojang.blaze3d.systems.CommandEncoder#writeToBuffer", "com.mojang.renderpearl.api.buffers.GpuBufferSlice$MappedView", "com.mojang.renderpearl.api.buffers.GpuBufferSlice$MappedView#data"]
+
+[to]
+host = "draw.write_pipeline_buffer"
+
+[info]
+status = "partial"
+notes = "Only for your own pipeline's data: declare the buffer with RenderPipeline's reads_buffer(name, size), then call event.draw.write_pipeline_buffer(pipeline, 0, offset, &bytes) in a world drawing hook such as submit_custom_geometry (offset and length in multiples of 4)."
+since_api = "0.2"
+
+[sunrise]
+api = "mod_api::UniformBufferRef::write"
+notes = "Make your buffer with host.create_uniform_buffer(&bytes) and update it with buffer.write(host, offset, &bytes), in multiples of 4. A storage buffer (host.create_storage_buffer) is written with write_range."

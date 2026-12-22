@@ -1,0 +1,17 @@
+[from]
+loader = "fabric"
+class = "com.mojang.blaze3d.systems.RenderSystem"
+member = "setProjectionMatrix"
+aliases = ["net.minecraft.client.renderer.ProjectionMatrixBuffer", "net.minecraft.client.renderer.ProjectionMatrixBuffer#getBuffer", "com.mojang.blaze3d.systems.RenderSystem#backupProjectionMatrix", "com.mojang.blaze3d.systems.RenderSystem#restoreProjectionMatrix"]
+
+[to]
+rust = "leave it out"
+
+[info]
+status = "partial"
+notes = "No projection to set: GUI hooks draw in GUI pixels, and world drawing hooks take world coordinates under the game's camera. For a 3D view in a screen, use draw.draw_scene."
+since_api = "0.2"
+
+[sunrise]
+hook = "frame_graph_setup"
+notes = "No global projection to set: GUI hooks draw in GUI pixels and world drawing hooks use the game's camera. A render pass of your own, added in frame_graph_setup, can take its own matrix: FramePassDescriptor's projection(matrix). For a 3D view in a screen, use draw.draw_scene."
