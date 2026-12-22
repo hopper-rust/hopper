@@ -1,0 +1,14 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.world.level.levelgen.WorldgenRandom"
+
+[to]
+api = "LevelRef::with_random"
+
+[info]
+status = "partial"
+notes = "No WorldgenRandom class. In a structure type, context.random() is already seeded for the chunk (setLargeFeatureSeed); in a feature type, context.random() is the feature's own seeded random. Elsewhere on a server, level.with_random(host, draw) draws from the level's stream, or seed a Rust crate from level.seed(host) (not vanilla's sequence). For seedSlimeChunk use chunk.is_slime_chunk(host)."
+since_api = "0.2"
+
+[sunrise]
+notes = "No WorldgenRandom class. In a structure type, context.random() is already seeded for the chunk (setLargeFeatureSeed); in a feature type, context.random() is the caller's random. LegacyRandomSource::new(seed) is a random you seed yourself, and level.with_random(host, draw) draws from the level's stream. The setDecorationSeed and setFeatureSeed formulas have no helper. For seedSlimeChunk use chunk.is_slime_chunk(host)."

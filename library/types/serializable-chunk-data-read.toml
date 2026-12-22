@@ -1,0 +1,16 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.world.level.chunk.storage.SerializableChunkData"
+member = "read"
+
+[to]
+api = "mod_api::AttachmentType"
+
+[info]
+status = "partial"
+notes = "No hook on chunk decoding, and the saved chunk NBT can't be edited. To load your own data with a chunk, declare an AttachmentType with a codec and read it with Holder::Chunk([x, z]) in chunk_load."
+since_api = "0.2"
+
+[sunrise]
+hook = "chunk_data_load"
+notes = "chunk_data_load runs when a chunk's saved attachments have decoded, before the chunk is published: read and edit your own data there, and chunk_data_save on the way out. The rest of the chunk's NBT isn't handed to you."

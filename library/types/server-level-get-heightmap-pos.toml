@@ -1,0 +1,17 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.server.level.ServerLevel"
+member = "getHeightmapPos"
+aliases = ["net.minecraft.world.level.Level#getHeightmapPos", "net.minecraft.world.level.LevelReader#getHeightmapPos", "net.minecraft.world.level.LevelAccessor#getHeightmapPos"]
+
+[to]
+host = "host.surface_heights"
+
+[info]
+status = "partial"
+notes = "No single-position call: the result is (x, height, z). On a server, host.surface_heights(dimension, &[(x, z)], heightmap) reads the level being ticked; on a client host.client_surface_heights(&columns, heightmap). The height is one above the highest block on that map, None for an unloaded column. There are no _WG maps outside worldgen."
+since_api = "0.2"
+
+[sunrise]
+api = "LevelRef::visit_surface_heights"
+notes = "No single-position call: the result is (x, height, z). level.visit_surface_heights(host, &[(x, z)], heightmap, visit) gives the height, one above the highest block on that map, or None for an unloaded column."
