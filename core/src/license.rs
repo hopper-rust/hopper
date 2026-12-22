@@ -51,9 +51,89 @@ fn words(text: &str) -> Vec<String> {
     text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect()
 }
 
+const RESERVED: &str = "all rights reserved";
+
 /// `ARR`, `LicenseRef-All-Rights-Reserved`, `All rights reserved`.
 fn reserved(words: &[String]) -> bool {
-    words.iter().any(|w| w == "arr") || words.windows(3).any(|w| w == ["all", "rights", "reserved"])
+    words.iter().any(|w| w == "arr") || says(&words.join(" "), RESERVED)
+}
+
+/// Whether `text` has the words of `sentence` in a row: capitals, line breaks and punctuation don't
+/// matter. A license file can be long, so nothing of it is copied.
+fn says(text: &str, sentence: &str) -> bool {
+    let words = |s| str::split(s, |c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty());
+    let mut rest = words(text);
+    loop {
+        let mut here = rest.clone();
+        if words(sentence).all(|w| here.next().is_some_and(|h| h.eq_ignore_ascii_case(w))) {
+            return true;
+        }
+        if rest.next().is_none() {
+            return false;
+        }
+    }
+}
+
+/// What the texts of the licenses in [`PERMISSIVE`] and [`COPYLEFT`] say to give their permission, from
+/// the official texts; each row is one text, which says all of it. Long enough that a closed license
+/// that starts the same way (`free of charge, ... to redistribute`, `for NonCommercial purposes`)
+/// doesn't fit.
+const PERMISSIONS: &[&[&str]] = &[
+    // MIT, MIT-0
+    &["Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated \
+       documentation files (the \"Software\"), to deal in the Software without restriction"],
+    // BSL-1.0
+    &["Permission is hereby granted, free of charge, to any person or organization obtaining a copy of the software and \
+       accompanying documentation covered by this license (the \"Software\") to use, reproduce, display, distribute"],
+    // ISC, 0BSD
+    &["Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted"],
+    &["Permission to use, copy, modify, and distribute this software for any purpose with or without fee is hereby granted"],
+    // BSD
+    &["Redistribution and use in source and binary forms, with or without modification, are permitted provided that"],
+    // Apache-2.0, and the notice it asks for
+    &["each Contributor hereby grants to You a perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable \
+       copyright license to reproduce, prepare Derivative Works of"],
+    &["Licensed under the Apache License, Version 2.0 (the \"License\"); you may not use this file except in compliance"],
+    // Zlib
+    &["Permission is granted to anyone to use this software for any purpose, including commercial applications, and to \
+       alter it and redistribute it freely"],
+    // Unlicense
+    &["Anyone is free to copy, modify, publish, use, compile, sell, or distribute this software"],
+    // CC0-1.0
+    &["permanently, irrevocably and unconditionally waives, abandons, and surrenders all of Affirmer's Copyright"],
+    // WTFPL
+    &["You just DO WHAT THE FUCK YOU WANT TO"],
+    // CC-BY and CC-BY-SA, but not NC or ND: 4.0, then 3.0
+    &["reproduce and Share the Licensed Material, in whole or in part; and B. produce, reproduce, and Share Adapted Material"],
+    &[
+        "to create and reproduce Adaptations",
+        "the Licensor waives the exclusive right to collect such royalties for any exercise by You of the rights granted",
+    ],
+    // GPL, LGPL and AGPL, and the notice they ask for
+    &["You may copy and distribute verbatim copies of the Program's source code as you receive it, in any medium"],
+    &["You may copy and distribute verbatim copies of the Library's complete source code as you receive it, in any medium"],
+    &["You may convey verbatim copies of the Program's source code as you receive it, in any medium"],
+    &["You may convey a covered work under sections 3 and 4 of this License without being bound by section 3 of the GNU GPL"],
+    &["is free software: you can redistribute it and/or modify it under the terms of the GNU"],
+    // MPL: 2.0, its notice, and 1.1
+    &["Each Contributor hereby grants You a world-wide, royalty-free, non-exclusive license"],
+    &["This Source Code Form is subject to the terms of the Mozilla Public License"],
+    &["The Initial Developer hereby grants You a world-wide, royalty-free, non-exclusive license"],
+    // EUPL: 1.2, then 1.1
+    &["The Licensor hereby grants You a worldwide, royalty-free, non-exclusive, sublicensable licence to do the following"],
+    &["The Licensor hereby grants You a world-wide, royalty-free, non-exclusive, sublicensable licence to do the following"],
+    // OSL: 3.0, then 2.1
+    &["Licensor grants You a worldwide, royalty-free, non-exclusive, sublicensable license, for the duration of the copyright"],
+    &["Licensor hereby grants You a world-wide, royalty-free, non-exclusive, perpetual, sublicenseable license to do"],
+    // EPL
+    &["each Contributor hereby grants Recipient a non-exclusive, worldwide, royalty-free copyright license to reproduce, \
+       prepare derivative works of"],
+];
+
+/// Whether a license file's `text` says all rights are reserved, and isn't the text of an open license:
+/// those can say it too, next to the copyright. It finds this one clear case, and judges no other text.
+pub fn closed_text(text: &str) -> bool {
+    says(text, RESERVED) && !PERMISSIONS.iter().any(|all| all.iter().all(|sentence| says(text, sentence)))
 }
 
 /// `CC-BY-NC-4.0`, `cc by-nd 4.0`. Whole words: "and" isn't "nd".
@@ -236,6 +316,29 @@ mod tests {
         assert!(!check("MIT").private);
         assert_eq!(check("CC-BY-NC-SA-4.0").verdict, Verdict::Stop);
         assert_eq!(check("").verdict, Verdict::Stop);
+    }
+
+    #[test]
+    fn a_license_text_is_closed_when_it_reserves_all_rights_and_gives_none() {
+        for closed in [
+            "All Rights Reserved. Do not copy.",
+            "Copyright 2020 Ana.\nALL RIGHTS\n   RESERVED",
+            "MIT License\n\nCopyright (c) 2020 Ana. All rights reserved.",
+            // How some mods' own licenses start.
+            "All rights reserved. Permission is hereby granted, free of charge, to any person obtaining a copy of this \
+             software and associated documentation files (the \"Software\"), to redistribute the Software unchanged.",
+            // CC-BY-NC-4.0
+            "All rights reserved. reproduce and Share the Licensed Material, in whole or in part, for NonCommercial \
+             purposes only; and B. produce, reproduce, and Share Adapted Material for NonCommercial purposes only.",
+        ] {
+            assert!(closed_text(closed), "{closed}");
+        }
+        for not in ["", "Made-up license text", "ARR", "Some rights reserved.", "All rights are reserved for all"] {
+            assert!(!closed_text(not), "{not}");
+        }
+        for sentences in PERMISSIONS {
+            assert!(!closed_text(&format!("(c) Ana. All rights reserved.\n{}", sentences.join(".\n").to_uppercase())));
+        }
     }
 
     #[test]

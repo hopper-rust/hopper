@@ -113,6 +113,9 @@ pub struct Scan {
     /// the newest Horizon build's Minecraft and the jars shared by every copy.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub bundled_read: Vec<String>,
+    /// Where each of those is in the jar's list of files.
+    #[serde(skip)]
+    pub bundled_at: Vec<usize>,
     pub obfuscated: bool,
     /// One row per library entry the mod uses.
     pub mapped: Vec<Mapped>,
@@ -408,6 +411,7 @@ fn scan_within(library: &Library, jar: &[u8], limits: &Limits) -> Result<Scan, C
             let jar = limits.unpack(file, u64::MAX).map_err(|e| unreadable(&name, e))?;
             if read.bundled(&name, &jar, loader, game, limits) {
                 scan.bundled_read.push(name);
+                scan.bundled_at.push(i);
             }
         }
     }
