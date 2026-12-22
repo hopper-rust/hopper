@@ -203,8 +203,15 @@ pub fn plan(
 fn kept(name: &str) -> bool {
     (name.ends_with(".class") && !name.starts_with("META-INF/"))
         || crate::meta::Files::wants(name)
-        || (!name.contains('/') && (name.starts_with("LICENSE") || name.starts_with("COPYING")))
+        || license_file(name)
         || (name.starts_with("assets/") && name.ends_with("/lang/en_us.json"))
+}
+
+/// Whether this jar entry is a license file: `LICENSE`, `LICENCE.txt`, `license_demo`, `COPYING`... in
+/// the top folder.
+pub(crate) fn license_file(name: &str) -> bool {
+    let starts = |word: &str| name.get(..word.len()).is_some_and(|start| start.eq_ignore_ascii_case(word));
+    !name.contains('/') && !name.ends_with(".class") && ["LICENSE", "LICENCE", "COPYING"].into_iter().any(starts)
 }
 
 /// A copy of `jar` with only the entries Hopper reads, still compressed as they were (nothing

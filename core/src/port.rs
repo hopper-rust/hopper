@@ -5,7 +5,10 @@ use crate::builds::Build;
 use crate::convert::{self, JavaFile};
 use crate::generate::{self, Project, Source};
 use crate::library::Library;
+use crate::limits::{Limits, MAX_FILE};
+use crate::meta::Stated;
 use crate::modrinth::{self, Checked};
+use std::io::{Cursor, Read, Seek};
 
 /// The source zip is at most this big.
 const MAX_SOURCE: u64 = 30 << 20;
@@ -90,9 +93,21 @@ fn check_file(library: &Library, p: modrinth::Project, jar: &[u8], name: &str, p
     let mut report = crate::check_for(library, &p.license, Some(&jar), private).map_err(|e| e.0)?;
     let scan = report.scan.as_ref().ok_or(report.summary.as_str())?;
     let title = if unverified && !scan.name.is_empty() { scan.name.clone() } else { p.title };
-    let conflict =
-        scan.stated_licenses.iter().find_map(|s| crate::license::conflict(&s.license, &p.license).map(|why| (s.clone(), why)));
-    if let Some((stated, why)) = conflict.filter(|_| unverified) {
+    let mut conflict = None;
+    if unverified {
+        let stated = |s: &Stated| Some((s.clone(), crate::license::conflict(&s.license, &p.license)?));
+        conflict = scan.stated_licenses.iter().find_map(stated);
+        if conflict.is_none() {
+            conflict = closed_license_file(&jar, scan)?.map(|file| {
+                let license = "All rights reserved".to_string();
+                (
+                    Stated { file, license },
+                    "\"all rights reserved\", so Hopper doesn't port it, whatever --license says".to_string(),
+                )
+            });
+        }
+    }
+    if let Some((stated, why)) = conflict {
         report.summary =
             format!("In the jar, {} says {why}. If it is your mod, set its license there and build it again.", stated.file);
         // The jar's license, not the typed one: that isn't what stopped it.
@@ -113,6 +128,50 @@ fn check_file(library: &Library, p: modrinth::Project, jar: &[u8], name: &str, p
         report,
     };
     Ok(Local { checked, unverified, same_id: None, project, jar })
+}
+
+/// The license file in `jar` that says all rights are reserved, if one does (see
+/// [`crate::license::closed_text`]). The files of the bundled mods read as the mod count too. Only for a
+/// file Modrinth doesn't have: for the others, the license there counts.
+fn closed_license_file(jar: &[u8], scan: &crate::Scan) -> Result<Option<String>, String> {
+    let limits = Limits::default();
+    let mut zip = limits.open(Cursor::new(jar))?;
+    if let Some(file) = closed_in(&mut zip, &limits)? {
+        return Ok(Some(file));
+    }
+    for (name, &at) in scan.bundled_read.iter().zip(&scan.bundled_at) {
+        let entry = zip.by_index(at).map_err(|e| format!("{name}: {e}"))?;
+        let bytes = limits.unpack(entry, u64::MAX).map_err(|e| format!("{name}: {e}"))?;
+        if let Some(file) = closed_in(&mut limits.open(Cursor::new(&bytes))?, &limits)? {
+            return Ok(Some(format!("{name}'s {file}")));
+        }
+    }
+    Ok(None)
+}
+
+fn closed_in<R: Read + Seek>(zip: &mut zip::ZipArchive<R>, limits: &Limits) -> Result<Option<String>, String> {
+    for i in 0..zip.len() {
+        let entry = zip.by_index(i).map_err(|e| limits.check().err().unwrap_or(e.to_string()))?;
+        if !crate::mod_page::license_file(entry.name()) {
+            continue;
+        }
+        let name = crate::meta::one_line(entry.name());
+        let bytes = limits.unpack(entry, MAX_FILE).map_err(|e| format!("{name}: {e}"))?;
+        if crate::license::closed_text(&text(&bytes)) {
+            return Ok(Some(name));
+        }
+    }
+    Ok(None)
+}
+
+/// A text file's text. Windows can save one as UTF-16, which starts with a mark that says so.
+fn text(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
+    let units = |unit: fn([u8; 2]) -> u16| bytes.chunks_exact(2).map(|b| unit([b[0], b[1]])).collect::<Vec<_>>();
+    match bytes {
+        [0xFF, 0xFE, ..] => String::from_utf16_lossy(&units(u16::from_le_bytes)).into(),
+        [0xFE, 0xFF, ..] => String::from_utf16_lossy(&units(u16::from_be_bytes)).into(),
+        _ => String::from_utf8_lossy(bytes),
+    }
 }
 
 /// Ports a jar from this computer that [`check_jar`] checked: what stops the check stops the port.
@@ -166,7 +225,7 @@ pub fn generate_for(
 mod tests {
     use super::*;
     use crate::builds::{self, Target};
-    use std::io::{Cursor, Write};
+    use std::io::Write;
 
     /// A made-up jar: its metadata file, a language file, a license text, and `extra` files.
     fn jar(metadata: (&str, &str), extra: &[(&str, &str)]) -> Vec<u8> {
@@ -338,6 +397,102 @@ mod tests {
         }
         let list = jar(("fabric.mod.json", r#"{"id":"demo","license":["MIT"]}"#), &[]);
         assert!(made(typed("MIT"), &list, false).is_ok());
+    }
+
+    const MIT: &str = "Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+associated documentation files (the \"Software\"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the
+following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial
+portions of the Software.
+
+THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT
+LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO
+EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
+USE OR OTHER DEALINGS IN THE SOFTWARE.";
+
+    const BSD: &str = "Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS \"AS IS\" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.";
+
+    const CLOSED: &str = "All Rights Reserved. Do not copy.";
+
+    /// A Fabric mod with one class, its metadata's `license`, and these files.
+    fn with_files<T: AsRef<[u8]>>(license: Option<&str>, files: &[(&str, T)]) -> Vec<u8> {
+        let license = license.map(|l| format!(r#","license":"{l}""#)).unwrap_or_default();
+        let json = format!(r#"{{"id":"demo","name":"Demo"{license}}}"#);
+        let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let own = [("fabric.mod.json", json.as_bytes()), ("demo/Demo.class", b"")];
+        for (name, bytes) in own.into_iter().chain(files.iter().map(|(n, b)| (*n, b.as_ref()))) {
+            z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(bytes).unwrap();
+        }
+        z.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn a_license_file_that_says_all_rights_reserved_is_refused() {
+        let refused = |jar: &[u8], license: &str, private: bool, file: &str| {
+            let library = Library::default();
+            let report = check_file(&library, typed(license), jar, "demo-1.0.jar", private).unwrap().checked.report;
+            let said = format!("In the jar, {file} says \"all rights reserved\"");
+            assert!(report.verdict == crate::Overall::CantPort && report.summary.starts_with(&said), "{}", report.summary);
+            assert!(report.license.id == "All rights reserved" && !report.license.private && report.scan.is_none());
+            assert_eq!(made(typed(license), jar, private).err(), Some(report.summary));
+        };
+        for stated in [None, Some("MIT")] {
+            refused(&with_files(stated, &[("LICENSE", CLOSED)]), "MIT", false, "LICENSE");
+        }
+        refused(&with_files(None, &[("LICENSE", CLOSED)]), "LicenseRef-Custom", true, "LICENSE");
+        let split = "Copyright 2020 Ana\r\nALL RIGHTS\r\n    RESERVED\r\n";
+        for name in ["LICENSE.txt", "LICENSE_demo", "COPYING", "license.md", "LICENCE"] {
+            refused(&with_files(None, &[(name, split)]), "MIT", false, name);
+        }
+        let assets = [("LICENSE", MIT), ("LICENSE_assets.txt", "All rights reserved")];
+        refused(&with_files(None, &assets), "MIT", false, "LICENSE_assets.txt");
+        refused(&with_files(None, &[("LICENSE", "MIT License\n\nAll rights reserved")]), "MIT", false, "LICENSE");
+        let bundle = around(Some("MIT"), &with_files(None, &[("LICENSE", CLOSED)]));
+        refused(&bundle, "MIT", false, "demo-core.jar's LICENSE");
+    }
+
+    #[test]
+    fn other_license_files_are_not_judged() {
+        let passes = |license: &str, files: &[(&str, &str)]| {
+            let done = made(typed(license), &with_files(None, files), false);
+            assert!(done.is_ok(), "{files:?}: {:?}", done.err());
+        };
+        for top in ["Copyright (c) 2020 Ana", "Copyright (c) 2020 Ana. All rights reserved."] {
+            passes("MIT", &[("LICENSE", &format!("MIT License\n\n{top}\n\n{MIT}"))]);
+        }
+        passes("BSD-3-Clause", &[("LICENSE", &format!("Copyright (c) 2020, Ana\nAll rights reserved.\n\n{BSD}"))]);
+        passes("MIT", &[]);
+        passes("MIT", &[("LICENSE", "Made-up license text. ARR, says the pirate.")]);
+        // Only license files, in the top folder.
+        passes("MIT", &[("README.md", CLOSED), ("docs/LICENSE", CLOSED), ("LicenseScreen.class", CLOSED)]);
+        // The mod has code, so the bundled jar isn't read: it is a library with its own license.
+        let library = with_files(None, &[("LICENSE", CLOSED)]);
+        let around = with_files(None, &[("META-INF/jars/library.jar", library)]);
+        assert!(made(typed("MIT"), &around, false).is_ok());
+        // For a file Modrinth has, the license there counts.
+        assert!(made(known("MIT"), &with_files(None, &[("LICENSE", CLOSED)]), false).is_ok());
+    }
+
+    #[test]
+    fn a_license_file_in_utf_16_is_read_too() {
+        let units: Vec<u16> = format!("\u{feff}{CLOSED}").encode_utf16().collect();
+        let (little, big): (Vec<u8>, Vec<u8>) =
+            (units.iter().flat_map(|u| u.to_le_bytes()).collect(), units.iter().flat_map(|u| u.to_be_bytes()).collect());
+        assert!(crate::license::closed_text(&text(&little)) && crate::license::closed_text(&text(&big)));
+        assert_eq!(text(CLOSED.as_bytes()), CLOSED);
     }
 
     #[test]
