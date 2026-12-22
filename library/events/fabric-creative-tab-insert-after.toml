@@ -4,9 +4,13 @@ class = "net.fabricmc.fabric.api.creativetab.v1.FabricCreativeModeTabOutput"
 member = "insertAfter"
 
 [to]
-hook = "build_creative_mode_tab_contents"
+hook = "edit_creative_mode_tab_contents"
 
 [info]
 status = "partial"
-notes = "build_creative_mode_tab_contents: push stacks to event.items in the order they should show; the list can be reordered before the hook returns."
+notes = "edit_creative_mode_tab_contents: for the tab named by event.tab, push CreativeTabEdit::InsertAfter { anchor, stack } to event.edits. A missing anchor or a duplicate stack is ignored."
 since_api = "0.2"
+
+[sunrise]
+hook = "build_creative_mode_tab_contents"
+notes = "build_creative_mode_tab_contents: event.output.insert(CreativeTabPlacement::After(anchor), stack, CreativeTabVisibility::Both) puts a stack after another; it returns an error when the anchor isn't listed."
