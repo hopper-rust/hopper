@@ -43,12 +43,15 @@ RECEIVERS = [
     "net.minecraft.world.entity.AgeableMob",
     "net.minecraft.world.entity.npc.villager.Villager",
     "net.minecraft.world.entity.npc.villager.AbstractVillager",
+    "net.minecraft.world.entity.monster.zombie.Zombie",
+    "net.minecraft.world.entity.animal.golem.IronGolem",
     "net.minecraft.world.entity.projectile.Projectile",
     "net.minecraft.world.entity.projectile.arrow.AbstractArrow",
     "net.minecraft.world.entity.projectile.arrow.Arrow",
     "net.minecraft.server.level.ServerLevel",
     "net.minecraft.world.level.LevelReader",
     "net.minecraft.world.level.LevelAccessor",
+    "net.minecraft.client.renderer.block.BlockAndTintGetter",
     "net.minecraft.client.server.IntegratedServer",
     "net.minecraft.server.ServerScoreboard",
     "net.minecraft.world.entity.ai.navigation.GroundPathNavigation",
@@ -184,7 +187,7 @@ def first_sentence(doc):
     text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)
     # The SDKs open many descriptions with which side a function runs on.
     text = re.sub(r"^(Side: \w+\.\s*)+", "", text)
-    text = re.split(r"(?<=[.!?])\s+(?=[A-Z`(])", text)[0]
+    text = re.split(r"(?<=[.!?])(?<!\.\.\.)\s+(?=[A-Z`(])", text)[0]
     if len(text) > 400:
         text = text[:397].rsplit(" ", 1)[0] + "..."
     return text
@@ -246,6 +249,22 @@ def functions(crates, sdk):
         f = re.match(r"pub fn\s+(\w+)\s*\(", item)
         if f and impl:
             yield f"{impl}::{f.group(1)}", doc
+
+
+def by_hand(crates, sdk):
+    """The methods written out in the SDK's own source, `LevelRef::check_light`: no host trait
+    or generated file lists them, so a call missing there isn't missing from the SDK."""
+    out = set()
+    for p in (crates / f"{sdk}-mod-vocab" / "src").rglob("*.rs"):
+        impl = None
+        for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+            if i := re.match(r"impl(?:<[^>]*>)?\s+(\w+)(?:<[^>]*>)?\s*\{", line):
+                impl = i.group(1)
+            elif line.startswith("}"):
+                impl = None
+            elif impl and (f := re.match(r"    pub (?:const )?fn\s+(\w+)", line)):
+                out.add(f"{impl}::{f.group(1)}")
+    return out
 
 
 CITED = re.compile(r"`([A-Z][A-Za-z0-9]*(?:\.[A-Z][A-Za-z0-9]*)*)\.([a-z][A-Za-z0-9]*)`")
@@ -413,7 +432,7 @@ def main():
     h_hooks = hooks(args.horizon, "horizon", hook_list("core/data/hooks.txt"))
     s_hooks = hooks(args.sunrise, "sunrise", hook_list("core/data/sunrise/hooks.txt"))
     hook_out, dropped = hook_entries(h_hooks, s_hooks, hook_list("core/data/sunrise/hooks.txt"), neoforge, keys)
-    s_calls = {call for call, _ in functions(args.sunrise, "sunrise")}
+    s_calls = {call for call, _ in functions(args.sunrise, "sunrise")} | by_hand(args.sunrise, "sunrise")
     fn_out = function_entries(cited(args.horizon, "horizon", game), cited(args.sunrise, "sunrise", game), s_calls, game, keys)
 
     out_dir = root / "library" / "generated"
