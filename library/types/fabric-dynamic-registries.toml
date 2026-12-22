@@ -1,0 +1,16 @@
+[from]
+loader = "fabric"
+class = "net.fabricmc.fabric.api.event.registry.DynamicRegistries"
+member = "registerSynced"
+aliases = ["net.fabricmc.fabric.api.event.registry.DynamicRegistries", "net.fabricmc.fabric.api.event.registry.DynamicRegistries#register"]
+
+[to]
+api = "Registrar::declare_datapack_registry"
+
+[info]
+status = "partial"
+notes = "r.declare_datapack_registry(path, sync, fields) in register: path is in your mod's namespace, and the codec becomes a flat list of fields. For registerSynced, sync is DatapackRegistrySync::Required (a client without the mod is refused) or Optional; for register, ServerOnly. Entries stay in data/<entry namespace>/<mod id>/<path>/<name>.json. The mod must be on both sides."
+since_api = "0.2"
+
+[sunrise]
+notes = "r.declare_datapack_registry(path, sync, fields) in register: a bare path is in your mod's namespace, and the codec becomes a list of fields, which may nest lists, maps and records. For registerSynced, sync is DatapackRegistrySync::Required (a client without the mod is refused) or Optional; for register, ServerOnly. Entries stay in data/<entry namespace>/<registry namespace>/<path>/<name>.json. Required needs a mod on both sides."

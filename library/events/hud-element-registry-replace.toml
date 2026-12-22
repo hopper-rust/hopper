@@ -1,0 +1,16 @@
+[from]
+loader = "fabric"
+class = "net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry"
+member = "replaceElement"
+
+[to]
+hook = "gui_layer_pre"
+
+[info]
+status = "partial"
+notes = "Two steps: return Flow::Cancel from gui_layer_pre for the vanilla layer, and add your own in register_gui_layers with GuiLayerPlacement::Above(that id), drawn in gui_layer_draw. Health, armour, food and air are one layer, minecraft:player_health, so replacing it means drawing all four."
+since_api = "0.2"
+
+[sunrise]
+hook = "register_gui_layers"
+notes = "In register_gui_layers, event.layers.replace_layer(id, Box::new(|host, draw| ...)) puts your drawing in the layer's place. If your replacer also calls the old element, use wrap_layer, whose draw_previous draws it. Layer ids differ from VanillaHudElements: the gui_layer_pre docs list them."
