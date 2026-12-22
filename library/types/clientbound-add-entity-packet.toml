@@ -1,0 +1,14 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.network.protocol.game.ClientboundAddEntityPacket"
+
+[to]
+hook = "client_packet"
+
+[info]
+status = "partial"
+notes = "No packet object. In the client, client_packet sees minecraft:add_entity and client_packet_body gives its bytes, which you decode yourself; neither changes it. On the server, host.player_send_packet sends one as type id and body bytes to one player, and the server_packet hook can change or drop outgoing ones of the ids you name with host.watch_outgoing_packets."
+since_api = "0.2"
+
+[sunrise]
+notes = "No packet object. In the client, client_packet sees minecraft:add_entity go by, without its fields, and can't change it. There is no raw packet call or hook on the server: spawn a real entity there instead."
