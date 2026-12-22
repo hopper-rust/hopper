@@ -8,9 +8,10 @@ hook = "render_worn_equipment"
 
 [info]
 status = "partial"
-notes = "render_worn_equipment: once a frame for each mob and player in view. event.equipment.hide(slot, part) leaves out the head slot's piece (which covers the head item too), glint or trim, and tint(slot, rgb) colours it. It hides or tints; it can't draw a different model or texture."
+notes = "render_worn_equipment: once a frame for each mob and player in view. event.equipment.hide(slot, part) leaves out the head slot's piece (which covers the head item too), glint or trim, and tint(slot, rgb) colours it. It hides or tints; it can't draw a different model or texture there. For another look, register_entity_layers can hide vanilla's layer and draw your own (StockLayer::CustomHead)."
 since_api = "0.2"
 
 [sunrise]
-status = "missing"
-notes = "Sunrise has no render_worn_equipment hook, so worn armour and held items can't be hidden or tinted."
+hook = "register_entity_layers"
+status = "partial"
+notes = "register_entity_layers: hide(target, StockLayer::CustomHead) removes vanilla's head item for the types or player models you name; add a layer of your own that calls stock.draw_stock_layer for the ones that should still show it, or draws something else."

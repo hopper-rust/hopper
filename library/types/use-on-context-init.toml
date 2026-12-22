@@ -1,0 +1,17 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.world.item.context.UseOnContext"
+member = "<init>"
+
+[to]
+host = "host.level_use_item_on_block"
+
+[info]
+status = "partial"
+notes = "No UseOnContext to build. To use an item on a block: server side, host.level_use_item_on_block(level, pos, item, face) runs the block's use and then the item's useOn for a stand-in player that exists for that call (nothing is taken from an inventory). Client side, host.send_use_item_on(pos, face, offhand) clicks the block with the player's held item. Neither takes your own player and hit position together."
+since_api = "0.2"
+
+[sunrise]
+host = "host.player_perform_action"
+status = "partial"
+notes = "No UseOnContext to build. Server side, make a fake player with host.fake_player(level, uuid, name) and call host.player_perform_action(player, PlayerAction::UseOn { hand, pos, hit }): the block's use, then the item's useOn, with what the fake holds in that hand. It only works for fake players, not for a connected one."
