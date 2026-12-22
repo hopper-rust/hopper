@@ -45,6 +45,7 @@ pub fn game_ok(g: &str) -> bool {
 /// A Modrinth project, as far as Hopper needs it.
 #[derive(Clone, Debug)]
 pub struct Project {
+    /// Empty for a mod that isn't on Modrinth, from a jar on this computer.
     pub slug: String,
     pub title: String,
     pub icon_url: Option<String>,
@@ -115,6 +116,11 @@ pub(crate) fn no_version(title: &str, game: Option<&str>, loaders: &[&str]) -> S
 /// The project page's address on Modrinth's API.
 pub fn project_url(slug: &str) -> String {
     format!("{API}/project/{slug}")
+}
+
+/// The address of the version that has the file with this SHA-512.
+pub fn file_url(sha512: &str) -> String {
+    format!("{API}/version_file/{sha512}?algorithm=sha512")
 }
 
 /// The address of `project`'s Fabric and NeoForge versions, for Minecraft `game` when given.

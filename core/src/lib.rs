@@ -101,6 +101,10 @@ pub struct Scan {
     pub version: String,
     /// `client`, `server` or `*` (both): from `fabric.mod.json`, or a NeoForge mod's `@Mod(dist = ...)`.
     pub environment: String,
+    /// The license the jar itself states (see [`meta::Meta::license`]). Not in the JSON: the one
+    /// that counts is [`Report::license`].
+    #[serde(skip)]
+    pub stated_license: String,
     pub classes: usize,
     pub mixins: usize,
     /// Jars bundled inside (jar-in-jar).
@@ -404,6 +408,7 @@ fn scan_within(library: &Library, jar: &[u8], limits: &Limits) -> Result<Scan, C
     scan.name = meta.name;
     scan.version = meta.version;
     scan.environment = meta.environment;
+    scan.stated_license = meta.license;
     requires.extend(meta.requires);
     requires.retain(|id| *id != scan.mod_id && !ids.contains(id));
     scan.requires = requires

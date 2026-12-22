@@ -48,6 +48,8 @@ pub struct Meta {
     pub version: String,
     pub description: String,
     pub authors: Vec<String>,
+    /// The license it states, in its author's words (an SPDX id or any text); empty when none.
+    pub license: String,
     /// `client`, `server` or `*` (both). Fabric says it in `fabric.mod.json`; NeoForge mods say
     /// it with `@Mod(dist = Dist.CLIENT)`, which the scan reads from the classes.
     pub environment: String,
@@ -192,6 +194,7 @@ impl Meta {
             name: one_line(&self.name),
             version: one_line(&self.version),
             authors: self.authors.iter().map(|a| one_line(a)).collect(),
+            license: one_line(&self.license),
             ..self
         }
     }
@@ -226,6 +229,10 @@ fn fabric(json: &str) -> Result<Meta, String> {
                 .collect()
         })
         .unwrap_or_default();
+    let license = match v.get("license") {
+        Some(serde_json::Value::Array(all)) => all.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", "),
+        _ => text("license"),
+    };
     Ok(Meta {
         loader: Loader::Fabric,
         id: text("id"),
@@ -233,6 +240,7 @@ fn fabric(json: &str) -> Result<Meta, String> {
         version: text("version"),
         description: text("description"),
         authors,
+        license,
         environment: v.get("environment").and_then(|x| x.as_str()).unwrap_or("*").to_string(),
         requires: fabric_requires(&v),
     })
@@ -265,6 +273,7 @@ fn neoforge(text: &str, manifest: Option<&str>) -> Result<Meta, String> {
         version,
         description: text("description"),
         authors,
+        license: v.get("license").and_then(|x| x.as_str()).unwrap_or_default().trim().to_string(),
         environment: "*".into(),
         requires: neoforge_requires(&v, &text("modId")),
     })
@@ -432,7 +441,7 @@ type = "required"
         assert_eq!(m.loader, Loader::NeoForge);
         assert_eq!((m.id.as_str(), m.name.as_str(), m.version.as_str()), ("zoomer", "Zoomer", "2.1.0"));
         assert_eq!(m.authors, ["Ana", "Bo"]);
-        assert_eq!(m.description, "Zooms in.");
+        assert_eq!((m.description.as_str(), m.license.as_str()), ("Zooms in.", "MIT"));
         assert_eq!(m.requires, ["architectury", "geckolib"]);
     }
 
@@ -443,6 +452,8 @@ type = "required"
             "recommends":{"modmenu":"*"},"suggests":{"sodium":"*"}}"#;
         let m = read(&Files { fabric: Some(json.into()), ..Files::default() }).unwrap();
         assert_eq!(m.requires, ["architectury", "geckolib"]);
+        let several = read(&Files { fabric: Some(r#"{"id":"a","license":["MIT","CC0-1.0"]}"#.into()), ..Files::default() });
+        assert_eq!((m.license.as_str(), several.unwrap().license.as_str()), ("", "MIT, CC0-1.0"));
         let none = read(&Files { fabric: Some(r#"{"id":"a"}"#.into()), ..Files::default() }).unwrap();
         assert!(none.requires.is_empty());
     }
@@ -456,6 +467,8 @@ type = "required"
         let neoforge = "[[mods]]\nmodId=\"a\"\ndisplayName=\"Toy\\npub fn x() {}\"\nauthors=\"Ana\\nBo\"\n";
         let m = read(&Files { neoforge: Some(neoforge.into()), ..Files::default() }).unwrap();
         assert_eq!((m.name.as_str(), m.authors[0].as_str()), ("Toy pub fn x() {}", "Ana Bo"));
+        let stated = read(&Files { fabric: Some(r#"{"id":"a","license":"MIT\r\nx"}"#.into()), ..Files::default() }).unwrap();
+        assert_eq!(stated.license, "MIT  x");
     }
 
     #[test]
