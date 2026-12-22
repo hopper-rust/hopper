@@ -1,0 +1,16 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.network.protocol.game.ClientboundSetSubtitleTextPacket"
+aliases = ["net.minecraft.network.protocol.game.ClientboundSetSubtitleTextPacket#<init>", "net.minecraft.network.protocol.game.ClientboundSetSubtitleTextPacket#text"]
+
+[to]
+api = "PlayerRef::subtitle"
+
+[info]
+status = "partial"
+notes = "Sending, server side: player.subtitle(host, text); the client keeps it and shows it with the next title, so send player.title(host, ...) after it. Client side, host.client_session().client_titles() gives what is on screen now; to catch the packet itself (minecraft:set_subtitle_text), use client_packet_body."
+since_api = "0.2"
+
+[sunrise]
+api = "Commands::run_command"
+notes = "No title call on Sunrise: server side, run vanilla's command with host.commands().run_command: \"title <name> subtitle \\\"Get ready\\\"\", then \"title <name> title ...\", which shows both. Client side, host.client_session().client_titles() gives what is on screen now."

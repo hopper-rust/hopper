@@ -1,0 +1,12 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket"
+aliases = ["net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket#<init>", "net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket#getSlot"]
+
+[to]
+api = "ClientHost::select_hotbar_slot"
+
+[info]
+status = "partial"
+notes = "Client side, don't send it to switch slots: host.select_hotbar_slot(slot), 0 to 8, switches and the game sends this packet itself, by the next tick and before an attack or a use. host.send_packet sends a raw one. Reading it on the server: player_switch_hotbar_slot_pre gives new_slot (getSlot) and can cancel; it only fires when the slot differs."
+since_api = "0.2"

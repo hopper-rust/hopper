@@ -1,0 +1,17 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.server.level.ServerPlayer"
+member = "giveExperiencePoints"
+
+[to]
+api = "Commands::run_command"
+
+[info]
+status = "partial"
+notes = "Server side: host.commands().run_command(\"experience add <name> 50 points\") does the same, and a negative number takes points. player.give_experience_points(host, points) is something else, the orb pickup: Mending repairs items first, only the rest is given, and it can't take points."
+since_api = "0.2"
+
+[sunrise]
+api = "PlayerRef::give_experience_points"
+status = "direct"
+notes = "Server side: player.give_experience_points(host, points) is this method: it adds signed points or takes them when negative, and Mending doesn't run."

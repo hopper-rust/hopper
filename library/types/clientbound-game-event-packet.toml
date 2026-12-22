@@ -1,0 +1,16 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.network.protocol.game.ClientboundGameEventPacket"
+aliases = ["net.minecraft.network.protocol.game.ClientboundGameEventPacket$Type", "net.minecraft.network.protocol.game.ClientboundGameEventPacket#<init>", "net.minecraft.network.protocol.game.ClientboundGameEventPacket#WIN_GAME", "net.minecraft.network.protocol.game.ClientboundGameEventPacket#getEvent", "net.minecraft.network.protocol.game.ClientboundGameEventPacket#RAIN_LEVEL_CHANGE", "net.minecraft.network.protocol.game.ClientboundGameEventPacket#THUNDER_LEVEL_CHANGE"]
+
+[to]
+host = "host.player_send_packet"
+
+[info]
+status = "partial"
+notes = "Server side, do what the event announces: player.set_weather(host, rain, thunder) shows one player their own rain and thunder, level.set_weather_levels changes a level's (they drift back toward its weather), and player.set_game_mode changes the mode. Other events (the End poem of WIN_GAME) can be sent as they are: host.player_send_packet with minecraft:game_event and vanilla's body (event byte, float). Client side: read that packet in client_packet_body."
+since_api = "0.2"
+
+[sunrise]
+api = "LevelRef::set_weather_levels"
+notes = "No call sends this packet, so there is none for WIN_GAME or for weather that one player alone sees. Server side: level.set_weather_levels(host, rain, thunder) changes a level's rain and thunder (they drift back toward its weather), and player.set_game_mode changes the mode. Client side, level.weather(host) reads the rain and thunder; client_packet names the packet but not its event or value."

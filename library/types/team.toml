@@ -1,0 +1,15 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.world.scores.Team"
+aliases = ["net.minecraft.world.scores.Team$Visibility", "net.minecraft.world.scores.Team$Visibility#NEVER", "net.minecraft.world.scores.Team$Visibility#ALWAYS", "net.minecraft.world.scores.Team$Visibility#HIDE_FOR_OTHER_TEAMS", "net.minecraft.world.scores.Team$Visibility#HIDE_FOR_OWN_TEAM", "net.minecraft.world.scores.Team$CollisionRule"]
+
+[to]
+api = "mod_api::TeamRef"
+
+[info]
+status = "partial"
+notes = "Server side: host.team(name) or host.add_team(name) gives a TeamRef for host.team_set_color, team_set_see_friendly_invisibles, team_join, team_leave and team_remove, but it has no getters. Visibility and CollisionRule aren't enums here: set them with host.commands().run_command(\"team modify <team> nametagVisibility hideForOtherTeams\") (always, never, hideForOtherTeams, hideForOwnTeam; deathMessageVisibility takes the same; collisionRule takes always, never, pushOtherTeams, pushOwnTeam). Client side: read the minecraft:set_player_team packet in client_packet_body."
+since_api = "0.2"
+
+[sunrise]
+notes = "Server side: host.team(name) or host.add_team(name) gives a TeamRef. team.collision_rule(host), team.name_tag_visibility(host) and team.death_message_visibility(host) read the settings and team.set_collision_rule(host, rule), set_name_tag_visibility and set_death_message_visibility write them, with the TeamVisibility and CollisionRule enums. team.join(host, holder), team.leave and team.color work the same way. Client side: host.client_scoreboard(), then visit_teams gives each team's name_tag_visibility() and collision_rule() (death message visibility isn't sent)."

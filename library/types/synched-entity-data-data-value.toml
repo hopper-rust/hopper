@@ -1,0 +1,16 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.network.syncher.SynchedEntityData$DataValue"
+aliases = ["net.minecraft.network.syncher.SynchedEntityData$DataValue#id", "net.minecraft.network.syncher.SynchedEntityData$DataValue#value", "net.minecraft.network.syncher.SynchedEntityData$DataItem"]
+
+[to]
+api = "mod_api::EntityDataItem"
+
+[info]
+status = "partial"
+notes = "Server side only for writing: EntityDataItem (index, serializer id, value as wire bytes) is an entry of a fake entity you show one player with player_spawn_client_entity. On a real entity, player.send_entity_data changes what one viewer sees of its name, shared flags and pose. No call reads an entity's entries; on a client, read the minecraft:set_entity_data packet in client_packet_body."
+since_api = "0.2"
+
+[sunrise]
+api = "mod_api::AttachmentKey"
+notes = "No call reads or writes an entity's raw data entries, on either side. For your own data that clients need, register an attachment with sync; vanilla's own values (custom name, glowing and so on) have their own EntityRef calls."
