@@ -9,9 +9,9 @@ hook = "camera_shake"
 
 [info]
 status = "partial"
-notes = "camera_shake: add your pitch, yaw, roll and offset to the camera each frame, added up with other mods' shakes and scaled by Distortion Effects. Vanilla's view bobbing and hurt tilt can't be removed or changed; turn them off with the game's own options."
+notes = "camera_shake: add your pitch, yaw, roll and offset to the camera each frame, added up with other mods' shakes and scaled by Distortion Effects. For the hurt tilt, hurt_camera: multiply strength to scale it, set hurt_dir to change its direction, or return Flow::Cancel to skip it, death twist included (strength 0 keeps the twist). No hook changes the bobbing itself; host.set_client_option(ClientOption::ViewBobbing, ClientOptionValue::Bool(false)) turns it off (true: on), and saves that in the player's options.txt."
 since_api = "0.2"
 
 [sunrise]
 hook = "render_view_transform"
-notes = "render_view_transform: a view transform applied where vanilla's hurt tilt and view bobbing are, after them: add rotations, offsets and scales each frame. It only changes the picture; the camera position, angles and sound stay."
+notes = "render_view_transform: a view transform applied where vanilla's hurt tilt and view bobbing are, after them: add rotations, offsets and scales each frame. It only changes the picture; the camera position, angles and sound stay. host.set_session_view_bobbing(Some(false)) turns view bobbing off (Some(true): on) for this session only, without saving the player's options; None goes back to them."
