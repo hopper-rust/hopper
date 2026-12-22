@@ -1,0 +1,17 @@
+[from]
+loader = "fabric"
+class = "com.mojang.blaze3d.pipeline.RenderTarget"
+member = "getDepthTexture"
+aliases = ["com.mojang.blaze3d.pipeline.RenderTarget#getDepthTextureView"]
+
+[to]
+hook = "register_render_pipelines"
+
+[info]
+status = "partial"
+notes = "No depth texture handle. A pipeline registered with .reads_scene_depth() can read the opaque world's depth in its shader (pipeline_scene_depth, pipeline_scene_position, pipeline_scene_distance). That is the terrain without its translucent layers, copied once a frame: at the after-sky stage it reads as sky, and later draws are never in it."
+since_api = "0.2"
+
+[sunrise]
+hook = "frame_graph_setup"
+notes = "In a frame_graph_setup pass, read FrameTarget::MainDepth. A draw with your own pipeline can also sample the world pass's depth (TextureSource::WorldDepth) if the pipeline doesn't write depth."

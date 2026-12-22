@@ -1,12 +1,15 @@
 [from]
 loader = "fabric"
 class = "net.minecraft.client.particle.ParticleProvider"
-aliases = ["net.fabricmc.fabric.api.client.particle.v1.ParticleProviderRegistry$PendingParticleProvider"]
+aliases = ["net.fabricmc.fabric.api.client.particle.v1.ParticleProviderRegistry$PendingParticleProvider", "net.minecraft.client.particle.ParticleResources"]
 
 [to]
 hook = "register_particle_providers"
 
 [info]
 status = "partial"
-notes = "Implement mod_api's ParticleProvider and register it for the particle type's name in register_particle_providers. The sprites are the list in assets/<id>/particles/<name>.json."
+notes = "Implement mod_api's ParticleProvider and register it for the particle type's name in register_particle_providers. The sprites are the list in assets/<id>/particles/<name>.json. You can't read the game's own providers."
 since_api = "0.2"
+
+[sunrise]
+notes = "Register a ParticleType in the register hook, then in register_particle_providers call event.providers.register_sprite_set(ty, |sprites| Provider::new(sprites)). The sprites are the list in assets/<id>/particles/<name>.json. You can't read the game's own providers."
