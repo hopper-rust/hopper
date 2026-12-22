@@ -92,22 +92,53 @@ fn hook_signatures(target: Target) -> BTreeMap<&'static str, &'static str> {
     target.hooks().iter().map(|(n, s)| (n.as_str(), s.as_str())).collect()
 }
 
-/// The `host.x` and `draw.x` functions a line of Rust calls, and the API constructors Hopper
-/// writes that a target may not have (`Command::new` alone, Horizon's way: Sunrise's commands
-/// carry their code, `Command::new(...).executes_client(...)`).
-fn calls(line: &str) -> impl Iterator<Item = &str> {
+/// The `host.x` and `draw.x` functions a line of Rust calls, the handle methods a library answer
+/// names (`LevelRef::is_village`, as `level_is_village`), and the API constructors Hopper writes
+/// that a target may not have (`Command::new` alone, Horizon's way: Sunrise's commands carry
+/// their code, `Command::new(...).executes_client(...)`). The names are those of a build's
+/// `lacks` list (scripts/sdk_names.py).
+fn calls(line: &str) -> impl Iterator<Item = String> + '_ {
     let api =
         ["Command::new"].into_iter().filter(move |n| line.contains(&format!("{n}(")) && !line.contains(".executes_client("));
     ["host.", "draw."]
         .into_iter()
         .flat_map(move |prefix| {
             line.match_indices(prefix).filter_map(move |(i, _)| {
-                let rest = &line[i + prefix.len()..];
-                let end = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(rest.len());
-                (end > 0).then(|| &rest[..end])
+                let name = leading_name(&line[i + prefix.len()..]);
+                (!name.is_empty()).then(|| name.to_string())
             })
         })
-        .chain(api)
+        .chain(line.match_indices("::").flat_map(move |(i, _)| handle_method(&line[..i], &line[i + 2..])))
+        .chain(api.map(str::to_string))
+}
+
+/// The identifier `text` starts with.
+fn leading_name(text: &str) -> &str {
+    &text[..text.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(text.len())]
+}
+
+/// `LevelRef::is_village`, split at its `::`, as `level_is_village`: the handle's name in snake
+/// case (without `Ref`) before the method's. The path comes with it, for a method whose name a
+/// hook has too (`PlayerRef::swap_hands`, newer than the hook `player_swap_hands`): a `lacks` list
+/// has those by path. Nothing for any other path, such as `Command::new`.
+fn handle_method(before: &str, after: &str) -> Vec<String> {
+    let start = before.rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).map_or(0, |i| i + 1);
+    let kind = &before[start..];
+    if !["Ref", "Key", "Ticket"].iter().any(|end| kind.ends_with(end)) {
+        return vec![];
+    }
+    let method = leading_name(after);
+    if !method.starts_with(|c: char| c.is_ascii_lowercase()) {
+        return vec![];
+    }
+    let mut name = String::new();
+    for c in kind.strip_suffix("Ref").unwrap_or(kind).chars() {
+        if c.is_ascii_uppercase() && !name.is_empty() {
+            name.push('_');
+        }
+        name.push(c.to_ascii_lowercase());
+    }
+    vec![format!("{name}_{method}"), format!("{kind}::{method}")]
 }
 
 /// The converted code as it is written for `target`: on Sunrise, its own code where it does it
@@ -157,18 +188,18 @@ fn needed(scan: &Scan, entries: &BTreeMap<&str, &Entry>, converted: Option<&Conv
         let Some(e) = entries.get(m.entry.as_str()) else { continue };
         let on = e.on(target);
         names.extend(on.hook.map(str::to_string));
-        names.extend(on.host.into_iter().flat_map(calls).map(str::to_string));
+        names.extend(on.host.into_iter().flat_map(calls));
     }
     if let Some(c) = converted {
         names.extend(c.hooks.keys().cloned());
-        names.extend(c.hooks.values().flatten().flat_map(|b| &b.lines).flat_map(|l| calls(l).map(str::to_string)));
+        names.extend(c.hooks.values().flatten().flat_map(|b| &b.lines).flat_map(|l| calls(l)));
     }
     names
 }
 
 /// What a converted block calls that `build` doesn't have yet.
-fn too_new<'b>(block: &'b Block, build: &Build) -> Vec<&'b str> {
-    let mut out: Vec<&str> = block.lines.iter().flat_map(|l| calls(l)).filter(|n| !build.has(n)).collect();
+fn too_new(block: &Block, build: &Build) -> Vec<String> {
+    let mut out: Vec<String> = block.lines.iter().flat_map(|l| calls(l)).filter(|n| !build.has(n)).collect();
     out.sort();
     out.dedup();
     out
@@ -587,7 +618,7 @@ fn lib_rs(id: &str, name: &str, source: &Source, scan: &Scan, entries: &BTreeMap
             // A hook or host function the target build doesn't have.
             let newer = entries.get(m.entry.as_str()).is_some_and(|e| {
                 let on = e.on(build.target);
-                on.hook.is_some_and(|h| !build.has(h)) || on.host.is_some_and(|h| calls(h).any(|n| !build.has(n)))
+                on.hook.is_some_and(|h| !build.has(h)) || on.host.is_some_and(|h| calls(h).any(|n| !build.has(&n)))
             });
             let note = match (newer, build.target) {
                 (false, _) => String::new(),
@@ -1046,6 +1077,74 @@ mod tests {
         let (lib, _) = files(&c, Target::Horizon);
         assert!(lib.contains("        while host.consume_click(ID, \"open\") {") && lib.contains("fn command("), "{lib}");
         assert!(!lib.contains("executes_client"), "{lib}");
+    }
+
+    /// A jar whose one class calls `class.member()`.
+    fn calling(class: &str, member: &str) -> Vec<u8> {
+        use std::io::Write;
+        let utf8 = |s: &str| [&[1u8][..], &(s.len() as u16).to_be_bytes(), s.as_bytes()].concat();
+        let mut c = vec![0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 65, 0, 9];
+        c.extend(utf8("keys/Main"));
+        c.extend([7, 0, 1]);
+        c.extend(utf8(class));
+        c.extend([7, 0, 3]);
+        c.extend(utf8(member));
+        c.extend(utf8("()V"));
+        c.extend([12, 0, 5, 0, 6, 10, 0, 4, 0, 7]);
+        c.extend([0, 33, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let o = zip::write::SimpleFileOptions::default();
+        z.start_file("fabric.mod.json", o).unwrap();
+        z.write_all(br#"{"id":"keys","name":"Keys","environment":"*"}"#).unwrap();
+        z.start_file("keys/Main.class", o).unwrap();
+        z.write_all(&c).unwrap();
+        z.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn an_older_build_is_warned_about_handle_methods_it_lacks() {
+        let library = Library::load(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../library"))).unwrap();
+        // The newest build before `LevelRef::is_village` and `PlayerRef::award_advancement`.
+        let old = builds::find(Target::Horizon, "7ec3f5b").unwrap();
+        let warned = |build: &'static Build, class: &str, member: &str, shown: &str| {
+            let source = Source {
+                title: "Keys",
+                url: "https://modrinth.com/mod/keys",
+                license: "MIT",
+                converted: None,
+                unconverted: None,
+                source_code: None,
+                build,
+                private: false,
+            };
+            let p = generate(&library, &source, &calling(class, member)).unwrap();
+            let lib = String::from_utf8(p.files.into_iter().find(|(n, _)| n == "src/lib.rs").unwrap().1).unwrap();
+            let line = lib.lines().find(|l| l.contains(shown)).unwrap_or_else(|| panic!("no {shown} in {lib}"));
+            line.contains("needs a newer Horizon build")
+        };
+        for (class, member, shown) in [
+            ("net/minecraft/server/level/ServerLevel", "isVillage", "LevelRef::is_village"),
+            ("net/minecraft/server/PlayerAdvancements", "award", "PlayerRef::award_advancement"),
+            // Its name is also a hook's, which 7ec3f5b has.
+            ("net/minecraft/server/PlayerAdvancements", "getOrStartProgress", "PlayerRef::advancement_progress"),
+        ] {
+            assert!(warned(old, class, member, shown), "{shown}");
+            assert!(!warned(builds::newest(Target::Horizon), class, member, shown), "{shown}");
+        }
+        // Written on the type itself, and in every build.
+        assert!(!warned(old, "net/minecraft/world/level/Level", "getCapability", "LevelRef::capability"));
+        for build in builds::all(Target::Horizon) {
+            assert!(calls("LevelRef::capability").all(|n| build.has(&n)), "{}", build.label());
+        }
+    }
+
+    #[test]
+    fn handle_methods_are_named_as_a_builds_lacks_list_names_them() {
+        let names = |line: &str| calls(line).collect::<Vec<_>>();
+        assert_eq!(names("LevelRef::is_village"), ["level_is_village", "LevelRef::is_village"]);
+        assert_eq!(names("ModKeyMappingRef::set_binding")[0], "mod_key_mapping_set_binding");
+        assert_eq!(names("DimensionKey::open, host.log")[..2], ["log", "dimension_key_open"]);
+        assert_eq!(names("LevelTicksHost::schedule_block_tick"), Vec::<String>::new());
     }
 
     #[test]
