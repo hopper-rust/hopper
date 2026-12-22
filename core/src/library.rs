@@ -245,10 +245,10 @@ mod tests {
         let entry = |id: &str| lib.entries.iter().find(|e| e.id == id).unwrap();
 
         // Sunrise has an API Horizon lacks: another mapping and status there.
-        let objective = entry("missing/objective");
-        assert_eq!(objective.on(Target::Horizon).status, Status::Missing);
-        let on = objective.on(Target::Sunrise);
-        assert_eq!((on.shown.as_str(), on.status), ("mod_api::ObjectiveRef", Status::Partial));
+        let device = entry("missing/render-system-get-device");
+        assert_eq!(device.on(Target::Horizon).status, Status::Missing);
+        let on = device.on(Target::Sunrise);
+        assert_eq!((on.shown.as_str(), on.status), ("hook frame_graph_setup", Status::Partial));
 
         // A table with only notes and status keeps the mapping.
         let failure = entry("draw/command-source-stack-send-failure");
