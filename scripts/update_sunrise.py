@@ -49,7 +49,7 @@ handles = set()
 for path in crates.rglob("*.rs"):
     kind = None
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        start = re.match(r"impl(?:<[^>]*>)?\s+(?:dyn\s+)?(\w+)", line)
+        start = re.match(r"impl(?:<[^>]*>)?\s+(?:dyn\s+)?(?:\w+::)*(\w+)", line)
         if start:
             kind = start.group(1)
         elif line.startswith("}"):
