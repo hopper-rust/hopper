@@ -1,0 +1,16 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.network.protocol.game.ClientboundSetTitleTextPacket"
+aliases = ["net.minecraft.network.protocol.game.ClientboundSetTitleTextPacket#<init>", "net.minecraft.network.protocol.game.ClientboundSetTitleTextPacket#text"]
+
+[to]
+api = "PlayerRef::title"
+
+[info]
+status = "partial"
+notes = "Sending, server side: player.title(host, text), with player.subtitle(host, text) before it and player.title_times(host, fade_in, stay, fade_out) for the timing. Client side, host.client_session().client_titles() gives what is on screen now; to catch the packet itself (minecraft:set_title_text), use client_packet_body."
+since_api = "0.2"
+
+[sunrise]
+api = "Commands::run_command"
+notes = "No title call on Sunrise: server side, run vanilla's command with host.commands().run_command: \"title <name> title \\\"Round over\\\"\", with \"title <name> subtitle ...\" before it and \"title <name> times 10 70 20\" for the timing. Client side, host.client_session().client_titles() gives what is on screen now."
