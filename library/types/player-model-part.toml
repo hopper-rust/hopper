@@ -1,0 +1,15 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.world.entity.player.PlayerModelPart"
+aliases = ["net.minecraft.world.entity.player.PlayerModelPart#LEFT_SLEEVE", "net.minecraft.world.entity.player.PlayerModelPart#RIGHT_SLEEVE", "net.minecraft.world.entity.player.PlayerModelPart#HAT", "net.minecraft.world.entity.player.PlayerModelPart#CAPE", "net.minecraft.world.entity.player.PlayerModelPart#JACKET", "net.minecraft.world.entity.player.PlayerModelPart#LEFT_PANTS_LEG", "net.minecraft.world.entity.player.PlayerModelPart#RIGHT_PANTS_LEG", "net.minecraft.world.entity.player.PlayerModelPart#values"]
+
+[to]
+hook = "render_player_pre"
+
+[info]
+status = "partial"
+notes = "To leave an outer layer off a drawn player, in render_player_pre (client, once a frame for each player drawn): event.hidden.hide(HumanoidPart::Hat), or Jacket, LeftSleeve, RightSleeve, LeftPants, RightPants; event.hidden.hide_named(\"cape\") for the cape. Which layers a player has on in Skin Customization reaches the server: client_information_updated gives new.model_customisation, one bit each (cape 1, jacket 2, left sleeve 4, right sleeve 8, left pants 16, right pants 32, hat 64)."
+since_api = "0.2"
+
+[sunrise]
+notes = "To leave an outer layer off a drawn player, in render_player_pre (client, once a frame for each player drawn): take event.model.part(\"left_sleeve\") (or hat, jacket, right_sleeve, left_pants, right_pants) and pass its index to event.model.hide. The cape isn't affected there: hide StockLayer::Cape in register_entity_layers. Which layers a player has on in Skin Customization reaches the server: client_information_updated gives new.model_customisation, one bit each (cape 1, jacket 2, left sleeve 4, right sleeve 8, left pants 16, right pants 32, hat 64)."
