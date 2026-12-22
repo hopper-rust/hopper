@@ -2,11 +2,15 @@
 loader = "fabric"
 class = "com.mojang.blaze3d.systems.RenderSystem"
 member = "getModelViewStack"
+aliases = ["com.mojang.blaze3d.systems.RenderSystem#getModelViewMatrixCopy", "net.minecraft.client.renderer.DynamicGpuData#writeTransform"]
 
 [to]
 hook = "submit_custom_geometry"
 
 [info]
 status = "partial"
-notes = "No global model-view matrix stack: pass world coordinates or 3x4 transforms directly when submitting geometry, models, or quads in submit_custom_geometry or block_entity_submit."
+notes = "No global model-view matrix stack: pass world coordinates or 3x4 transforms directly when submitting geometry, models, or quads in submit_custom_geometry or block_entity_submit. To read the world's view matrix, host.camera() has view (column-major, relative to the camera). A GLSL pipeline shader gets DynamicTransforms from the game."
 since_api = "0.2"
+
+[sunrise]
+notes = "No global model-view matrix stack: pass world coordinates or transforms when you submit geometry in submit_custom_geometry or block_entity_submit. host.camera() has the world's view matrix (view). Your GLSL gets DynamicTransforms from the game, and a frame_graph_setup pass can set its own model-view matrix (FramePassDescriptor's view)."
