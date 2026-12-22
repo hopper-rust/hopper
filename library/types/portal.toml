@@ -1,0 +1,12 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.world.level.block.Portal"
+aliases = ["net.minecraft.world.level.block.Portal$Transition", "net.minecraft.world.level.block.Portal$Transition#NONE", "net.minecraft.world.level.block.Portal$Transition#CONFUSION"]
+
+[to]
+api = "EntityRef::teleport_to_level"
+
+[info]
+status = "partial"
+notes = "No Portal interface, and entity_inside can't teleport. In server_tick, go through host.players().server_players(), see whether level.block(host, pos) at player.entity().block_position(host) is your portal, then call player.entity().teleport_to_level(host, \"minecraft:the_nether\", pos, None). Count the wait and a cooldown yourself, or a player who arrives in a portal is sent straight back. The wobble of Transition.CONFUSION doesn't come with it; the nausea effect gives a similar one."
+since_api = "0.2"
