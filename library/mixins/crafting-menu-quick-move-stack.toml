@@ -8,7 +8,7 @@ hook = "container_mouse_input_pre"
 
 [info]
 status = "partial"
-notes = "Client only: container_mouse_input_pre hears the mouse on an open crafting table before the screen does. Check the open screen is a crafting table (event.screen.menu is minecraft:crafting in screen_init_post, and remember it) and Shift is held (event.modifiers & 1), find the slot with menu.hovered_slot(host), then return Flow::Cancel and do the clicks yourself with menu.click. There is no server hook for this shift-click (container_click isn't asked for a crafting table)."
+notes = "On the client, container_mouse_input_pre hears the mouse on an open crafting table before the screen does. Check the open screen is a crafting table (event.screen.menu is minecraft:crafting in screen_init_post, and remember it) and Shift is held (event.modifiers & 1), find the slot with menu.hovered_slot(host), then return Flow::Cancel and do the clicks yourself with menu.click. On the server, container_click isn't asked for a crafting table, but serverbound_packet_body (packet minecraft:container_click, raw bytes) can stop the click. item_crafted hears each craft afterwards."
 since_api = "0.2"
 
 [sunrise]
