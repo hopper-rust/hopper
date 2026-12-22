@@ -1,0 +1,15 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.world.entity.InsideBlockEffectApplier"
+aliases = ["net.minecraft.world.entity.InsideBlockEffectApplier#apply", "net.minecraft.world.entity.InsideBlockEffectApplier#runAfter"]
+
+[to]
+hook = "entity_inside"
+
+[info]
+status = "partial"
+notes = "For your block, the entity_inside hook of its block Part gets the event in place of the applier. event.apply(InsideEffect::FireIgnite) (also Freeze, ClearFreeze, LavaIgnite, Extinguish) is apply; event.run_before(effect, write) and event.run_after(effect, write) take a typed EntityWrite (push, set movement, stuck in, hurt, fire ticks, fall reset, add effect), not a closure. A local player runs it on the client too, where only pushes, movement, stuck and fall resets apply."
+since_api = "0.2"
+
+[sunrise]
+notes = "For your block, the entity_inside hook of its block Part gets the event in place of the applier. event.apply(InsideEffect::FireIgnite) (also Freeze, ClearFreeze, LavaIgnite, Extinguish) is apply; event.run_before(effect, |view| ...) and event.run_after(effect, |view| ...) run your closure around it, with a view of the entity and its level. Server side only."
