@@ -1,0 +1,17 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.world.scores.PlayerScoreEntry"
+member = "owner"
+aliases = ["net.minecraft.world.scores.PlayerScoreEntry#value"]
+
+[to]
+hook = "client_packet_body"
+
+[info]
+status = "partial"
+notes = "No call lists scores. Client side: read the minecraft:set_score and minecraft:reset_score packets in client_packet_body (vanilla's wire format) and keep each holder's name and value. Server side: host.run_command_with_output(\"scoreboard players list <name>\") prints one holder's scores as text."
+since_api = "0.2"
+
+[sunrise]
+api = "ObjectiveRef::visit_scores"
+notes = "Server side: objective.visit_scores(host, ...) lends each holder's name and score. Client side: host.client_scoreboard(), then visit_objectives and each objective's visit_scores: score.holder() is owner(), score.value() is value()."
