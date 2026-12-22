@@ -1,0 +1,16 @@
+[from]
+loader = "fabric"
+class = "net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationNetworking"
+member = "registerGlobalReceiver"
+aliases = ["net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationNetworking$ConfigurationPayloadHandler"]
+
+[to]
+api = "PayloadRegistrar::configuration_to_client_typed"
+
+[info]
+status = "partial"
+notes = "In register, r.payload_handlers().registrar(\"1\").configuration_to_client_typed::<MyPayload>(PayloadId(\"mymod:name\".into()), |value, context| { ...; Ok(()) }), where MyPayload is a struct with #[derive(PayloadCodec)]. The handler runs on the main thread, not the network thread; context.reply answers. There is no player yet. It only talks to a server running the same mod on the mod API."
+since_api = "0.2"
+
+[sunrise]
+notes = "In register, r.payload_handlers().registrar(\"1\").configuration_to_client_typed::<MyPayload>(PayloadId(\"mymod:name\".into()), |value, context| { ...; Ok(()) }), where MyPayload is a struct with #[derive(Wire)]. The handler runs on the main thread, not the network thread; context.reply answers. There is no player yet. It only talks to a server running the same mod on the mod API."
