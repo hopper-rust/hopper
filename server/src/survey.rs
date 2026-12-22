@@ -2,7 +2,7 @@
 //! the mods closest to portable, and the names that block the most mods. Names the library maps
 //! by now are left out, so the list only shows what is still to do.
 
-use hopper_core::library::Library;
+use hopper_core::library::{Library, Status};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -108,6 +108,9 @@ pub fn page_data(library: &Library) -> Vec<u8> {
     let wanted = |list: &[(String, u32)]| -> Vec<Value> {
         list.iter().filter(|(name, _)| !known(library, name)).take(WANTED).map(|(name, mods)| json!([name, mods])).collect()
     };
+    // An entry can get a Horizon API (and move) after the survey ran.
+    let still_missing = |id: &str| library.entries.iter().any(|e| e.id == id && e.info.status == Status::Missing);
+    let missing: Vec<&(String, u32)> = s.missing_apis.iter().filter(|(id, _)| still_missing(id)).take(WANTED).collect();
     let out = json!({
         "date": s.date,
         "verdicts": s.verdicts,
@@ -115,7 +118,7 @@ pub fn page_data(library: &Library) -> Vec<u8> {
         "partial": partial.iter().take(READY).map(|m| row(m)).collect::<Vec<_>>(),
         "members": wanted(&s.unknown_members),
         "mixins": wanted(&s.unknown_mixins),
-        "missing": s.missing_apis.iter().take(WANTED).map(|(id, mods)| json!([id, mods])).collect::<Vec<_>>(),
+        "missing": missing,
     });
     serde_json::to_vec(&out).unwrap_or_default()
 }
@@ -149,6 +152,12 @@ mod tests {
             for item in data[list].as_array().unwrap() {
                 assert!(!known(&library, item[0].as_str().unwrap()), "{item}");
             }
+        }
+        let missing = data["missing"].as_array().unwrap();
+        assert!(!missing.is_empty());
+        for item in missing {
+            let entry = library.entries.iter().find(|e| item[0] == e.id.as_str());
+            assert!(entry.is_some_and(|e| e.info.status == Status::Missing), "{item}");
         }
         // Mapped since the survey, so no longer wanted.
         assert!(!data["members"].as_array().unwrap().iter().any(|i| i[0] == "net.minecraft.world.item.Item$Properties#<init>"));
