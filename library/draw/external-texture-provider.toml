@@ -1,0 +1,14 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.client.renderer.texture.ExternalTextureProvider"
+
+[to]
+host = "host.create_dynamic_texture"
+
+[info]
+status = "partial"
+notes = "A 26.4 class: it registers a texture you made under an id. There are no GPU texture objects to hand over: give the pixels to host.create_dynamic_texture(&id, width, height, &rgba), with an id in your own namespace, and draw it by that id with draw.sprite. Create it from a hook with a mutable client host, such as client_tick_post; free it with free_dynamic_texture."
+since_api = "0.2"
+
+[sunrise]
+notes = "A 26.4 class: it registers a texture you made under an id. There are no GPU texture objects to hand over: give the pixels to host.create_dynamic_texture(&id, width, height, 1, &rgba), with an id in your own namespace (1 is the mip levels), and draw it with GuiCanvas's texture method (draw.draw_gui gives the canvas). Create it from a hook with a mutable client host, such as client_tick_post; free it with release_dynamic_texture."
