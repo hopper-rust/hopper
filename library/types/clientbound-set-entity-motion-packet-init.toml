@@ -1,0 +1,16 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket"
+member = "<init>"
+
+[to]
+api = "PlayerRef::set_velocity"
+
+[info]
+status = "partial"
+notes = "Usually sent after setDeltaMovement so the player's client moves. Server side: player.set_velocity(host, [x, y, z]) sets the velocity and sends this packet to that player; for other entities entity.set_velocity(host, [x, y, z]) is enough, clients see them move."
+since_api = "0.2"
+
+[sunrise]
+api = "EntityRef::sync_velocity"
+notes = "Usually sent after setDeltaMovement so the player's client moves. Server side: entity.set_delta_movement(host, [x, y, z]), then entity.sync_velocity(host) sends this packet to the players tracking it and to the entity itself if it is a player."
