@@ -11,14 +11,18 @@ const MAX_JAR: u64 = 200 << 20;
 
 const USAGE: &str = "\
 Usage: hopper check <modrinth link | slug | file.jar> [options]
-       hopper port <modrinth link | slug> --out <folder> [options]
+       hopper port <modrinth link | slug | file.jar> --out <folder> [options]
        hopper convert <folder of Java source> [--json]
        hopper builds                    the Horizon builds and Sunrise SDKs `port --build` can target
 
 Options:
   --out <folder>      where `port` writes the project (must not exist yet)
-  --license <SPDX>    the license of a local jar (required for a jar)
+  --license <SPDX>    the license of a local jar, for one Modrinth doesn't have (it must be the
+                      license the jar states, when it states one)
+  --yes               `port` a jar Modrinth doesn't have without asking first (Hopper still asks
+                      when a mod with the same id has another license on Modrinth)
   --game <version>    check the newest Fabric (else NeoForge) file for this Minecraft version
+                      (not used for a local jar)
   --target <game>     the game to check or port for: horizon (the default) or sunrise
   --build <commit>    the build `port` targets (default: the newest; `builds` lists them)
   --library <dir>     the library folder (default: ./library, or the repo's)
@@ -41,6 +45,7 @@ struct Args {
     json: bool,
     all: bool,
     private: bool,
+    yes: bool,
 }
 
 fn args() -> Result<Args, String> {
@@ -64,6 +69,7 @@ fn args() -> Result<Args, String> {
         json: false,
         all: false,
         private: false,
+        yes: false,
     };
     while let Some(arg) = it.next() {
         let mut value = || it.next().ok_or(format!("{arg} needs a value"));
@@ -80,6 +86,7 @@ fn args() -> Result<Args, String> {
             "--json" => a.json = true,
             "--all" => a.all = true,
             "--private" => a.private = true,
+            "--yes" => a.yes = true,
             s if s.starts_with("--") => return Err(format!("unknown option {s}\n\n{USAGE}")),
             s => a.target = s.to_string(),
         }
@@ -210,12 +217,13 @@ fn run() -> Result<(), String> {
     if a.convert {
         return convert(&library, Path::new(&a.target), a.json);
     }
-    let local = Path::new(&a.target);
-    let (title, file, report) = if a.target.ends_with(".jar") && local.is_file() {
-        let license = a.license.ok_or("a local jar needs --license <SPDX id>")?;
-        let jar = std::fs::read(local).map_err(|e| format!("{}: {e}", local.display()))?;
-        let report = hopper_core::check_for(&library, &license, Some(&jar), a.private).map_err(|e| e.0)?;
-        (a.target.clone(), None, report)
+    let (title, file, report) = if let Some(file) = local_jar(&a.target)? {
+        let local = check_local(&library, file, &a)?;
+        // Not in the way of `--json`.
+        if let Some(warning) = local.same_id.as_ref().map(copy_warning) {
+            eprintln!("{warning}\n");
+        }
+        (local.checked.title, local.checked.file, local.checked.report)
     } else {
         let c = hopper_core::modrinth::fetch(&library, &a.target, a.game.as_deref(), MAX_JAR, a.private)?.checked;
         (c.title, c.file, c.report)
@@ -227,6 +235,72 @@ fn run() -> Result<(), String> {
         print(&title, file.as_deref(), &report, a.for_game, a.all);
     }
     Ok(())
+}
+
+/// The file `target` names, when it is a jar on this computer rather than a Modrinth link or name. An
+/// error when it can only be a file, and there is none.
+fn local_jar(target: &str) -> Result<Option<&Path>, String> {
+    let path = Path::new(target);
+    let jar = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("jar"));
+    if target.contains("modrinth.com/") || !(jar || target.contains(['/', '\\'])) {
+        return Ok(None);
+    }
+    if !path.is_file() {
+        return Err(format!("{target}: there is no such file. Check its name and folder."));
+    }
+    if jar { Ok(Some(path)) } else { Err(format!("{target} isn't a .jar file")) }
+}
+
+/// Reads and checks a jar on this computer, for `check` and `port` alike.
+fn check_local(library: &Library, file: &Path, a: &Args) -> Result<hopper_core::port::Local, String> {
+    if std::fs::metadata(file).is_ok_and(|m| m.len() > MAX_JAR) {
+        return Err(format!("{} is larger than Hopper reads ({} MB)", file.display(), MAX_JAR >> 20));
+    }
+    let jar = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    hopper_core::port::check_jar(library, &jar, &name, a.license.as_deref(), a.private)
+}
+
+/// For a jar Modrinth doesn't have, but whose mod id is a mod there.
+fn copy_warning(on: &hopper_core::modrinth::Project) -> String {
+    let license = if on.license.is_empty() { "no license" } else { &on.license };
+    let counts = if hopper_core::license::check(&on.license).verdict == hopper_core::license::Verdict::Stop {
+        "Hopper doesn't port that mod: if this file is a copy of it, or a changed one, don't port it."
+    } else {
+        "If this file is a copy of it, or a changed one, that license counts."
+    };
+    format!(
+        "Modrinth has a mod with the same id: {} (https://modrinth.com/mod/{}), license: {license}. {counts}",
+        on.title, on.slug
+    )
+}
+
+/// What `port` says about a `--game` given with a jar on this computer, where it does nothing.
+fn unused_game(target: &str, game: Option<&str>) -> Option<&'static str> {
+    game.and(local_jar(target).ok().flatten())
+        .map(|_| "--game isn't used for a jar on your computer: it picks a version on Modrinth. Hopper ports the jar as it is.")
+}
+
+/// For a jar Modrinth doesn't have: says what Hopper couldn't check, and asks before anything is
+/// written. It allows nothing: a license that stops porting was refused before this. `--yes` doesn't
+/// answer for a mod with the same id and another license on Modrinth.
+fn confirm(report: &Report, same_id: Option<&hopper_core::modrinth::Project>, yes: bool) -> Result<(), String> {
+    println!("This mod comes from a file on your computer, and Modrinth doesn't have that file.\n");
+    println!("  * You say its license is {}. Hopper couldn't check that: make sure it is right.", report.license.id);
+    if let Some(on) = same_id {
+        println!("  * {}", copy_warning(on));
+    }
+    println!("  * Don't publish the port unless that license allows it.");
+    println!("  * If you publish it, that is your responsibility, not Hopper's.\n");
+    if yes && same_id.is_none_or(|on| on.license.eq_ignore_ascii_case(&report.license.id)) {
+        return Ok(());
+    }
+    print!("Write the project? [y/N] ");
+    std::io::Write::flush(&mut std::io::stdout()).map_err(|e| e.to_string())?;
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer).map_err(|e| e.to_string())?;
+    println!();
+    if answer.trim().eq_ignore_ascii_case("y") { Ok(()) } else { Err("Nothing was written.".into()) }
 }
 
 /// `hopper convert`: what the converter makes of a folder of Java source, to try rules on.
@@ -280,7 +354,22 @@ fn port(library: &Library, a: &Args) -> Result<(), String> {
     }
     let build = hopper_core::builds::find(a.for_game, a.build.as_deref().unwrap_or(""))
         .ok_or(format!("--build: not a {} build Hopper knows (run `hopper builds`)", a.for_game.name()))?;
-    let ported = hopper_core::port::port(library, &a.target, a.game.as_deref(), build, MAX_JAR, a.private)?;
+    if let Some(note) = unused_game(&a.target, a.game.as_deref()) {
+        println!("{note}\n");
+    }
+    let local = local_jar(&a.target)?;
+    let ported = match local {
+        Some(file) => hopper_core::port::port_jar(library, check_local(library, file, a)?, build)?,
+        None => hopper_core::port::port(library, &a.target, a.game.as_deref(), build, MAX_JAR, a.private)?,
+    };
+    if ported.unverified {
+        confirm(&ported.checked.report, ported.same_id.as_ref(), a.yes)?;
+    } else if local.is_some() {
+        println!("Modrinth has this exact file, so Hopper ports it as from https://modrinth.com/mod/{}\n", ported.checked.slug);
+        if a.license.is_some() {
+            println!("--license isn't used for it: the license on Modrinth counts.\n");
+        }
+    }
     let (c, project) = (ported.checked, &ported.project);
     for (path, bytes) in &project.files {
         let path = out.join(path);
@@ -305,5 +394,53 @@ fn main() -> ExitCode {
             eprintln!("{e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn game_with_a_local_jar_is_said_to_be_unused() {
+        let jar = std::env::temp_dir().join(format!("hopper-game-test-{}.jar", std::process::id()));
+        std::fs::write(&jar, "").unwrap();
+        let local = jar.to_str().unwrap();
+        let (with, without) = (unused_game(local, Some("26.3")), unused_game(local, None));
+        std::fs::remove_file(&jar).unwrap();
+        assert!(with.is_some_and(|m| m.contains("--game isn't used")));
+        assert_eq!(without, None);
+        // On Modrinth it picks the version.
+        assert_eq!(unused_game("commandkeys", Some("26.3")), None);
+    }
+
+    #[test]
+    fn a_mod_with_the_same_id_that_hopper_refuses_is_said_to_be_refused() {
+        let on = |license: &str| hopper_core::modrinth::Project {
+            slug: "demo".into(),
+            title: "Demo".into(),
+            icon_url: None,
+            license: license.into(),
+            source_url: None,
+        };
+        for closed in ["", "ARR", "LicenseRef-Polyform-Shield-1.0.0", "CC-BY-NC-4.0"] {
+            assert!(copy_warning(&on(closed)).contains("Hopper doesn't port that mod"), "{closed}");
+        }
+        assert!(copy_warning(&on("MIT")).ends_with("that license counts."));
+    }
+
+    #[test]
+    fn a_file_that_is_not_there_is_not_looked_up_on_modrinth() {
+        for target in ["mymod-1.0.jar", "MYMOD.JAR", "./mymod", "mods/mymod.zip", "mods\\mymod.jar"] {
+            assert!(local_jar(target).unwrap_err().contains("no such file"), "{target}");
+        }
+        for target in ["commandkeys", "fabric-api", "https://modrinth.com/mod/commandkeys", "modrinth.com/mod/odd.jar"] {
+            assert_eq!(local_jar(target), Ok(None), "{target}");
+        }
+        let jar = std::env::temp_dir().join(format!("HOPPER-NAME-TEST-{}.JAR", std::process::id()));
+        std::fs::write(&jar, "").unwrap();
+        let found = local_jar(jar.to_str().unwrap()).map(|f| f.is_some());
+        std::fs::remove_file(&jar).unwrap();
+        assert_eq!(found, Ok(true));
     }
 }

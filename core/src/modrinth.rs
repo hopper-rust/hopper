@@ -12,14 +12,15 @@ use crate::mod_page::{no_version, pick};
 
 const USER_AGENT: &str = concat!("hopper-rust/hopper/", env!("CARGO_PKG_VERSION"), " (github.com/hopper-rust/hopper)");
 
+static AGENT: std::sync::LazyLock<ureq::Agent> = std::sync::LazyLock::new(|| {
+    ureq::AgentBuilder::new()
+        .user_agent(USER_AGENT)
+        .timeout_connect(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(60))
+        .build()
+});
+
 fn get(url: &str) -> Result<ureq::Response, String> {
-    static AGENT: std::sync::LazyLock<ureq::Agent> = std::sync::LazyLock::new(|| {
-        ureq::AgentBuilder::new()
-            .user_agent(USER_AGENT)
-            .timeout_connect(std::time::Duration::from_secs(10))
-            .timeout(std::time::Duration::from_secs(60))
-            .build()
-    });
     AGENT.get(url).call().map_err(|e| match e {
         ureq::Error::Status(404, _) => {
             "This mod isn't on Modrinth. Check the name, or paste the link of its Modrinth page.".to_string()
@@ -32,6 +33,49 @@ fn get(url: &str) -> Result<ureq::Response, String> {
 fn json(url: &str) -> Result<serde_json::Value, String> {
     let body = get(url)?.into_string().map_err(|e| e.to_string())?;
     serde_json::from_str(&body).map_err(|e| e.to_string())
+}
+
+/// The project that has exactly this file. None only when Modrinth says it doesn't know the file;
+/// no answer is an error. Modrinth gets the file's hash, never the file.
+pub fn project_of(jar: &[u8]) -> Result<Option<Project>, String> {
+    let Some(version) = found(AGENT.get(&file_url(&sha512(jar))).call())? else { return Ok(None) };
+    let id = version["project_id"].as_str().ok_or("Modrinth gave a version without its project")?;
+    read_project(&json(&project_url(id))?, id).map(Some)
+}
+
+/// The project whose address is the mod id `id`, as most mods have it: a changed copy of a mod keeps
+/// its id, but not its hash. It can also be another mod with the same name. No answer is an error.
+pub fn project_named(id: &str) -> Result<Option<Project>, String> {
+    let dashed = id.replace('_', "-");
+    let mut names = vec![id];
+    if dashed != id {
+        names.push(&dashed);
+    }
+    for name in names.into_iter().filter(|n| slug(n) == Some(*n)) {
+        let Some(answer) = found(AGENT.get(&project_url(name)).call())? else { continue };
+        // Modrinth also answers to its own ids, which look like names; and not every project is a mod.
+        let project = read_project(&answer, name).ok().filter(|p| p.slug.eq_ignore_ascii_case(name));
+        if project.is_some() {
+            return Ok(project);
+        }
+    }
+    Ok(None)
+}
+
+fn sha512(bytes: &[u8]) -> String {
+    ring::digest::digest(&ring::digest::SHA512, bytes).as_ref().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Modrinth's answer about a file: none for "not found" and nothing else, so a network problem
+/// never passes for a file Modrinth doesn't know.
+fn found(answer: Result<ureq::Response, ureq::Error>) -> Result<Option<serde_json::Value>, String> {
+    let why = match answer {
+        Ok(r) => return serde_json::from_str(&r.into_string().map_err(|e| e.to_string())?).map(Some).map_err(|e| e.to_string()),
+        Err(ureq::Error::Status(404, _)) => return Ok(None),
+        Err(ureq::Error::Status(code, _)) => format!("Modrinth answered {code}"),
+        Err(_) => "couldn't reach Modrinth".to_string(),
+    };
+    Err(format!("{why}, so Hopper can't check whether this file is on it. Try again later."))
 }
 
 /// Checks `target` (a Modrinth link, slug or id), for Minecraft `game` when given. Jars larger
@@ -185,6 +229,21 @@ mod tests {
         assert!(super::other_loader_folder("neoforge", Fabric) && !super::other_loader_folder("fabric", Fabric));
         assert!(super::other_loader_folder("fabric", NeoForge) && !super::other_loader_folder("neoforge", NeoForge));
         assert!(!super::other_loader_folder("common", Fabric) && !super::other_loader_folder("common", NeoForge));
+    }
+
+    #[test]
+    fn only_not_found_means_a_file_modrinth_doesnt_know() {
+        let status = |code| ureq::Error::Status(code, ureq::Response::new(code, "x", "").unwrap());
+        assert_eq!(super::found(Err(status(404))), Ok(None));
+        for code in [401, 410, 429, 500, 503] {
+            assert!(super::found(Err(status(code))).unwrap_err().contains(&code.to_string()));
+        }
+        // Nothing listens there: no answer at all.
+        assert!(super::found(ureq::get("http://127.0.0.1:1/").call()).unwrap_err().contains("couldn't reach"));
+        assert!(super::found(Ok(ureq::Response::new(200, "OK", "<html>").unwrap())).is_err());
+        let version = super::found(Ok(ureq::Response::new(200, "OK", r#"{"project_id":"abc"}"#).unwrap()));
+        assert_eq!(version.unwrap().unwrap()["project_id"], "abc");
+        assert!(super::sha512(b"abc").starts_with("ddaf35a193617abacc417349ae204131"));
     }
 
     #[test]

@@ -16,7 +16,8 @@ use std::io::Cursor;
 
 /// Where the project's files come from, besides the jar.
 pub struct Source<'a> {
-    /// The mod's name and page, for credits.
+    /// The mod's name and page, for credits. No page (empty) for a jar that isn't on Modrinth: its
+    /// license is then only what the person said.
     pub title: &'a str,
     pub url: &'a str,
     /// Its SPDX license id.
@@ -212,6 +213,11 @@ fn toml_str(s: &str) -> String {
 const PRIVATE_UNCONVERTED: &str =
     "This is a private port, so Hopper didn't read or convert the mod's source code: write the logic from what the TODOs say.";
 
+/// `name` as a link to its page, or alone when it has none.
+fn link(name: &str, url: &str) -> String {
+    if url.is_empty() { name.to_string() } else { format!("[{name}]({url})") }
+}
+
 /// One line of a `//` comment: no line breaks.
 fn comment_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -264,13 +270,13 @@ pub fn generate(library: &Library, source: &Source, jar: &[u8]) -> Result<Projec
         _ => "both",
     };
     let by = if meta.authors.is_empty() { String::new() } else { format!(" by {}", meta.authors.join(", ")) };
+    let terms = if source.url.is_empty() { license.id.clone() } else { format!("{}, {}", license.id, source.url) };
     let credits = if private {
         format!(
-            "Private port of {name}{by} ({}, {}), started with Hopper: for personal use only, not to be published. Not affiliated with {name}.",
-            license.id, source.url
+            "Private port of {name}{by} ({terms}), started with Hopper: for personal use only, not to be published. Not affiliated with {name}."
         )
     } else {
-        format!("Port of {name}{by} ({}, {}), started with Hopper. Not affiliated with {name}.", license.id, source.url)
+        format!("Port of {name}{by} ({terms}), started with Hopper. Not affiliated with {name}.")
     };
 
     // Lang keys of key mappings: `key.<mod>.<action>`, not the categories.
@@ -325,8 +331,8 @@ fn agents_md(id: &str, name: &str, source: &Source, license: &str) -> String {
     let _ = writeln!(s, "# Notes for AI coding agents\n");
     let _ = writeln!(
         s,
-        "This project is a port of [{name}]({url}) ({license}) to {game}, started by [Hopper](https://usehopper.dev). Hopper wrote the manifest, the hooks and the TODOs; your job is to fill in the logic. Read `README.md` first: it lists what Hopper couldn't map.\n",
-        url = source.url
+        "This project is a port of {original} ({license}) to {game}, started by [Hopper](https://usehopper.dev). Hopper wrote the manifest, the hooks and the TODOs; your job is to fill in the logic. Read `README.md` first: it lists what Hopper couldn't map.\n",
+        original = link(name, source.url)
     );
     let _ = writeln!(s, "## Where things are\n");
     let _ = writeln!(s, "- `src/lib.rs`: the `Hooks` impl. Each `TODO` says what the original did in that hook.");
@@ -354,9 +360,10 @@ fn agents_md(id: &str, name: &str, source: &Source, license: &str) -> String {
                 );
             }
             None => {
+                let why = if source.url.is_empty() { "Hopper had only the mod's jar" } else { "Its Modrinth page links none" };
                 let _ = writeln!(
                     s,
-                    "1. **Port from the original's public source code**, which its {license} license allows. Its Modrinth page links none: ask the person you work for where it is. **Never decompile the jar.**"
+                    "1. **Port from the original's public source code**, which its {license} license allows. {why}: ask the person you work for where it is. **Never decompile the jar.**"
                 );
             }
         }
@@ -567,8 +574,8 @@ fn lib_rs(id: &str, name: &str, source: &Source, scan: &Scan, entries: &BTreeMap
     let said = |m: &Mapped| said(m, entries, build);
 
     let mut s = String::new();
-    let _ =
-        writeln!(s, "//! {name} for {}: a port of {} ({}), started with Hopper.", build.target.name(), source.title, source.url);
+    let page = if source.url.is_empty() { String::new() } else { format!(" ({})", source.url) };
+    let _ = writeln!(s, "//! {name} for {}: a port of {}{page}, started with Hopper.", build.target.name(), source.title);
     let _ = writeln!(s, "//!");
     let _ = writeln!(s, "//! Hopper wrote the hooks the original's {} code maps to, with a TODO in each", scan.loader.name());
     let _ = writeln!(s, "//! saying what the original did there. No logic is ported yet: see README.md for");
@@ -738,9 +745,8 @@ fn readme(
     let _ = writeln!(s, "{credits}\n");
     let _ = writeln!(
         s,
-        "> **Not finished.** Hopper made this project from [{}]({})'s {} jar: the hooks are in place, but no logic is ported yet. Do the TODOs in `src/lib.rs`, port what is listed below, and test the mod in game before publishing it.\n",
-        source.title,
-        source.url,
+        "> **Not finished.** Hopper made this project from {}'s {} jar: the hooks are in place, but no logic is ported yet. Do the TODOs in `src/lib.rs`, port what is listed below, and test the mod in game before publishing it.\n",
+        link(source.title, source.url),
         scan.loader.name()
     );
     if source.private {
@@ -762,6 +768,12 @@ fn readme(
         let _ = writeln!(
             s,
             "{license}, as the original. **TODO:** the jar had no license file; add the original's license text as `LICENSE`.\n"
+        );
+    }
+    if source.url.is_empty() {
+        let _ = writeln!(
+            s,
+            "**Hopper couldn't check this license:** it is what the person who made this project said. Make sure it is right before you publish anything.\n"
         );
     }
     let _ = writeln!(s, "## {} build\n", target.name());

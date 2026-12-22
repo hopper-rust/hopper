@@ -101,6 +101,10 @@ pub struct Scan {
     pub version: String,
     /// `client`, `server` or `*` (both): from `fabric.mod.json`, or a NeoForge mod's `@Mod(dist = ...)`.
     pub environment: String,
+    /// The licenses the jar itself states (see [`meta::Files::licenses`]), and those of the bundled
+    /// mods in [`Scan::bundled_read`]. Not in the JSON: the one that counts is [`Report::license`].
+    #[serde(skip)]
+    pub stated_licenses: Vec<meta::Stated>,
     pub classes: usize,
     pub mixins: usize,
     /// Jars bundled inside (jar-in-jar).
@@ -272,6 +276,8 @@ struct Reading {
     requires: BTreeSet<String>,
     /// The ids of those copies: one needing another isn't needing another mod.
     ids: BTreeSet<String>,
+    /// The licenses they state.
+    licenses: Vec<meta::Stated>,
 }
 
 impl Reading {
@@ -322,11 +328,26 @@ impl Reading {
     /// Reads a bundled jar's classes when its metadata says it is a mod for `loader` and for `game`
     /// (or for any game). False when it isn't: a library, or a copy of the mod for another
     /// Minecraft.
-    fn bundled(&mut self, jar: &[u8], loader: meta::Loader, game: &str, limits: &Limits) -> bool {
+    fn bundled(&mut self, name: &str, jar: &[u8], loader: meta::Loader, game: &str, limits: &Limits) -> bool {
         let Ok(mut zip) = limits.open(Cursor::new(jar)) else { return false };
-        let text = zip.by_name(loader.metadata_file()).ok().and_then(|f| limits.metadata(loader.metadata_file(), f).ok());
-        let Some(text) = text.and_then(|t| String::from_utf8(t).ok()) else { return false };
-        let Some(own) = meta::bundled(loader, &text, game) else { return false };
+        let mut text = |file: &str| {
+            let bytes = zip.by_name(file).ok().map(|f| limits.metadata(file, f))?;
+            // `?` is neither JSON nor TOML, so a file that isn't text can't pass for one without a license.
+            Some(bytes.ok().and_then(|b| String::from_utf8(b).ok()).unwrap_or("?".into()))
+        };
+        let Some(main) = text(loader.metadata_file()) else { return false };
+        let Some(own) = meta::bundled(loader, &main, game) else { return false };
+        // Read as the mod, so its licenses count as the mod's: those for other loaders too.
+        let mut files = meta::Files::default();
+        for file in ["fabric.mod.json", "META-INF/neoforge.mods.toml", "META-INF/mods.toml"] {
+            if file != loader.metadata_file()
+                && let Some(text) = text(file)
+            {
+                files.add(file, text);
+            }
+        }
+        files.add(loader.metadata_file(), main);
+        self.licenses.extend(files.licenses().into_iter().map(|s| meta::Stated { file: format!("{name}'s {}", s.file), ..s }));
         self.requires.extend(own.requires);
         if !own.id.is_empty() {
             self.ids.insert(own.id);
@@ -385,17 +406,19 @@ fn scan_within(library: &Library, jar: &[u8], limits: &Limits) -> Result<Scan, C
         for (name, i) in inner {
             let file = zip.by_index(i).map_err(|e| CheckError(limits.check().err().unwrap_or(e.to_string())))?;
             let jar = limits.unpack(file, u64::MAX).map_err(|e| unreadable(&name, e))?;
-            if read.bundled(&jar, loader, game, limits) {
+            if read.bundled(&name, &jar, loader, game, limits) {
                 scan.bundled_read.push(name);
             }
         }
     }
     limits.check().map_err(CheckError)?;
-    let Reading { classes, mixins, refs, mixin_uses, short_names, neoforge_dist, mut requires, ids } = read;
+    let Reading { classes, mixins, refs, mixin_uses, short_names, neoforge_dist, mut requires, ids, licenses } = read;
     scan.classes = classes;
     scan.mixins = mixins;
 
     let mut meta = meta::read(&files).map_err(CheckError)?;
+    scan.stated_licenses = files.licenses();
+    scan.stated_licenses.extend(licenses);
     if meta.loader == meta::Loader::NeoForge {
         meta.environment = neoforge_environment(neoforge_dist.as_deref().unwrap_or_default()).into();
     }
