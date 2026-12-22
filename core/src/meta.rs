@@ -48,8 +48,6 @@ pub struct Meta {
     pub version: String,
     pub description: String,
     pub authors: Vec<String>,
-    /// The license it states, in its author's words (an SPDX id or any text); empty when none.
-    pub license: String,
     /// `client`, `server` or `*` (both). Fabric says it in `fabric.mod.json`; NeoForge mods say
     /// it with `@Mod(dist = Dist.CLIENT)`, which the scan reads from the classes.
     pub environment: String,
@@ -140,8 +138,8 @@ pub fn bundled(loader: Loader, text: &str, game: &str) -> Option<Bundled> {
 pub struct Files {
     pub fabric: Option<String>,
     pub neoforge: Option<String>,
-    /// `META-INF/mods.toml` without a `neoforge.mods.toml`: a Forge mod.
-    pub forge: bool,
+    /// `META-INF/mods.toml`: without one of the other two, a Forge mod.
+    pub forge: Option<String>,
     /// `META-INF/MANIFEST.MF`, for NeoForge's `${file.jarVersion}`.
     pub manifest: Option<String>,
 }
@@ -156,11 +154,58 @@ impl Files {
         match name {
             "fabric.mod.json" => self.fabric = Some(text),
             "META-INF/neoforge.mods.toml" => self.neoforge = Some(text),
-            "META-INF/mods.toml" => self.forge = true,
+            "META-INF/mods.toml" => self.forge = Some(text),
             "META-INF/MANIFEST.MF" => self.manifest = Some(text),
             _ => {}
         }
     }
+
+    /// The licenses the files state: all of them, since a jar for several loaders has a file for each,
+    /// and [`read`] takes only one. A file that can't be read states one Hopper doesn't know.
+    pub fn licenses(&self) -> Vec<Stated> {
+        let fabric = self.fabric.as_ref().map(|text| {
+            let license = lenient(text).map(|v| v.get("license").map(license_text).into_iter().collect());
+            ("fabric.mod.json", license.unwrap_or_else(|_| vec![UNREADABLE.to_string()]))
+        });
+        let toml = |name, text: &Option<String>| text.as_ref().map(|t| (name, toml_licenses(t)));
+        let files = [fabric, toml("META-INF/neoforge.mods.toml", &self.neoforge), toml("META-INF/mods.toml", &self.forge)];
+        files
+            .into_iter()
+            .flatten()
+            .flat_map(|(file, all)| all.into_iter().map(|l| Stated { file: file.into(), license: one_line(&l) }))
+            .filter(|s| !s.license.trim().is_empty())
+            .collect()
+    }
+}
+
+/// A license a jar states, in its author's words (an SPDX id or any text), and the file that says so.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stated {
+    pub file: String,
+    pub license: String,
+}
+
+/// The license of a metadata file Hopper can't read. Like [`license_text`]'s own words, it is no
+/// license's name, so [`crate::license::conflict`] never takes it for one.
+const UNREADABLE: &str = "not readable";
+
+/// What a `license` says: text, or a list of only text. Anything else (`{"id": "ARR"}`) is no license
+/// Hopper knows, whatever is in it.
+fn license_text(value: &serde_json::Value) -> String {
+    let list = value.as_array().and_then(|all| all.iter().map(|x| x.as_str()).collect::<Option<Vec<_>>>());
+    match (value.as_str(), list) {
+        (Some(text), _) => text.to_string(),
+        (_, Some(list)) => list.join(", "),
+        _ => format!("not text: {value}"),
+    }
+}
+
+/// The licenses in a `neoforge.mods.toml` or `mods.toml`: the file's, and those its `[[mods]]` give.
+fn toml_licenses(text: &str) -> Vec<String> {
+    let parsed = text.trim_start_matches('\u{feff}').parse::<toml::Table>().ok();
+    let Some(v) = parsed.and_then(|t| serde_json::to_value(t).ok()) else { return vec![UNREADABLE.to_string()] };
+    let mods = v.get("mods").map(|m| m.as_array().map_or(std::slice::from_ref(m), Vec::as_slice)).unwrap_or_default();
+    std::iter::once(&v).chain(mods).filter_map(|t| t.get("license")).map(license_text).collect()
 }
 
 /// The loader a jar is made for, from its metadata files alone. None when it is neither.
@@ -194,7 +239,6 @@ impl Meta {
             name: one_line(&self.name),
             version: one_line(&self.version),
             authors: self.authors.iter().map(|a| one_line(a)).collect(),
-            license: one_line(&self.license),
             ..self
         }
     }
@@ -208,17 +252,21 @@ pub fn read(files: &Files) -> Result<Meta, String> {
     if let Some(toml) = &files.neoforge {
         return neoforge(toml, files.manifest.as_deref()).map(Meta::on_one_line);
     }
-    if files.forge {
+    if files.forge.is_some() {
         return Err("this is a Forge mod: Hopper reads Fabric and NeoForge mods. Most Forge mods also have a NeoForge or Fabric version: check that one".into());
     }
     Err("no fabric.mod.json or neoforge.mods.toml: Hopper reads Fabric and NeoForge mods".into())
 }
 
-fn fabric(json: &str) -> Result<Meta, String> {
-    // Fabric Loader accepts line breaks and tabs inside strings; strict JSON doesn't. Outside
-    // strings they are whitespace either way, so spaces keep the file's meaning.
+/// Parses a `fabric.mod.json`. Fabric Loader accepts line breaks and tabs inside strings; strict JSON
+/// doesn't. Outside strings they are whitespace either way, so spaces keep the file's meaning.
+fn lenient(json: &str) -> Result<serde_json::Value, serde_json::Error> {
     let json: String = json.trim_start_matches('\u{feff}').chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-    let v: serde_json::Value = serde_json::from_str(&json).map_err(|e| format!("fabric.mod.json: {e}"))?;
+    serde_json::from_str(&json)
+}
+
+fn fabric(json: &str) -> Result<Meta, String> {
+    let v = lenient(json).map_err(|e| format!("fabric.mod.json: {e}"))?;
     let text = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
     let authors = v
         .get("authors")
@@ -229,10 +277,6 @@ fn fabric(json: &str) -> Result<Meta, String> {
                 .collect()
         })
         .unwrap_or_default();
-    let license = match v.get("license") {
-        Some(serde_json::Value::Array(all)) => all.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", "),
-        _ => text("license"),
-    };
     Ok(Meta {
         loader: Loader::Fabric,
         id: text("id"),
@@ -240,7 +284,6 @@ fn fabric(json: &str) -> Result<Meta, String> {
         version: text("version"),
         description: text("description"),
         authors,
-        license,
         environment: v.get("environment").and_then(|x| x.as_str()).unwrap_or("*").to_string(),
         requires: fabric_requires(&v),
     })
@@ -273,7 +316,6 @@ fn neoforge(text: &str, manifest: Option<&str>) -> Result<Meta, String> {
         version,
         description: text("description"),
         authors,
-        license: v.get("license").and_then(|x| x.as_str()).unwrap_or_default().trim().to_string(),
         environment: "*".into(),
         requires: neoforge_requires(&v, &text("modId")),
     })
@@ -398,6 +440,30 @@ mod tests {
     }
 
     #[test]
+    fn reads_every_license_the_files_state() {
+        let fabric = |license: &str| {
+            let files = Files { fabric: Some(format!(r#"{{"id":"a"{license}}}"#)), ..Files::default() };
+            files.licenses().into_iter().map(|s| s.license).collect::<Vec<_>>()
+        };
+        assert!(fabric("").is_empty() && fabric(r#","license":" ""#).is_empty() && fabric(r#","license":[]"#).is_empty());
+        assert_eq!(fabric(r#","license":["MIT","CC0-1.0"]"#), ["MIT, CC0-1.0"]);
+        assert_eq!(fabric(r#","license":"MIT\r\nx""#), ["MIT  x"]);
+        assert_eq!(fabric(r#","license":{"id":"ARR"}"#), [r#"not text: {"id":"ARR"}"#]);
+        assert_eq!(fabric(r#","license":["MIT",{"id":"ARR"}]"#), [r#"not text: ["MIT",{"id":"ARR"}]"#]);
+        let toml = "license=\"MIT\"\n[[mods]]\nmodId=\"a\"\nlicense=\"ARR\"\n[[mods]]\nmodId=\"b\"\nlicense=5\n";
+        let files = Files {
+            fabric: Some(r#"{"id":"a","license":"Zlib"}"#.into()),
+            neoforge: Some(toml.into()),
+            forge: Some("not = [toml".into()),
+            manifest: None,
+        };
+        let (json, neo, forge) = ("fabric.mod.json", "META-INF/neoforge.mods.toml", "META-INF/mods.toml");
+        let all = files.licenses();
+        let all: Vec<_> = all.iter().map(|s| (s.file.as_str(), s.license.as_str())).collect();
+        assert_eq!(all, [(json, "Zlib"), (neo, "MIT"), (neo, "ARR"), (neo, "not text: 5"), (forge, UNREADABLE)]);
+    }
+
+    #[test]
     fn reads_neoforge_mods_toml() {
         let toml = r#"
 modLoader = "javafml"
@@ -441,7 +507,7 @@ type = "required"
         assert_eq!(m.loader, Loader::NeoForge);
         assert_eq!((m.id.as_str(), m.name.as_str(), m.version.as_str()), ("zoomer", "Zoomer", "2.1.0"));
         assert_eq!(m.authors, ["Ana", "Bo"]);
-        assert_eq!((m.description.as_str(), m.license.as_str()), ("Zooms in.", "MIT"));
+        assert_eq!(m.description, "Zooms in.");
         assert_eq!(m.requires, ["architectury", "geckolib"]);
     }
 
@@ -452,8 +518,6 @@ type = "required"
             "recommends":{"modmenu":"*"},"suggests":{"sodium":"*"}}"#;
         let m = read(&Files { fabric: Some(json.into()), ..Files::default() }).unwrap();
         assert_eq!(m.requires, ["architectury", "geckolib"]);
-        let several = read(&Files { fabric: Some(r#"{"id":"a","license":["MIT","CC0-1.0"]}"#.into()), ..Files::default() });
-        assert_eq!((m.license.as_str(), several.unwrap().license.as_str()), ("", "MIT, CC0-1.0"));
         let none = read(&Files { fabric: Some(r#"{"id":"a"}"#.into()), ..Files::default() }).unwrap();
         assert!(none.requires.is_empty());
     }
@@ -467,8 +531,6 @@ type = "required"
         let neoforge = "[[mods]]\nmodId=\"a\"\ndisplayName=\"Toy\\npub fn x() {}\"\nauthors=\"Ana\\nBo\"\n";
         let m = read(&Files { neoforge: Some(neoforge.into()), ..Files::default() }).unwrap();
         assert_eq!((m.name.as_str(), m.authors[0].as_str()), ("Toy pub fn x() {}", "Ana Bo"));
-        let stated = read(&Files { fabric: Some(r#"{"id":"a","license":"MIT\r\nx"}"#.into()), ..Files::default() }).unwrap();
-        assert_eq!(stated.license, "MIT  x");
     }
 
     #[test]
@@ -477,7 +539,7 @@ type = "required"
             Files { fabric: Some(r#"{"id":"a","environment":"client"}"#.into()), neoforge: Some("x".into()), ..Files::default() };
         let m = read(&both).unwrap();
         assert_eq!((m.loader, m.environment.as_str()), (Loader::Fabric, "client"));
-        let forge = Files { forge: true, ..Files::default() };
+        let forge = Files { forge: Some(String::new()), ..Files::default() };
         assert!(read(&forge).unwrap_err().contains("Forge mod"));
         assert!(read(&Files::default()).is_err());
     }

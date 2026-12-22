@@ -46,8 +46,9 @@ const PERMISSIVE: &[&str] = &[
 const COPYLEFT: &[&str] = &["GPL-", "LGPL-", "AGPL-", "MPL-", "EUPL-", "OSL-", "CC-BY-SA-", "EPL-"];
 
 /// A license's words in lower case, however someone wrote it: `cc-by-nc-4.0` is cc, by, nc, 4, 0.
+/// Words of any alphabet: one Hopper can't read has to stay a word it doesn't know.
 fn words(text: &str) -> Vec<String> {
-    text.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_ascii_lowercase).collect()
+    text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect()
 }
 
 /// `ARR`, `LicenseRef-All-Rights-Reserved`, `All rights reserved`.
@@ -151,10 +152,10 @@ fn portable(stated: &str) -> bool {
 /// for it; None when they agree, or the jar states none. Only for being stricter: what a jar states
 /// never allows anything `typed` doesn't.
 pub fn conflict(stated: &str, typed: &str) -> Option<String> {
-    let all = words(stated);
-    if all.is_empty() {
+    if stated.trim().is_empty() {
         return None;
     }
+    let all = words(stated);
     let refused = || Some(format!("its license is \"{stated}\", so Hopper doesn't port it, whatever --license says"));
     if reserved(&all) || restricted(&all) || all.iter().any(|w| w == "proprietary") {
         return refused();
@@ -165,7 +166,8 @@ pub fn conflict(stated: &str, typed: &str) -> Option<String> {
         return None;
     }
     let parts = parts(short);
-    if !portable(short) && !parts.iter().all(|p| portable(p)) {
+    // Without any words (`?`), it is a license Hopper doesn't know.
+    if all.is_empty() || (!portable(short) && !parts.iter().all(|p| portable(p))) {
         return refused();
     }
     // Of several licenses, `typed` is one, and the others ask for no more than credit.
@@ -261,7 +263,10 @@ mod tests {
         for (stated, typed) in [
             ("", "MIT"),
             ("MIT", "MIT"),
+            (" ", "MIT"),
             ("The MIT License", "mit"),
+            ("MIT (see LICENSE)", "MIT"),
+            ("GNU LGPLv3", "LGPL-3.0-only"),
             ("Apache License, Version 2.0", "Apache-2.0"),
             ("Apache 2", "Apache-2.0"),
             ("BSD 3-Clause", "BSD-3-Clause"),
@@ -299,6 +304,18 @@ mod tests {
             "(see LICENSE)",
             "MIT (see LICENSE for more terms)",
             "Proprietary (see LICENSE)",
+            // Other alphabets are words too.
+            "版权所有",
+            "Все права защищены",
+            "ＡＲＲ",
+            "MIT 禁止转载",
+            "MIT（禁止转载）",
+            "MIT, 版权所有",
+            "MIT (版权所有)",
+            // No words at all, which isn't the same as no license.
+            "?",
+            "-",
+            ",",
         ] {
             assert!(conflict(stated, "MIT").is_some_and(|why| why.contains("whatever --license says")), "{stated}");
         }

@@ -90,14 +90,13 @@ fn check_file(library: &Library, p: modrinth::Project, jar: &[u8], name: &str, p
     let mut report = crate::check_for(library, &p.license, Some(&jar), private).map_err(|e| e.0)?;
     let scan = report.scan.as_ref().ok_or(report.summary.as_str())?;
     let title = if unverified && !scan.name.is_empty() { scan.name.clone() } else { p.title };
-    let conflict = crate::license::conflict(&scan.stated_license, &p.license).filter(|_| unverified);
-    if let Some(why) = conflict {
-        report.summary = format!(
-            "The jar's own {} says {why}. If it is your mod, set its license there and build it again.",
-            scan.loader.metadata_file()
-        );
+    let conflict =
+        scan.stated_licenses.iter().find_map(|s| crate::license::conflict(&s.license, &p.license).map(|why| (s.clone(), why)));
+    if let Some((stated, why)) = conflict.filter(|_| unverified) {
+        report.summary =
+            format!("In the jar, {} says {why}. If it is your mod, set its license there and build it again.", stated.file);
         // The jar's license, not the typed one: that isn't what stopped it.
-        report.license.id = scan.stated_license.clone();
+        report.license.id = stated.license;
         report.license.verdict = crate::license::Verdict::Stop;
         report.license.private = false;
         report.license.reason = report.summary.clone();
@@ -169,11 +168,11 @@ mod tests {
     use crate::builds::{self, Target};
     use std::io::{Cursor, Write};
 
-    /// A made-up jar: its metadata file, a language file, a license text, and `extra` empty classes.
-    fn jar(metadata: (&str, &str), extra: &[&str]) -> Vec<u8> {
+    /// A made-up jar: its metadata file, a language file, a license text, and `extra` files.
+    fn jar(metadata: (&str, &str), extra: &[(&str, &str)]) -> Vec<u8> {
         let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
         let files = [metadata, ("assets/demo/lang/en_us.json", r#"{"key.demo.go":"Go"}"#), ("LICENSE", "Made-up license text")];
-        for (name, text) in files.into_iter().chain(extra.iter().map(|n| (*n, ""))) {
+        for (name, text) in files.into_iter().chain(extra.iter().copied()) {
             z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
             z.write_all(text.as_bytes()).unwrap();
         }
@@ -282,6 +281,63 @@ mod tests {
         assert!(made(typed("GPL-3.0-only"), &fabric(Some("GPL-3.0-only")), false).is_ok());
         // For a file Modrinth has, the license there counts.
         assert!(made(known("MIT"), &fabric(Some("GPL-3.0-only")), false).is_ok());
+    }
+
+    /// A Fabric jar without code around the bundled mod `inner`.
+    fn around(license: Option<&str>, inner: &[u8]) -> Vec<u8> {
+        let license = license.map(|l| format!(r#","license":"{l}""#)).unwrap_or_default();
+        let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, bytes) in
+            [("fabric.mod.json", format!(r#"{{"id":"outer"{license}}}"#).as_bytes()), ("META-INF/jars/demo-core.jar", inner)]
+        {
+            z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(bytes).unwrap();
+        }
+        z.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn a_bundled_mod_that_is_read_counts_with_its_license() {
+        for outer in [None, Some("MIT")] {
+            let refused = made(typed("MIT"), &around(outer, &fabric(Some("ARR"))), false).err().unwrap();
+            assert!(refused.contains("demo-core.jar's fabric.mod.json says its license is \"ARR\""), "{refused}");
+            assert!(made(typed("MIT"), &around(outer, &fabric(Some("GPL-3.0-only"))), false).is_err());
+            for inner in [None, Some("MIT")] {
+                assert!(made(typed("MIT"), &around(outer, &fabric(inner)), false).is_ok());
+            }
+        }
+        // The outer jar's own still counts, and so does a file for another loader in the bundled mod.
+        assert!(made(typed("MIT"), &around(Some("ARR"), &fabric(Some("MIT"))), false).is_err());
+        let both = jar(("fabric.mod.json", r#"{"id":"demo"}"#), &[("META-INF/neoforge.mods.toml", "license=\"ARR\"")]);
+        assert!(made(typed("MIT"), &around(None, &both), false).is_err());
+    }
+
+    #[test]
+    fn the_licenses_of_all_metadata_files_count() {
+        let toml = "license=\"All Rights Reserved\"\n[[mods]]\nmodId=\"demo\"\n";
+        for file in ["META-INF/neoforge.mods.toml", "META-INF/mods.toml"] {
+            for json in [r#"{"id":"demo"}"#, r#"{"id":"demo","license":"MIT"}"#] {
+                let refused = made(typed("MIT"), &jar(("fabric.mod.json", json), &[(file, toml)]), false).err().unwrap();
+                assert!(refused.contains(&format!("{file} says its license is")), "{refused}");
+                let open = toml.replace("All Rights Reserved", "MIT");
+                assert!(made(typed("MIT"), &jar(("fabric.mod.json", json), &[(file, &open)]), false).is_ok());
+            }
+        }
+    }
+
+    #[test]
+    fn a_license_that_is_not_text_is_refused() {
+        for license in [r#"{"id":"ARR"}"#, r#"[{"id":"ARR"}]"#, r#"{"id":"MIT"}"#, r#"{"MIT":""}"#, r#"["MIT",{}]"#, "5", "null"]
+        {
+            let json = format!(r#"{{"id":"demo","license":{license}}}"#);
+            assert!(made(typed("MIT"), &jar(("fabric.mod.json", &json), &[]), false).is_err(), "{license}");
+        }
+        let mods = "[[mods]]\nmodId=\"demo\"\nlicense=\"All Rights Reserved\"\n";
+        for toml in [mods.to_string(), format!("license=\"MIT\"\n{mods}")] {
+            assert!(made(typed("MIT"), &jar(("META-INF/neoforge.mods.toml", &toml), &[]), false).is_err(), "{toml}");
+        }
+        let list = jar(("fabric.mod.json", r#"{"id":"demo","license":["MIT"]}"#), &[]);
+        assert!(made(typed("MIT"), &list, false).is_ok());
     }
 
     #[test]
