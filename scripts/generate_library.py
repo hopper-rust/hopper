@@ -290,11 +290,15 @@ def related(member, call):
 # Methods a description names in passing, though the call does something else: `block_state_id` says
 # it is never `Block.getId`'s number. Read the SDK before taking one out.
 IN_PASSING = {
-    "Block#getId", "Entity#createCommandSourceStackForNameResolution", "Entity#handleEntityEvent",
-    "GameType#updatePlayerAbilities", "ItemStack#useOn", "LivingEntity#aiStep", "LivingEntity#tickEffects",
-    "LivingEntity#useItemRemaining", "LocalPlayer#isControlledCamera", "Player#attack", "Player#getDestroySpeed",
-    "Player#giveExperiencePoints", "Window#calculateScale",
+    "Block#getId", "Entity#createCommandSourceStackForNameResolution", "Entity#getDismountLocationForPassenger",
+    "Entity#handleEntityEvent", "Entity#mainSupportingBlockPos", "GameType#updatePlayerAbilities", "ItemStack#useOn",
+    "LivingEntity#aiStep", "LivingEntity#hasLineOfSight", "LivingEntity#tickEffects", "LivingEntity#useItemRemaining",
+    "LocalPlayer#isControlledCamera", "Player#attack", "Player#getDestroySpeed", "Player#giveExperiencePoints",
+    "Player#tryToStartFallFlying", "Window#calculateScale",
 }
+
+
+CLIENT_PLAYERS = {"net.minecraft.client.player.LocalPlayer", "net.minecraft.client.player.AbstractClientPlayer"}
 
 
 def cited(crates, sdk, game):
@@ -426,11 +430,15 @@ def function_entries(h_cited, s_cited, s_calls, game, keys):
 
         simple = cls.rsplit(".", 1)[1].replace("$", "-")
         path = "generated/minecraft/" + f"{snake(simple)}-{snake(member)}".replace("_", "-").replace("--", "-")
-        aliases = [f"{r}#{member}" for r in game.receivers(cls, member) if not covered(r, member)]
         # Only what a function cites: a description that doesn't mention a method is no proof
         # the API can't do it, so a method only Sunrise cites gets no entry.
         if not h:
             continue
+        # A server-only function answers false or None on a client, so it is no answer for the
+        # client's own player types: LocalPlayer's hand entry is.
+        server_only = " ".join(h[1]).strip().startswith("Side: server.")
+        aliases = [f"{r}#{member}" for r in game.receivers(cls, member)
+                   if not covered(r, member) and not (server_only and r in CLIENT_PLAYERS)]
         sunrise = None
         if not s:
             # Sunrise cites nothing for it: the same function, or none if Sunrise lacks it.
