@@ -1,0 +1,15 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.client.renderer.ShaderManager"
+
+[to]
+hook = "mod_post_effects"
+
+[info]
+status = "partial"
+notes = "No ShaderManager to call: shader files load from your assets. To run a post chain (assets/<namespace>/post_effect/), push ModPostEffect::new(id, params) into event.effects in mod_post_effects every frame you want it; the namespace must be yours, and it runs after the world, before the HUD. A shader for your own world drawing is a RenderPipeline (register_render_pipelines)."
+since_api = "0.2"
+
+[sunrise]
+api = "PlayerRef::add_post_effect"
+notes = "No ShaderManager to call: shader files load from your assets. On the server, player.add_post_effect(host, &id) turns a post chain (assets/<namespace>/post_effect/) on for a player. A client can't switch one on whenever it likes (register_entity_spectator_shaders ties one to spectating an entity type); it can record its own passes in frame_graph_setup, or draw with a RenderPipeline (register_render_pipelines)."
