@@ -217,6 +217,8 @@ function render(c, picked) {
   }
   const judged = el("div", "judged"), says = el("div", "says");
   says.append(el("div", "verdict v-" + on.verdict, VERDICT[on.verdict] || on.verdict), el("p", "plain", meaning(r, on, GAMES[game])));
+  const maybe = r.scan && r.scan.bundled_maybe || [];
+  if (maybe.length) says.append(el("p", "small", "Part of this mod may not have been read, so the result can be off: " + maybe.join(", ") + "."));
   judged.append(says);
   card.append(judged);
   if (ported) card.append(knownMeter(r.scan, on.mapped, GAMES[game], judged), portButton(c, !!r.private, game));

@@ -137,6 +137,9 @@ fn print(title: &str, file: Option<&str>, report: &Report, game: hopper_core::bu
         if !unread.is_empty() {
             println!("  bundles (not checked): {}", unread.join(", "));
         }
+        if !s.bundled_maybe.is_empty() {
+            println!("  part of this mod may not have been read: {}", s.bundled_maybe.join(", "));
+        }
         if s.obfuscated {
             println!("  obfuscated");
         }
