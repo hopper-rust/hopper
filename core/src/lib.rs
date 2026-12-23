@@ -1089,7 +1089,10 @@ mod tests {
         };
         assert!(!read("wynntils", "com_wynntils_hades_hades", "hades-0.6.0.jar"));
         assert!(!read("wynntils", "com_wynntils_hades", "hades-0.6.0.jar"));
-        assert!(!read("wynntils", "io_github_wynntils_hades", "hades-0.6.0.jar"));
+        for host in ["io_github", "com_github", "io_gitlab", "com_gitlab"] {
+            assert!(!read("wynntils", &format!("{host}_wynntils_hades"), "hades-0.6.0.jar"), "{host}");
+            assert!(read("wynntils", &format!("{host}_someone_wynntils_hades"), "hades-0.6.0.jar"), "{host}");
+        }
         assert!(!read("config", "com_typesafe_config", "config-1.4.3.jar"));
         assert!(!read("demo", "net_example_demo_common", "renamed.jar"));
         // The jar's name, or a group of the mod's own.

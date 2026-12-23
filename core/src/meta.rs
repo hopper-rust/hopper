@@ -137,15 +137,25 @@ impl Minecraft {
 
     /// The newest version written in it that it holds: `1.21.11` in `>=1.21.11 <1.22`.
     fn named(&self) -> Option<String> {
+        self.versions().into_iter().find(|v| self.holds(v))
+    }
+
+    /// The versions written in it, newest first: the first [`MAX_NAMED`] different ones.
+    fn versions(&self) -> Vec<String> {
         let text = match self {
             Minecraft::Fabric(dependency) => dependency.to_string(),
             Minecraft::NeoForge(ranges) => ranges.join(" "),
         };
-        let versions = text.split(|c: char| !c.is_ascii_digit() && c != '.').map(|v| v.trim_matches('.'));
-        let held = versions.filter(|v| v.contains('.') && self.holds(v));
-        held.max_by(|a, b| compare(&numbers(a).0, &numbers(b).0)).map(str::to_string)
+        let written = text.split(|c: char| !c.is_ascii_digit() && c != '.').map(|v| v.trim_matches('.'));
+        let mut versions: Vec<_> = written.filter(|v| v.contains('.')).map(|v| (numbers(v).0, v)).collect();
+        versions.sort_by(|(a, _), (b, _)| compare(b, a));
+        versions.dedup_by(|(a, _), (b, _)| compare(a, b).is_eq());
+        versions.into_iter().take(MAX_NAMED).map(|(_, v)| v.to_string()).collect()
     }
 }
+
+/// How many of the versions a mod names are tried.
+const MAX_NAMED: usize = 16;
 
 /// Reads a mod's metadata file (`text`, the one [`Loader::metadata_file`] names). None when it can't be
 /// read.
@@ -228,7 +238,8 @@ fn part_of(own: &str, inner: &Bundled, jar: &str) -> bool {
     }
     // A group of the mod's own (`me.towdium.jecharacters`), not its author's, who can have the same name
     // (`com.wynntils`, `io.github.wynntils`).
-    let author = if group.starts_with("io_github_") || group.starts_with("com_github_") { 3 } else { 2 };
+    let hosts = ["io_github_", "com_github_", "io_gitlab_", "com_gitlab_"];
+    let author = if hosts.iter().any(|host| group.starts_with(host)) { 3 } else { 2 };
     group.strip_suffix(&own).is_some_and(|before| before.ends_with('_') && before.matches('_').count() >= author)
 }
 
@@ -530,6 +541,22 @@ fn predicate(p: &str, game: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_some_of_the_versions_a_mod_names_are_tried() {
+        let same = |range: &str| vec![range.to_string(); 7000];
+        let different = |before: &str, after: &str| (0..7000).map(|i| format!("{before}1.{i}{after}")).collect::<Vec<_>>();
+        let fabric = |all: Vec<String>| Minecraft::Fabric(all.into());
+        let neoforge = |all: Vec<String>| Minecraft::NeoForge(vec![all.join(",")]);
+        for all in [fabric(same("<1.1")), neoforge(same("(,1.1)"))] {
+            assert_eq!(all.versions(), ["1.1"]);
+        }
+        for all in [fabric(different("<", "")), neoforge(different("(,", ")"))] {
+            let versions = all.versions();
+            assert_eq!((versions.len(), versions[0].as_str()), (MAX_NAMED, "1.6999"));
+        }
+        assert_eq!(fabric(vec![">=1.21.9 <1.22".into(), "~1.21.11".into()]).named().as_deref(), Some("1.21.11"));
+    }
 
     #[test]
     fn reads_minecraft_dependencies() {
