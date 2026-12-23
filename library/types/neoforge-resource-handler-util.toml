@@ -1,0 +1,15 @@
+[from]
+loader = "neoforge"
+class = "net.neoforged.neoforge.transfer.ResourceHandlerUtil"
+
+[to]
+api = "mod_api::move_resources"
+
+[info]
+status = "partial"
+notes = "move is move_resources(host, &from, &to, filter, max, tx) with two Capability handlers, inside host.transaction. There is no moveFirst, extractFirst or insertStacking: loop over size(host), resource(host, i) and call extract and insert yourself (insert_any tries every index from 0, not filled ones first). Server side."
+since_api = "0.2"
+
+[sunrise]
+api = "mod_api::content::resource_util"
+notes = "content::resource_util has them: move_resources(host, from, to, filter, max, Some(tx)) is move, move_first is moveFirst, extract_first(host, handler, filter, amount, Some(tx)) is extractFirst and insert_stacking(host, handler, &resource, amount, Some(tx)) is insertStacking. They return Results. tx is the open host.transaction's, or None to open one. Server side."

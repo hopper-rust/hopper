@@ -1,0 +1,15 @@
+[from]
+loader = "neoforge"
+class = "net.neoforged.neoforge.common.data.GlobalLootModifierProvider"
+
+[to]
+rust = "a hook that changes the drops"
+
+[info]
+status = "partial"
+notes = "Data generation runs when the original is built, and nothing in the SDK reads the data/<id>/loot_modifiers/ files it wrote. Read them for the conditions and items, and make the change in code: loot_drops (block and mob drops), container_loot_filled (chests), item_fished (fishing) or loot_table_load (edit the table's JSON)."
+since_api = "0.2"
+
+[sunrise]
+api = "Registrar::register_global_loot_modifier_serializer"
+notes = "Data generation runs when the original is built: ship the data/<id>/loot_modifiers/ files it wrote. neoforge:add_table is built in; for your own modifier types, register a GlobalLootModifierSerializer with r.register_global_loot_modifier_serializer(name, serializer) in register."

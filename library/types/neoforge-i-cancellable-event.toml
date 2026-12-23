@@ -1,0 +1,14 @@
+[from]
+loader = "neoforge"
+class = "net.neoforged.bus.api.ICancellableEvent"
+
+[to]
+rust = "return Flow::Cancel"
+
+[info]
+status = "partial"
+notes = "setCanceled(true) is returning Flow::Cancel from a hook that returns Flow; a hook that returns nothing can't be cancelled. To act after another mod cancelled, mark the method #[listener(receive_cancelled)]: the event's cancel field (cancel, canceled or cancelled) says whether it is (isCanceled), and you may set it back to false. Events a mod declares itself have no bus here: use your own return value."
+since_api = "0.2"
+
+[sunrise]
+notes = "setCanceled(true) is returning Flow::Cancel from a hook that returns Flow; a hook that returns nothing can't be cancelled. To act after another mod cancelled, mark the method #[listener(receive_cancelled)]: the event's cancel field (cancel, canceled or cancelled) says whether it is (isCanceled), and you may set it back to false. For your own event, declare it cancellable (#[event(..., cancellable)] with a cancelled field) and its listeners return Flow."
