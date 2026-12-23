@@ -16,7 +16,7 @@
   <a href="https://github.com/hopper-rust/hopper/actions/workflows/check.yml"><img src="https://github.com/hopper-rust/hopper/actions/workflows/check.yml/badge.svg" alt="Check"></a>
   <a href="https://discord.gg/kKqTbptz2T"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="Discord"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-d2602a" alt="MIT license"></a>
-  <img src="https://img.shields.io/badge/AI-none%2C%20plain%20rules-3a3d42" alt="No AI: plain rules">
+  <img src="https://img.shields.io/badge/runs%20on-plain%20rules-3a3d42" alt="Runs on plain rules">
 </p>
 
 <p align="center">
@@ -94,7 +94,7 @@ cargo run -q -p hopper-cli -- convert path/to/mod/src   # try the converter's ru
   <tr>
     <td align="center"><b>Honest output</b><br><sub>Hopper always says what wasn't ported. A project with TODOs is a start, not a finished mod.</sub></td>
     <td align="center"><b>Test in game</b><br><sub>A port is tested in game before it goes to the Horizon mod registry.</sub></td>
-    <td align="center"><b>No AI inside</b><br><sub>A library written by people and generated from the SDKs, and a rulebook. Nothing is sent to an AI model.</sub></td>
+    <td align="center"><b>Runs without AI</b><br><sub>A library and a rulebook: nothing is sent to an AI model. AI coding tools help write them, and entries are checked against the SDKs.</sub></td>
   </tr>
 </table>
 
