@@ -5,9 +5,13 @@ member = "pose"
 aliases = ["net.minecraft.client.gui.GuiGraphics#pose", "net.minecraft.client.gui.DrawContext#getMatrices"]
 
 [to]
-host = "draw (no pose stack)"
+host = "draw.push_translation / draw.text_scaled"
 
 [info]
 status = "partial"
-notes = "GUI drawing has no pose stack to translate or scale: work positions out in the mod. Moving is easy that way; drawing text bigger or smaller has no call."
+notes = "No matrices, but the draw context can move and scale. pushMatrix, translate and popMatrix are draw.push_translation(), draw.translate([x, y]) and draw.pop_translation() (up to eight saved; pop what you push). Bigger or smaller text is draw.text_scaled(text, at, argb, shadow, scale), and an item icon takes its size in draw.item_stack(stack, at, size). Nothing scales or turns everything you draw: work out those sizes in the mod."
 since_api = "0.2"
+
+[sunrise]
+host = "draw.draw_gui"
+notes = "draw.draw_gui(&mut |canvas| { ... }) lends a GuiCanvas, and canvas.scope(&[PoseOp::Translate(x, y), PoseOp::Scale(2.0, 2.0)], None, &mut |canvas| { ... }) draws inside a changed pose: that replaces pushMatrix, the moves, scales and turns (PoseOp::Rotate, in radians), and popMatrix. The pose is back when the scope ends. For one bigger or smaller line, draw.text_scaled(text, at, scale, argb, shadow) is enough."
