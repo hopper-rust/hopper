@@ -1,0 +1,16 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.client.Minecraft"
+member = "getShaderManager"
+
+[to]
+hook = "mod_post_effects"
+
+[info]
+status = "partial"
+notes = "No ShaderManager or PostChain objects. Put your post effect in assets/<mod id>/post_effect/ and ask for it each frame: in mod_post_effects, push ModPostEffect::new(id, [f32; 4]). It must be in your own namespace, and draws after the world, before the HUD."
+since_api = "0.2"
+
+[sunrise]
+api = "PlayerRef::add_post_effect"
+notes = "No ShaderManager or PostChain objects, and no per-frame client request. Server side, player.add_post_effect(host, &id) turns on a post effect (assets/<namespace>/post_effect/) for that player, and player.remove_post_effect(host, &id) turns it off."
