@@ -129,8 +129,8 @@ pub struct Scan {
     /// Mixins into another mod's classes (or the mod's own): compatibility patches, needed only next to
     /// that other mod, so they don't count towards the verdict. `Class#method`.
     pub compat_mixins: Vec<String>,
-    /// The other mods this one can't run without, from its metadata. They don't change the
-    /// verdict: Hopper only says the port needs something in their place.
+    /// The other mods this one can't run without, from its metadata. The port needs something in their
+    /// place, so with one the library doesn't map, the verdict is partial at best.
     pub requires: Vec<RequiredMod>,
 }
 
@@ -558,7 +558,12 @@ fn judge(scan: &Scan, mapped: &[Mapped], game: Target) -> (Overall, String) {
         summary += &format!(" Something it does has no {} API yet.", game.name());
         Overall::NeedsAPerson
     } else if known * 10 >= total * 9 && minor == 0 {
-        Overall::Easy
+        if scan.requires.iter().any(|r| !r.known) {
+            summary += " It can't run without another mod Hopper doesn't check, so it isn't easy.";
+            Overall::Partial
+        } else {
+            Overall::Easy
+        }
     } else if known * 10 >= total * 6 {
         Overall::Partial
     } else {
@@ -903,7 +908,7 @@ mod tests {
     }
 
     #[test]
-    fn lists_required_mods_and_leaves_the_verdict_alone() {
+    fn lists_the_mods_a_mod_requires() {
         let code = || ("demo/Main.class", class("demo/Main", "getInstance"));
         let with = jar(&[("fabric.mod.json", requiring("demo", &["minecraft", "geckolib", "cloth-config"])), code()]);
         let without = jar(&[("fabric.mod.json", requiring("demo", &["minecraft"])), code()]);
@@ -912,8 +917,39 @@ mod tests {
         let found: Vec<(&str, bool)> = with.requires.iter().map(|r| (r.id.as_str(), r.known)).collect();
         assert_eq!(found, [("cloth-config", true), ("geckolib", false)]);
         assert!(without.requires.is_empty());
-        let verdict = |s: &Scan| judge(s, &s.mapped, Target::Horizon);
-        assert_eq!(verdict(&with), verdict(&without));
+    }
+
+    #[test]
+    fn a_mod_that_requires_an_unknown_mod_is_not_easy() {
+        let row = |status| Mapped {
+            entry: String::new(),
+            fabric: String::new(),
+            horizon: String::new(),
+            status,
+            minor: false,
+            notes: String::new(),
+            via: "call",
+        };
+        let judged = |partial: usize, missing: usize, unknown: usize, requires: &[(&str, bool)]| {
+            let mut scan = Scan::default();
+            scan.mapped.extend((0..partial).map(|_| row(Status::Partial)));
+            scan.mapped.extend((0..missing).map(|_| row(Status::Missing)));
+            scan.unknown.extend((0..unknown).map(|_| Unknown { class: String::new(), members: vec![] }));
+            scan.requires.extend(requires.iter().map(|&(id, known)| RequiredMod { id: id.into(), known }));
+            let [horizon, sunrise] = Target::ALL.map(|t| judge(&scan, &scan.mapped, t));
+            assert_eq!(horizon.0, sunrise.0);
+            horizon
+        };
+        let (known, other) = (("cloth-config", true), ("geckolib", false));
+        assert_eq!(judged(9, 0, 1, &[]).0, Overall::Easy);
+        assert_eq!(judged(9, 0, 1, &[known]).0, Overall::Easy);
+        let (verdict, summary) = judged(9, 0, 1, &[known, other]);
+        assert_eq!(verdict, Overall::Partial);
+        assert!(summary.ends_with("It can't run without another mod Hopper doesn't check, so it isn't easy."), "{summary}");
+        // The other verdicts stay as they are.
+        for (partial, missing, unknown) in [(7, 0, 3), (3, 0, 7), (9, 1, 0), (0, 0, 0)] {
+            assert_eq!(judged(partial, missing, unknown, &[other]), judged(partial, missing, unknown, &[]));
+        }
     }
 
     #[test]

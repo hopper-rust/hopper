@@ -244,11 +244,8 @@ function render(c, picked) {
     if (read.length) st.append(el("span", "", "read from " + counted(read.length, "bundled jar") + ": " + read.join(", ")));
     if (s.bundled.length > read.length) st.append(el("span", "", "bundles " + counted(s.bundled.length - read.length, "jar") + " (not checked)"));
     more.append(st);
-    const other = (s.requires || []).filter((x) => !x.known).map((x) => x.id);
-    if (other.length) {
-      card.append(el("p", "notes section", "This mod also requires other mods: " + other.join(", ") +
-        ". Hopper doesn't check what it uses of them, and the verdict doesn't count them. A port needs something in their place."));
-    }
+    const other = unknownMods(r);
+    if (other.length && !onlyOthers(r, on)) card.append(el("p", "notes section", needs(other).replace("But it", "This mod") + " The verdict is never better than Partial."));
     card.append(detailsButton(more), more);
 
     more.append(el("h3", "", "Maps to " + GAMES[game] + " (" + on.mapped.length + ")"));
@@ -347,7 +344,17 @@ function meaning(r, on, game) {
     const what = game + " can't " + shown.join(", ").replace(/, ([^,]*)$/, " or $1") + " yet.";
     if (works / total >= 0.6) return "Hopper knows most of it, but " + what;
   }
+  if (onlyOthers(r, on)) return "Hopper knows almost everything this mod uses itself. " + needs(unknownMods(r));
   return MEANING[on.verdict] || "";
+}
+// The mods this one can't run without that the library doesn't map.
+const unknownMods = (r) => (r.scan && r.scan.requires || []).filter((x) => !x.known).map((x) => x.id);
+const needs = (ids) => "But it can't run without " + ids.join(", ").replace(/, ([^,]*)$/, " and $1") +
+  (ids.length === 1 ? ", another mod Hopper doesn't check. A port needs something in its place." : ", other mods Hopper doesn't check. A port needs something in their place.");
+// Whether those mods are all that keeps this one from being easy.
+function onlyOthers(r, on) {
+  if (on.verdict !== "partial" || !unknownMods(r).length || on.mapped.some((m) => m.status === "missing")) return false;
+  return on.mapped.length * 10 >= (on.mapped.length + r.scan.unknown.length + r.scan.unknown_mixins.length) * 9;
 }
 function knownMeter(s, mapped, game, judged) {
   const same = mapped.filter((m) => m.status === "direct").length;
