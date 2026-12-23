@@ -1,0 +1,17 @@
+[from]
+loader = "fabric"
+class = "net.fabricmc.fabric.api.networking.v1.ServerConfigurationConnectionEvents"
+member = "CONFIGURE"
+aliases = ["net.fabricmc.fabric.api.networking.v1.ServerConfigurationConnectionEvents", "net.fabricmc.fabric.api.networking.v1.ServerConfigurationConnectionEvents$Configure"]
+
+[to]
+hook = "player_logged_in"
+
+[info]
+status = "partial"
+notes = "No hook runs while a connection is still configuring, and no call sends to it. Send what you sent here in player_logged_in, with a play payload: the player is then in the world, so a client must cope with getting it after joining."
+since_api = "0.2"
+
+[sunrise]
+hook = "register_configuration_tasks"
+notes = "register_configuration_tasks: event.register(task) gives this connection a task of yours (a ConfigurationTask). Its start sends with context.send_payload(host, &id, bytes) and calls context.finish(), or waits for the client's answer. event.connection.has_channel(host, &id) is canSend. It runs for every client, vanilla ones too."
