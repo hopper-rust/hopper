@@ -478,10 +478,15 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS \"AS IS\" AN
         passes("MIT", &[("LICENSE", "Made-up license text. ARR, says the pirate.")]);
         // Only license files, in the top folder.
         passes("MIT", &[("README.md", CLOSED), ("docs/LICENSE", CLOSED), ("LicenseScreen.class", CLOSED)]);
-        // The mod has code, so the bundled jar isn't read: it is a library with its own license.
-        let library = with_files(None, &[("LICENSE", CLOSED)]);
-        let around = with_files(None, &[("META-INF/jars/library.jar", library)]);
+        // The mod has code and the bundled jar is another mod, so it isn't read: it has its own license.
+        let other = jar(("fabric.mod.json", r#"{"id":"other"}"#), &[("LICENSE.txt", CLOSED)]);
+        let around = with_files(None, &[("META-INF/jars/other.jar", other)]);
         assert!(made(typed("MIT"), &around, false).is_ok());
+        // A part of the mod is read, so its license file counts.
+        let part = jar(("fabric.mod.json", r#"{"id":"demo-common"}"#), &[("LICENSE.txt", CLOSED)]);
+        let around = with_files(None, &[("META-INF/jars/common.jar", part)]);
+        let refused = made(typed("MIT"), &around, false).err().unwrap();
+        assert!(refused.contains("common.jar's LICENSE.txt"), "{refused}");
         // For a file Modrinth has, the license there counts.
         assert!(made(known("MIT"), &with_files(None, &[("LICENSE", CLOSED)]), false).is_ok());
     }

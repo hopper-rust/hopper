@@ -108,13 +108,16 @@ pub struct Scan {
     pub mixins: usize,
     /// Jars bundled inside (jar-in-jar).
     pub bundled: Vec<String>,
-    /// The bundled jars read as the mod: only when the jar has no code of its own, the copy for
-    /// the newest Horizon build's Minecraft and the jars shared by every copy.
+    /// The bundled jars read as the mod (see [`meta::Parts`]): the mod's own parts, or, when the jar
+    /// has no code of its own, its copy for one Minecraft version and the jars shared by every copy.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub bundled_read: Vec<String>,
     /// Where each of those is in the jar's list of files.
     #[serde(skip)]
     pub bundled_at: Vec<usize>,
+    /// Bundled jars that weren't read, though their names say they might be part of the mod.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bundled_maybe: Vec<String>,
     pub obfuscated: bool,
     /// One row per library entry the mod uses.
     pub mapped: Vec<Mapped>,
@@ -327,10 +330,9 @@ impl Reading {
         }
     }
 
-    /// Reads a bundled jar's classes when its metadata says it is a mod for `loader` and for `game`
-    /// (or for any game). False when it isn't: a library, or a copy of the mod for another
-    /// Minecraft.
-    fn bundled(&mut self, name: &str, jar: &[u8], loader: meta::Loader, game: &str, limits: &Limits) -> bool {
+    /// Reads a bundled jar's classes when `parts` says it is read as the mod. False when it isn't: a
+    /// library, another mod, or a copy for another Minecraft.
+    fn bundled(&mut self, name: &str, jar: &[u8], loader: meta::Loader, parts: &meta::Parts, limits: &Limits) -> bool {
         let Ok(mut zip) = limits.open(Cursor::new(jar)) else { return false };
         let mut text = |file: &str| {
             let bytes = zip.by_name(file).ok().map(|f| limits.metadata(file, f))?;
@@ -338,7 +340,7 @@ impl Reading {
             Some(bytes.ok().and_then(|b| String::from_utf8(b).ok()).unwrap_or("?".into()))
         };
         let Some(main) = text(loader.metadata_file()) else { return false };
-        let Some(own) = meta::bundled(loader, &main, game) else { return false };
+        let Some(own) = parts.read(&main) else { return false };
         // Read as the mod, so its licenses count as the mod's: those for other loaders too.
         let mut files = meta::Files::default();
         for file in ["fabric.mod.json", "META-INF/neoforge.mods.toml", "META-INF/mods.toml"] {
@@ -381,6 +383,7 @@ fn scan_within(library: &Library, jar: &[u8], limits: &Limits) -> Result<Scan, C
     let mut files = meta::Files::default();
     let mut inner: Vec<(String, usize)> = Vec::new();
     let loader = meta::loader_in(&zip).unwrap_or_default();
+    let own_code = mod_page::own_code(&zip);
 
     for i in 0..zip.len() {
         let file = zip.by_index(i).map_err(|e| CheckError(limits.check().err().unwrap_or(e.to_string())))?;
@@ -400,18 +403,14 @@ fn scan_within(library: &Library, jar: &[u8], limits: &Limits) -> Result<Scan, C
             read.class(&limits.unpack(file, MAX_FILE).map_err(|e| unreadable(&name, e))?, limits);
         }
     }
-    // A jar with no code of its own that bundles the mod: one copy per Minecraft version, often
-    // with a shared core. The copy for the newest Horizon build's game and the shared jars are
-    // read as the mod.
-    if read.classes == 0 {
-        let game = &builds::newest(builds::Target::Horizon).game;
-        for (name, i) in inner {
-            let file = zip.by_index(i).map_err(|e| CheckError(limits.check().err().unwrap_or(e.to_string())))?;
-            let jar = limits.unpack(file, u64::MAX).map_err(|e| unreadable(&name, e))?;
-            if read.bundled(&name, &jar, loader, game, limits) {
-                scan.bundled_read.push(name);
-                scan.bundled_at.push(i);
-            }
+    // The mod's code can be in the jars it bundles, all of it or a part.
+    let parts = meta::Parts::of(loader, own_code, files.of(loader).unwrap_or_default());
+    for (name, i) in inner {
+        let file = zip.by_index(i).map_err(|e| CheckError(limits.check().err().unwrap_or(e.to_string())))?;
+        let jar = limits.unpack(file, u64::MAX).map_err(|e| unreadable(&name, e))?;
+        if read.bundled(&name, &jar, loader, &parts, limits) {
+            scan.bundled_read.push(name);
+            scan.bundled_at.push(i);
         }
     }
     limits.check().map_err(CheckError)?;
@@ -428,6 +427,11 @@ fn scan_within(library: &Library, jar: &[u8], limits: &Limits) -> Result<Scan, C
     scan.loader = meta.loader;
     scan.mod_id = meta.id;
     scan.name = meta.name;
+    // When a part was read, the rest are its copies for other Minecraft versions or other mods.
+    if own_code && scan.bundled_read.is_empty() {
+        let maybe = |jar: &&String| meta::maybe_part_of(&scan.mod_id, &scan.name, jar);
+        scan.bundled_maybe = scan.bundled.iter().filter(maybe).cloned().collect();
+    }
     scan.version = meta.version;
     scan.environment = meta.environment;
     requires.extend(meta.requires);
@@ -1007,6 +1011,93 @@ mod tests {
         assert!(scan.bundled_read.is_empty());
         assert_eq!(scan.bundled, ["other-mod.jar"]);
         assert_eq!(members(&scan), ["getInstance"]);
+    }
+
+    /// A bundled jar with one class that uses `uses`.
+    fn part(metadata: Option<Vec<u8>>, uses: &str) -> Vec<u8> {
+        let code = ("p/Part.class", class("p/Part", uses));
+        jar(&metadata.map(|m| ("fabric.mod.json", m)).into_iter().chain([code]).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn a_mods_own_bundled_part_is_read_next_to_its_code() {
+        let generated = |id: &str| format!(r#"{{"id":"{id}","custom":{{"fabric-loom:generated":true}}}}"#).into_bytes();
+        let with_code = jar(&[
+            ("fabric.mod.json", br#"{"id":"demo_mod","name":"Demo"}"#.to_vec()),
+            ("demo/Main.class", class("demo/Main", "getInstance")),
+            // `-` and `_` are the same; the build tool puts the author's group in front.
+            ("META-INF/jars/common.jar", part(Some(mod_json("demo-mod-common", None)), "commonName")),
+            ("META-INF/jars/client.jar", part(Some(generated("com_example_demo-mod-client")), "clientName")),
+            // Other mods, whatever their names, versions and packages, and a library.
+            ("META-INF/jars/demo.jar", part(Some(mod_json("demo", None)), "demoName")),
+            ("META-INF/jars/demo-models.jar", part(Some(mod_json("demo-models", None)), "modelsName")),
+            ("META-INF/jars/for-demo.jar", part(Some(mod_json("addon-demo-mod", None)), "addonName")),
+            ("META-INF/jars/battery.jar", part(Some(generated("net_example_battery")), "batteryName")),
+            ("META-INF/jars/demo-mod-library.jar", part(None, "libraryName")),
+        ]);
+        let slim = mod_page::slim(Cursor::new(&with_code)).unwrap();
+        for jar in [&with_code, &slim] {
+            let scan = scan(&Library::default(), jar).unwrap();
+            assert_eq!(scan.bundled_read, ["common.jar", "client.jar"]);
+            assert_eq!((scan.classes, scan.bundled.len(), scan.mod_id.as_str()), (3, 7, "demo_mod"));
+            assert_eq!(members(&scan), ["clientName", "commonName", "getInstance"]);
+            assert!(scan.bundled_maybe.is_empty());
+        }
+    }
+
+    #[test]
+    fn the_part_for_the_jars_own_minecraft_is_read() {
+        // Each target's newest build plays another Minecraft; the site checks files for either.
+        for (outer, read) in [("~26.3", "old.jar"), (">=26.3", "new.jar"), ("~26.4", "new.jar"), ("~26.2", "older.jar")] {
+            for code in [true, false] {
+                let mut files = vec![
+                    ("fabric.mod.json", mod_json("demo", Some(outer))),
+                    ("META-INF/jars/older.jar", part(Some(mod_json("demo-a", Some("~26.2"))), "olderName")),
+                    ("META-INF/jars/old.jar", part(Some(mod_json("demo-b", Some("~26.3"))), "oldName")),
+                    ("META-INF/jars/new.jar", part(Some(mod_json("demo-c", Some("~26.4"))), "newName")),
+                ];
+                if code {
+                    files.push(("demo/Main.class", class("demo/Main", "getInstance")));
+                }
+                let whole = jar(&files);
+                let slim = mod_page::slim(Cursor::new(&whole)).unwrap();
+                for jar in [&whole, &slim] {
+                    assert_eq!(scan(&Library::default(), jar).unwrap().bundled_read, [read], "{outer}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn says_when_an_unread_jar_may_be_part_of_the_mod() {
+        let with = |bundled: &str, inner: Vec<u8>| {
+            let name = format!("META-INF/jars/{bundled}");
+            let own = br#"{"id":"demo_dummy","name":"Demo Mod"}"#.to_vec();
+            let whole = jar(&[("fabric.mod.json", own), ("d/D.class", class("d/D", "getInstance")), (&name, inner)]);
+            let slim = mod_page::slim(Cursor::new(&whole)).unwrap();
+            let [a, b] = [&whole, &slim].map(|jar| scan(&Library::default(), jar).unwrap().bundled_maybe);
+            assert_eq!(a, b);
+            a
+        };
+        assert_eq!(with("DemoMod-1.0-mod.jar", part(None, "x")), ["DemoMod-1.0-mod.jar"]);
+        assert!(with("battery-2.1.0.jar", part(None, "x")).is_empty());
+        assert!(with("demo-mod-common.jar", part(Some(mod_json("demo-dummy-common", None)), "x")).is_empty());
+    }
+
+    #[test]
+    fn a_neoforge_mods_own_part_is_read_next_to_its_code() {
+        let with_code = jar(&[
+            ("META-INF/neoforge.mods.toml", neoforge_toml("demo", "")),
+            ("demo/Main.class", class("demo/Main", "getInstance")),
+            ("META-INF/jarjar/mod.jar", neoforge_copy("demo", "[26,)", &[], &[("d/D.class", class("d/D", "getWindow"))])),
+            ("META-INF/jarjar/lib.jar", neoforge_copy("demolib", "[26,)", &[], &[("l/L.class", class("l/L", "libName"))])),
+        ]);
+        let slim = mod_page::slim(Cursor::new(&with_code)).unwrap();
+        for jar in [&with_code, &slim] {
+            let scan = scan(&Library::default(), jar).unwrap();
+            assert_eq!(scan.bundled_read, ["mod.jar"]);
+            assert_eq!(members(&scan), ["getInstance", "getWindow"]);
+        }
     }
 
     fn neoforge_toml(id: &str, rest: &str) -> Vec<u8> {

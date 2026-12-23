@@ -915,7 +915,7 @@ fn readme(
         );
     }
     if !scan.bundled_read.is_empty() {
-        let _ = writeln!(s, "Read from these bundled jars (the jar has no code of its own): {}\n", scan.bundled_read.join(", "));
+        let _ = writeln!(s, "Bundled jars read as part of the mod: {}\n", scan.bundled_read.join(", "));
     }
     let unread = scan.bundled_unread();
     if !unread.is_empty() {

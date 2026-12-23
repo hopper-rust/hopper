@@ -5,7 +5,7 @@
 use crate::Report;
 use crate::library::Library;
 use crate::limits::Limits;
-use crate::meta::Loader;
+use crate::meta::{Loader, Parts};
 use serde::Serialize;
 use std::io::{Read, Seek};
 use zip::ZipArchive;
@@ -216,9 +216,8 @@ pub(crate) fn license_file(name: &str) -> bool {
 
 /// A copy of `jar` with only the entries Hopper reads, still compressed as they were (nothing
 /// is unpacked). Bundled jars ([`crate::meta::Loader::bundles`]) are kept by name only, empty:
-/// the checker lists them. When the jar has no code of its own, it only bundles the mod (a copy
-/// per Minecraft version, a shared core): its bundled mods are kept, slimmed the same way, for
-/// the checker to read.
+/// the checker lists them. Those it reads as the mod ([`crate::meta::Parts`]) are kept with what is
+/// in them, slimmed the same way.
 pub fn slim(jar: impl Read + Seek) -> Result<Vec<u8>, String> {
     slim_within(jar, &Limits::default())
 }
@@ -231,18 +230,32 @@ pub(crate) fn slim_within(jar: impl Read + Seek, limits: &Limits) -> Result<Vec<
     small
 }
 
+/// Whether an open jar has classes itself, next to those in the jars it bundles.
+pub(crate) fn own_code<R: Read + Seek>(zip: &ZipArchive<R>) -> bool {
+    zip.file_names().any(|n| n.ends_with(".class") && !n.starts_with("META-INF/"))
+}
+
+/// The text of a file in a jar, when it has it.
+fn metadata<R: Read + Seek>(zip: &mut ZipArchive<R>, name: &str, limits: &Limits) -> Option<String> {
+    let bytes = limits.metadata(name, zip.by_name(name).ok()?).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// What Hopper reads of an open jar. The jars bundled in it are left out when `bundles` is false: in a
 /// bundled jar nothing reads them.
 fn copy<R: Read + Seek>(mut zip: ZipArchive<R>, loader: Loader, limits: &Limits, bundles: bool) -> Result<Vec<u8>, String> {
-    let own_code = zip.file_names().any(|n| n.ends_with(".class") && !n.starts_with("META-INF/"));
+    let parts = bundles.then(|| {
+        let text = metadata(&mut zip, loader.metadata_file(), limits).unwrap_or_default();
+        Parts::of(loader, own_code(&zip), &text)
+    });
     let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     for i in 0..zip.len() {
         let name = zip.by_index_raw(i).map_err(|e| e.to_string())?.name().to_string();
         if kept(&name) {
             let file = zip.by_index_raw(i).map_err(|e| e.to_string())?;
             out.raw_copy_file(file).map_err(|e| format!("{name}: {e}"))?;
-        } else if bundles && loader.bundles(&name) {
-            let inner = if own_code { None } else { bundled_mod(&mut zip, i, loader, limits) };
+        } else if let Some(parts) = parts.as_ref().filter(|_| loader.bundles(&name)) {
+            let inner = bundled_mod(&mut zip, i, loader, parts, limits);
             let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
             out.start_file(name, stored).map_err(|e| e.to_string())?;
             if let Some(inner) = inner {
@@ -253,11 +266,17 @@ fn copy<R: Read + Seek>(mut zip: ZipArchive<R>, loader: Loader, limits: &Limits,
     Ok(out.finish().map_err(|e| e.to_string())?.into_inner())
 }
 
-/// The bundled jar at `index`, slimmed, when it is a mod for `loader` (a library isn't kept).
-fn bundled_mod<R: Read + Seek>(zip: &mut ZipArchive<R>, index: usize, loader: Loader, limits: &Limits) -> Option<Vec<u8>> {
+/// The bundled jar at `index`, slimmed, when `parts` says it is read as the mod.
+fn bundled_mod<R: Read + Seek>(
+    zip: &mut ZipArchive<R>,
+    index: usize,
+    loader: Loader,
+    parts: &Parts,
+    limits: &Limits,
+) -> Option<Vec<u8>> {
     let bytes = limits.unpack(zip.by_index(index).ok()?, u64::MAX).ok()?;
-    let inner = limits.open(std::io::Cursor::new(&bytes)).ok()?;
-    inner.index_for_name(loader.metadata_file())?;
+    let mut inner = limits.open(std::io::Cursor::new(&bytes)).ok()?;
+    parts.read(&metadata(&mut inner, loader.metadata_file(), limits)?)?;
     copy(inner, loader, limits, false).ok()
 }
 

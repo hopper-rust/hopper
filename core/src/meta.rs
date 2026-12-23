@@ -113,6 +113,9 @@ fn neoforge_requires(toml: &toml::Table, own: &str) -> Vec<String> {
 pub struct Bundled {
     pub id: String,
     pub requires: Vec<String>,
+    /// Fabric's build tool wrote the metadata, for a jar that had none. Its id is then the jar's group
+    /// and name together (`com_example_demo-common`).
+    generated: bool,
 }
 
 /// Reads a bundled mod's metadata file (`text`, the one [`Loader::metadata_file`] names). None when
@@ -120,17 +123,67 @@ pub struct Bundled {
 pub fn bundled(loader: Loader, text: &str, game: &str) -> Option<Bundled> {
     match loader {
         Loader::Fabric => {
-            let json: serde_json::Value = serde_json::from_str(text).ok()?;
+            let json = lenient(text).ok()?;
             let id = json["id"].as_str().unwrap_or_default().to_string();
-            accepts(&json["depends"]["minecraft"], game).then(|| Bundled { id, requires: fabric_requires(&json) })
+            let generated = json["custom"]["fabric-loom:generated"].as_bool() == Some(true);
+            accepts(&json["depends"]["minecraft"], game).then(|| Bundled { id, requires: fabric_requires(&json), generated })
         }
         Loader::NeoForge => {
             let toml: toml::Table = text.trim_start_matches('\u{feff}').parse().ok()?;
             let id = toml.get("mods")?.as_array()?.first()?.get("modId")?.as_str()?.to_string();
             let accepts = neoforge_dependencies(&toml, &id).all(|(on, range)| on != "minecraft" || in_range(range, game));
-            accepts.then(|| Bundled { requires: neoforge_requires(&toml, &id), id })
+            accepts.then(|| Bundled { requires: neoforge_requires(&toml, &id), id, generated: false })
         }
     }
+}
+
+/// Minecraft versions without a build of their own that a mod's file can be for.
+const OTHER_GAMES: &[&str] = &["26.4", "26.2", "26.1.2", "26.1.1", "26.1"];
+
+/// Which of the jars bundled in a mod's jar are read as the mod. [`crate::scan`] and
+/// [`crate::mod_page::slim`] both ask it, so they read the same ones.
+pub struct Parts {
+    loader: Loader,
+    /// The jar's mod id when it has code of its own: only bundled jars that are part of that mod are
+    /// read, since the others are other mods. None when it has no code and only bundles the mod: one
+    /// copy per Minecraft version, often with a shared core.
+    own: Option<String>,
+    /// The Minecraft version whose copies are read: the newest build's that the jar itself is for.
+    game: String,
+}
+
+impl Parts {
+    /// `text` is the outer jar's own metadata file.
+    pub fn of(loader: Loader, own_code: bool, text: &str) -> Parts {
+        let builds = crate::builds::Target::ALL.map(|t| crate::builds::newest(t).game.as_str());
+        let fits = |game: &&str| bundled(loader, text, game).is_some();
+        let game = builds.into_iter().chain(OTHER_GAMES.iter().copied()).find(fits).unwrap_or(builds[0]);
+        let own = own_code.then(|| bundled(loader, text, game).map(|b| b.id).unwrap_or_default());
+        Parts { loader, own, game: game.to_string() }
+    }
+
+    /// The bundled mod with the metadata `text`, when it is read as part of the outer one.
+    pub fn read(&self, text: &str) -> Option<Bundled> {
+        let inner = bundled(self.loader, text, &self.game)?;
+        self.own.as_ref().is_none_or(|own| part_of(own, &inner)).then_some(inner)
+    }
+}
+
+/// Whether a bundled mod is a part of the mod `own`, by its id: the same one, or that and more
+/// (`demo-common` of `demo`). An id the build tool wrote has the author's group in front. The version
+/// and the package say nothing: separate mods of one author share them.
+fn part_of(own: &str, inner: &Bundled) -> bool {
+    let words = |id: &str| format!("_{}_", id.to_ascii_lowercase().replace(['-', '.'], "_"));
+    let (own, id) = (words(own), words(&inner.id));
+    own.len() > 2 && if inner.generated { id.contains(&own) } else { id.starts_with(&own) }
+}
+
+/// Whether a bundled jar that wasn't read might still be part of the mod: its file name has the mod's id
+/// or name in it. Too little to read it as the mod, enough to say so.
+pub fn maybe_part_of(id: &str, name: &str, jar: &str) -> bool {
+    let plain = |s: &str| s.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
+    let jar = plain(jar);
+    [id, name].into_iter().map(plain).any(|own| own.len() >= 4 && jar.contains(&own))
 }
 
 /// The metadata files of a jar, as far as [`read`] needs them.
@@ -145,6 +198,14 @@ pub struct Files {
 }
 
 impl Files {
+    /// The text of the file that says the jar is a mod for `loader`.
+    pub fn of(&self, loader: Loader) -> Option<&str> {
+        match loader {
+            Loader::Fabric => self.fabric.as_deref(),
+            Loader::NeoForge => self.neoforge.as_deref(),
+        }
+    }
+
     /// Keeps `name`'s text when it is one of the files [`read`] uses; says whether it is.
     pub fn wants(name: &str) -> bool {
         matches!(name, "fabric.mod.json" | "META-INF/neoforge.mods.toml" | "META-INF/mods.toml" | "META-INF/MANIFEST.MF")
