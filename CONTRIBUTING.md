@@ -110,9 +110,10 @@ When a new Horizon build comes out:
 1. `scripts/update_hooks.py` refreshes `core/data/hooks.txt` from the new build's SDK, and
    `core/data/sdk.toml` gets its pins.
 2. `scripts/update_builds.py <launcher native folder>` refreshes `core/data/builds.toml`, the builds
-   people can pick on the site, from the SDK sources the Horizon launcher keeps
-   (`%APPDATA%/horizon-launcher/native` on Windows). Each build is written as the newest one minus
-   the hooks and host functions it doesn't have yet.
+   people can pick on the site, from the `sdk.json` and `surface.json` the Horizon launcher keeps of
+   each build (`%APPDATA%/horizon-launcher/native` on Windows). Each build is written as the newest
+   one minus the hooks, host functions and handle methods it doesn't have yet. Read the names it
+   prints: the newest build doesn't have them under that name.
 3. Run `scripts/update_sunrise.py` again on the newest Sunrise SDK (see below). Sunrise's
    `core/data/sunrise/builds.toml` lists the Horizon hooks Sunrise doesn't have, so it goes stale
    whenever `core/data/hooks.txt` changes.

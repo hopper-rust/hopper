@@ -5,9 +5,13 @@ member = "scheduleTick"
 aliases = ["net.minecraft.world.level.Level#scheduleTick", "net.minecraft.server.level.ServerLevel#scheduleTick", "net.minecraft.world.level.LevelAccessor#scheduleTick"]
 
 [to]
-api = "LevelRef::schedule_block_tick"
+api = "LevelTicksHost::schedule_block_tick"
 
 [info]
 status = "partial"
-notes = "level.schedule_block_tick schedules a block tick (the block's Part gets it); schedule_fluid_tick for fluids."
+notes = "Called on the level a block callback lends (tick_block, neighbor_changed, on_place): level.schedule_block_tick(pos, block, delay), with the block as a BlockKey; the block's Part gets it in tick_block. level.schedule_fluid_tick(pos, fluid, delay) is for fluids. No call schedules one from outside such a callback."
 since_api = "0.2"
+
+[sunrise]
+api = "LevelRef::schedule_block_tick"
+notes = "Server side: level.schedule_block_tick(host, pos, block, delay, TickPriority::Normal), with the block as a BlockKey; level.schedule_fluid_tick(host, pos, fluid, delay, TickPriority::Normal) is for fluids. In a block callback, level.schedule_block_tick(pos, block, delay) on the level it lends also works."

@@ -13,6 +13,8 @@ import pathlib
 import re
 import sys
 
+import sdk_names
+
 root = pathlib.Path(__file__).resolve().parent.parent
 sdk = pathlib.Path(sys.argv[1])
 facts = json.loads((sdk / "sdk.json").read_text(encoding="utf-8"))
@@ -40,10 +42,33 @@ horizon_hooks = [
     for line in (root / "core" / "data" / "hooks.txt").read_text(encoding="utf-8").splitlines()
     if line and not line.startswith("#")
 ]
-used = set()
-for path in [*(root / "library").rglob("*.toml"), *(root / "core" / "src").rglob("*.rs")]:
-    used.update(n for n in re.findall(r"\b(?:host|draw)\.([a-z_][a-z0-9_]*)\b", path.read_text(encoding="utf-8")) if len(n) > 1)
-lacks = sorted(n for n in set(horizon_hooks) | used if n not in (signatures if n in horizon_hooks else defined))
+used, handle_uses = sdk_names.used(root)
+lacks = {n for n in set(horizon_hooks) | used if n not in (signatures if n in horizon_hooks else defined)}
+# The handle methods: every `pub fn` of an `impl` block, generated or written on the type itself.
+handles = set()
+for path in crates.rglob("*.rs"):
+    kind = None
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        start = re.match(r"impl(?:<[^>]*>)?\s+(?:dyn\s+)?(?:\w+::)*(\w+)", line)
+        if start:
+            kind = start.group(1)
+        elif line.startswith("}"):
+            kind = None
+        method = re.match(r"\s*pub (?:const |unsafe |async )?fn (\w+)", line)
+        if method and kind:
+            handles.add((kind, method.group(1)))
+missing = []
+for written, candidates in handle_uses.items():
+    if not sdk_names.resolve(candidates, handles):
+        missing.append(written)
+        kind, method = candidates[0]
+        if kind:
+            name = sdk_names.name_of(kind, method)
+            # A hook has the name too: the method is listed by its path.
+            lacks.add(f"{kind}::{method}" if name in horizon_hooks or name in signatures else name)
+if missing:
+    print(f"not in this SDK: {', '.join(sorted(missing))}")
+lacks = sorted(lacks)
 # Horizon's client commands are `Command::new(...)` pushed in register_client_commands; an SDK
 # whose event holds other values (Sunrise's `ClientCommandRegistration`) lacks that.
 if not re.search(r"pub struct RegisterClientCommandsEvent[^}]*Vec\s*<\s*mod_api\s*::\s*Command\s*>", source):
