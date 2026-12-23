@@ -17,7 +17,6 @@ pub mod mod_page;
 pub mod modrinth;
 #[cfg(all(feature = "modrinth", feature = "convert"))]
 pub mod port;
-pub mod ports;
 
 use builds::Target;
 use classfile::Ref;

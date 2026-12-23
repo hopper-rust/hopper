@@ -23,7 +23,6 @@ A rule-based tool that helps port Fabric and NeoForge client mods (Java, Kotlin)
 | `cli/` | the `hopper` command |
 | `server/` | the website, usehopper.dev (`server/static/` holds its pages) |
 | `web/` | the checker built to WebAssembly for the website |
-| `ports/` | finished ports, one TOML file each |
 | `survey/` | which names real mods use that the library doesn't know yet |
 
 ## Before you open a pull request
@@ -31,7 +30,7 @@ A rule-based tool that helps port Fabric and NeoForge client mods (Java, Kotlin)
 Run these, and fix what they report:
 
 ```sh
-python scripts/check_library.py   # every library entry and port (needs: pip install jsonschema)
+python scripts/check_library.py   # every library entry (needs: pip install jsonschema)
 cargo fmt --check                 # CI fails on unformatted code: run `cargo fmt` to fix it
 cargo test --locked
 ```

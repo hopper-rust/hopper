@@ -102,7 +102,7 @@ cargo run -q -p hopper-cli -- convert path/to/mod/src   # try the converter's ru
 
 <p align="center">
   The easiest way to help is a library entry: one small TOML file.<br>
-  Converter rules and <a href="ports/README.md">finished ports</a> are welcome too.<br>
+  Converter rules are welcome too.<br>
   Start with <a href="CONTRIBUTING.md">CONTRIBUTING.md</a>, and come say hi on <a href="https://discord.gg/kKqTbptz2T">Discord</a>.
 </p>
 
