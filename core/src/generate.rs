@@ -943,7 +943,7 @@ mod tests {
             let sigs = hook_signatures(t);
             assert!(sigs["client_tick_post"].starts_with("fn client_tick_post(&self"), "{}", t.name());
             assert!(sigs.contains_key("register"), "{}", t.name());
-            assert_eq!(builds::newest(t).game, "26.3");
+            assert_eq!(builds::newest(t).game, if t == Target::Horizon { "26.4.1" } else { "26.3" });
         }
     }
 

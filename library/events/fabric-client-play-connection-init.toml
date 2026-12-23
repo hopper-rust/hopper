@@ -5,9 +5,13 @@ member = "INIT"
 aliases = ["net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents$Init"]
 
 [to]
-hook = "client_player_logging_in"
+hook = "client_connection_init"
 
 [info]
 status = "partial"
-notes = "No hook as the play state begins. Mods mostly register packet receivers here: register those once in register, with play_to_client_typed. Move other per-connection setup to client_player_logging_in, which runs later, when the level and player exist."
+notes = "client_connection_init: once per connection, single player too, before client_player_logging_in and before any level or player exists. event.reconfigured is true when a proxy sends the client through configuration again. Register packet receivers once in register, with play_to_client_typed, not here."
 since_api = "0.2"
+
+[sunrise]
+hook = "client_player_logging_in"
+notes = "No hook as the play state begins. Mods mostly register packet receivers here: register those once in register, with play_to_client_typed. Move other per-connection setup to client_player_logging_in, which runs later, when the level and player exist."

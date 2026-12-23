@@ -5,13 +5,14 @@ member = "setTitle"
 aliases = ["net.minecraft.client.gui.Hud#setSubtitle"]
 
 [to]
-host = "host.client_session"
+host = "host.set_title"
 
 [info]
 status = "partial"
-notes = "client_packet hears a title arrive (event.packet.id minecraft:set_title_text or minecraft:set_subtitle_text), just before the game handles it; it is read-only and can't stop or change it (client_packet_body gives its bytes). host.client_session().client_titles() gives the title and subtitle on screen now (read the text in client_tick_post); cancel the minecraft:title layer in gui_layer_pre to hide them. A title of the mod's own has to be drawn in a HUD hook."
+notes = "client_packet hears a title arrive (event.packet.id minecraft:set_title_text or minecraft:set_subtitle_text), just before the game handles it; it is read-only and can't stop or change it (client_packet_body gives its bytes). host.client_session().client_titles() gives the title and subtitle on screen now (read the text in client_tick_post); cancel the minecraft:title layer in gui_layer_pre to hide them. To show a title of your own: host.set_title(text), host.set_subtitle(text) (it shows only under a title) and host.set_title_times(fade_in, stay, fade_out). The server's titles use the same place, so the last one wins."
 since_api = "0.2"
 
 [sunrise]
+host = "host.client_session"
 
 notes = "client_packet hears a title arrive (event.packet.id minecraft:set_title_text or minecraft:set_subtitle_text), just before the game handles it; it is read-only, doesn't give the text and can't stop or change it. host.client_session().client_titles() gives the title and subtitle on screen now (read the text in client_tick_post); cancel the minecraft:title layer in gui_layer_pre to hide them. A title of the mod's own has to be drawn in a HUD hook."

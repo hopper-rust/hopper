@@ -4,11 +4,11 @@ class = "net.minecraft.client.gui.components.ChatComponent"
 member = "clearMessages"
 
 [to]
-missing = "https://github.com/horizon-rust/horizon/issues/26982"
+hook = "client_chat_clear"
 
 [info]
-status = "missing"
-notes = "No hook or host call clears the chat or keeps vanilla from clearing it. A mod can remove its own lines (host.chat_line_tagged and host.chat_remove_tagged). State the mod resets along with the chat can be reset in client_player_logging_out."
+status = "partial"
+notes = "client_chat_clear: asked before the game clears the chat (joining a world or server, the server resetting the chat, F3+D); return Flow::Cancel to keep it, sent messages included. To clear it yourself: host.clear_chat(clear_sent), which takes every mod's lines too and doesn't ask the hook."
 since_api = "0.2"
 
 [sunrise]

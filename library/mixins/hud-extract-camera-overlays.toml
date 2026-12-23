@@ -5,12 +5,13 @@ member = "extractCameraOverlays"
 aliases = ["net.minecraft.client.gui.Hud#extractVignette", "net.minecraft.client.gui.Hud#extractPortalOverlay", "net.minecraft.client.gui.Hud#extractTextureOverlay", "net.minecraft.client.gui.Hud#extractSpyglassOverlay"]
 
 [to]
-missing = "https://github.com/horizon-rust/horizon/issues/26981"
+hook = "camera_overlay_pre"
 
 [info]
-status = "missing"
-notes = "The camera overlays (vignette, pumpkin blur, powder snow frost, nether portal, spyglass scope) aren't HUD layers, and no hook hides or changes them. An overlay of the mod's own can go under the HUD: add a layer with register_gui_layers, placed BelowAll."
+status = "partial"
+notes = "camera_overlay_pre: asked for each overlay in each frame. event.overlay is CameraOverlay::Vignette, Equipment (the pumpkin blur, or any worn item's), PowderSnow, Portal or Spyglass. Return Flow::Cancel to leave it out, or change event.alpha (0 to 1) to fade it. To draw your own instead: cancel it and add a layer with register_gui_layers, placed BelowAll. The nausea swirl isn't asked about."
 since_api = "0.2"
 
 [sunrise]
+status = "missing"
 notes = "The camera overlays (vignette, pumpkin blur, powder snow frost, nether portal, spyglass scope) aren't HUD layers, and no hook restyles them. The spyglass's overlay goes only with the whole scoping view (can_perform_action with spyglass_scope takes the zoom and pose too). An overlay of the mod's own can go under the HUD: add a layer with register_gui_layers, placed BelowAll."
