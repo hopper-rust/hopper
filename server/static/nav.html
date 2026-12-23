@@ -11,40 +11,21 @@
   <div class="in">
     <a class="brand" href="/"><img src="/logo.png" alt="">Hopper</a>
     <div class="nav-links" id="site-links">
-      <a href="/" data-page="check">Check a mod</a>
+      <a href="/" data-page="check">Check</a>
       <a href="/library" data-page="library">Library</a>
       <a href="/survey" data-page="survey">Survey</a>
-      <a href="/docs" data-page="docs">Docs</a>
       <a href="/auto-porter" data-page="auto-porter">Auto porter</a>
-      <a href="/roadmap" data-page="roadmap">Roadmap</a>
-      <span class="nav-sep" aria-hidden="true"></span>
-      <a class="out" href="https://github.com/hopper-rust/hopper">GitHub</a>
-      <a class="out" href="https://discord.gg/kKqTbptz2T">Discord</a>
+      <a href="/docs" data-page="docs">Docs</a>
     </div>
-    <button type="button" class="menu" aria-expanded="false" aria-controls="site-links" aria-label="Open the menu"><span></span></button>
-    <div class="mode" role="group" aria-label="Detail">
-      <button type="button" data-mode="normal" title="Check results, the Library and the Survey in plain words">Normal</button>
-      <button type="button" data-mode="expert" title="Check results, the Library and the Survey with every class, mapping and mixin">Expert</button>
+    <div class="nav-out">
+      <a href="https://github.com/hopper-rust/hopper" aria-label="Hopper on GitHub" title="GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.6 22.4c.6.1.8-.3.8-.6v-2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.8.8 1.2 1.9 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.2c0 .3.2.7.8.6A11.5 11.5 0 0 0 12 .5Z"/></svg></a>
+      <a href="https://discord.gg/kKqTbptz2T" aria-label="Hopper on Discord" title="Discord"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.3 4.4A19.8 19.8 0 0 0 15.4 3l-.6 1.3a18.4 18.4 0 0 0-5.6 0L8.6 3a19.7 19.7 0 0 0-4.9 1.5C.6 9.1-.3 13.6.1 18.1a19.9 19.9 0 0 0 6 3l1.3-2.1a12.9 12.9 0 0 1-2-1l.5-.4a14.2 14.2 0 0 0 12.2 0l.5.4c-.6.4-1.3.7-2 1l1.3 2.1a19.8 19.8 0 0 0 6-3c.5-5.2-.8-9.7-3.6-13.7ZM8 15.3c-1.2 0-2.2-1.1-2.2-2.4S6.8 10.5 8 10.5s2.2 1.1 2.2 2.4-1 2.4-2.2 2.4Zm8 0c-1.2 0-2.2-1.1-2.2-2.4s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4Z"/></svg></a>
+      <button type="button" class="menu" aria-expanded="false" aria-controls="site-links" aria-label="Open the menu"><span></span></button>
     </div>
   </div>
 </nav>
 <script>
 (function () {
-  var buttons = document.querySelectorAll(".mode button");
-  function show() {
-    buttons.forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.mode === document.documentElement.dataset.mode)); });
-  }
-  buttons.forEach(function (b) {
-    b.addEventListener("click", function () {
-      document.documentElement.dataset.mode = b.dataset.mode;
-      try { localStorage.setItem("hopper-mode", b.dataset.mode); } catch (e) {}
-      show();
-    });
-  });
-  show();
-  // Only the check, the Library and the Survey change with it: elsewhere the switch would do nothing.
-  var here = document.querySelector('.nav-links [aria-current="page"]');
-  if (!here || ["check", "library", "survey"].indexOf(here.dataset.page) < 0) document.querySelector(".site-nav .mode").hidden = true;
   // The menu button, on narrow screens: opens and closes the links. Escape, a click outside
   // and picking a link close it too.
   var nav = document.querySelector(".site-nav");
