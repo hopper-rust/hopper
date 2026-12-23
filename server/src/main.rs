@@ -37,6 +37,8 @@ const ROADMAP_PAGE: &str = include_str!("../static/roadmap.html");
 const ROADMAP: &str = include_str!("../../ROADMAP.md");
 const NAV: &str = include_str!("../static/nav.html");
 const FOOTER: &str = include_str!("../static/footer.html");
+/// The Normal/Expert switch, on the pages it changes.
+const MODE: &str = include_str!("../static/mode.html");
 const STYLE: &str = include_str!("../static/site.css");
 const LOGO: &[u8] = include_bytes!("../../assets/logo.png");
 /// The picture link previews show (Discord, X, chat apps): `assets/og.svg`, rendered at 1200x630.
@@ -311,11 +313,11 @@ fn layout(page: &str, name: &str) -> String {
         STYLE.hash(&mut h);
         h.finish() & 0xffff_ffff
     });
-    page.replace("<!--NAV-->", &nav).replace("<!--FOOTER-->", FOOTER).replace("href=\"/site.css\"", &style).replacen(
-        "</head>",
-        &format!("{}</head>", preview_tags(page, name)),
-        1,
-    )
+    page.replace("<!--NAV-->", &nav)
+        .replace("<!--MODE-->", MODE)
+        .replace("<!--FOOTER-->", FOOTER)
+        .replace("href=\"/site.css\"", &style)
+        .replacen("</head>", &format!("{}</head>", preview_tags(page, name)), 1)
 }
 
 /// What a link to the page shows in Discord, X and chat apps: its title, description, address and
@@ -569,6 +571,17 @@ mod tests {
         for page in [CHECK_PAGE, LIBRARY_PAGE] {
             let d = page.split_once("name=\"description\" content=\"").unwrap().1.split_once('"').unwrap().0;
             assert!(d.contains("Minecraft") && !d.contains('\''), "{d}");
+        }
+    }
+
+    #[test]
+    fn the_switch_is_only_on_the_pages_it_changes() {
+        let switch = "<div class=\"mode\"";
+        for (page, name) in [(CHECK_PAGE, "check"), (LIBRARY_PAGE, "library"), (SURVEY_PAGE, "survey")] {
+            assert_eq!(layout(page, name).matches(switch).count(), 1, "{name}");
+        }
+        for (page, name) in [(DOCS_PAGE, "docs"), (AUTO_PORTER_PAGE, "auto-porter"), (ROADMAP_PAGE, "roadmap")] {
+            assert!(!layout(page, name).contains(switch), "{name}");
         }
     }
 

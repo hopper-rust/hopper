@@ -1,0 +1,20 @@
+<div class="mode" role="group" aria-label="Detail">
+  <button type="button" data-mode="normal" title="In plain words">Normal</button>
+  <button type="button" data-mode="expert" title="With every class, mapping and mixin">Expert</button>
+</div>
+<script>
+(function () {
+  var buttons = document.querySelectorAll(".mode button");
+  function show() {
+    buttons.forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.mode === document.documentElement.dataset.mode)); });
+  }
+  buttons.forEach(function (b) {
+    b.addEventListener("click", function () {
+      document.documentElement.dataset.mode = b.dataset.mode;
+      try { localStorage.setItem("hopper-mode", b.dataset.mode); } catch (e) {}
+      show();
+    });
+  });
+  show();
+})();
+</script>
