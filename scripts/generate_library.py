@@ -305,10 +305,11 @@ def best(member, calls):
 
 
 # The library as it is.
-def known():
+def known(generated=False):
+    """The names the hand entries map, or the ones the generated entries do."""
     keys = set()
     for p in (root / "library").rglob("*.toml"):
-        if "generated" in p.relative_to(root / "library").parts:
+        if ("generated" in p.relative_to(root / "library").parts) != generated:
             continue
         f = tomllib.loads(p.read_text(encoding="utf-8"))["from"]
         keys.add((f["class"], f.get("member")))
@@ -384,10 +385,15 @@ def hook_entries(h_hooks, s_hooks, s_known, neoforge, keys):
     return out, dropped
 
 
-def function_entries(h_cited, s_cited, s_calls, game, keys):
+def function_entries(h_cited, s_cited, s_calls, game, keys, kept=frozenset()):
+    # A hand entry for a whole class keeps new methods of it out, but not the ones already
+    # generated (`kept`): their own function says more than the class's note.
+    def covered(cls, member):
+        return (cls, member) in keys or (is_known(keys, cls, member) and (cls, member) not in kept)
+
     out = {}
     for cls, member in sorted(set(h_cited) | set(s_cited)):
-        if is_known(keys, cls, member):
+        if covered(cls, member):
             continue
         h = best(member, h_cited[(cls, member)]) if h_cited.get((cls, member)) else None
         s = best(member, s_cited[(cls, member)]) if s_cited.get((cls, member)) else None
@@ -402,7 +408,7 @@ def function_entries(h_cited, s_cited, s_calls, game, keys):
 
         simple = cls.rsplit(".", 1)[1].replace("$", "-")
         path = "generated/minecraft/" + f"{snake(simple)}-{snake(member)}".replace("_", "-").replace("--", "-")
-        aliases = [f"{r}#{member}" for r in game.receivers(cls, member) if not is_known(keys, r, member)]
+        aliases = [f"{r}#{member}" for r in game.receivers(cls, member) if not covered(r, member)]
         # Only what a function cites: a description that doesn't mention a method is no proof
         # the API can't do it, so a method only Sunrise cites gets no entry.
         if not h:
@@ -433,7 +439,7 @@ def main():
     s_hooks = hooks(args.sunrise, "sunrise", hook_list("core/data/sunrise/hooks.txt"))
     hook_out, dropped = hook_entries(h_hooks, s_hooks, hook_list("core/data/sunrise/hooks.txt"), neoforge, keys)
     s_calls = {call for call, _ in functions(args.sunrise, "sunrise")} | by_hand(args.sunrise, "sunrise")
-    fn_out = function_entries(cited(args.horizon, "horizon", game), cited(args.sunrise, "sunrise", game), s_calls, game, keys)
+    fn_out = function_entries(cited(args.horizon, "horizon", game), cited(args.sunrise, "sunrise", game), s_calls, game, keys, known(generated=True))
 
     out_dir = root / "library" / "generated"
     shutil.rmtree(out_dir, ignore_errors=True)

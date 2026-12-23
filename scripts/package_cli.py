@@ -36,7 +36,7 @@ Open a terminal in this folder ({how}), then:
       every command and option
 
 The commands take the mod's newest file. Add --game 26.3 for the one made for Minecraft
-26.3, the version Horizon and Sunrise are.
+26.3, the version Sunrise is; the newest Horizon is 26.4.1.
 
 Keep the "library" folder next to {exe}: that is what Hopper knows.
 To update, download it again and replace this folder.

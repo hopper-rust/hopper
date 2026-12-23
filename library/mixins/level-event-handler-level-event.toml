@@ -4,12 +4,13 @@ class = "net.minecraft.client.renderer.LevelEventHandler"
 member = "levelEvent"
 
 [to]
-hook = "client_packet"
+hook = "client_level_event"
 
 [info]
 status = "partial"
-notes = "No hook on the handler. client_packet (minecraft:level_event) hears the server's, read-only (client_packet_body gives its bytes, the event number among them), and not the client's own predicted ones. Change or stop the sounds in play_sound, and stop particles made through ParticleEngine.createParticle in client_particle_added."
+notes = "client_level_event(event, pos, data): this client is about to play a level event, in single player too. It only listens, to add effects of your own: the game's sound and particles still come. Change or stop the sounds in play_sound, and stop particles made through ParticleEngine.createParticle in client_particle_added. Global events, such as the end portal opening, aren't heard here."
 since_api = "0.2"
 
 [sunrise]
+hook = "client_packet"
 notes = "No hook on the client's handler. A server-side hook can cancel an event by its number in server_level_event before it is sent. On the client, change or stop the sounds in play_sound and particles in client_particle_add; client_packet (minecraft:level_event) hears the server's events without the number."

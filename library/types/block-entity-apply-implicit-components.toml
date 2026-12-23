@@ -5,12 +5,13 @@ member = "applyImplicitComponents"
 aliases = ["net.minecraft.world.level.block.entity.BlockEntity#collectImplicitComponents"]
 
 [to]
-hook = "set_placed_by"
+hook = "block_entity_collect_components"
 
 [info]
 status = "partial"
-notes = "No pair of methods turns your fields into item components. Saved data already goes with the item (Ctrl + Pick Block, a loot table that copies the block entity) and comes back on placing. For components of your own, set them on the dropped stack in block_drops (for an explosion it runs without the block entity, so you can't read its data there), and read event.stack in set_placed_by on the block's part."
+notes = "collectImplicitComponents is block_entity_collect_components, on your block entity's part: return a compound of component id to value. It is asked when the block's loot table copies components from the block entity (minecraft:copy_components) and for Ctrl + Pick Block, on the server. applyImplicitComponents: read event.stack in set_placed_by on the block's part. Saved data that goes with the item comes back on placing by itself."
 since_api = "0.2"
 
 [sunrise]
+hook = "set_placed_by"
 notes = "No pair of methods turns your fields into item components. Saved data already goes with the item (Ctrl + Pick Block, a loot table that copies the block entity) and comes back on placing. For components of your own, set them on the dropped stack in block_drops (it doesn't run for explosions: loot_drops can change those stacks), and read event.stack in set_placed_by on the block's part."
