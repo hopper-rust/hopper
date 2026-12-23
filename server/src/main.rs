@@ -10,16 +10,15 @@ mod roadmap;
 mod survey;
 
 use axum::extract::Request;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{self, Next};
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use cache::Cache;
 use hopper_core::library::{Library, Status};
 use hopper_core::modrinth::{self, Resolved};
-use hopper_core::ports::Ports;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -30,8 +29,7 @@ use tokio::sync::Semaphore;
 
 const CHECK_PAGE: &str = include_str!("../static/index.html");
 const DOCS_PAGE: &str = include_str!("../static/docs.html");
-const PORTS_PAGE: &str = include_str!("../static/ports.html");
-const PORT_PAGE: &str = include_str!("../static/port.html");
+const AUTO_PORTER_PAGE: &str = include_str!("../static/auto-porter.html");
 const LIBRARY_PAGE: &str = include_str!("../static/library.html");
 const SURVEY_PAGE: &str = include_str!("../static/survey.html");
 const ROADMAP_PAGE: &str = include_str!("../static/roadmap.html");
@@ -76,7 +74,6 @@ struct App {
     survey: Vec<u8>,
     /// Every surveyed mod, to look one up by name.
     finder: survey::Finder,
-    ports: Ports,
     cache: Cache,
     /// Link and Minecraft version → what Modrinth said, for [`cache::LOOKUP`].
     lookups: Mutex<HashMap<String, (Instant, Arc<Resolved>)>>,
@@ -279,41 +276,9 @@ async fn build_list() -> Response {
     Json(out).into_response()
 }
 
-/// Every finished port, for the page's "already ported" banner.
-async fn port_list(State(app): State<Arc<App>>) -> Response {
-    Json(&app.ports).into_response()
-}
-
-/// A finished port's icon, from `ports/<id>.png`.
-async fn port_icon(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
-    match app.ports.get(&id).and_then(|p| p.icon_png.clone()) {
-        Some(png) => {
-            ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "public, max-age=86400")], png).into_response()
-        }
-        None => StatusCode::NOT_FOUND.into_response(),
-    }
-}
-
-/// One finished port's own page, `/ports/<id>`: its name and first sentence go in the title and
-/// the link preview, and the page's script shows the rest. An unknown id gets the list, as a 404.
-async fn port_page(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
-    let Some(port) = app.ports.get(&id) else {
-        return (StatusCode::NOT_FOUND, html(&app.pages.ports)).into_response();
-    };
-    html(&port_html(&app.pages.port, port))
-}
-
-/// The port page's template with this port's name, description and address filled in.
-fn port_html(template: &str, port: &hopper_core::ports::Port) -> String {
-    let name = if port.horizon.name.is_empty() { &port.id } else { &port.horizon.name };
-    let original = if port.original.name.is_empty() { &port.original.modrinth } else { &port.original.name };
-    let first = port.info.notes.split_inclusive(". ").next().unwrap_or("").trim();
-    let description =
-        if first.is_empty() { format!("{name}, a Horizon port for players of {original}.") } else { first.to_string() };
-    template
-        .replace(&format!("{SITE}/ports\""), &format!("{SITE}/ports/{}\"", roadmap::escape(&port.id)))
-        .replace("{{NAME}}", &roadmap::escape(name))
-        .replace("{{DESCRIPTION}}", &roadmap::escape(&description))
+/// The old list of finished ports and its pages: the auto porter page took their place.
+async fn old_ports() -> Redirect {
+    Redirect::permanent("/auto-porter")
 }
 
 /// `www.<site>` sends visitors to the same page on `<site>`, so there's one address to share.
@@ -330,9 +295,7 @@ async fn no_www(request: Request, next: Next) -> Response {
 struct Pages {
     check: String,
     docs: String,
-    ports: String,
-    /// The template of a port's own page; see `port_html`.
-    port: String,
+    auto_porter: String,
     library: String,
     survey: String,
     roadmap: String,
@@ -400,17 +363,14 @@ const ABOUT: &str = r#"<script type="application/ld+json">
 "#;
 
 /// Every page, for search engines.
-const SITEMAP_PATHS: &[&str] = &["", "library", "survey", "docs", "ports", "roadmap"];
+const SITEMAP_PATHS: &[&str] = &["", "library", "survey", "docs", "auto-porter", "roadmap"];
 
-async fn sitemap(State(app): State<Arc<App>>) -> Response {
+async fn sitemap() -> Response {
     let mut xml = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n",
     );
     for path in SITEMAP_PATHS {
         xml += &format!("  <url><loc>{SITE}/{path}</loc></url>\n");
-    }
-    for port in &app.ports.ports {
-        xml += &format!("  <url><loc>{SITE}/ports/{}</loc></url>\n", roadmap::escape(&port.id));
     }
     xml += "</urlset>\n";
     ([(header::CONTENT_TYPE, "application/xml; charset=utf-8"), (header::CACHE_CONTROL, "public, max-age=86400")], xml)
@@ -429,8 +389,8 @@ async fn docs_page(State(app): State<Arc<App>>) -> Response {
     html(&app.pages.docs)
 }
 
-async fn ports_page(State(app): State<Arc<App>>) -> Response {
-    html(&app.pages.ports)
+async fn auto_porter_page(State(app): State<Arc<App>>) -> Response {
+    html(&app.pages.auto_porter)
 }
 
 async fn library_page(State(app): State<Arc<App>>) -> Response {
@@ -480,30 +440,25 @@ async fn logo() -> Response {
 struct Args {
     listen: SocketAddr,
     library: PathBuf,
-    ports: PathBuf,
     /// Where results are kept; None keeps them in memory only.
     cache: Option<PathBuf>,
 }
 
 fn args() -> Result<Args, String> {
-    let mut a = Args {
-        listen: ([127, 0, 0, 1], 8080).into(),
-        library: PathBuf::from("library"),
-        ports: PathBuf::from("ports"),
-        cache: Some("cache".into()),
-    };
+    let mut a = Args { listen: ([127, 0, 0, 1], 8080).into(), library: PathBuf::from("library"), cache: Some("cache".into()) };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         let mut value = || it.next().ok_or(format!("{arg} needs a value"));
         match arg.as_str() {
             "--listen" => a.listen = value()?.parse().map_err(|e| format!("--listen: {e}"))?,
             "--library" => a.library = value()?.into(),
-            "--ports" => a.ports = value()?.into(),
+            // Read and ignored: a server may still be started with it, from when there was a list of ports.
+            "--ports" => drop(value()?),
             "--cache" => a.cache = Some(value()?.into()),
             "--no-cache" => a.cache = None,
             _ => {
                 return Err(
-                    "Usage: hopper-server [--listen 127.0.0.1:8080] [--library ./library] [--ports ./ports] [--cache ./cache | --no-cache]".into()
+                    "Usage: hopper-server [--listen 127.0.0.1:8080] [--library ./library] [--cache ./cache | --no-cache]".into(),
                 );
             }
         }
@@ -515,20 +470,17 @@ fn args() -> Result<Args, String> {
 async fn main() -> Result<(), String> {
     let a = args()?;
     let library = Library::load(&a.library)?;
-    let ports = Ports::load(&a.ports)?;
     let stamp = cache::stamp(&a.library);
     let kept = a.cache.as_ref().map_or("memory only".to_string(), |d| d.display().to_string());
     println!(
-        "hopper-server: {} library entries, {} ports, results kept in {kept} (stamp {stamp}), listening on http://{}",
+        "hopper-server: {} library entries, results kept in {kept} (stamp {stamp}), listening on http://{}",
         library.entries.len(),
-        ports.ports.len(),
         a.listen
     );
     let pages = Pages {
         check: layout(CHECK_PAGE, "check"),
         docs: layout(DOCS_PAGE, "docs"),
-        ports: layout(PORTS_PAGE, "ports"),
-        port: layout(PORT_PAGE, "ports"),
+        auto_porter: layout(AUTO_PORTER_PAGE, "auto-porter"),
         library: layout(LIBRARY_PAGE, "library"),
         survey: layout(SURVEY_PAGE, "survey"),
         roadmap: layout(&roadmap::render(ROADMAP).fill(ROADMAP_PAGE), "roadmap"),
@@ -543,7 +495,6 @@ async fn main() -> Result<(), String> {
         library_full,
         survey,
         finder: survey::Finder::load(),
-        ports,
         cache: Cache::new(a.cache, stamp),
         lookups: Mutex::default(),
         turns: Arc::new(Semaphore::new(AT_ONCE)),
@@ -552,7 +503,9 @@ async fn main() -> Result<(), String> {
     let router = Router::new()
         .route("/", get(check_page))
         .route("/docs", get(docs_page))
-        .route("/ports", get(ports_page))
+        .route("/auto-porter", get(auto_porter_page))
+        .route("/ports", get(old_ports))
+        .route("/ports/{*rest}", get(old_ports))
         .route("/roadmap", get(roadmap_page))
         .route("/site.css", get(style))
         .route("/logo.png", get(logo))
@@ -570,9 +523,6 @@ async fn main() -> Result<(), String> {
         .route("/web/hopper_web.js", get(web_js))
         .route("/web/hopper_web_bg.wasm", get(web_wasm))
         .route("/web/check-worker.js", get(check_worker))
-        .route("/api/ports", get(port_list))
-        .route("/ports/{id}", get(port_page))
-        .route("/ports/{id}/icon.png", get(port_icon))
         .route("/api/builds", get(build_list))
         .layer(middleware::from_fn(no_www))
         .with_state(app);
@@ -594,7 +544,7 @@ mod tests {
         let pages = [
             (CHECK_PAGE, "check"),
             (DOCS_PAGE, "docs"),
-            (PORTS_PAGE, "ports"),
+            (AUTO_PORTER_PAGE, "auto-porter"),
             (LIBRARY_PAGE, "library"),
             (SURVEY_PAGE, "survey"),
         ];
@@ -623,24 +573,8 @@ mod tests {
     }
 
     #[test]
-    fn a_port_page_has_its_own_title_and_address() {
-        let ports = Ports::load(std::path::Path::new("../ports")).unwrap();
-        let port = ports.ports.first().expect("a port in ports/");
-        let page = port_html(&layout(PORT_PAGE, "ports"), port);
-        let name = roadmap::escape(if port.horizon.name.is_empty() { &port.id } else { &port.horizon.name });
-        assert!(page.contains(&format!("<title>{name} · Finished ports · Hopper</title>")), "{name}");
-        assert!(page.contains(&format!("og:title\" content=\"{name} · Finished ports · Hopper\"")));
-        assert!(page.contains(&format!("<link rel=\"canonical\" href=\"https://usehopper.dev/ports/{}\">", port.id)));
-        assert!(page.contains(&format!("og:url\" content=\"https://usehopper.dev/ports/{}\"", port.id)));
-        assert!(!page.contains("{{"), "every placeholder is filled");
-        assert!(!page.contains("og:description\" content=\"\""));
-        // The menu still marks Finished ports as the current page.
-        assert!(page.contains("data-page=\"ports\" aria-current=\"page\""));
-    }
-
-    #[test]
     fn the_sitemap_lists_every_page() {
-        for path in ["", "library", "survey", "docs", "ports", "roadmap"] {
+        for path in ["", "library", "survey", "docs", "auto-porter", "roadmap"] {
             assert!(SITEMAP_PATHS.contains(&path), "{path}");
         }
     }

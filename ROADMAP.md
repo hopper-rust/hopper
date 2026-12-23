@@ -8,7 +8,6 @@ What Hopper can do today, what comes next, and what it won't do. The order can c
 - **Checker:** reads Fabric and NeoForge mods. Paste a Modrinth link, get *easy*, *partial* or *hard*, on the command line and on [usehopper.dev](https://usehopper.dev). The license is checked first.
 - **Generator:** a starting Horizon project that builds, pinned to the Horizon build you pick.
 - **Converter:** turns the code inside common Fabric and NeoForge events (client tick, HUD, chat, join and leave, start and stop, and Fabric client commands) into Rust.
-- **Finished ports list:** checking a mod someone already ported points you to the finished one.
 - **NeoForge mods:** read, mapped and converted like Fabric ones: `@SubscribeEvent` and `addListener` listeners, HUD layers, chat, ticks, and the event's getters.
 - **Library from real mods:** a survey runs the checker on the 100 most downloaded Fabric and NeoForge client mods for 26.x and lists what Hopper doesn't know yet ([survey/README.md](https://github.com/hopper-rust/hopper/blob/main/survey/README.md)). Entries written from it, and about 660 generated from the SDKs by `scripts/generate_library.py`, took those mods from 0 *easy* and 5 *partial* to 4 *easy* and 13 *partial*, with *hard* down from 69 to 57 (26 can't be ported because of their license). As for converter rules: measured on the source of 72 of those mods, the event listeners the converter reads hold only about 100 statements in all, since mods keep their code in their own classes and in mixins. So the converter isn't where the next gains are.
 - **The big survey:** the checker ran on all 16,755 Fabric and NeoForge mods for 26.x that run on the client, on Hopper's server ([survey/all/README.md](https://github.com/hopper-rust/hopper/blob/main/survey/all/README.md)). The first run (2026-12-02) had 453 *easy*, 2,739 *partial* and 6,975 *hard*. The tenth and latest (2026-12-22) had 3,879 *easy*, 3,523 *partial* and 3,219 *hard*; 6,112 were stopped by their license, and 22 couldn't be read. It ranks the names Hopper doesn't know by how many mods use them.
@@ -30,12 +29,12 @@ Most client mods change the game with mixins: 60 of the 72 open-source mods in t
 ## All the time
 
 - **Grow the library.** Every *hard* report lists names Hopper doesn't know yet: each one is a small library entry anyone can add.
-- **Finished ports.** Add mods you ported and tested in game, so the next person finds them.
 - **Missing Horizon APIs.** Some things mods do have no Horizon API yet (showing a toast, a detached camera, your own arm under a held item). We ask Horizon for them and update the library when they land.
 
 ## Maybe later
 
 - Quilt mods, which are close to Fabric ones.
+- **An auto porter:** a finished mod from a link, for small, simple mods first. It can't be done yet: [usehopper.dev/auto-porter](https://usehopper.dev/auto-porter) says why, and what has to come first.
 
 ## Not planned
 

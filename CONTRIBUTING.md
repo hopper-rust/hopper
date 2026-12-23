@@ -1,14 +1,13 @@
 # Contributing to Hopper
 
-Thanks for helping! Hopper gets better one mapping, one rule and one port at a time.
+Thanks for helping! Hopper gets better one mapping and one rule at a time.
 Questions and ideas: the [Discord](https://discord.gg/kKqTbptz2T) or an issue.
 
-There are four ways to help, from easiest to hardest:
+There are three ways to help, from easiest to hardest:
 
 1. [Add a library entry](#1-library-entries): one small TOML file.
-2. [List a finished port](#2-finished-ports): one small TOML file.
-3. [Add a converter rule](#3-converter-rules): Rust, with a test.
-4. [Other code](#4-other-code): open an issue first.
+2. [Add a converter rule](#2-converter-rules): Rust, with a test.
+3. [Other code](#3-other-code): open an issue first.
 
 Before you start, read the [rules](#rules-for-every-contribution) at the bottom. PRs that break them
 are closed, however good the rest is.
@@ -19,7 +18,7 @@ You need [Rust](https://rustup.rs) (stable) and Python 3.11+.
 
 ```sh
 pip install jsonschema
-python scripts/check_library.py      # checks every library entry and port
+python scripts/check_library.py      # checks every library entry
 cargo test                           # the checker, generator and converter tests
 cargo fmt                            # formats the code (CI checks it)
 cargo run -q -p hopper-cli -- check https://modrinth.com/mod/commandkeys
@@ -73,13 +72,7 @@ Entries in `library/generated/` are written by `scripts/generate_library.py` fro
 [library/README.md](library/README.md#generated-entries)). Don't edit them: write a hand entry in the right
 folder instead, and the next run leaves that name alone.
 
-## 2. Finished ports
-
-When you've ported a Fabric or NeoForge mod, tested it in game and published it on the
-[Horizon registry](https://github.com/horizon-rust/horizon-mods), add it to `ports/` so Hopper
-points people to it. Format and rules: [ports/README.md](ports/README.md).
-
-## 3. Converter rules
+## 2. Converter rules
 
 The converter (`core/src/convert/`) turns Java inside Fabric and NeoForge event listeners into Rust, one
 statement at a time. A statement is only converted when **every** part of it has a rule; anything
@@ -100,7 +93,7 @@ A good rule PR also says: which real mods use the pattern, and that a port using
 against the SDK (`cargo-horizon-mod horizon-mod check`, or `cargo check` with the SDK in
 `.horizon/sdk`).
 
-## 4. Other code
+## 3. Other code
 
 The website (`server/`), the CLI (`cli/`), the checker and generator (`core/`): open an issue first,
 so we agree on the approach before you write it.
