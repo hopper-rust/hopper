@@ -78,8 +78,10 @@
   details summary { cursor: pointer; font-weight: 600; margin-top: 18px; }
   .stats { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 12px; font-size: 14px; color: var(--muted); }
   .plain { margin: 8px 0 0; }
-  .mode-hint { margin-top: 18px; font-size: 14px; color: var(--muted); }
-  .mode-hint button { font: inherit; padding: 0; background: none; color: var(--accent); text-decoration: underline; border: 0; cursor: pointer; font-weight: 400; }
+  .show-details { display: block; margin: 18px auto 0; padding: 8px 18px; border: 1px solid var(--line); background: transparent; color: var(--ink); font-size: 15px; }
+  .show-details:hover { background: var(--soft); }
+  .more-box { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .more-box > p { margin: 0; }
   /* What the page shows before a check: how it works, the survey's numbers, mods ready to port. */
   #intro h2 { margin: 44px 0 4px; font-size: 20px; text-align: center; }
   #intro .lead { margin: 0 0 14px; font-size: 14px; color: var(--muted); text-align: center; }
@@ -109,7 +111,6 @@
 <body>
 <!--NAV-->
 <main id="content" tabindex="-1">
-<!--MODE-->
   <div class="hero">
     <img src="/logo.png" alt="">
     <div>
@@ -172,7 +173,7 @@ function el(tag, cls, text) {
 }
 const VERDICT = { easy: "Easy", partial: "Partial", needs_a_person: "Hard", cant_port: "Can't port" };
 const LICENSE = { ok: "OK", careful: "Careful", stop: "Stop" };
-// What a verdict means, in Normal mode.
+// What a verdict means, in plain words.
 const MEANING = {
   easy: "Hopper knows almost everything this mod uses. A modder can port it with the starter project: most of the work is filling in a few TODOs.",
   partial: "Hopper knows a good part of this mod. The starter project is a real head start, but some of it has to be written by hand.",
@@ -215,7 +216,7 @@ function render(c, picked) {
     card.append(box);
   }
   const judged = el("div", "judged"), says = el("div", "says");
-  says.append(el("div", "verdict v-" + on.verdict, VERDICT[on.verdict] || on.verdict), el("p", "plain normal", meaning(r, on, GAMES[game])), el("div", "small expert", on.summary));
+  says.append(el("div", "verdict v-" + on.verdict, VERDICT[on.verdict] || on.verdict), el("p", "plain", meaning(r, on, GAMES[game])));
   judged.append(says);
   card.append(judged);
   if (ported) card.append(knownMeter(r.scan, on.mapped, GAMES[game], judged), portButton(c, !!r.private, game));
@@ -230,22 +231,26 @@ function render(c, picked) {
 
   const s = r.scan;
   if (s) {
-    card.append(el("p", "small normal section", "Switch to Expert at the top for every name this mod uses and what it maps to."));
-    const st = el("div", "stats expert section");
+    // Every name the mod uses and what it maps to: long, so it opens with a button.
+    const more = el("div", "more-box");
+    more.id = "details";
+    more.append(el("p", "small", on.summary));
+    const st = el("div", "stats");
     st.append(el("span", "", s.loader === "neoforge" ? "NeoForge" : "Fabric"), el("span", "", counted(s.classes, "class", "classes")), el("span", "", counted(s.mixins, "mixin")),
       el("span", "", "side: " + (s.environment === "*" ? "client and server" : s.environment)));
     const read = s.bundled_read || [];
     if (read.length) st.append(el("span", "", "read from " + counted(read.length, "bundled jar") + ": " + read.join(", ")));
     if (s.bundled.length > read.length) st.append(el("span", "", "bundles " + counted(s.bundled.length - read.length, "jar") + " (not checked)"));
-    card.append(st);
+    more.append(st);
     const other = (s.requires || []).filter((x) => !x.known).map((x) => x.id);
     if (other.length) {
       card.append(el("p", "notes section", "This mod also requires other mods: " + other.join(", ") +
         ". Hopper doesn't check what it uses of them, and the verdict doesn't count them. A port needs something in their place."));
     }
+    card.append(detailsButton(more), more);
 
-    card.append(el("h3", "expert", "Maps to " + GAMES[game] + " (" + on.mapped.length + ")"));
-    const ul = el("ul", "expert");
+    more.append(el("h3", "", "Maps to " + GAMES[game] + " (" + on.mapped.length + ")"));
+    const ul = el("ul");
     if (!on.mapped.length) ul.append(el("li", "small", "Nothing yet."));
     for (const m of on.mapped) {
       const li = el("li");
@@ -265,10 +270,10 @@ function render(c, picked) {
       li.append(line, el("p", "notes", m.notes));
       ul.append(li);
     }
-    card.append(ul);
+    more.append(ul);
 
     if (s.unknown.length) {
-      const d = el("details", "expert");
+      const d = el("details");
       d.append(el("summary", "", "Not in the library yet: " + counted(s.unknown.length, "class", "classes")));
       const u = el("ul");
       for (const x of s.unknown) {
@@ -277,22 +282,22 @@ function render(c, picked) {
         li.append(el("p", "notes", x.members.length ? x.members.join(", ") : "used as a type"));
         u.append(li);
       }
-      d.append(u); card.append(d);
+      d.append(u); more.append(d);
     }
     if (s.unknown_mixins.length) {
-      const d = el("details", "expert");
+      const d = el("details");
       d.append(el("summary", "", "Mixin targets not in the library yet: " + s.unknown_mixins.length));
       const u = el("ul");
       for (const x of s.unknown_mixins) { const li = el("li"); li.append(el("code", "", x)); u.append(li); }
-      d.append(u); card.append(d);
+      d.append(u); more.append(d);
     }
     if (s.compat_mixins && s.compat_mixins.length) {
-      const d = el("details", "expert");
+      const d = el("details");
       d.append(el("summary", "", "Mixins into other mods (not counted): " + s.compat_mixins.length));
       const u = el("ul");
       u.append(el("li", "small", "Patches for when another mod is installed too. Port them only if that mod gets ported."));
       for (const x of s.compat_mixins) { const li = el("li"); li.append(el("code", "", x)); u.append(li); }
-      d.append(u); card.append(d);
+      d.append(u); more.append(d);
     }
   }
   out.append(card);
@@ -413,6 +418,21 @@ function buildPicker(game) {
   pick.addEventListener("change", () => remember("hopper-build-" + game, pick.value));
   label.append(pick);
   return { label, pick };
+}
+
+// Opens and closes `box`, everything Hopper read in the mod. The choice is remembered per browser.
+function detailsButton(box) {
+  const b = el("button", "show-details");
+  b.type = "button";
+  b.setAttribute("aria-controls", box.id);
+  const show = (open) => {
+    box.hidden = !open;
+    b.textContent = open ? "Hide details" : "Show details";
+    b.setAttribute("aria-expanded", String(open));
+  };
+  b.addEventListener("click", () => { show(box.hidden); remember("hopper-details", box.hidden ? "closed" : "open"); });
+  show(recall("hopper-details") === "open");
+  return b;
 }
 
 // For a custom or unknown license: check the mod anyway, for a private port. Only in this
