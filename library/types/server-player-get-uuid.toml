@@ -8,6 +8,9 @@ aliases = ["net.minecraft.world.entity.Entity#getUUID", "net.minecraft.world.ent
 api = "EntityRef::uuid"
 
 [info]
-status = "direct"
-notes = "entity.uuid(host): the UUID it is saved with (Entity.getUUID). A PlayerRef also has uuid()."
+status = "partial"
+notes = "entity.uuid(host) is the UUID it is saved with (Entity.getUUID), and needs a server host; a PlayerRef has uuid(). In a client hook, your own is host.local_player() then player.uuid(), and entity.known_uuid(host) reads another entity's (None where it isn't known)."
 since_api = "0.2"
+
+[sunrise]
+notes = "entity.uuid(host) is the UUID it is saved with (Entity.getUUID), and needs a server host; a PlayerRef has uuid(). In a client hook, your own is host.local_player() then player.uuid(), and the players' are in host.client_session().client_tab_list(). There is no client call for any other entity handle's UUID; some client events lend the entity itself, with its uuid()."
