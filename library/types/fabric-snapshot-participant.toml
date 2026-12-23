@@ -1,0 +1,16 @@
+[from]
+loader = "fabric"
+class = "net.fabricmc.fabric.api.transfer.v1.transaction.base.SnapshotParticipant"
+aliases = ["net.fabricmc.fabric.api.transfer.v1.transaction.base.SnapshotParticipant#<init>", "net.fabricmc.fabric.api.transfer.v1.transaction.base.SnapshotParticipant#updateSnapshots"]
+
+[to]
+host = "host.transaction"
+
+[info]
+status = "partial"
+notes = "No SnapshotParticipant: your own variables can't join a transaction. Keep the state where an abort puts it back (an attachment, or your block entity's slots and saved data), or change it after the outermost host.transaction returns Ok, which is where onFinalCommit work goes."
+since_api = "0.2"
+
+[sunrise]
+api = "mod_api::SnapshotJournal"
+notes = "SnapshotJournal is a trait: createSnapshot is create_snapshot, readSnapshot is revert_to_snapshot and onFinalCommit is on_root_commit. Keep the journal in an Arc and call update_snapshots(host, tx) on it right before each change. releaseSnapshot is just Drop."

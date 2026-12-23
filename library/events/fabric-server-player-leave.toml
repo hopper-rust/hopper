@@ -1,0 +1,17 @@
+[from]
+loader = "fabric"
+class = "net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents"
+member = "LEAVE"
+aliases = ["net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents$Leave"]
+
+[to]
+hook = "player_leaving"
+
+[info]
+status = "partial"
+notes = "player_leaving: event.player, event.name and event.reason, heard before the player is removed and saved, so you can still read or change their inventory. Server side. It is not heard for fake players, or while a transfer to another server is unfinished or done; player_logged_out follows it and hears every leave."
+since_api = "0.2"
+
+[sunrise]
+hook = "player_logged_out"
+notes = "player_logged_out: event.player and event.name. A real player is still in host.players().server_players() then, before their menu closes. Your changes are saved only when this server saves the player: a finished proxy hand-over or a crash saves nothing. Server side."

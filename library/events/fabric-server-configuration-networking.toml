@@ -1,0 +1,15 @@
+[from]
+loader = "fabric"
+class = "net.fabricmc.fabric.api.networking.v1.ServerConfigurationNetworking"
+aliases = ["net.fabricmc.fabric.api.networking.v1.ServerConfigurationNetworking$ConfigurationPacketHandler", "net.fabricmc.fabric.api.networking.v1.ServerConfigurationNetworking$Context"]
+
+[to]
+api = "PayloadRegistrar::configuration_to_server_typed"
+
+[info]
+status = "partial"
+notes = "In register, r.payload_handlers().registrar(\"1\").configuration_to_server_typed::<MyPayload>(PayloadId(\"mymod:name\".into()), |value, context| { ...; Ok(()) }); context.reply or a typed token's reply answers, and there is no player yet. No server call sends first to a connection that is still configuring (sends take a player), so move an exchange the server starts to after the join, with play payloads."
+since_api = "0.2"
+
+[sunrise]
+notes = "In register, r.payload_handlers().registrar(\"1\").configuration_to_server_typed::<MyPayload>(PayloadId(\"mymod:name\".into()), |value, context| { ...; Ok(()) }); context.reply answers, and there is no player yet. Send from a configuration task (register_configuration_tasks) with context.send_payload(host, &id, bytes), and end it from your handler with context.finish_configuration_task(&task_type)."
