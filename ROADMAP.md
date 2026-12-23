@@ -26,6 +26,10 @@ Most client mods change the game with mixins: 60 of the 72 open-source mods in t
 - [x] the big survey run again with the new library, its results on the survey page,
 - [ ] the next batch picked from what still blocks the most mods.
 
+### 2. An auto porter
+
+Hopper will eventually turn a link into a finished mod by itself, for small, simple mods first. It can't be done yet: [usehopper.dev/auto-porter](https://usehopper.dev/auto-porter) says why, and what has to come first. There is no date.
+
 ## All the time
 
 - **Grow the library.** Every *hard* report lists names Hopper doesn't know yet: each one is a small library entry anyone can add.
@@ -34,7 +38,6 @@ Most client mods change the game with mixins: 60 of the 72 open-source mods in t
 ## Maybe later
 
 - Quilt mods, which are close to Fabric ones.
-- **An auto porter:** a finished mod from a link, for small, simple mods first. It can't be done yet: [usehopper.dev/auto-porter](https://usehopper.dev/auto-porter) says why, and what has to come first.
 
 ## Not planned
 
