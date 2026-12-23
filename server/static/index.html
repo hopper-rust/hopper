@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hopper: port Minecraft mods to Horizon and Sunrise</title>
-<meta name="description" content="A free tool for Minecraft modders. Paste a Modrinth link: Hopper checks the license, shows which parts of a Fabric or NeoForge mod work on the Horizon and Sunrise mod APIs, and writes a starter project.">
+<meta name="description" content="A free tool for Minecraft modders. Paste a Modrinth link: Hopper checks the license, shows how much of a Fabric or NeoForge mod has a match in the Horizon and Sunrise mod APIs, and writes a starter project.">
 <link rel="icon" href="/logo.png">
 <link rel="stylesheet" href="/site.css">
 <style>
@@ -47,9 +47,9 @@
   .mod { justify-content: space-between; flex-wrap: wrap; }
   .mod .who { display: flex; gap: 14px; align-items: center; min-width: 0; }
   .known { margin-top: 14px; }
-  .meter { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: var(--soft); }
-  .meter i { display: block; height: 100%; }
-  .meter .m-ok { background: var(--direct); } .meter .m-missing { background: var(--missing); } .meter .m-new { background: var(--unknown); opacity: .5; }
+  .meter { display: flex; gap: 2px; height: 10px; border-radius: 5px; overflow: hidden; background: var(--soft); }
+  .meter i { display: block; min-width: 4px; height: 100%; }
+  .meter .m-same { background: var(--direct); } .meter .m-differs { background: var(--partial); } .meter .m-missing { background: var(--missing); } .meter .m-new { background: var(--unknown); opacity: .5; }
   .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: 13px; color: var(--muted); }
   .legend span::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; background: var(--k); }
   /* The verdict on the left, how much works on the right. */
@@ -118,7 +118,7 @@
       <p class="tag">Port Fabric and NeoForge client mods to Horizon and Sunrise.</p>
     </div>
   </div>
-  <p class="note">Paste a Modrinth link. Hopper checks the license, shows how much of the mod works on each game, and gives you a starter project. Not an official Horizon or Sunrise project. <a href="/docs">How it works</a></p>
+  <p class="note">Paste a Modrinth link. Hopper checks the license, shows how much of the mod it knows for each game, and gives you a starter project. Not an official Horizon or Sunrise project. <a href="/docs">How it works</a></p>
 
   <form id="form">
     <input id="mod" name="mod" placeholder="https://modrinth.com/mod/..." autocomplete="off" required aria-label="Modrinth link or project name">
@@ -175,7 +175,7 @@ const VERDICT = { easy: "Easy", partial: "Partial", needs_a_person: "Hard", cant
 const LICENSE = { ok: "OK", careful: "Careful", stop: "Stop" };
 // What a verdict means, in plain words.
 const MEANING = {
-  easy: "Hopper knows almost everything this mod uses. A modder can port it with the starter project: most of the work is filling in a few TODOs.",
+  easy: "Hopper knows almost everything this mod uses. A modder can port it with the starter project: what works differently usually has to be changed by hand.",
   partial: "Hopper knows a good part of this mod. The starter project is a real head start, but some of it has to be written by hand.",
   needs_a_person: "Hopper knows too little of this mod to help much yet. Porting it is mostly hand-work for a modder.",
   cant_port: "Hopper can't port this mod: its license doesn't allow it. You can still write your own mod inspired by it.",
@@ -305,7 +305,7 @@ function render(c, picked) {
   out.append(card);
 }
 
-// A bar of what the mod uses: names that work on the game, ones with no API there yet, and new ones.
+// A bar of what the mod uses: names that work the same on the game, names that work differently, ones with no API there yet, and new ones.
 // What has no API yet on one of the games, in plain words ("Horizon can't ... yet"), with the library
 // entries it stands for. An entry that isn't here is counted, not named.
 const CANT = {
@@ -345,31 +345,36 @@ function meaning(r, on, game) {
     const known = [...names].filter((n) => n in CANT), shown = known.slice(0, 2), rest = names.size - shown.length;
     if (rest) shown.push(shown.length ? "do " + counted(rest, "other thing") : rest === 1 ? "do something it needs" : "do " + rest + " things it needs");
     const what = game + " can't " + shown.join(", ").replace(/, ([^,]*)$/, " or $1") + " yet.";
-    if (works / total >= 0.6) return "Most of it works, but " + what;
+    if (works / total >= 0.6) return "Hopper knows most of it, but " + what;
   }
   return MEANING[on.verdict] || "";
 }
 function knownMeter(s, mapped, game, judged) {
-  const ok = mapped.filter((m) => m.status !== "missing").length;
-  const missing = mapped.length - ok;
+  const same = mapped.filter((m) => m.status === "direct").length;
+  const differs = mapped.filter((m) => m.status === "partial").length;
+  const matched = same + differs, missing = mapped.length - matched;
   const unknown = s.unknown.length + s.unknown_mixins.length;
-  const total = ok + missing + unknown;
+  const total = matched + missing + unknown;
   const box = el("div", "known");
   if (!total) { box.append(el("div", "line small", "Hopper found nothing it reads in this mod's code.")); return box; }
   const share = el("div", "share");
-  share.title = ok + " of the " + total + " names this mod uses work on " + game;
-  share.append(el("b", "", Math.round((ok / total) * 100) + "%"), "works");
+  share.title = matched + " of the " + total + " names this mod uses have a match on " + game + ", the same or a different one";
+  share.append(el("b", "", Math.round((matched / total) * 100) + "%"), "has a match");
   judged.append(share);
   const meter = el("div", "meter");
   meter.setAttribute("role", "img");
-  meter.setAttribute("aria-label", ok + " work, " + missing + " have no " + game + " API yet, " + unknown + " are new to Hopper");
-  for (const [cls, n] of [["m-ok", ok], ["m-missing", missing], ["m-new", unknown]]) {
-    if (!n) continue;
+  const parts = [
+    ["m-same", "var(--direct)", same, same === 1 ? "works the same" : "work the same"],
+    ["m-differs", "var(--partial)", differs, differs === 1 ? "works differently" : "work differently"],
+    ["m-missing", "var(--missing)", missing, "no " + game + " API yet"],
+    ["m-new", "color-mix(in srgb, var(--unknown) 50%, transparent)", unknown, "new to Hopper"],
+  ].filter(([, , n]) => n);
+  meter.setAttribute("aria-label", parts.map(([, , n, text]) => n + " " + text).join(", "));
+  for (const [cls, , n] of parts) {
     const i = el("i", cls); i.style.width = (n / total) * 100 + "%"; meter.append(i);
   }
   const legend = el("div", "legend");
-  for (const [color, n, text] of [["var(--direct)", ok, "work"], ["var(--missing)", missing, "no " + game + " API yet"], ["color-mix(in srgb, var(--unknown) 50%, transparent)", unknown, "new to Hopper"]]) {
-    if (!n) continue;
+  for (const [, color, n, text] of parts) {
     const sp = el("span", "", n + " " + text); sp.style.setProperty("--k", color); legend.append(sp);
   }
   box.append(meter, legend);
