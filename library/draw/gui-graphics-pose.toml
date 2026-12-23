@@ -5,11 +5,11 @@ member = "pose"
 aliases = ["net.minecraft.client.gui.GuiGraphics#pose", "net.minecraft.client.gui.DrawContext#getMatrices"]
 
 [to]
-host = "draw.push_translation / draw.text_scaled"
+host = "draw.gui_paint"
 
 [info]
 status = "partial"
-notes = "No matrices, but the draw context can move and scale. pushMatrix, translate and popMatrix are draw.push_translation(), draw.translate([x, y]) and draw.pop_translation() (up to eight saved; pop what you push). Bigger or smaller text is draw.text_scaled(text, at, argb, shadow, scale), and an item icon takes its size in draw.item_stack(stack, at, size). Nothing scales or turns everything you draw: work out those sizes in the mod."
+notes = "draw.gui_paint(&[...]) takes a list of GuiDraw steps with a pose stack: GuiDraw::Push(vec![PoseOp::Translate(x, y), PoseOp::Scale(2.0, 2.0)]) is pushMatrix with its moves, scales and turns (PoseOp::Rotate, in radians), and GuiDraw::Pop is popMatrix. The pose counts only for the steps in that list (Text, Sprite, Texture, Fill and more). For the other draw calls: draw.push_translation(), draw.translate([x, y]) and draw.pop_translation() move them (up to eight saved; pop what you push), draw.text_scaled(text, at, argb, shadow, scale) draws one bigger or smaller line, and draw.item_stack(stack, at, size) takes an icon's size."
 since_api = "0.2"
 
 [sunrise]
