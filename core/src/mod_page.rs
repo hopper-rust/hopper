@@ -274,9 +274,11 @@ fn bundled_mod<R: Read + Seek>(
     parts: &Parts,
     limits: &Limits,
 ) -> Option<Vec<u8>> {
-    let bytes = limits.unpack(zip.by_index(index).ok()?, u64::MAX).ok()?;
+    let file = zip.by_index(index).ok()?;
+    let name = file.name().to_string();
+    let bytes = limits.unpack(file, u64::MAX).ok()?;
     let mut inner = limits.open(std::io::Cursor::new(&bytes)).ok()?;
-    parts.read(&metadata(&mut inner, loader.metadata_file(), limits)?)?;
+    parts.read(&name, &metadata(&mut inner, loader.metadata_file(), limits)?)?;
     copy(inner, loader, limits, false).ok()
 }
 

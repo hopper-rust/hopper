@@ -340,7 +340,7 @@ impl Reading {
             Some(bytes.ok().and_then(|b| String::from_utf8(b).ok()).unwrap_or("?".into()))
         };
         let Some(main) = text(loader.metadata_file()) else { return false };
-        let Some(own) = parts.read(&main) else { return false };
+        let Some(own) = parts.read(name, &main) else { return false };
         // Read as the mod, so its licenses count as the mod's: those for other loaders too.
         let mut files = meta::Files::default();
         for file in ["fabric.mod.json", "META-INF/neoforge.mods.toml", "META-INF/mods.toml"] {
@@ -1027,7 +1027,7 @@ mod tests {
             ("demo/Main.class", class("demo/Main", "getInstance")),
             // `-` and `_` are the same; the build tool puts the author's group in front.
             ("META-INF/jars/common.jar", part(Some(mod_json("demo-mod-common", None)), "commonName")),
-            ("META-INF/jars/client.jar", part(Some(generated("com_example_demo-mod-client")), "clientName")),
+            ("META-INF/jars/demo-mod-client-1.0.jar", part(Some(generated("com_example_demo-mod-client")), "clientName")),
             // Other mods, whatever their names, versions and packages, and a library.
             ("META-INF/jars/demo.jar", part(Some(mod_json("demo", None)), "demoName")),
             ("META-INF/jars/demo-models.jar", part(Some(mod_json("demo-models", None)), "modelsName")),
@@ -1038,7 +1038,7 @@ mod tests {
         let slim = mod_page::slim(Cursor::new(&with_code)).unwrap();
         for jar in [&with_code, &slim] {
             let scan = scan(&Library::default(), jar).unwrap();
-            assert_eq!(scan.bundled_read, ["common.jar", "client.jar"]);
+            assert_eq!(scan.bundled_read, ["common.jar", "demo-mod-client-1.0.jar"]);
             assert_eq!((scan.classes, scan.bundled.len(), scan.mod_id.as_str()), (3, 7, "demo_mod"));
             assert_eq!(members(&scan), ["clientName", "commonName", "getInstance"]);
             assert!(scan.bundled_maybe.is_empty());
@@ -1065,6 +1065,70 @@ mod tests {
                     assert_eq!(scan(&Library::default(), jar).unwrap().bundled_read, [read], "{outer}");
                 }
             }
+        }
+    }
+
+    /// The bundled jars read of a Fabric mod `id` for `minecraft` with code of its own, the same from the
+    /// whole jar and the slimmed one.
+    fn parts_read(id: &str, minecraft: Option<&str>, bundled: &[(&str, Vec<u8>)]) -> Vec<String> {
+        let names: Vec<String> = bundled.iter().map(|(name, _)| format!("META-INF/jars/{name}")).collect();
+        let mut files = vec![("fabric.mod.json", mod_json(id, minecraft)), ("d/D.class", class("d/D", "getInstance"))];
+        files.extend(names.iter().zip(bundled).map(|(name, (_, metadata))| (name.as_str(), part(Some(metadata.clone()), "x"))));
+        let whole = jar(&files);
+        let slim = mod_page::slim(Cursor::new(&whole)).unwrap();
+        let [a, b] = [&whole, &slim].map(|jar| scan(&Library::default(), jar).unwrap().bundled_read);
+        assert_eq!(a, b);
+        a
+    }
+
+    #[test]
+    fn a_library_of_a_group_named_like_the_mod_is_no_part() {
+        let read = |own: &str, id: &str, file: &str| {
+            let generated = format!(r#"{{"id":"{id}","custom":{{"fabric-loom:generated":true}}}}"#).into_bytes();
+            !parts_read(own, None, &[(file, generated)]).is_empty()
+        };
+        assert!(!read("wynntils", "com_wynntils_hades_hades", "hades-0.6.0.jar"));
+        assert!(!read("wynntils", "com_wynntils_hades", "hades-0.6.0.jar"));
+        assert!(!read("wynntils", "io_github_wynntils_hades", "hades-0.6.0.jar"));
+        assert!(!read("config", "com_typesafe_config", "config-1.4.3.jar"));
+        assert!(!read("demo", "net_example_demo_common", "renamed.jar"));
+        // The jar's name, or a group of the mod's own.
+        assert!(read("demo_mod", "net_example_demo-mod-common", "demo-mod-common-1.0+26.3.jar"));
+        assert!(read("wynntils", "com_wynntils_wynntils-common", "wynntils-common-1.0.jar"));
+        assert!(read("demo", "me_example_demo_dm-core", "dm-core-1.0.jar"));
+    }
+
+    #[test]
+    fn a_part_is_read_for_a_minecraft_that_is_not_listed() {
+        for (outer, inner, other) in [
+            ("1.21.11", "1.21.11", "1.21.10"),
+            ("~1.21.11", ">=1.21.11", "~26.3"),
+            (">=1.21.9 <1.22", "~1.21", "1.21.8"),
+            ("~26.4.2", "26.4.2", "26.4.1"),
+        ] {
+            let bundled = [
+                ("right.jar", mod_json("demo-a", Some(inner))),
+                ("wrong.jar", mod_json("demo-b", Some(other))),
+                ("any.jar", mod_json("demo-c", None)),
+            ];
+            assert_eq!(parts_read("demo", Some(outer), &bundled), ["right.jar", "any.jar"], "{outer}");
+        }
+        // No version it names is one it is for: still the mod's own part.
+        assert_eq!(parts_read("demo", Some("<1.21"), &[("any.jar", mod_json("demo-c", None))]), ["any.jar"]);
+
+        let range = "[1.21.11,1.22)";
+        let neoforge = jar(&[
+            (
+                "META-INF/neoforge.mods.toml",
+                neoforge_toml("demo", &format!("[[dependencies.demo]]\nmodId = \"minecraft\"\nversionRange = \"{range}\"\n")),
+            ),
+            ("demo/Main.class", class("demo/Main", "getInstance")),
+            ("META-INF/jarjar/right.jar", neoforge_copy("demo_a", "[1.21.11]", &[], &[("d/D.class", class("d/D", "x"))])),
+            ("META-INF/jarjar/wrong.jar", neoforge_copy("demo_b", "[26.3,)", &[], &[("l/L.class", class("l/L", "x"))])),
+        ]);
+        let slim = mod_page::slim(Cursor::new(&neoforge)).unwrap();
+        for jar in [&neoforge, &slim] {
+            assert_eq!(scan(&Library::default(), jar).unwrap().bundled_read, ["right.jar"]);
         }
     }
 
