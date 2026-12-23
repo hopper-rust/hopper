@@ -287,29 +287,46 @@ def related(member, call):
     return bool(words(member) & words(re.split(r"\.|::", call)[-1]))
 
 
+# Methods a description names in passing, though the call does something else: `block_state_id` says
+# it is never `Block.getId`'s number. Read the SDK before taking one out.
+IN_PASSING = {
+    "Block#getId", "Entity#createCommandSourceStackForNameResolution", "Entity#handleEntityEvent",
+    "GameType#updatePlayerAbilities", "ItemStack#useOn", "LivingEntity#aiStep", "LivingEntity#tickEffects",
+    "LivingEntity#useItemRemaining", "LocalPlayer#isControlledCamera", "Player#attack", "Player#getDestroySpeed",
+    "Player#giveExperiencePoints", "Window#calculateScale",
+}
+
+
 def cited(crates, sdk, game):
     """(Minecraft class, member) -> [(call, doc)] for every cited name the jar confirms."""
     out = collections.defaultdict(list)
     for call, doc in functions(crates, sdk):
         for cls, member in dict.fromkeys(CITED.findall(" ".join(doc))):
-            full = game.resolve(cls, member) if related(member, call) else None
+            passing = f"{cls}#{member}" in IN_PASSING
+            full = game.resolve(cls, member) if related(member, call) and not passing else None
             if full and call not in [c for c, _ in out[(full, member)]]:
                 out[(full, member)].append((call, doc))
     return out
 
 
 def best(member, calls):
-    """The call whose name is closest to the member's, then the first cited."""
+    """One for any entity before one for the local player only, then the call whose name is closest
+    to the member's, then the shortest."""
     words = snake(member)
-    return sorted(calls, key=lambda c: (words not in c[0].rsplit(".", 1)[-1].rsplit("::", 1)[-1], len(c[0])))[0]
+
+    def key(c):
+        name = c[0].rsplit(".", 1)[-1].rsplit("::", 1)[-1]
+        return ("local_" in name, words not in name, len(c[0]))
+
+    return sorted(calls, key=key)[0]
 
 
 # The library as it is.
-def known(generated=False):
-    """The names the hand entries map, or the ones the generated entries do."""
+def known():
+    """The names the hand entries map."""
     keys = set()
     for p in (root / "library").rglob("*.toml"):
-        if ("generated" in p.relative_to(root / "library").parts) != generated:
+        if "generated" in p.relative_to(root / "library").parts:
             continue
         f = tomllib.loads(p.read_text(encoding="utf-8"))["from"]
         keys.add((f["class"], f.get("member")))
@@ -385,11 +402,12 @@ def hook_entries(h_hooks, s_hooks, s_known, neoforge, keys):
     return out, dropped
 
 
-def function_entries(h_cited, s_cited, s_calls, game, keys, kept=frozenset()):
-    # A hand entry for a whole class keeps new methods of it out, but not the ones already
-    # generated (`kept`): their own function says more than the class's note.
+def function_entries(h_cited, s_cited, s_calls, game, keys):
+    # A hand entry for a whole class doesn't keep its methods out: a method's own function says
+    # more than the class's note. But most of these functions work on a server only, so a
+    # ClientLevel's methods stay with that class's note.
     def covered(cls, member):
-        return (cls, member) in keys or (is_known(keys, cls, member) and (cls, member) not in kept)
+        return (cls, member) in keys or (cls.endswith(".ClientLevel") and (cls, None) in keys)
 
     out = {}
     for cls, member in sorted(set(h_cited) | set(s_cited)):
@@ -417,6 +435,10 @@ def function_entries(h_cited, s_cited, s_calls, game, keys, kept=frozenset()):
         if not s:
             # Sunrise cites nothing for it: the same function, or none if Sunrise lacks it.
             if h[0] not in s_calls:
+                # The class's note answers for both games: one function Sunrise lacks doesn't make
+                # the method missing there.
+                if (cls, None) in keys:
+                    continue
                 sunrise = (None, None, "missing", f"Sunrise has no {h[0]}.")
         elif s[0] != h[0]:
             sunrise = (kind(s[0]), s[0], "partial", says(s))
@@ -439,7 +461,7 @@ def main():
     s_hooks = hooks(args.sunrise, "sunrise", hook_list("core/data/sunrise/hooks.txt"))
     hook_out, dropped = hook_entries(h_hooks, s_hooks, hook_list("core/data/sunrise/hooks.txt"), neoforge, keys)
     s_calls = {call for call, _ in functions(args.sunrise, "sunrise")} | by_hand(args.sunrise, "sunrise")
-    fn_out = function_entries(cited(args.horizon, "horizon", game), cited(args.sunrise, "sunrise", game), s_calls, game, keys, known(generated=True))
+    fn_out = function_entries(cited(args.horizon, "horizon", game), cited(args.sunrise, "sunrise", game), s_calls, game, keys)
 
     out_dir = root / "library" / "generated"
     shutil.rmtree(out_dir, ignore_errors=True)
