@@ -7,5 +7,8 @@ api = "PlayerRef::game_mode"
 
 [info]
 status = "partial"
-notes = "Its questions come from the local player's GameMode (host.local_player(), then .game_mode(host)): hasExperience and canHurtPlayer are Survival or Adventure, getPlayerMode is the mode itself, isAlwaysFlying is Spectator. Breaking and using blocks (destroyDelay, startDestroyBlock, useItemOn) has no Horizon API."
+notes = "Its questions come from the local player's GameMode (host.local_player(), then .game_mode(host)): hasExperience and canHurtPlayer are Survival or Adventure, getPlayerMode is the mode itself, isAlwaysFlying is Spectator. For useItemOn, host.send_use_item_on(pos, face, offhand) sends the held item's use on a block. No call does startDestroyBlock or reads destroyDelay: a client mod can send the minecraft:player_action packet itself with host.send_packet, and nothing is predicted on the client."
 since_api = "0.2"
+
+[sunrise]
+notes = "Its questions come from the local player's GameMode (host.local_player(), then .game_mode(host)): hasExperience and canHurtPlayer are Survival or Adventure, getPlayerMode is the mode itself, isAlwaysFlying is Spectator. For useItemOn or startDestroyBlock, build the packet with host.build_play_packet(&PlayPacketRequest::UseItemOn { .. }) or PlayerAction (action 0 starts a dig) and send it with host.send_packet. Nothing is predicted on the client, the sequence number is yours to set, and no call reads destroyDelay."
