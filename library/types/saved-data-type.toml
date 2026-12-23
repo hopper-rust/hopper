@@ -8,5 +8,9 @@ api = "mod_api::AttachmentType"
 
 [info]
 status = "partial"
-notes = "Saved data is an AttachmentType on the level holder: get creates it from the default the first time, as computeIfAbsent does."
+notes = "Saved data is an attachment on the level holder: declare a static AttachmentType<T> (namespace, name, default, codec). Server side, TYPE.get(host, Holder::Level) inserts the default the first time, as computeIfAbsent does, and TYPE.set(host, Holder::Level, value) replaces it. Without a codec it isn't saved. Holder::Level is the current dimension's own, not one store for the whole server."
 since_api = "0.2"
+
+[sunrise]
+api = "mod_api::AttachmentDescriptor"
+notes = "Saved data is an attachment on the level holder: AttachmentDescriptor::new(\"mymod:name\", || value).serialize(codec), registered with r.register_attachment_type, gives an AttachmentKey. Server side, key.get(host, Holder::Level, |value| ...) inserts the default the first time, as computeIfAbsent does, and key.set(host, Holder::Level, value) replaces it. Without .serialize it isn't saved. Holder::Level is the current dimension's own, not one store for the whole server."
