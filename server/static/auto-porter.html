@@ -4,142 +4,74 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Auto porter · Hopper</title>
-<meta name="description" content="Why no tool can turn a Fabric or NeoForge Minecraft mod into a finished Horizon or Sunrise mod by itself yet, and what Hopper does today.">
+<meta name="description" content="Why no button can turn a Fabric or NeoForge Minecraft mod into a finished Horizon or Sunrise mod yet, and what Hopper does today.">
 <link rel="icon" href="/logo.png">
 <link rel="stylesheet" href="/site.css">
 <style>
-  main { max-width: 860px; }
-  .state { display: inline-block; margin-bottom: 10px; padding: 2px 11px; border-radius: 99px; font-size: 13px; font-weight: 600; color: var(--partial); background: var(--partial-bg); }
-  .lead { font-size: 18px; margin: 10px 0 0; max-width: 62ch; }
-  .lead + .lead { font-size: 16px; color: var(--muted); }
-  h2 { margin: 44px 0 6px; font-size: 21px; }
-  .under { color: var(--muted); margin: 0 0 14px; }
-  .box { background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
-  /* The way from a mod to a finished port: who does each step today. */
-  .way { list-style: none; margin: 0; padding: 0; }
-  .way li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 16px; align-items: center; padding: 13px 18px; }
-  .way li + li { border-top: 1px solid var(--line); }
-  .way p { margin: 0; color: var(--muted); font-size: 14px; }
-  .who { padding: 2px 11px; border-radius: 99px; font-size: 13px; font-weight: 600; white-space: nowrap; }
-  .w-hopper { color: var(--direct); background: var(--direct-bg); }
-  .w-some { color: var(--partial); background: var(--partial-bg); }
-  .w-you { color: var(--unknown); background: var(--unknown-bg); }
-  .why h3 { margin: 24px 0 4px; font-size: 17px; }
-  .why p { margin: 0; }
-  .why .fact { margin-top: 6px; color: var(--muted); font-size: 14px; }
-  .code { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
-  .code h4 { margin: 0; padding: 9px 16px; font-size: 13px; color: var(--muted); border-bottom: 1px solid var(--line); }
-  .code pre { margin: 0; padding: 12px 16px; font: 13px/1.6 ui-monospace, "Cascadia Code", Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .code .done { color: var(--direct); }
-  .code .todo { color: var(--partial); }
-  .next { margin: 0; padding-left: 20px; }
-  .next li { margin: 8px 0; }
-  .links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
-  .btn { display: inline-block; padding: 8px 14px; border-radius: 8px; font-weight: 600; font-size: 15px; text-decoration: none; border: 1px solid var(--line); color: var(--ink); background: var(--card); }
+  /* The same look as the check page: everything in the middle, in cards. */
+  main { text-align: center; }
+  .hero { display: flex; flex-direction: column; gap: 10px; align-items: center; padding-top: 12px; }
+  .hero img { width: 64px; height: 64px; border-radius: 14px; }
+  .hero h1 { font-size: 32px; }
+  .tag { margin: 2px 0 0; color: var(--muted); font-size: 17px; }
+  .state { padding: 2px 12px; border-radius: 99px; font-size: 14px; font-weight: 600; color: var(--partial); background: var(--partial-bg); }
+  .note { margin: 16px auto 0; max-width: 640px; font-size: 14px; color: var(--muted); }
+  h2 { margin: 44px 0 4px; font-size: 20px; }
+  .lead { margin: 0 auto 14px; max-width: 640px; font-size: 14px; color: var(--muted); }
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  .card b { display: block; margin-bottom: 4px; }
+  .card p { margin: 0; font-size: 14px; color: var(--muted); }
+  .steps { counter-reset: step; }
+  .steps b { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  .steps b::before { counter-increment: step; content: counter(step); display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 99px; background: var(--accent); color: var(--accent-ink); font-size: 13px; }
+  .links { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+  .btn { padding: 10px 18px; border: 1px solid var(--line); border-radius: 8px; font-weight: 600; text-decoration: none; color: var(--ink); background: var(--card); }
   .btn:hover { border-color: var(--muted); }
-  .btn.main { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-  @media (max-width: 640px) {
-    .code { grid-template-columns: minmax(0, 1fr); }
-    .way li { grid-template-columns: minmax(0, 1fr); justify-items: start; padding: 12px 14px; }
-    .who { margin-top: 4px; }
-  }
+  .btn.go { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+  @media (max-width: 640px) { .cards { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
 <!--NAV-->
 <main id="content" tabindex="-1">
-  <span class="state">Not possible yet</span>
-  <h1>Auto porter</h1>
-  <p class="lead">Paste a mod, press a button, get a finished Horizon or Sunrise mod. That would be the easiest way to port a mod, and Hopper can't do it yet.</p>
-  <p class="lead">Hopper does the first part of a port by itself. A modder still has to write most of the mod's own code again and test it. This page says why.</p>
+  <div class="hero">
+    <img src="/logo.png" alt="">
+    <h1>Auto porter</h1>
+    <p class="tag">Paste a mod, get a finished Horizon or Sunrise mod.</p>
+    <span class="state">Not possible yet</span>
+  </div>
+  <p class="note">Hopper starts a port for you, but a modder still has to finish it. Here is why.</p>
 
-  <h2>What happens by itself today</h2>
-  <p class="under">Every step from a Fabric or NeoForge mod to a finished port, and who does it.</p>
-  <div class="box">
-    <ol class="way">
-      <li><div><strong>Check the license</strong><p>Whether the mod may be ported at all.</p></div><span class="who w-hopper">Hopper</span></li>
-      <li><div><strong>Find what the mod uses</strong><p>The Minecraft, Fabric and NeoForge names in its file.</p></div><span class="who w-hopper">Hopper</span></li>
-      <li><div><strong>Look up what each one becomes</strong><p>The library says what to use on Horizon and Sunrise, and how it differs.</p></div><span class="who w-hopper">Hopper, for what it knows</span></li>
-      <li><div><strong>Set up the project</strong><p>A Rust project that builds, with the hooks in place and TODOs for the rest.</p></div><span class="who w-hopper">Hopper</span></li>
-      <li><div><strong>Translate the code</strong><p>The command line converts simple code inside common events, when the mod's source is public and its license allows it.</p></div><span class="who w-some">A small part</span></li>
-      <li><div><strong>Write the rest</strong><p>The mod's own classes, screens, settings and mixins.</p></div><span class="who w-you">A modder</span></li>
-      <li><div><strong>Test it in game</strong><p>Whether it does what the original does.</p></div><span class="who w-you">A modder</span></li>
-    </ol>
+  <h2>What works today</h2>
+  <p class="lead">Hopper does the first two steps by itself.</p>
+  <div class="cards steps">
+    <div class="card"><b>Check the mod</b><p>Hopper reads the license, and finds what the mod uses and what it becomes.</p></div>
+    <div class="card"><b>Start the project</b><p>Hopper writes a project that builds, with the hooks in place and TODOs for the rest.</p></div>
+    <div class="card"><b>Finish it</b><p>A modder writes the mod's own code in Rust and tests it in game.</p></div>
   </div>
 
-  <h2>Why it can't do the rest</h2>
-  <div class="why">
-    <h3>The game underneath is a different one</h3>
-    <p>Fabric and NeoForge mods are Java code that runs inside Minecraft's Java code. Horizon and Sunrise are written in Rust and don't have that code. A mod's file can't be converted like a picture or a song: what it does has to be written again for another game.</p>
-
-    <h3>Many mods change Minecraft's code directly</h3>
-    <p>They do it with mixins, which put code in the middle of one of Minecraft's own methods. On Horizon and Sunrise that method doesn't exist. Sometimes a hook does the same job, sometimes one comes close, and sometimes there is none. Picking the right one means knowing what the mod wanted to do.</p>
-    <p class="fact">Of 72 open-source mods Hopper looked at, 60 use mixins.</p>
-
-    <h3>Close isn't the same</h3>
-    <p>Most things have a match that works a little differently: it runs at another moment, gives other values, or only works on the client. The library tells a modder about the difference. Deciding what to do about it depends on the mod.</p>
-    <p class="fact" id="fact-library" hidden></p>
-
-    <h3>Knowing the names isn't knowing the mod</h3>
-    <p>Hopper knows what Minecraft's, Fabric's and NeoForge's names become. It can't know what a mod's own classes are for, and that's where most of a mod is. Here is what the converter makes of a small example:</p>
-    <div class="code">
-      <div class="box"><h4>The mod, in Java</h4><pre>graphics.fill(4, 4, 64, 20, 0x80000000);
-if (!config.showClock) return;
-clockRenderer.draw(graphics, delta);</pre></div>
-      <div class="box"><h4>What Hopper writes, in Rust</h4><pre><span class="done">event.draw.fill([(4) as f32, (4) as f32, (64) as f32 - (4) as f32, (20) as f32 - (4) as f32], 0x80000000);</span>
-<span class="todo">// TODO (Java): if (!config.showClock) return;
-// TODO (Java): clockRenderer.draw(graphics, delta);</span></pre></div>
-    </div>
-    <p class="fact">The first line is a Minecraft call Hopper knows. The other two use the mod's own classes, so they stay in Java for a modder to write.</p>
-
-    <h3>A mod that builds can still be wrong</h3>
-    <p>A program can check that code builds. It can't see that a menu opens in the wrong place, or that a feature does nothing. If Hopper guessed, you'd get mods that load, look finished and don't work. So it leaves a TODO instead of guessing.</p>
-
-    <h3>Some mods may not be ported</h3>
-    <p>No tool changes that. When a license doesn't allow a port, Hopper stops there.</p>
-    <p class="fact" id="fact-license" hidden></p>
+  <h2>Why it can't do the last step</h2>
+  <p class="lead">Six things are in the way.</p>
+  <div class="cards">
+    <div class="card"><b>It's another game</b><p>Mods are Java code made for Minecraft's own code. Horizon and Sunrise are written in Rust and don't have it.</p></div>
+    <div class="card"><b>Mixins</b><p>Many mods change the inside of Minecraft's code. On Horizon and Sunrise, that code isn't there to change.</p></div>
+    <div class="card"><b>Close isn't the same</b><p>Most things have a match that works a little differently. What to do about it depends on the mod.</p></div>
+    <div class="card"><b>Every mod is different</b><p>Hopper knows Minecraft's names. It can't know what a mod's own code is for.</p></div>
+    <div class="card"><b>It builds, but does it work?</b><p>A mod can build and still do nothing. Someone has to play it, so Hopper leaves a TODO and never guesses.</p></div>
+    <div class="card"><b>Licenses</b><p>Some mods may not be ported at all. No tool changes that.</p></div>
   </div>
 
-  <h2>Does "easy" mean automatic?</h2>
-  <p>No. <strong>Easy</strong> means Hopper knows almost everything the mod uses and nothing it needs is missing, so a modder can port it without much searching. The mod's own code still has to be written in Rust.</p>
+  <h2>Will it come?</h2>
+  <p class="lead">Maybe, for small and simple mods first. Hopper would have to read a mod's whole code, move its mixins to the right hooks, and test the result in game. There is no date. It won't use AI: Hopper only follows rules.</p>
 
-  <h2>What about AI?</h2>
-  <p>Hopper doesn't use it, and won't. It follows rules and a library that can be checked, so it gives the same answer every time. You can still give the starter project to an AI tool of your own: it comes with notes for one. Test what it makes in game before you share it.</p>
-
-  <h2>What would have to come first</h2>
-  <ul class="next">
-    <li><strong>A converter that reads a whole mod,</strong> with its own classes, and not only the code inside events.</li>
-    <li><strong>Rules for the common mixins,</strong> so their code moves to the right hook and not only their names.</li>
-    <li><strong>Ready-made parts</strong> for what most mods have, like settings screens and config files.</li>
-    <li><strong>A way to test a port in game</strong> without a person looking at every feature.</li>
-  </ul>
-  <p>If it comes, it will start with small, simple mods. There is no date, and some mods will always need a person.</p>
-
-  <h2>What you can do now</h2>
-  <p>Check a mod to see how much of it Hopper knows, and download its starter project. If a name is missing from the library, adding it helps every mod that uses it.</p>
+  <h2>Until then</h2>
+  <p class="lead">See how much of a mod Hopper knows, and start from there.</p>
   <div class="links">
-    <a class="btn main" href="/">Check a mod</a>
+    <a class="btn go" href="/">Check a mod</a>
     <a class="btn" href="/survey#ready">Mods ready to port</a>
-    <a class="btn" href="https://github.com/hopper-rust/hopper/blob/main/CONTRIBUTING.md">Help out</a>
   </div>
 </main>
 <!--FOOTER-->
-<script>
-// The numbers come from the library and the survey, so they stay right. Without them the page reads fine.
-function fact(id, text) {
-  const p = document.getElementById(id);
-  p.textContent = text;
-  p.hidden = false;
-}
-fetch("/api/library").then((r) => r.json()).then((l) => {
-  if (l.entries && l.partial) fact("fact-library", l.partial.toLocaleString() + " of the library's " + l.entries.toLocaleString() + " mappings work differently on Horizon.");
-}).catch(() => {});
-fetch("/api/survey").then((r) => r.json()).then((d) => {
-  const v = d.verdicts;
-  if (!v || !v.cant_port) return;
-  const total = Object.values(v).reduce((a, b) => a + b, 0);
-  fact("fact-license", v.cant_port.toLocaleString() + " of the " + total.toLocaleString() + " mods in the survey are stopped by their license.");
-}).catch(() => {});
-</script>
 </body>
 </html>
