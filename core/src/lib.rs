@@ -361,6 +361,8 @@ struct Reading {
     /// The classes used that are neither in [`MAPPED_PACKAGES`] nor in `own` so far (see [`other_code`]).
     others: BTreeSet<String>,
     links: reach::Links,
+    /// Whether a jar in the mod's wasn't read, other than Fabric API: it can start classes of the mod.
+    library: bool,
     mixin_uses: BTreeSet<(String, String)>,
     /// The classes with a name of one or two letters.
     short_names: usize,
@@ -429,13 +431,17 @@ impl Reading {
         }
     }
 
-    /// Notes the names a class uses that aren't in [`MAPPED_PACKAGES`]: the mod's own and other mods'.
+    /// Notes the names a class uses that are the mod's own or other mods'. A bundled part can still turn
+    /// out to have a class, so the rest are kept as names that may be the mod's.
     fn follow(&mut self, class: &classfile::ClassInfo, patch: bool, limits: &Limits) {
-        let mut uses = BTreeSet::new();
-        for r in class.refs.iter().filter(|r| !mapped(&r.class)) {
+        let (mut uses, mut maybe) = (BTreeSet::new(), BTreeSet::new());
+        for r in &class.refs {
             let name = r.class.as_str();
             if !self.own.contains(name) {
-                if patch || !other_code(name) {
+                if patch || mapped(name) || !other_code(name) {
+                    if !["java.", "net.minecraft.", "com.mojang."].iter().any(|p| name.starts_with(p)) {
+                        maybe.insert(name);
+                    }
                     continue;
                 }
                 if !self.others.contains(name) {
@@ -447,9 +453,11 @@ impl Reading {
             }
             uses.insert(name);
         }
-        uses.extend(class.texts.iter().filter(|t| self.own.contains(*t)).map(String::as_str));
+        // A class's name in a text can have slashes, and a key can too.
+        let dotted: Vec<String> = class.texts.iter().filter(|t| t.contains('/')).map(|t| t.replace('/', ".")).collect();
+        maybe.extend(class.texts.iter().chain(&dotted).chain(&class.annotated).map(String::as_str));
         if self.own.contains(&class.name) {
-            self.links.class(&class.name, &uses, reach::started_by_mixin(class));
+            self.links.class(&class.name, &uses, &maybe, reach::started_by_mixin(class));
         } else {
             self.links.give_up();
         }
@@ -460,24 +468,39 @@ impl Reading {
         if let Some(service) = name.strip_prefix(mod_page::SERVICES)
             && let Ok(list) = limits.unpack(file, MAX_FILE)
         {
-            self.links.service(service, &String::from_utf8_lossy(&list), &self.own, limits);
+            self.links.service(service, &String::from_utf8_lossy(&list));
         }
     }
 
     /// Notes what the metadata of a jar that is read as the mod starts. A jar for more loaders than
     /// Fabric has code only the others start, so what is optional in it isn't known.
-    fn starts(&mut self, files: &meta::Files) {
-        match &files.fabric {
-            Some(json) if files.neoforge.is_none() && files.forge.is_none() => {
-                self.links.start(meta::entry_points(json, reach::ENTRY_POINTS));
+    fn starts(&mut self, files: &meta::Files, zip: &mut zip::ZipArchive<impl Read + Seek>, limits: &Limits) {
+        let json = files.fabric.as_ref().filter(|_| files.neoforge.is_none() && files.forge.is_none());
+        let Some(json) = json else { return self.links.give_up() };
+        let starts = meta::starts(json);
+        for (key, class) in &starts.entry_points {
+            if reach::ENTRY_POINTS.contains(&key.as_str()) {
+                self.links.start(class);
+            } else {
+                self.links.entry_point(key, class);
             }
-            _ => self.links.give_up(),
+        }
+        starts.adapters.iter().for_each(|class| self.links.start(class));
+        for config in &starts.configs {
+            let Ok(file) = zip.by_name(config) else { continue };
+            let text = limits.unpack(file, MAX_FILE).map(|b| String::from_utf8_lossy(&b).into_owned());
+            match text.ok().and_then(|text| meta::mixin_plugin(&text).ok()) {
+                Some(plugin) => plugin.iter().for_each(|class| self.links.start(class)),
+                None => self.links.give_up(),
+            }
         }
     }
 
     /// Reads a bundled jar's classes when `parts` says it is read as the mod. False when it isn't: a
     /// library, another mod, or a copy for another Minecraft.
     fn bundled(&mut self, name: &str, jar: &[u8], loader: meta::Loader, parts: &meta::Parts, limits: &Limits) -> bool {
+        // Until it is known to be a part of the mod or Fabric API's.
+        let library = std::mem::replace(&mut self.library, true);
         let Ok(mut zip) = limits.open(Cursor::new(jar)) else { return false };
         self.nested_ids(&mut zip, loader, limits, 2);
         let mut text = |file: &str| {
@@ -487,7 +510,11 @@ impl Reading {
         };
         let Some(main) = text(loader.metadata_file()) else { return false };
         self.ids.extend(meta::bundled_ids(loader, &main));
-        let Some(own) = parts.read(name, &main) else { return false };
+        let own = parts.read(name, &main);
+        if own.is_some() || meta::fabric_api(&main) {
+            self.library = library;
+        }
+        let Some(own) = own else { return false };
         // Read as the mod, so its licenses count as the mod's: those for other loaders too.
         let mut files = meta::Files::default();
         for file in ["fabric.mod.json", "META-INF/neoforge.mods.toml", "META-INF/mods.toml"] {
@@ -500,7 +527,7 @@ impl Reading {
         files.add(loader.metadata_file(), main);
         self.licenses.extend(files.licenses().into_iter().map(|s| meta::Stated { file: format!("{name}'s {}", s.file), ..s }));
         self.requires.extend(own.requires);
-        self.starts(&files);
+        self.starts(&files, &mut zip, limits);
         self.owns(zip.file_names());
         for i in 0..zip.len() {
             let Ok(file) = zip.by_index(i) else { continue };
@@ -566,6 +593,8 @@ fn scan_within(library: &Library, jar: &[u8], limits: &Limits) -> Result<Scan, C
             let short = meta::one_line(name.rsplit('/').next().unwrap_or(&name));
             if file.size() > 0 {
                 inner.push((short.clone(), i));
+            } else {
+                read.library = true;
             }
             if limits.report(short.len()) {
                 scan.bundled.push(short);
@@ -586,7 +615,7 @@ fn scan_within(library: &Library, jar: &[u8], limits: &Limits) -> Result<Scan, C
             scan.bundled_at.push(i);
         }
     }
-    read.starts(&files);
+    read.starts(&files, &mut zip, limits);
     limits.check().map_err(CheckError)?;
     let Reading {
         classes,
@@ -595,6 +624,7 @@ fn scan_within(library: &Library, jar: &[u8], limits: &Limits) -> Result<Scan, C
         own,
         others,
         links,
+        library: unread,
         mixin_uses,
         short_names,
         neoforge_dist,
@@ -608,13 +638,6 @@ fn scan_within(library: &Library, jar: &[u8], limits: &Limits) -> Result<Scan, C
     let shipped = |c: &str| neoforge && NEOFORGE_SHIPPED.iter().any(|p| c.starts_with(p));
     for class in others.into_iter().filter(|c| !own.contains(c) && !shipped(c)) {
         packages.entry(package(&class)).or_default().push(class);
-    }
-    let optional = links.only_optional(packages.values().flatten());
-    let code = packages.into_iter().map(|(package, classes)| OtherCode { package, classes }).collect();
-    if optional {
-        scan.optional_code = code
-    } else {
-        scan.other_code = code
     }
     scan.classes = classes;
     scan.mixins = mixins;
@@ -641,6 +664,15 @@ fn scan_within(library: &Library, jar: &[u8], limits: &Limits) -> Result<Scan, C
         .into_iter()
         .map(|id| RequiredMod { known: MAPPED_MODS.contains(&id.as_str()), id: meta::one_line(&id) })
         .collect();
+    // A mod that can't run without another is made for it: none of that one's code is optional.
+    let alone = scan.requires.iter().all(|r| r.known);
+    let optional = alone && links.only_optional(packages.values().flatten(), &own, unread);
+    let code = packages.into_iter().map(|(package, classes)| OtherCode { package, classes }).collect();
+    if optional {
+        scan.optional_code = code
+    } else {
+        scan.other_code = code
+    }
     // Most of the mod's own classes named with one or two letters (`a`, `b`, `ab`): an obfuscator ran.
     scan.obfuscated = classes >= 10 && short_names * 2 > classes;
 
@@ -1377,6 +1409,134 @@ mod tests {
         };
         assert!(read(json(main), [chain.clone(), vec![part("")]].concat()));
         assert!(!read(json(main), [chain.clone(), vec![part(r#""client":["core.Page"]"#)]].concat()));
+    }
+
+    /// Whether `demo/Page.class`'s use of Sodium is optional in a Fabric jar with this metadata next to its
+    /// id and these files. `demo.Main` leads to `demo.A`, and that one after the other to all but `demo.Page`, `demo.D` last.
+    fn page_is_optional(metadata: &str, more: Vec<(&str, Vec<u8>)>) -> bool {
+        let json = format!(r#"{{"id":"demo","version":"1.0",{metadata}}}"#).into_bytes();
+        let calls = |name: &str, owner: &str| class_calling(name, owner, "x");
+        let mut files = vec![
+            ("fabric.mod.json", json),
+            ("demo/Main.class", calls("demo/Main", "demo/A")),
+            ("demo/A.class", calls("demo/A", "demo/B")),
+            ("demo/B.class", calls("demo/B", "demo/C")),
+            ("demo/C.class", calls("demo/C", "demo/E")),
+            ("demo/E.class", calls("demo/E", "demo/F")),
+            ("demo/F.class", calls("demo/F", "demo/D")),
+            ("demo/D.class", calls("demo/D", "java/util/List")),
+            ("demo/Page.class", calls("demo/Page", "net/caffeinemc/mods/sodium/api/Options")),
+        ];
+        for (name, bytes) in more {
+            files.retain(|(n, _)| *n != name);
+            files.push((name, bytes));
+        }
+        let whole = jar(&files);
+        let slim = mod_page::slim(Cursor::new(&whole)).unwrap();
+        let [a, b] = [&whole, &slim].map(|jar| {
+            let s = scan(&Library::default(), jar).unwrap();
+            (s.other_code, s.optional_code)
+        });
+        assert_eq!(a, b);
+        assert!(a.0.is_empty() != a.1.is_empty(), "{a:?}");
+        a.0.is_empty()
+    }
+
+    const MAIN: &str = r#""entrypoints":{"main":["demo.Main"]}"#;
+
+    #[test]
+    fn nothing_is_optional_in_a_mod_that_requires_another() {
+        let with = |id: &str| page_is_optional(&format!(r#"{MAIN},"depends":{{"{id}":"*"}}"#), vec![]);
+        assert!(!with("sodium"));
+        assert!(with("cloth-config") && with("fabric-api"));
+    }
+
+    #[test]
+    fn an_entry_point_the_mod_or_a_library_in_it_calls_is_started() {
+        let main = r#""entrypoints":{"main":["demo.Main"],"demo:page":["demo.Page::new"]}"#;
+        assert!(page_is_optional(main, vec![]));
+        // The mod has the key itself, in a class that is led to or in one that isn't.
+        let text = |name: &str| class_with_text(name, "demo:page");
+        assert!(!page_is_optional(main, vec![("demo/D.class", text("demo/D"))]));
+        assert!(page_is_optional(main, vec![("demo/Unused.class", text("demo/Unused"))]));
+        // A library in the jar can call it, but Fabric API doesn't.
+        let bundled = |json: &str| vec![("META-INF/jars/lib.jar", jar(&[("fabric.mod.json", json.as_bytes().to_vec())]))];
+        let library = || bundled(r#"{"id":"some_lib","version":"1"}"#);
+        assert!(!page_is_optional(main, library()));
+        assert!(page_is_optional(MAIN, library()));
+        assert!(!page_is_optional(main, vec![("META-INF/jars/plain.jar", jar(&[("x/X.class", class("x/X", "x"))]))]));
+        let module = r#"{"id":"fabric-lifecycle-events-v1","custom":{"fabric-api:module-lifecycle":"stable"}}"#;
+        assert!(page_is_optional(main, bundled(module)));
+        // A key the mod starts itself says nothing about the library.
+        let own = r#""entrypoints":{"main":["demo.Main"],"demo:page":["demo.B"]}"#;
+        assert!(page_is_optional(own, [library(), vec![("demo/D.class", text("demo/D"))]].concat()));
+    }
+
+    #[test]
+    fn the_plugin_of_a_mixin_config_is_started() {
+        let config = |text: &str| vec![("demo.mixins.json", text.as_bytes().to_vec())];
+        let plugin = || config(r#"{"required":true,"package":"demo","plugin":"demo.Page","mixins":["X"]}"#);
+        assert!(!page_is_optional(&format!(r#"{MAIN},"mixins":["demo.mixins.json"]"#), plugin()));
+        let object = r#""mixins":[{"config":"demo.mixins.json","environment":"client"}]"#;
+        assert!(!page_is_optional(&format!("{MAIN},{object}"), plugin()));
+        assert!(page_is_optional(&format!("{MAIN},{object}"), config(r#"{"package":"demo"}"#)));
+        // One that can't be read can name a plugin.
+        assert!(!page_is_optional(&format!("{MAIN},{object}"), config("{")));
+        assert!(page_is_optional(MAIN, plugin()));
+    }
+
+    #[test]
+    fn names_of_a_bundled_parts_classes_are_followed() {
+        let part = |more: Vec<(&str, Vec<u8>)>| {
+            let page = class_calling("core/Page", "net/caffeinemc/mods/sodium/api/Options", "x");
+            let json = br#"{"id":"demo-core","version":"1.0"}"#.to_vec();
+            let files = [vec![("fabric.mod.json", json), ("core/Page.class", page)], more].concat();
+            ("META-INF/jars/demo-core.jar", jar(&files))
+        };
+        let page = || ("demo/Page.class", class_calling("demo/Page", "java/util/List", "x"));
+        assert!(page_is_optional(MAIN, vec![page(), part(vec![])]));
+        // As a text in the outer jar.
+        for name in ["core.Page", "core/Page"] {
+            let text = ("demo/D.class", class_with_text("demo/D", name));
+            assert!(!page_is_optional(MAIN, vec![page(), text, part(vec![])]), "{name}");
+        }
+        // As a service whose interface is in the part and whose file is in the outer jar.
+        let service = ("META-INF/services/core.Api", b"core.Page".to_vec());
+        let loads = ("demo/D.class", class_calling("demo/D", "core/Api", "x"));
+        let api = || part(vec![("core/Api.class", class_calling("core/Api", "java/util/List", "x"))]);
+        assert!(!page_is_optional(MAIN, vec![page(), service.clone(), loads.clone(), api()]));
+        assert!(page_is_optional(MAIN, vec![page(), loads, api()]));
+    }
+
+    #[test]
+    fn language_adapters_and_classes_in_annotations_are_followed() {
+        assert!(!page_is_optional(&format!(r#"{MAIN},"languageAdapters":{{"demo":"demo.Page"}}"#), vec![]));
+        for (class, optional) in [("demo/Page", false), ("demo/B", true)] {
+            for nested in [false, true] {
+                let annotated = ("demo/D.class", class_annotated("demo/D", class, nested));
+                assert_eq!(page_is_optional(MAIN, vec![annotated]), optional, "{class} {nested}");
+            }
+        }
+    }
+
+    /// A class `name` with the annotation `@A({class}.class)`, or `@A(@A({class}.class))`.
+    fn class_annotated(name: &str, class: &str, nested: bool) -> Vec<u8> {
+        let utf8 = |s: &str| [&[1u8][..], &(s.len() as u16).to_be_bytes(), s.as_bytes()].concat();
+        let mut c = vec![0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 65, 0, 7];
+        c.extend(utf8(name));
+        c.extend([7, 0, 1]);
+        for s in ["RuntimeVisibleAnnotations", "Lx/A;", "value", &format!("L{class};")] {
+            c.extend(utf8(s));
+        }
+        // Those are the constants 3 to 6. The value names a class, or is an annotation that does.
+        let value = [b'c', 0, 6];
+        let one = |value: &[u8]| [&[0, 4, 0, 1, 0, 5][..], value].concat();
+        let annotation = if nested { one(&[&b"@"[..], &one(&value)].concat()) } else { one(&value) };
+        c.extend([0, 33, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 3]);
+        c.extend((annotation.len() as u32 + 2).to_be_bytes());
+        c.extend([0, 1]);
+        c.extend(annotation);
+        c
     }
 
     #[test]

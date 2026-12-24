@@ -1,26 +1,36 @@
 //! Which of a mod's classes its own starting points lead to. Code for another mod that none of them
 //! leads to (a JEI plugin, a config screen provider) is only used when that other mod is there.
 //!
-//! Only names are followed, so a class that is named but guarded (`isModLoaded`) counts as led to.
+//! Only names are followed, so a class that is named but guarded (`isModLoaded`) counts as led to. A
+//! name the mod puts together while running can't be seen.
 
 use crate::classfile::ClassInfo;
-use crate::limits::Limits;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The entry points Fabric Loader and Mod Menu call. Others are another mod's: it calls them when it's there.
+/// The entry points Fabric Loader and Mod Menu call. Others are another mod's, which calls them when it's
+/// there, unless the mod calls them itself: then it has their key as a text.
 pub(crate) const ENTRY_POINTS: &[&str] = &["main", "client", "server", "preLaunch", "modmenu"];
 /// Of the classes read, at least this share (in percent) has to be led to. With less, the mod starts in a
-/// way Hopper doesn't see, or is itself a part for another mod, so nothing is called optional. In 700 real
-/// mods, those made for another mod had up to 68. A few with real support on the side have less than this.
+/// way Hopper doesn't see, or is itself a part for another mod, so nothing is called optional.
 const ENOUGH: usize = 75;
-/// The most links between classes kept. The most seen in 700 mods: 55,028. With more, nothing is called optional.
+/// The most links between classes kept. With more, nothing is called optional.
 const MAX_LINKS: usize = 1_000_000;
+/// The most memory the names in them may take, each kept once. With more, nothing is called optional.
+const MAX_NAMES: usize = 32 << 20;
 
-/// The classes read and the names each uses. A name is kept once.
+/// The classes read and the names each uses. Which names are the mod's own is only known once every jar is
+/// read, so [`Links::only_optional`] decides that.
 #[derive(Default)]
 pub(crate) struct Links {
     ids: BTreeMap<String, u32>,
+    names: usize,
     links: Vec<(u32, u32)>,
+    /// Links that only count when they lead to a class of the mod, or to the key of an entry point.
+    maybe: Vec<(u32, u32)>,
+    /// The interface of a service and a class that is loaded for it.
+    services: Vec<(u32, u32)>,
+    /// The keys of entry points outside [`ENTRY_POINTS`], and a class each starts.
+    keys: Vec<(u32, u32)>,
     starts: BTreeSet<u32>,
     read: BTreeSet<u32>,
     /// Something couldn't be followed, so nothing is called optional.
@@ -28,30 +38,44 @@ pub(crate) struct Links {
 }
 
 impl Links {
-    fn id(&mut self, name: &str) -> u32 {
+    /// The number a name is kept as. None once there are too many.
+    fn id(&mut self, name: &str) -> Option<u32> {
         if let Some(&id) = self.ids.get(name) {
-            return id;
+            return Some(id);
+        }
+        self.names += name.len() + 64;
+        if self.names > MAX_NAMES {
+            self.unsure = true;
+            return None;
         }
         let id = self.ids.len() as u32;
         self.ids.insert(name.into(), id);
-        id
+        Some(id)
     }
 
-    /// Adds a class of the mod and `uses`, the names it uses that are the mod's or another mod's. The
-    /// caller has counted those with [`Limits`].
-    pub fn class(&mut self, name: &str, uses: &BTreeSet<&str>, start: bool) {
-        if self.links.len() + uses.len() > MAX_LINKS {
+    /// The numbers of two names, when there is room for another link.
+    fn pair(&mut self, from: &str, to: &str) -> Option<(u32, u32)> {
+        if self.links.len() + self.maybe.len() + self.services.len() >= MAX_LINKS {
             self.unsure = true;
-            return;
         }
-        let from = self.id(name);
-        self.read.insert(from);
+        if self.unsure { None } else { Some((self.id(from)?, self.id(to)?)) }
+    }
+
+    /// Adds a class of the mod: `uses` are the names it uses that are the mod's or another mod's, `maybe`
+    /// those that only count when they turn out to be the mod's.
+    pub fn class(&mut self, name: &str, uses: &BTreeSet<&str>, maybe: &BTreeSet<&str>, start: bool) {
+        let Some(id) = self.id(name) else { return };
+        self.read.insert(id);
         if start {
-            self.starts.insert(from);
+            self.starts.insert(id);
         }
         for to in uses {
-            let to = self.id(to);
-            self.links.push((from, to));
+            let link = self.pair(name, to);
+            self.links.extend(link);
+        }
+        for to in maybe {
+            let link = self.pair(name, to);
+            self.maybe.extend(link);
         }
     }
 
@@ -60,36 +84,42 @@ impl Links {
         self.unsure = true;
     }
 
-    /// Adds the classes a mod's metadata starts.
-    pub fn start(&mut self, classes: Vec<String>) {
-        for class in classes {
-            let id = self.id(&class);
+    /// Adds a class the loader or Mixin starts.
+    pub fn start(&mut self, class: &str) {
+        if let Some(id) = self.id(class) {
             self.starts.insert(id);
         }
     }
 
+    /// Adds a class that whoever calls the entry points of `key` starts.
+    pub fn entry_point(&mut self, key: &str, class: &str) {
+        let link = self.pair(key, class);
+        self.keys.extend(link);
+    }
+
     /// Adds a `META-INF/services` file: whoever loads the service `name` leads to the classes listed.
-    pub fn service(&mut self, name: &str, list: &str, own: &BTreeSet<String>, limits: &Limits) {
-        // Only the mod's own service: another mod's is loaded by that mod.
-        if !own.contains(name) {
-            return;
-        }
+    pub fn service(&mut self, name: &str, list: &str) {
         let classes = list.lines().map(|l| l.split('#').next().unwrap_or_default().trim()).filter(|l| !l.is_empty());
         for class in classes {
-            if self.links.len() >= MAX_LINKS || !(own.contains(class) || limits.report(class.len())) {
-                self.unsure = true;
-                return;
-            }
-            let link = (self.id(name), self.id(class));
-            self.links.push(link);
+            let Some(link) = self.pair(name, class) else { return };
+            self.services.push(link);
         }
     }
 
     /// Whether the classes in `outside`, which aren't the mod's, are only used by classes that nothing the
-    /// mod starts leads to.
-    pub fn only_optional<'a>(&self, outside: impl Iterator<Item = &'a String>) -> bool {
+    /// mod starts leads to. `own` are the mod's classes. With `library`, the jar has another in it that
+    /// wasn't read, which can be what calls an entry point.
+    pub fn only_optional<'a>(&self, outside: impl Iterator<Item = &'a String>, own: &BTreeSet<String>, library: bool) -> bool {
+        if self.unsure {
+            return false;
+        }
+        let mine: BTreeSet<u32> = self.ids.iter().filter(|(name, _)| own.contains(*name)).map(|(_, &id)| id).collect();
+        let keys: BTreeSet<u32> = self.keys.iter().map(|&(key, _)| key).collect();
+        let maybe = self.maybe.iter().filter(|(_, to)| mine.contains(to) || keys.contains(to));
+        // Only the mod's own service: another mod's is loaded by that mod.
+        let services = self.services.iter().filter(|(service, class)| mine.contains(service) && mine.contains(class));
         let mut next: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
-        for &(from, to) in &self.links {
+        for &(from, to) in self.links.iter().chain(maybe).chain(services).chain(&self.keys) {
             next.entry(from).or_default().push(to);
         }
         let mut led_to = BTreeSet::new();
@@ -99,14 +129,17 @@ impl Links {
                 todo.extend(next.get(&class).into_iter().flatten().filter(|to| !led_to.contains(to)));
             }
         }
-        let own = self.read.intersection(&led_to).count();
+        if library && !keys.is_subset(&led_to) {
+            return false;
+        }
+        let share = self.read.intersection(&led_to).count() * 100;
         let mut used = outside.filter_map(|c| self.ids.get(c)).peekable();
-        !self.unsure && used.peek().is_some() && own * 100 >= self.read.len() * ENOUGH && used.all(|c| !led_to.contains(c))
+        used.peek().is_some() && share >= self.read.len() * ENOUGH && used.all(|c| !led_to.contains(c))
     }
 }
 
-/// Whether Mixin itself starts this class: a mixin, or the plugin a mixin config names. Mixins into other
-/// mods count too: a mod that patches one can be there only for that.
+/// Whether Mixin itself starts this class: a mixin, or a plugin for a mixin config that `fabric.mod.json`
+/// doesn't list. Mixins into other mods count too: a mod that patches one can be there only for that.
 pub(crate) fn started_by_mixin(class: &ClassInfo) -> bool {
     let plugin = "org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin";
     class.mixin.is_some() || class.refs.iter().any(|r| r.class == plugin)
