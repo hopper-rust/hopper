@@ -481,7 +481,7 @@ function privateButton(c) {
   lic.href = "https://modrinth.com/mod/" + encodeURIComponent(c.slug);
   const msg = el("span", "msg");
   msg.append("For your own use only, never to publish. Read ", lic, " first: some custom licenses forbid even this.");
-  b.addEventListener("click", () => check(c.slug, $("game").value.trim(), true));
+  b.addEventListener("click", () => check(c.slug, c.asked, true));
   box.append(b, msg);
   return box;
 }
@@ -502,8 +502,8 @@ function portButton(c, priv, game) {
     for (const x of [b, ...others]) x.disabled = true;
     msg.className = "msg"; msg.textContent = "Writing the project…";
     try {
-      // The Minecraft version box, not `game`, which says Horizon or Sunrise.
-      const minecraft = $("game").value.trim();
+      // The Minecraft version of the check, not the menu's: it may have been changed since.
+      const minecraft = c.asked;
       const say = (text) => { msg.textContent = text; };
       let made;
       try {
@@ -642,6 +642,7 @@ async function check(target, game, priv) {
       say("Asking Modrinth and reading the mod…");
       body = await checkOnServer(target, game);
     }
+    body.asked = game;
     await buildsLoaded;
     render(body);
     $("status").textContent = "Checked " + body.title + ": " + out.querySelector(".verdict").textContent + ".";
