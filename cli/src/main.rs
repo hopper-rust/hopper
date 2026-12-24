@@ -149,6 +149,14 @@ fn print(title: &str, file: Option<&str>, report: &Report, game: hopper_core::bu
                 s.requires.iter().map(|r| if r.known { r.id.clone() } else { format!("{} (not checked)", r.id) }).collect();
             println!("  requires other mods: {}", ids.join(", "));
         }
+        if !s.other_code.is_empty() {
+            let from: Vec<String> = s
+                .other_code
+                .iter()
+                .map(|o| format!("{} ({})", o.package, hopper_core::counted(o.classes.len(), "class", "classes")))
+                .collect();
+            println!("  uses code Hopper didn't read, from another mod or a jar inside this one: {}", from.join(", "));
+        }
         println!();
         println!("Maps to {}:", game.name());
         if s.mapped.is_empty() {
