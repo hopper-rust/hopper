@@ -366,7 +366,7 @@ fn preview_tags(page: &str, name: &str) -> String {
 const ABOUT: &str = r#"<script type="application/ld+json">
 {"@context":"https://schema.org","@graph":[
 {"@type":"WebSite","name":"Hopper","alternateName":"Hopper for Horizon","url":"https://usehopper.dev/"},
-{"@type":"SoftwareApplication","name":"Hopper","url":"https://usehopper.dev/","applicationCategory":"DeveloperApplication","operatingSystem":"Web, Windows, macOS, Linux","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://opensource.org/licenses/MIT","description":"A free, rule-based tool that helps port Minecraft mods from Fabric and NeoForge to Horizon and Sunrise, Rust reimplementations of Minecraft: Java Edition. It checks a mod's license, shows which parts map to their mod APIs, and writes a starter project.","about":[{"@type":"VideoGame","name":"Minecraft"}],"sameAs":["https://github.com/hopper-rust/hopper"]}
+{"@type":"SoftwareApplication","name":"Hopper","url":"https://usehopper.dev/","applicationCategory":"DeveloperApplication","operatingSystem":"Web, Windows, Linux","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://opensource.org/licenses/MIT","description":"A free, rule-based tool that helps port Minecraft mods from Fabric and NeoForge to Horizon and Sunrise, Rust reimplementations of Minecraft: Java Edition. It checks a mod's license, shows which parts map to their mod APIs, and writes a starter project.","about":[{"@type":"VideoGame","name":"Minecraft"}],"sameAs":["https://github.com/hopper-rust/hopper"]}
 ]}
 </script>
 "#;
@@ -583,6 +583,8 @@ mod tests {
         let json = home.split_once("application/ld+json\">").unwrap().1.split_once("</script>").unwrap().0;
         let about: serde_json::Value = serde_json::from_str(json).unwrap();
         assert_eq!(about["@graph"][1]["name"], "Hopper");
+        // What there is a download for (`cli.yml`), and the website.
+        assert_eq!(about["@graph"][1]["operatingSystem"], "Web, Windows, Linux");
         assert!(!layout(DOCS_PAGE, "docs").contains("ld+json"));
         // Descriptions say Minecraft and have no apostrophe for a search engine to show escaped.
         for page in [CHECK_PAGE, LIBRARY_PAGE] {
