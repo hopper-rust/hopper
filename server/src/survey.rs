@@ -3,7 +3,7 @@
 //! by now are left out, so the list only shows what is still to do.
 
 use hopper_core::library::{Library, Status};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 const SURVEY: &str = include_str!("../../survey/all/survey.json");
@@ -21,14 +21,39 @@ struct Survey {
     missing_apis: Vec<(String, u32)>,
 }
 
-#[derive(Deserialize)]
+/// One mod of the survey, as the page gets it too. What came later is optional: a survey made before
+/// it has no `classes`, so the page knows that it can't say why.
+#[derive(Deserialize, Serialize)]
 struct Mod {
     slug: String,
     title: String,
     downloads: u64,
     verdict: String,
     loader: Option<String>,
+    /// Classes the library doesn't know, and mixin targets.
     unknown: u32,
+    #[serde(default, skip_serializing_if = "none")]
+    unknown_mixins: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    classes: Option<u32>,
+    /// Mappings to something the game has no API for yet.
+    #[serde(default, skip_serializing_if = "none")]
+    missing: u32,
+    /// The mods it requires that Hopper doesn't know, and the packages of the code Hopper didn't read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    needs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    uses: Vec<String>,
+}
+
+fn none(n: &u32) -> bool {
+    *n == 0
+}
+
+/// Partial mods in the order to list them: the fewest names Hopper doesn't know first, then the most
+/// downloaded.
+fn closest(mods: &mut [&Mod]) {
+    mods.sort_by_key(|m| (m.unknown + m.unknown_mixins, std::cmp::Reverse(m.downloads)));
 }
 
 /// Every mod the last big survey checked, for looking one up by name on the survey page.
@@ -76,12 +101,7 @@ impl Finder {
         let mut found: Vec<&Mod> =
             self.mods.iter().filter(|(_, hay)| words.iter().all(|w| hay.contains(w))).map(|(m, _)| m).collect();
         found.sort_by(|a, b| rank(a).cmp(&rank(b)).then(b.downloads.cmp(&a.downloads)));
-        let rows: Vec<Value> = found
-            .iter()
-            .take(FOUND)
-            .map(|m| json!({ "slug": m.slug, "title": m.title, "downloads": m.downloads, "verdict": m.verdict, "loader": m.loader, "unknown": m.unknown }))
-            .collect();
-        json!({ "date": self.date, "total": found.len(), "mods": rows })
+        json!({ "date": self.date, "total": found.len(), "mods": found.iter().take(FOUND).collect::<Vec<_>>() })
     }
 }
 
@@ -98,13 +118,10 @@ pub fn page_data(library: &Library) -> Vec<u8> {
     let Ok(s) = serde_json::from_str::<Survey>(SURVEY) else {
         return b"{}".to_vec();
     };
-    let row =
-        |m: &Mod| json!({ "slug": m.slug, "title": m.title, "downloads": m.downloads, "loader": m.loader, "unknown": m.unknown });
     let mut easy: Vec<&Mod> = s.mods.iter().filter(|m| m.verdict == "easy").collect();
     easy.sort_by_key(|m| std::cmp::Reverse(m.downloads));
-    // Partial mods with the fewest names Hopper doesn't know first, then the most downloaded.
     let mut partial: Vec<&Mod> = s.mods.iter().filter(|m| m.verdict == "partial").collect();
-    partial.sort_by(|a, b| a.unknown.cmp(&b.unknown).then(b.downloads.cmp(&a.downloads)));
+    closest(&mut partial);
     let wanted = |list: &[(String, u32)]| -> Vec<Value> {
         list.iter().filter(|(name, _)| !known(library, name)).take(WANTED).map(|(name, mods)| json!([name, mods])).collect()
     };
@@ -114,8 +131,8 @@ pub fn page_data(library: &Library) -> Vec<u8> {
     let out = json!({
         "date": s.date,
         "verdicts": s.verdicts,
-        "easy": easy.iter().take(READY).map(|m| row(m)).collect::<Vec<_>>(),
-        "partial": partial.iter().take(READY).map(|m| row(m)).collect::<Vec<_>>(),
+        "easy": easy.iter().take(READY).collect::<Vec<_>>(),
+        "partial": partial.iter().take(READY).collect::<Vec<_>>(),
         "members": wanted(&s.unknown_members),
         "mixins": wanted(&s.unknown_mixins),
         "missing": missing,
@@ -140,6 +157,24 @@ mod tests {
         assert!(found["mods"].as_array().unwrap().len() <= FOUND);
         assert_eq!(finder.find("   ")["total"], 0);
         assert_eq!(finder.find("zzqq-no-such-mod")["total"], 0);
+    }
+
+    #[test]
+    fn a_mod_from_before_or_after_the_reasons_reads() {
+        let row = |more: &str| -> Mod {
+            let start = r#""slug":"a","title":"A","downloads":5,"verdict":"partial","loader":"fabric","error":null"#;
+            serde_json::from_str(&format!("{{{start},{more}}}")).unwrap()
+        };
+        let old = row(r#""unknown":1"#);
+        assert_eq!(serde_json::to_value(&old).unwrap().as_object().unwrap().len(), 6);
+        let new = row(r#""unknown":0,"unknown_mixins":2,"version":"1.0","classes":4,"direct":3,"needs":["b"],"uses":["c.d"]"#);
+        let page = serde_json::to_value(&new).unwrap();
+        assert_eq!([&page["classes"], &page["needs"][0], &page["uses"][0]], [&json!(4), &json!("b"), &json!("c.d")]);
+        assert!(page.get("missing").is_none());
+        // Mixin targets count as unknown names too.
+        let mut list = [&new, &old];
+        closest(&mut list);
+        assert_eq!(list[0].unknown, 1);
     }
 
     #[test]
