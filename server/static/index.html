@@ -58,6 +58,7 @@
   .judged { display: flex; align-items: flex-start; gap: 16px; margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line); }
   .judged .says { flex: 1; min-width: 0; }
   .judged .verdict { margin: 0 0 2px; font-size: 24px; line-height: 1.25; }
+  .judged .size { font-size: 14px; font-weight: 400; color: var(--muted); white-space: nowrap; }
   .judged .plain { margin: 0; }
   .share { flex: none; text-align: right; font-size: 14px; color: var(--muted); }
   .share b { display: block; font-size: 30px; line-height: 1.1; color: var(--ink); }
@@ -187,7 +188,7 @@ const VERDICT = { easy: "Easy", partial: "Partial", needs_a_person: "Hard", cant
 const LICENSE = { ok: "OK", careful: "Careful", stop: "Stop" };
 // What a verdict means, in plain words.
 const MEANING = {
-  easy: "Hopper knows almost everything this mod uses. A modder can port it with the starter project: what works differently usually has to be changed by hand.",
+  easy: "Hopper knows almost every name this mod uses. That doesn't make the port quick: what works differently usually has to be changed by hand, and a bigger mod is more work.",
   partial: "Hopper knows a good part of this mod. The starter project is a real head start, but some of it has to be written by hand.",
   needs_a_person: "Hopper knows too little of this mod to help much yet. Porting it is mostly hand-work for a modder.",
   cant_port: "Hopper can't port this mod: its license doesn't allow it. You can still write your own mod inspired by it.",
@@ -228,7 +229,10 @@ function render(c, picked) {
     card.append(box);
   }
   const judged = el("div", "judged"), says = el("div", "says");
-  says.append(el("div", "verdict v-" + on.verdict, VERDICT[on.verdict] || on.verdict), el("p", "plain", meaning(r, on, GAMES[game])));
+  const verdict = el("div", "verdict v-" + on.verdict, VERDICT[on.verdict] || on.verdict);
+  // How big the mod is: the verdict says how much Hopper knows, not how much work the port is.
+  if (ported) verdict.append(" ", el("span", "size", counted(r.scan.classes, "class", "classes")));
+  says.append(verdict, el("p", "plain", meaning(r, on, GAMES[game])));
   const maybe = r.scan && r.scan.bundled_maybe || [];
   if (maybe.length) says.append(el("p", "small", "Part of this mod may not have been read, so the result can be off: " + maybe.join(", ") + "."));
   judged.append(says);
@@ -647,7 +651,8 @@ fetch("/api/survey").then((r) => r.json()).then((d) => {
     const row = el("div", "row"), main = el("div", "main");
     const name = el("a", "title", m.title);
     name.href = "https://modrinth.com/mod/" + encodeURIComponent(m.slug);
-    main.append(name, el("div", "sub", (m.loader === "neoforge" ? "NeoForge" : "Fabric") + " · " + count(m.downloads) + " downloads"));
+    main.append(name, el("div", "sub", (m.loader === "neoforge" ? "NeoForge" : "Fabric") + " · " + count(m.downloads) + " downloads" +
+      (m.classes === undefined ? "" : " · " + counted(m.classes, "class", "classes"))));
     const go = el("a", "go", "Check");
     // The newest file, as the survey checks: not every mod has one for the version the menu starts with.
     go.href = "/?mod=" + encodeURIComponent(m.slug) + "&game=";
