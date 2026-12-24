@@ -281,6 +281,8 @@ const GAME_PACKAGES: &[&str] = &[
 /// What comes with the game or a loader, or is a language's own: using it isn't using another mod.
 const SHIPPED_PACKAGES: &[&str] = &[
     // Minecraft's libraries.
+    "ca.weblite.objc.",
+    "com.azure.json.",
     "com.google.common.",
     "com.google.errorprone.",
     "com.google.gson.",
@@ -318,6 +320,9 @@ const SHIPPED_PACKAGES: &[&str] = &[
     "me.shedaniel.cloth.",
     "me.shedaniel.math.",
 ];
+
+/// What only NeoForge brings: Night Config and maven-artifact. A Fabric mod has to bring them itself.
+const NEOFORGE_SHIPPED: &[&str] = &["com.electronwill.nightconfig.", "org.apache.maven.artifact."];
 
 /// Whether a class that isn't in [`MAPPED_PACKAGES`] is another mod's or a library's, unless the mod has it.
 fn other_code(class: &str) -> bool {
@@ -528,8 +533,9 @@ fn scan_within(library: &Library, jar: &[u8], limits: &Limits) -> Result<Scan, C
     let Reading { classes, mixins, refs, own, others, mixin_uses, short_names, neoforge_dist, mut requires, ids, licenses } =
         read;
     let mut packages: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    // NeoForge comes with this one; a Fabric mod brings it along.
-    let shipped = |c: &str| loader == meta::Loader::NeoForge && c.starts_with("com.electronwill.nightconfig.");
+    // A jar for both loaders is read as Fabric, but has its NeoForge code too.
+    let neoforge = files.neoforge.is_some();
+    let shipped = |c: &str| neoforge && NEOFORGE_SHIPPED.iter().any(|p| c.starts_with(p));
     for class in others.into_iter().filter(|c| !own.contains(c) && !shipped(c)) {
         packages.entry(package(&class)).or_default().push(class);
     }
@@ -1181,6 +1187,8 @@ mod tests {
             "net/minecraft/client/Minecraft",
             "org/slf4j/Logger",
             "org/joml/Matrix4f",
+            "com/azure/json/JsonReader",
+            "ca/weblite/objc/Client",
             "net/minecraftforge/fml/ModList",
             "java/util/List",
             "kotlin/Unit",
@@ -1222,17 +1230,30 @@ mod tests {
         // A library's jar isn't read, so what the mod uses of it is code Hopper didn't read.
         let library = jar(&[("org/yaml/snakeyaml/Yaml.class", class("org/yaml/snakeyaml/Yaml", "x"))]);
         let expected = (0, vec!["org.yaml.snakeyaml".to_string()]);
-        // Night Config comes with NeoForge only.
-        let config = |metadata: &str, text: Vec<u8>| {
-            let page = class_calling("demo/Page", "com/electronwill/nightconfig/core/Config", "get");
-            let jar = jar(&[(metadata, text), ("demo/Page.class", page)]);
-            scan(&Library::default(), &jar).unwrap().other_code.len()
-        };
-        assert_eq!(config("fabric.mod.json", mod_json("demo", None)), 1);
-        assert_eq!(config("META-INF/neoforge.mods.toml", neoforge_toml("demo", "")), 0);
         assert_eq!(found(library, "META-INF/jars/snakeyaml.jar", "org/yaml/snakeyaml/Yaml"), expected);
         let (read, other) = found(own, "META-INF/jars/demo-core.jar", "p/Part");
         assert_eq!((read, other.is_empty()), (1, true), "{other:?}");
+    }
+
+    #[test]
+    fn what_only_neoforge_brings_counts_in_a_jar_that_is_only_for_fabric() {
+        let fabric = ("fabric.mod.json", mod_json("demo", None));
+        let neoforge = ("META-INF/neoforge.mods.toml", neoforge_toml("demo", ""));
+        for owner in ["com/electronwill/nightconfig/core/Config", "org/apache/maven/artifact/versioning/ArtifactVersion"] {
+            let others = |metadata: &[(&'static str, Vec<u8>)]| {
+                let page = ("demo/Page.class", class_calling("demo/Page", owner, "get"));
+                let whole = jar(&[metadata, &[page]].concat());
+                let slim = mod_page::slim(Cursor::new(&whole)).unwrap();
+                let [a, b] = [&whole, &slim].map(|jar| scan(&Library::default(), jar).unwrap().other_code.len());
+                assert_eq!(a, b, "{owner}");
+                a
+            };
+            assert_eq!(others(std::slice::from_ref(&fabric)), 1, "{owner}");
+            assert_eq!(others(std::slice::from_ref(&neoforge)), 0, "{owner}");
+            // For both loaders, whichever file comes first.
+            assert_eq!(others(&[fabric.clone(), neoforge.clone()]), 0, "{owner}");
+            assert_eq!(others(&[neoforge.clone(), fabric.clone()]), 0, "{owner}");
+        }
     }
 
     #[test]
