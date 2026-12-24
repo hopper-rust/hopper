@@ -11,11 +11,13 @@ use std::collections::{BTreeMap, BTreeSet};
 /// there, unless the mod calls them itself: then it has their key as a text.
 pub(crate) const ENTRY_POINTS: &[&str] = &["main", "client", "server", "preLaunch", "modmenu"];
 /// Of the classes read, at least this share (in percent) has to be led to. With less, the mod starts in a
-/// way Hopper doesn't see, or is itself a part for another mod, so nothing is called optional.
+/// way Hopper doesn't see, or is itself a part for another mod, so nothing is called optional. In 712 real
+/// mods, those that start in another way had up to 40, and support on the side had 58 to 98. It doesn't
+/// tell every mod made for another: many have more, and most of those say that they require it.
 const ENOUGH: usize = 75;
-/// The most links between classes kept. With more, nothing is called optional.
+/// The most links between classes kept. The most seen in those mods: 22,380. With more, nothing is called optional.
 const MAX_LINKS: usize = 1_000_000;
-/// The most memory the names in them may take, each kept once. With more, nothing is called optional.
+/// The most memory the names in them may take, each kept once. The most seen: 0.6 MB. With more, nothing is called optional.
 const MAX_NAMES: usize = 32 << 20;
 
 /// The classes read and the names each uses. Which names are the mod's own is only known once every jar is
