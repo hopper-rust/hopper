@@ -1,0 +1,15 @@
+[from]
+loader = "fabric"
+class = "fuzs.forgeconfigapiport.fabric.api.v6.ConfigRegistry"
+aliases = ["fuzs.forgeconfigapiport.fabric.api.v5.ConfigRegistry", "fuzs.forgeconfigapiport.neoforge.api.v6.ForgeConfigRegistry", "fuzs.forgeconfigapiport.neoforge.api.v5.ForgeConfigRegistry"]
+
+[to]
+host = "Registrar.register_setting"
+
+[info]
+status = "partial"
+notes = "Forge Config API Port isn't needed. For a CLIENT config, register each value of the spec as a SettingSpec in the register hook: Horizon shows them in Options > Mods and saves them. register_setting is for client settings only, so for another type push Config::new(mod_id, kind, default_text) in the register_configs hook, with .file(name) for a file name of its own. Its text isn't there right after registering, as it is on Fabric: config_loading brings it, and you parse it."
+since_api = "0.2"
+
+[sunrise]
+notes = "Forge Config API Port isn't needed. Register each value of the spec as a SettingSpec in the register hook: Sunrise shows them in Options > Mods and saves them, and the SettingKey you get back reads them on the client and on the server. To keep a file instead, call r.register_config(ConfigSpec::new(kind, default_text), listener) there. Its text isn't there right after registering, as it is on Fabric: the listener gets it with ConfigEvent::Loading, and you parse it."

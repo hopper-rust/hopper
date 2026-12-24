@@ -25,7 +25,7 @@ use license::{LicenseCheck, Verdict};
 use limits::{Limits, MAX_FILE};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Cursor;
+use std::io::{Cursor, Read, Seek};
 
 /// Packages whose names the library maps. Anything else (the mod's own code, Java, Kotlin,
 /// other libraries) is left out of the report.
@@ -40,6 +40,7 @@ const MAPPED_PACKAGES: &[&str] = &[
     "me.shedaniel.autoconfig.",
     "dev.isxander.yacl3.",
     "com.terraformersmc.modmenu.",
+    "fuzs.forgeconfigapiport.",
 ];
 
 #[derive(Debug, Serialize)]
@@ -129,7 +130,7 @@ pub struct Scan {
     /// Mixins into another mod's classes (or the mod's own): compatibility patches, needed only next to
     /// that other mod, so they don't count towards the verdict. `Class#method`.
     pub compat_mixins: Vec<String>,
-    /// The other mods this one can't run without, from its metadata. The port needs something in their
+    /// The other mods this one can't run without, from its metadata, but for those in its jar. The port needs something in their
     /// place, so with one the library doesn't map, the verdict is partial at best.
     pub requires: Vec<RequiredMod>,
 }
@@ -245,6 +246,7 @@ const MAPPED_MODS: &[&str] = &[
     "yet_another_config_lib_v3",
     "yet-another-config-lib",
     "modmenu",
+    "forgeconfigapiport",
 ];
 
 /// The game, its loaders, Java and its libraries: a mixin into these patches the game itself, so it counts.
@@ -279,7 +281,7 @@ struct Reading {
     neoforge_dist: Option<Vec<String>>,
     /// The mods the bundled copies that were read require.
     requires: BTreeSet<String>,
-    /// The ids of those copies: one needing another isn't needing another mod.
+    /// The ids of every bundled mod: needing one isn't needing another mod.
     ids: BTreeSet<String>,
     /// The licenses they state.
     licenses: Vec<meta::Stated>,
@@ -334,12 +336,14 @@ impl Reading {
     /// library, another mod, or a copy for another Minecraft.
     fn bundled(&mut self, name: &str, jar: &[u8], loader: meta::Loader, parts: &meta::Parts, limits: &Limits) -> bool {
         let Ok(mut zip) = limits.open(Cursor::new(jar)) else { return false };
+        self.nested_ids(&mut zip, loader, limits, 2);
         let mut text = |file: &str| {
             let bytes = zip.by_name(file).ok().map(|f| limits.metadata(file, f))?;
             // `?` is neither JSON nor TOML, so a file that isn't text can't pass for one without a license.
             Some(bytes.ok().and_then(|b| String::from_utf8(b).ok()).unwrap_or("?".into()))
         };
         let Some(main) = text(loader.metadata_file()) else { return false };
+        self.ids.extend(meta::bundled_ids(loader, &main));
         let Some(own) = parts.read(name, &main) else { return false };
         // Read as the mod, so its licenses count as the mod's: those for other loaders too.
         let mut files = meta::Files::default();
@@ -353,9 +357,6 @@ impl Reading {
         files.add(loader.metadata_file(), main);
         self.licenses.extend(files.licenses().into_iter().map(|s| meta::Stated { file: format!("{name}'s {}", s.file), ..s }));
         self.requires.extend(own.requires);
-        if !own.id.is_empty() {
-            self.ids.insert(own.id);
-        }
         for i in 0..zip.len() {
             let Ok(file) = zip.by_index(i) else { continue };
             if file.name().ends_with(".class") && !file.name().starts_with("META-INF/") {
@@ -365,6 +366,26 @@ impl Reading {
             }
         }
         true
+    }
+
+    /// Reads the ids of the mods in the jars bundled in a bundled jar, which are `depth` deep.
+    fn nested_ids(&mut self, zip: &mut zip::ZipArchive<impl Read + Seek>, loader: meta::Loader, limits: &Limits, depth: usize) {
+        if depth > meta::MAX_BUNDLED {
+            return;
+        }
+        for i in 0..zip.len() {
+            let Ok(file) = zip.by_index(i) else { continue };
+            if !loader.bundles(file.name()) {
+                continue;
+            }
+            let Ok(jar) = limits.unpack(file, u64::MAX) else { continue };
+            let Ok(mut inner) = limits.open(Cursor::new(&jar)) else { continue };
+            self.nested_ids(&mut inner, loader, limits, depth + 1);
+            let text = inner.by_name(loader.metadata_file()).ok().and_then(|f| limits.metadata(loader.metadata_file(), f).ok());
+            if let Some(text) = text {
+                self.ids.extend(meta::bundled_ids(loader, &String::from_utf8_lossy(&text)));
+            }
+        }
     }
 }
 
@@ -691,11 +712,16 @@ mod tests {
 
     /// A class `name` that calls `net.minecraft.client.Minecraft.<member>()`.
     fn class(name: &str, member: &str) -> Vec<u8> {
+        class_calling(name, "net/minecraft/client/Minecraft", member)
+    }
+
+    /// A class `name` that calls `<owner>.<member>()`.
+    fn class_calling(name: &str, owner: &str, member: &str) -> Vec<u8> {
         let utf8 = |s: &str| [&[1u8][..], &(s.len() as u16).to_be_bytes(), s.as_bytes()].concat();
         let mut c = vec![0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 65, 0, 9];
         c.extend(utf8(name));
         c.extend([7, 0, 1]);
-        c.extend(utf8("net/minecraft/client/Minecraft"));
+        c.extend(utf8(owner));
         c.extend([7, 0, 3]);
         c.extend(utf8(member));
         c.extend(utf8("()V"));
@@ -920,6 +946,80 @@ mod tests {
     }
 
     #[test]
+    fn a_mod_in_the_jar_is_not_required() {
+        let library = |id: &str, provides: &str, more: Vec<(&str, Vec<u8>)>| {
+            let json = format!(r#"{{"id":"{id}","provides":[{provides}]}}"#).into_bytes();
+            jar(&[vec![("fabric.mod.json", json), ("l/L.class", class("l/L", "getWindow"))], more].concat())
+        };
+        let deep = library("deep", "", vec![]);
+        let gui = library("gui", r#""old-gui","older-gui""#, vec![("META-INF/jars/deep.jar", deep)]);
+        let mods = ["gui", "older-gui", "deep", "geckolib"];
+        let fabric = jar(&[
+            ("fabric.mod.json", requiring("demo", &mods)),
+            ("demo/Main.class", class("demo/Main", "getInstance")),
+            ("META-INF/jars/gui.jar", gui.clone()),
+            ("META-INF/jars/broken.jar", b"broken".to_vec()),
+        ]);
+        // The same next to a part of the mod, and in it.
+        let part = |more| {
+            jar(&[vec![("fabric.mod.json", requiring("demo-client", &mods)), ("p/P.class", class("p/P", "clientName"))], more]
+                .concat())
+        };
+        let next_to = jar(&[
+            ("fabric.mod.json", mod_json("demo", None)),
+            ("demo/Main.class", class("demo/Main", "getInstance")),
+            ("META-INF/jars/client.jar", part(vec![])),
+            ("META-INF/jars/gui.jar", gui.clone()),
+        ]);
+        let inside = jar(&[
+            ("fabric.mod.json", mod_json("demo", None)),
+            ("demo/Main.class", class("demo/Main", "getInstance")),
+            ("META-INF/jars/client.jar", part(vec![("META-INF/jars/gui.jar", gui)])),
+        ]);
+        // A NeoForge jar can have more than one mod.
+        let two = [neoforge_toml("gui", ""), b"[[mods]]\nmodId = \"older-gui\"\n".to_vec()].concat();
+        let two =
+            jar(&[("META-INF/neoforge.mods.toml", two), ("META-INF/jarjar/deep.jar", neoforge_copy("deep", "[26,)", &[], &[]))]);
+        let main = ("demo/Main.class", class("demo/Main", "getInstance"));
+        let mut entries = vec![main, ("META-INF/jarjar/two.jar", two)];
+        let depends: String = mods.iter().map(|m| format!("[[dependencies.demo]]\nmodId = \"{m}\"\n")).collect();
+        entries.insert(0, ("META-INF/neoforge.mods.toml", neoforge_toml("demo", &depends)));
+        for whole in [fabric, next_to, inside, jar(&entries)] {
+            let slim = mod_page::slim(Cursor::new(&whole)).unwrap();
+            let again = mod_page::slim(Cursor::new(&slim)).unwrap();
+            let read = |jar: &[u8]| scan(&Library::default(), jar).unwrap();
+            let full = read(&whole);
+            assert_eq!(full.requires, [RequiredMod { id: "geckolib".into(), known: false }]);
+            assert!(!members(&full).contains(&"getWindow".to_string()));
+            for small in [read(&slim), read(&again)] {
+                assert_eq!((&small.requires, &small.bundled), (&full.requires, &full.bundled));
+                assert_eq!((&small.bundled_read, members(&small)), (&full.bundled_read, members(&full)));
+            }
+        }
+    }
+
+    #[test]
+    fn forge_config_api_port_is_known() {
+        let library = Library::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../library")).unwrap();
+        let registry = "fuzs/forgeconfigapiport/fabric/api/v6/ConfigRegistry";
+        let found = scan(
+            &library,
+            &jar(&[
+                ("fabric.mod.json", requiring("demo", &["forgeconfigapiport", "puzzleslib"])),
+                ("demo/Main.class", class_calling("demo/Main", registry, "register")),
+            ]),
+        )
+        .unwrap();
+        let known: Vec<(&str, bool)> = found.requires.iter().map(|r| (r.id.as_str(), r.known)).collect();
+        assert_eq!(known, [("forgeconfigapiport", true), ("puzzleslib", false)]);
+        assert_eq!(
+            found.mapped.iter().map(|m| m.entry.as_str()).collect::<Vec<_>>(),
+            ["config/forgeconfigapiport-config-registry"]
+        );
+        assert!(found.unknown.is_empty());
+    }
+
+    #[test]
     fn a_mod_that_requires_an_unknown_mod_is_not_easy() {
         let row = |status| Mapped {
             entry: String::new(),
@@ -1005,7 +1105,7 @@ mod tests {
     }
 
     #[test]
-    fn jars_bundled_in_a_bundled_jar_are_left_out() {
+    fn of_jars_bundled_in_a_bundled_jar_only_the_ids_are_read() {
         let deepest = small_mod("deepest", vec![("META-INF/jars/not-a-jar.jar", b"broken".to_vec())]);
         let nested = (0..300)
             .fold(deepest, |inner, _| jar(&[("fabric.mod.json", mod_json("demo", None)), ("META-INF/jars/inner.jar", inner)]));
@@ -1013,7 +1113,9 @@ mod tests {
         let mut zip = zip::ZipArchive::new(Cursor::new(&slim)).unwrap();
         let inner = Limits::default().unpack(zip.by_name("META-INF/jars/inner.jar").unwrap(), 1 << 20).unwrap();
         let names: Vec<String> = zip::ZipArchive::new(Cursor::new(&inner)).unwrap().file_names().map(str::to_string).collect();
-        assert_eq!(names, ["fabric.mod.json"]);
+        assert_eq!(names, ["fabric.mod.json", "META-INF/jars/inner.jar"]);
+        // Not all 300: the ids are looked for a few jars deep.
+        assert!(slim.len() < 4096, "{}", slim.len());
         for jar in [&nested, &slim] {
             let found = scan(&Library::default(), jar).unwrap();
             assert_eq!((found.classes, found.bundled_read), (0, vec!["inner.jar".to_string()]));
