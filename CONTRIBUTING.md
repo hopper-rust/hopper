@@ -120,7 +120,8 @@ When a new Horizon build comes out:
    each build (`%APPDATA%/horizon-launcher/native` on Windows). It also writes `core/data/names.txt`,
    every name the newest build's API has. Each build is written as the newest
    one minus the hooks, host functions and handle methods it doesn't have yet. Read the names it
-   prints: the newest build doesn't have them under that name.
+   prints: the newest build doesn't have them under that name. Give it the builds to list, and leave
+   out those whose SDK can't be downloaded any more (no `sdk-<commit>` release on Horizon's GitHub).
 3. Run `scripts/update_sunrise.py` again on the newest Sunrise SDK (see below). Sunrise's
    `core/data/sunrise/builds.toml` lists the Horizon hooks Sunrise doesn't have, so it goes stale
    whenever `core/data/hooks.txt` changes.
