@@ -6,7 +6,9 @@ fetches the SDK each project pins.
     python scripts/check_starters.py starters horizon
 
 The folder has one folder per build, `horizon-<commit>`, with a project in each folder in it. A
-project fails when the tool refuses it, or when its own code gives a warning."""
+project fails when the tool refuses it, or when its own code gives a warning. `cargo sunrise-mod`
+doesn't show warnings, so a plain `cargo check` with the SDK the tool fetched follows for both."""
+import os
 import pathlib
 import re
 import shutil
@@ -22,13 +24,18 @@ def check(project, work):
     for old in work.iterdir():
         if old.name not in (f".{game}", "target"):
             shutil.rmtree(old) if old.is_dir() else old.unlink()
-    shutil.copytree(project, work, dirs_exist_ok=True)
-    run = subprocess.run(
-        ["cargo", f"{game}-mod", "check"], cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        text=True, encoding="utf-8", errors="replace")
-    # The SDK's own crates may warn; a starter's crate is `mod-<id>`.
-    warned = re.search(r"^warning: `mod-[^`]*` .* generated \d+ warning", run.stdout, re.M)
-    return run.stdout if run.returncode or warned else None
+    # `copyfile` gives each file a new date: with its old one, Cargo could take it for already compiled.
+    shutil.copytree(project, work, copy_function=shutil.copyfile, dirs_exist_ok=True)
+    for command in (["cargo", f"{game}-mod", "check"], ["cargo", "check"]):
+        # GitHub's Rust setup turns colors on, which would hide a warning from the search below.
+        run = subprocess.run(
+            command, cwd=work, env={**os.environ, "CARGO_TERM_COLOR": "never"}, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+        # The SDK's own crates may warn; a starter's crate is `mod-<id>`.
+        warned = re.search(r"^warning: `mod-[^`]*` .* generated \d+ warning", run.stdout, re.M)
+        if run.returncode or warned:
+            return run.stdout
+    return None
 
 
 builds = sorted(b for b in folder.glob(f"{game}-*") if b.is_dir())
