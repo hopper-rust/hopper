@@ -4,9 +4,13 @@ class = "net.minecraft.client.gui.components.PlayerTabOverlay"
 member = "getPlayerInfos"
 
 [to]
-host = "host.client_session"
+hook = "tab_list_players"
 
 [info]
 status = "partial"
-notes = "The Tab list's players and their order can't be changed in place. host.client_session().client_tab_list() reads them in drawn order (at most 80); to filter or re-sort, cancel the minecraft:tab_list layer in gui_layer_pre and draw your own list in render_gui_post."
+notes = "tab_list_players: event.entries has every listed player in vanilla's order, before the cut to 80, asked while the list is held up. Reorder them or take some out. Each has player (name, uuid, latency...) and team, the team's name. Entries you add, and changes to their fields, are ignored."
 since_api = "0.2"
+
+[sunrise]
+host = "host.client_session"
+notes = "The Tab list's players and their order can't be changed in place. host.client_session().client_tab_list() reads them in drawn order (at most 80); to filter or re-sort, cancel the minecraft:tab_list layer in gui_layer_pre and draw your own list in render_gui_post."
