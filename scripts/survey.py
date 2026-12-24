@@ -18,6 +18,7 @@ tries again when Modrinth asks it to slow down."""
 import argparse
 import collections
 import datetime
+import itertools
 import json
 import pathlib
 import subprocess
@@ -123,6 +124,38 @@ def check(exe, slug, library=None):
         time.sleep(60)
 
 
+def row_of(mod, report):
+    """What survey.json keeps of a mod's report: the verdict and what decided it. A number that is 0
+    and an empty list are left out, to keep the file small; `classes` is there when the mod was read."""
+    scan = report.get("scan") or {}
+    row = {
+        **mod,
+        "verdict": report.get("verdict") or "error",
+        "loader": scan.get("loader"),
+        "unknown": len(scan.get("unknown", [])),
+        "error": report.get("error"),
+    }
+    if not scan:
+        return row
+    found = collections.Counter(m["status"] for m in scan.get("mapped", []))
+    more = {
+        "direct": found["direct"],
+        "partial": found["partial"],
+        "missing": found["missing"],
+        "unknown_mixins": len(scan.get("unknown_mixins", [])),
+        # The mods it requires that Hopper doesn't know, and the packages of the code Hopper didn't read.
+        "needs": [q["id"] for q in scan.get("requires", []) if not q["known"]],
+        "uses": [o["package"] for o in scan.get("other_code", [])],
+    }
+    return {**row, "version": scan.get("version"), "classes": scan.get("classes", 0), **{k: v for k, v in more.items() if v}}
+
+
+def package(cls):
+    """The package a class is counted under, as Hopper's report names them: its first three names."""
+    names = list(itertools.takewhile(lambda n: not n[:1].isupper(), cls.split(".")))[:3]
+    return ".".join(names) or cls
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--mods", default="100", help="how many mods, or `all`")
@@ -169,28 +202,31 @@ def main():
     members = collections.defaultdict(set)  # Class#member -> mods
     mixins = collections.defaultdict(set)  # mixin target -> mods
     required = collections.defaultdict(set)  # id of a mod the library doesn't map -> mods requiring it
+    others = collections.defaultdict(set)  # package of another mod or a library -> mods using it
     missing = collections.defaultdict(set)  # library entry with no API yet -> mods
     rows = []
     for m in mods:
         r = json.loads((reports / f"{m['slug']}.json").read_text(encoding="utf-8"))
-        verdict = r.get("verdict") or "error"
-        verdicts[verdict] += 1
+        row = row_of(m, r)
+        rows.append(row)
+        verdicts[row["verdict"]] += 1
         scan = r.get("scan") or {}
-        unknown = scan.get("unknown", [])
-        for u in unknown:
+        for u in scan.get("unknown", []):
             classes[u["class"]].add(m["slug"])
+            if not u["class"].startswith(MAPPABLE):
+                others[package(u["class"])].add(m["slug"])
             # `mod$name`: added by the mod's own mixin, not Minecraft's.
             for name in (n for n in u.get("members", []) if "$" not in n):
                 members[f"{u['class']}#{name.split('(')[0]}"].add(m["slug"])
         for t in scan.get("unknown_mixins", []):
             mixins[t].add(m["slug"])
-        for q in scan.get("requires", []):
-            if not q["known"]:
-                required[q["id"]].add(m["slug"])
-        for row in scan.get("mapped", []):
-            if row["status"] == "missing":
-                missing[row["entry"]].add(m["slug"])
-        rows.append({**m, "verdict": verdict, "loader": scan.get("loader"), "unknown": len(unknown), "error": r.get("error")})
+        for name in row.get("uses", []):
+            others[name].add(m["slug"])
+        for name in row.get("needs", []):
+            required[name].add(m["slug"])
+        for entry in scan.get("mapped", []):
+            if entry["status"] == "missing":
+                missing[entry["entry"]].add(m["slug"])
 
     def ranked(d, mappable_only=False):
         items = [(k, len(v)) for k, v in d.items() if not mappable_only or k.startswith(MAPPABLE)]
@@ -208,6 +244,7 @@ def main():
         "unknown_mixins": ranked(mixins)[:300],
         "missing_apis": ranked(missing)[:300],
         "required_mods": ranked(required)[:300],
+        "other_code": ranked(others)[:300],
     }
     (out / "survey.json").write_text(json.dumps(summary, indent=1), encoding="utf-8", newline="\n")
 
@@ -256,8 +293,8 @@ def main():
         lines.append(f"| `{cls}` | {n} | {', '.join(top)} |")
     lines += ["", "## Unknown mixin targets", "", "| Target | Mods |", "| --- | --- |"]
     lines += [f"| `{t}` | {n} |" for t, n in ranked(mixins, True)[:30]]
-    lines += ["", "## Library mods the ports would depend on", "", "Classes from other mods (config libraries, APIs), by how many mods use them.", "", "| Class | Mods |", "| --- | --- |"]
-    lines += [f"| `{c}` | {n} |" for c, n in [(c, n) for c, n in ranked(classes) if not c.startswith(MAPPABLE)][:20]]
+    lines += ["", "## Library mods the ports would depend on", "", "Packages of code from other mods and libraries (config libraries, APIs), by how many mods use them.", "", "| Package | Mods |", "| --- | --- |"]
+    lines += [f"| `{p}` | {n} |" for p, n in ranked(others)[:40]]
     if required:
         lines += ["", "## Other mods they require", "", "Mods the library doesn't map yet, by their id and how many mods can't run without them.", "", "| Mod id | Mods |", "| --- | --- |"]
         lines += [f"| `{q}` | {n} |" for q, n in ranked(required)[:40]]
@@ -266,10 +303,10 @@ def main():
     lines += ["", "## Mods", ""]
     if len(rows) > MOD_TABLE:
         lines += [f"The {MOD_TABLE} most downloaded; all {len(rows):,} are in `survey.json`.", ""]
-    lines += ["| Mod | Downloads | Loader | Verdict | Unknown classes |", "| --- | --- | --- | --- | --- |"]
+    lines += ["| Mod | Downloads | Loader | Verdict | Unknown names |", "| --- | --- | --- | --- | --- |"]
     for r in rows[:MOD_TABLE]:
         verdict = names.get(r["verdict"], r["verdict"]) + (f": {r['error']}" if r["error"] else "")
-        lines.append(f"| [{r['title']}](https://modrinth.com/mod/{r['slug']}) | {r['downloads']:,} | {r['loader'] or ''} | {verdict} | {r['unknown']} |")
+        lines.append(f"| [{r['title']}](https://modrinth.com/mod/{r['slug']}) | {r['downloads']:,} | {r['loader'] or ''} | {verdict} | {r['unknown'] + r.get('unknown_mixins', 0)} |")
     (out / "README.md").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     print(f"Wrote {out / 'README.md'}: " + ", ".join(f"{v} {names.get(k, k)}" for k, v in verdicts.items()))
 
