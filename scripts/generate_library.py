@@ -49,6 +49,7 @@ RECEIVERS = [
     "net.minecraft.world.entity.projectile.arrow.AbstractArrow",
     "net.minecraft.world.entity.projectile.arrow.Arrow",
     "net.minecraft.server.level.ServerLevel",
+    "net.minecraft.server.level.ServerPlayer",
     "net.minecraft.world.level.LevelReader",
     "net.minecraft.world.level.LevelAccessor",
     "net.minecraft.client.renderer.block.BlockAndTintGetter",
@@ -299,6 +300,16 @@ IN_PASSING = {
 
 
 CLIENT_PLAYERS = {"net.minecraft.client.player.LocalPlayer", "net.minecraft.client.player.AbstractClientPlayer"}
+PLAYERS = CLIENT_PLAYERS | {"net.minecraft.world.entity.player.Player", "net.minecraft.server.level.ServerPlayer"}
+# Methods whose function isn't for players, on one of the games or both: its description says it
+# refuses a player, answers false or None for one, or takes a MobRef.
+NOT_FOR_PLAYERS = {
+    "discard", "getCustomName", "getNoActionTime", "hasCustomName", "horizontalCollision", "isCustomNameVisible",
+    "remove", "setCustomName", "setCustomNameVisible", "setGlowingTag", "setInvisible", "setNoActionTime",
+    "setPortalCooldown", "setSilent", "verticalCollision",
+}
+# These answer for the player at this computer, not for a guest on a server.
+NOT_FOR_GUESTS = {"isJumping", "setJumping"}
 
 
 def cited(crates, sdk, game):
@@ -413,7 +424,7 @@ def function_entries(h_cited, s_cited, s_calls, game, keys):
     def covered(cls, member):
         return (cls, member) in keys or (cls.endswith(".ClientLevel") and (cls, None) in keys)
 
-    out = {}
+    rows = {}
     for cls, member in sorted(set(h_cited) | set(s_cited)):
         if covered(cls, member):
             continue
@@ -438,7 +449,9 @@ def function_entries(h_cited, s_cited, s_calls, game, keys):
         # client's own player types: LocalPlayer's hand entry is.
         server_only = " ".join(h[1]).strip().startswith("Side: server.")
         aliases = [f"{r}#{member}" for r in game.receivers(cls, member)
-                   if not covered(r, member) and not (server_only and r in CLIENT_PLAYERS)]
+                   if not covered(r, member) and not (server_only and r in CLIENT_PLAYERS)
+                   and not (member in NOT_FOR_PLAYERS and r in PLAYERS)
+                   and not (member in NOT_FOR_GUESTS and r.endswith(".ServerPlayer"))]
         sunrise = None
         if not s:
             # Sunrise cites nothing for it: the same function, or none if Sunrise lacks it.
@@ -452,8 +465,21 @@ def function_entries(h_cited, s_cited, s_calls, game, keys):
             sunrise = (kind(s[0]), s[0], "partial", says(s))
         elif says(s) != says(h):
             sunrise = (None, None, None, says(s))
-        out[path] = entry("fabric", cls, member, aliases, kind(h[0]), h[0], "partial", says(h), sunrise)
-    return out
+        rows[path] = (cls, member, aliases, (kind(h[0]), h[0], "partial", says(h), sunrise))
+
+    # Each name goes to one entry: its own, else the one of the nearest class above it.
+    owner = {}
+    for cls, member, aliases, _ in rows.values():
+        for a in aliases:
+            before = owner.get(a)
+            if before is None or game.extends(cls, before):
+                owner[a] = cls
+    for cls, member, _, _ in rows.values():
+        owner[f"{cls}#{member}"] = cls
+    return {
+        path: entry("fabric", cls, member, [a for a in aliases if owner[a] == cls], *rest)
+        for path, (cls, member, aliases, rest) in rows.items()
+    }
 
 
 def main():
