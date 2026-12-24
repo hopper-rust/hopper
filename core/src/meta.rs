@@ -180,6 +180,27 @@ fn bundled(loader: Loader, text: &str) -> Option<Bundled> {
     }
 }
 
+/// The ids a bundled jar answers to, with its metadata `text`: the mod's own and those it `provides`, or
+/// each of a NeoForge jar's mods.
+pub fn bundled_ids(loader: Loader, text: &str) -> Vec<String> {
+    let ids: Vec<Option<String>> = match loader {
+        Loader::Fabric => {
+            let Ok(json) = lenient(text) else { return Vec::new() };
+            let provides = json["provides"].as_array().into_iter().flatten();
+            std::iter::once(&json["id"]).chain(provides).map(|id| id.as_str().map(str::to_string)).collect()
+        }
+        Loader::NeoForge => {
+            let Ok(toml) = text.trim_start_matches('\u{feff}').parse::<toml::Table>() else { return Vec::new() };
+            let mods = toml.get("mods").and_then(|m| m.as_array()).into_iter().flatten();
+            mods.map(|m| Some(m.get("modId")?.as_str()?.to_string())).collect()
+        }
+    };
+    ids.into_iter().flatten().filter(|id| !id.is_empty()).collect()
+}
+
+/// How deep bundled jars are looked for in one another, for their ids. The deepest seen: 3.
+pub const MAX_BUNDLED: usize = 8;
+
 /// Minecraft versions without a build of their own that a mod's file can be for.
 const OTHER_GAMES: &[&str] = &["26.4", "26.2", "26.1.2", "26.1.1", "26.1"];
 

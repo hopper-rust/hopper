@@ -225,7 +225,7 @@ pub fn slim(jar: impl Read + Seek) -> Result<Vec<u8>, String> {
 pub(crate) fn slim_within(jar: impl Read + Seek, limits: &Limits) -> Result<Vec<u8>, String> {
     let zip = limits.open(jar)?;
     let loader = crate::meta::loader_in(&zip).unwrap_or_default();
-    let small = copy(zip, loader, limits, true);
+    let small = copy(zip, loader, limits, true, 0);
     limits.check()?;
     small
 }
@@ -241,21 +241,28 @@ fn metadata<R: Read + Seek>(zip: &mut ZipArchive<R>, name: &str, limits: &Limits
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// What Hopper reads of an open jar. The jars bundled in it are left out when `bundles` is false: in a
-/// bundled jar nothing reads them.
-fn copy<R: Read + Seek>(mut zip: ZipArchive<R>, loader: Loader, limits: &Limits, bundles: bool) -> Result<Vec<u8>, String> {
-    let parts = bundles.then(|| {
+/// What Hopper reads of an open jar, which is in `depth` others. Of a jar that isn't read as the mod
+/// (`code` is false), only its metadata: the ids of the bundled mods are read from it.
+fn copy<R: Read + Seek>(
+    mut zip: ZipArchive<R>,
+    loader: Loader,
+    limits: &Limits,
+    code: bool,
+    depth: usize,
+) -> Result<Vec<u8>, String> {
+    let parts = (depth == 0).then(|| {
         let text = metadata(&mut zip, loader.metadata_file(), limits).unwrap_or_default();
         Parts::of(loader, own_code(&zip), &text)
     });
     let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     for i in 0..zip.len() {
         let name = zip.by_index_raw(i).map_err(|e| e.to_string())?.name().to_string();
-        if kept(&name) {
+        let keep = if code { kept(&name) } else { name == loader.metadata_file() };
+        if keep {
             let file = zip.by_index_raw(i).map_err(|e| e.to_string())?;
             out.raw_copy_file(file).map_err(|e| format!("{name}: {e}"))?;
-        } else if let Some(parts) = parts.as_ref().filter(|_| loader.bundles(&name)) {
-            let inner = bundled_mod(&mut zip, i, loader, parts, limits);
+        } else if loader.bundles(&name) {
+            let inner = bundled_mod(&mut zip, i, loader, parts.as_ref(), limits, depth + 1);
             let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
             out.start_file(name, stored).map_err(|e| e.to_string())?;
             if let Some(inner) = inner {
@@ -266,20 +273,26 @@ fn copy<R: Read + Seek>(mut zip: ZipArchive<R>, loader: Loader, limits: &Limits,
     Ok(out.finish().map_err(|e| e.to_string())?.into_inner())
 }
 
-/// The bundled jar at `index`, slimmed, when `parts` says it is read as the mod.
+/// The bundled jar at `index`, slimmed: with its code when `parts` says it is read as the mod.
 fn bundled_mod<R: Read + Seek>(
     zip: &mut ZipArchive<R>,
     index: usize,
     loader: Loader,
-    parts: &Parts,
+    parts: Option<&Parts>,
     limits: &Limits,
+    depth: usize,
 ) -> Option<Vec<u8>> {
+    if depth > crate::meta::MAX_BUNDLED {
+        return None;
+    }
     let file = zip.by_index(index).ok()?;
     let name = file.name().to_string();
     let bytes = limits.unpack(file, u64::MAX).ok()?;
     let mut inner = limits.open(std::io::Cursor::new(&bytes)).ok()?;
-    parts.read(&name, &metadata(&mut inner, loader.metadata_file(), limits)?)?;
-    copy(inner, loader, limits, false).ok()
+    let part = parts.is_some_and(|parts| {
+        metadata(&mut inner, loader.metadata_file(), limits).is_some_and(|text| parts.read(&name, &text).is_some())
+    });
+    copy(inner, loader, limits, part, depth).ok()
 }
 
 /// The report for a downloaded jar.
