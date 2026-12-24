@@ -73,7 +73,7 @@ pub struct Version {
 #[derive(Debug)]
 pub enum Resolved {
     /// The license stops the check: the report says why, and nothing is downloaded.
-    Stopped(Checked, Project),
+    Stopped(Box<Checked>, Project),
     /// The license allows porting: the version to check.
     Ready(Project, Version),
 }

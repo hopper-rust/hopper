@@ -101,7 +101,7 @@ pub fn page_data(library: &Library) -> Vec<u8> {
     let row =
         |m: &Mod| json!({ "slug": m.slug, "title": m.title, "downloads": m.downloads, "loader": m.loader, "unknown": m.unknown });
     let mut easy: Vec<&Mod> = s.mods.iter().filter(|m| m.verdict == "easy").collect();
-    easy.sort_by(|a, b| b.downloads.cmp(&a.downloads));
+    easy.sort_by_key(|m| std::cmp::Reverse(m.downloads));
     // Partial mods with the fewest names Hopper doesn't know first, then the most downloaded.
     let mut partial: Vec<&Mod> = s.mods.iter().filter(|m| m.verdict == "partial").collect();
     partial.sort_by(|a, b| a.unknown.cmp(&b.unknown).then(b.downloads.cmp(&a.downloads)));

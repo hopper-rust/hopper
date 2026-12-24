@@ -36,3 +36,14 @@ jobs:
       # The browser checker must keep building for WebAssembly.
       - run: rustup target add wasm32-unknown-unknown
       - run: cargo build --locked -p hopper-web --target wasm32-unknown-unknown
+
+  clippy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # A fixed version: a newer one may warn about code that was fine, and would fail pull
+      # requests that didn't touch it. Raise it in a pull request of its own.
+      - uses: dtolnay/rust-toolchain@1.100.1
+        with:
+          components: clippy
+      - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings

@@ -258,7 +258,7 @@ pub fn render(md: &str) -> Page {
             for (n, st) in s.steps.iter().enumerate() {
                 let (done, total) = progress(st);
                 let (cls, label) = state(done, total, current == Some(n));
-                let pct = if total == 0 { 0 } else { done * 100 / total };
+                let pct = (done * 100).checked_div(total).unwrap_or(0);
                 let _ = write!(menu, "<a href=\"#{}\" class=\"rm-s-{cls}\">{}. {}</a>", st.id, n + 1, escape(&st.title));
                 let _ = writeln!(
                     body,

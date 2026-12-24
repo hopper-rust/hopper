@@ -101,6 +101,7 @@ fn answer(body: &[u8], hit: bool) -> Response {
 }
 
 /// What Modrinth says `slug` is: kept for a while, so a kept result costs no request at all.
+#[allow(clippy::result_large_err)] // the error is the page to answer with, made once
 async fn lookup(app: &Arc<App>, client: &str, slug: &str, game: Option<String>) -> Result<Arc<Resolved>, Response> {
     let key = format!("{}|{}", slug.to_ascii_lowercase(), game.as_deref().unwrap_or(""));
     {

@@ -99,6 +99,7 @@ impl Checker {
     /// `sunrise`) pinned to `build` (a commit or its short form; when empty, the newest one for the Minecraft
     /// versions of the mod's file). No code
     /// is converted: that reads the mod's source, which the command line does.
+    #[allow(clippy::too_many_arguments)] // JavaScript calls it with plain values
     pub fn port(
         &self,
         project: &str,

@@ -363,10 +363,11 @@ impl Reading {
         self.requires.extend(own.requires);
         for i in 0..zip.len() {
             let Ok(file) = zip.by_index(i) else { continue };
-            if file.name().ends_with(".class") && !file.name().starts_with("META-INF/") {
-                if let Ok(data) = limits.unpack(file, MAX_FILE) {
-                    self.class(&data, limits);
-                }
+            if file.name().ends_with(".class")
+                && !file.name().starts_with("META-INF/")
+                && let Ok(data) = limits.unpack(file, MAX_FILE)
+            {
+                self.class(&data, limits);
             }
         }
         true
@@ -774,7 +775,8 @@ mod tests {
         };
         for jar in [&demo, &bundle] {
             assert_eq!(with(jar, &|_| ()), Ok(2));
-            let over: [(&dyn Fn(&Limits), &str); 5] = [
+            type Set<'a> = &'a dyn Fn(&Limits);
+            let over: [(Set, &str); 5] = [
                 (&|l| l.list.set(100), "list of files"),
                 (&|l| l.unpacked.set(150), "unpacks to too much"),
                 (&|l| l.metadata.set(20), "too long together"),
@@ -832,7 +834,7 @@ mod tests {
             let body = [&number(1)[..], &ty.to_be_bytes(), &number(1), &key.to_be_bytes(), &value].concat();
             [&number(3)[..], &(body.len() as u32).to_be_bytes(), &body].concat()
         };
-        let list = |of: Vec<Vec<u8>>| [&[b'['][..], &number(of.len()), &of.concat()].concat();
+        let list = |of: Vec<Vec<u8>>| [&b"["[..], &number(of.len()), &of.concat()].concat();
         // The constant of the `i`th method or, after them, target.
         let constant = |tag: u8, i: u16| [&[tag][..], &number(9 + usize::from(i))].concat();
 

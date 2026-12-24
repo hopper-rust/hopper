@@ -831,6 +831,7 @@ fn part_call(part: &str) -> String {
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 fn readme(
     name: &str,
     source: &Source,
