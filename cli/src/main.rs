@@ -370,7 +370,7 @@ fn port(library: &Library, a: &Args) -> Result<(), String> {
     }
     let local = local_jar(&a.target)?;
     let ported = match local {
-        Some(file) => hopper_core::port::port_jar(library, check_local(library, file, a)?, build(&[]))?,
+        Some(file) => hopper_core::port::port_jar(library, check_local(library, file, a)?, build)?,
         None => hopper_core::port::port(library, &a.target, a.game.as_deref(), build, MAX_JAR, a.private)?,
     };
     if ported.unverified {

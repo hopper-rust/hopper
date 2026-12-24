@@ -65,26 +65,37 @@ pub struct Local {
 /// its link: the license there counts, not `license`, which is what the person says it is and only
 /// used for a file Modrinth doesn't know.
 pub fn check_jar(library: &Library, jar: &[u8], name: &str, license: Option<&str>, private: bool) -> Result<Local, String> {
-    let project = match modrinth::project_of(jar)? {
+    let (project, games) = match modrinth::project_of(jar)? {
         Some(known) => known,
-        None => modrinth::Project {
-            slug: String::new(),
-            title: crate::meta::one_line(name),
-            icon_url: None,
-            license: license.ok_or("Modrinth doesn't know this file: give its license with --license <SPDX id>")?.to_string(),
-            source_url: None,
-        },
+        None => (
+            modrinth::Project {
+                slug: String::new(),
+                title: crate::meta::one_line(name),
+                icon_url: None,
+                license: license.ok_or("Modrinth doesn't know this file: give its license with --license <SPDX id>")?.to_string(),
+                source_url: None,
+            },
+            Vec::new(),
+        ),
     };
-    let mut local = check_file(library, project, jar, name, private)?;
+    let mut local = check_file(library, project, jar, name, games, private)?;
     if let Some(scan) = local.checked.report.scan.as_ref().filter(|_| local.unverified) {
         local.same_id = modrinth::project_named(&scan.mod_id)?;
     }
     Ok(local)
 }
 
-/// [`check_jar`], once Modrinth answered about the file. The license comes first here too: a jar
+/// [`check_jar`], once Modrinth answered about the file: `games` are the Minecraft versions it lists
+/// for it. The license comes first here too: a jar
 /// whose license stops porting isn't read.
-fn check_file(library: &Library, p: modrinth::Project, jar: &[u8], name: &str, private: bool) -> Result<Local, String> {
+fn check_file(
+    library: &Library,
+    p: modrinth::Project,
+    jar: &[u8],
+    name: &str,
+    games: Vec<String>,
+    private: bool,
+) -> Result<Local, String> {
     let unverified = p.slug.is_empty();
     if let Some(checked) = modrinth::stopped(&p, private) {
         return Ok(Local { checked, unverified, same_id: None, project: p, jar: Vec::new() });
@@ -125,7 +136,7 @@ fn check_file(library: &Library, p: modrinth::Project, jar: &[u8], name: &str, p
         icon_url: project.icon_url.clone(),
         version: None,
         file: Some(name.to_string()),
-        games: Vec::new(),
+        games,
         report,
     };
     Ok(Local { checked, unverified, same_id: None, project, jar })
@@ -176,12 +187,13 @@ fn text(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
 }
 
 /// Ports a jar from this computer that [`check_jar`] checked: what stops the check stops the port.
-pub fn port_jar(library: &Library, local: Local, build: &Build) -> Result<Ported, String> {
+/// `build` gives the build, as for [`port`].
+pub fn port_jar(library: &Library, local: Local, build: impl FnOnce(&[String]) -> &'static Build) -> Result<Ported, String> {
     let Local { checked, unverified, same_id, project, jar } = local;
     if checked.report.verdict == crate::Overall::CantPort {
         return Err(checked.report.summary);
     }
-    let (project, source_note) = generate_for(library, &project, &jar, build, checked.report.private)?;
+    let (project, source_note) = generate_for(library, &project, &jar, build(&checked.games), checked.report.private)?;
     Ok(Ported { checked, project, source_note, unverified, same_id })
 }
 
@@ -261,9 +273,9 @@ mod tests {
     }
 
     /// Checked, then ported: whatever is ported, the check calls portable.
-    fn made_for(p: modrinth::Project, jar: &[u8], build: &Build, private: bool) -> Result<Ported, String> {
+    fn made_for(p: modrinth::Project, jar: &[u8], build: &'static Build, private: bool) -> Result<Ported, String> {
         let library = Library::default();
-        port_jar(&library, check_file(&library, p, jar, "demo-1.0.jar", private)?, build)
+        port_jar(&library, check_file(&library, p, jar, "demo-1.0.jar", Vec::new(), private)?, |_| build)
     }
 
     fn file(p: &Ported, name: &str) -> Option<String> {
@@ -282,6 +294,23 @@ mod tests {
         for private in [false, true] {
             assert!(made(known("LicenseRef-All-Rights-Reserved"), &jar, private).is_err());
         }
+    }
+
+    #[test]
+    fn a_file_modrinth_has_gets_a_build_for_its_minecraft_version() {
+        let library = Library::default();
+        let port = |p, games: &[&str]| {
+            let games = games.iter().map(|g| g.to_string()).collect();
+            let local = check_file(&library, p, &fabric(None), "demo-1.0.jar", games, false).unwrap();
+            let ported = port_jar(&library, local, |games| builds::newest_for(Target::Horizon, games)).unwrap();
+            (file(&ported, "horizon-mod.toml").unwrap(), ported.checked.games)
+        };
+        let (manifest, games) = port(known("MIT"), &["26.3"]);
+        assert!(manifest.contains("game = \"26.3\""), "{manifest}");
+        assert_eq!(games, ["26.3"]);
+        // Modrinth doesn't know the file: the newest build.
+        let (manifest, games) = port(typed("MIT"), &[]);
+        assert!(manifest.contains(&builds::newest(Target::Horizon).commit) && games.is_empty(), "{manifest}");
     }
 
     #[test]
@@ -332,7 +361,7 @@ mod tests {
             ["Proprietary", "PolyForm-Shield-1.0.0", "Custom - do not redistribute", "GPL-3.0-only", "All rights reserved"]
         {
             let jar = fabric(Some(stated));
-            let report = check_file(&library, typed("MIT"), &jar, "demo-1.0.jar", false).unwrap().checked.report;
+            let report = check_file(&library, typed("MIT"), &jar, "demo-1.0.jar", Vec::new(), false).unwrap().checked.report;
             assert!(report.verdict == crate::Overall::CantPort && report.license.verdict == crate::license::Verdict::Stop);
             assert!(report.scan.is_none() && report.summary.contains(stated), "{}", report.summary);
             assert!(report.license.id == stated && !report.license.private);
@@ -444,7 +473,7 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS \"AS IS\" AN
     fn a_license_file_that_says_all_rights_reserved_is_refused() {
         let refused = |jar: &[u8], license: &str, private: bool, file: &str| {
             let library = Library::default();
-            let report = check_file(&library, typed(license), jar, "demo-1.0.jar", private).unwrap().checked.report;
+            let report = check_file(&library, typed(license), jar, "demo-1.0.jar", Vec::new(), private).unwrap().checked.report;
             let said = format!("In the jar, {file} says \"all rights reserved\"");
             assert!(report.verdict == crate::Overall::CantPort && report.summary.starts_with(&said), "{}", report.summary);
             assert!(report.license.id == "All rights reserved" && !report.license.private && report.scan.is_none());

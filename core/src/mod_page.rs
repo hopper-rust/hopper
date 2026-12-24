@@ -21,7 +21,8 @@ pub struct Checked {
     /// The version and file checked; missing when the license stopped the check.
     pub version: Option<String>,
     pub file: Option<String>,
-    /// The Minecraft versions Modrinth lists for that file; none for a jar that isn't from there.
+    /// The Minecraft versions Modrinth lists for that file, a jar from this computer included; none
+    /// when Modrinth doesn't have it, or the license stopped the check.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub games: Vec<String>,
     pub report: Report,
@@ -201,8 +202,12 @@ pub fn plan(
         return Err("Modrinth gave a version without a usable id".into());
     }
     let number = v["version_number"].as_str().unwrap_or_default().to_string();
-    let games = v["game_versions"].as_array().into_iter().flatten().filter_map(|g| g.as_str().map(str::to_string)).collect();
-    Ok(Resolved::Ready(project, Version { id, number, file_name, file_url, games }))
+    Ok(Resolved::Ready(project, Version { id, number, file_name, file_url, games: games_of(v) }))
+}
+
+/// The Minecraft versions in Modrinth's answer for one version of a project.
+pub(crate) fn games_of(version: &serde_json::Value) -> Vec<String> {
+    version["game_versions"].as_array().into_iter().flatten().filter_map(|g| g.as_str().map(str::to_string)).collect()
 }
 
 /// Whether Hopper reads this jar entry: classes, the loader's metadata, the license, the English
