@@ -102,6 +102,20 @@ function el(tag, cls, text) {
 function link(text, href) { const a = el("a", "", text); a.href = href; return a; }
 // The newest file, as the survey checks: not every mod has one for the version Check starts with.
 function checkUrl(mod) { return "/?mod=" + encodeURIComponent(mod) + "&game="; }
+// Why a mod is no better than partial. A survey from before these were kept has no `classes`: it only
+// counted classes, so it can't say that every name is known.
+function reasons(m) {
+  if (m.classes === undefined) return m.unknown ? [some(m.unknown, "unknown class", "unknown classes")] : [];
+  const names = (list) => list.slice(0, 2).join(", ") + (list.length > 2 ? " and " + (list.length - 2) + " more" : "");
+  const out = [], unknown = m.unknown + (m.unknown_mixins || 0);
+  if (m.needs) out.push("needs " + names(m.needs));
+  // Mostly the code of the mods it needs, so those say enough.
+  else if (m.uses) out.push("uses code from " + names(m.uses));
+  if (m.missing) out.push(some(m.missing, "small thing", "small things") + " Horizon can't do yet");
+  if (unknown) out.push(some(unknown, "unknown name", "unknown names"));
+  return out.length ? out : ["every name known"];
+}
+const some = (n, one, many) => n.toLocaleString() + " " + (n === 1 ? one : many);
 function count(n) {
   if (n >= 1e6) return (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + "M";
   if (n >= 1e3) return Math.round(n / 1e3) + "k";
@@ -137,7 +151,7 @@ function drawReady() {
     main.append(link(m.title, "https://modrinth.com/mod/" + encodeURIComponent(m.slug)));
     main.firstChild.className = "title";
     const sub = [m.loader === "neoforge" ? "NeoForge" : "Fabric", count(m.downloads) + " downloads"];
-    if (state.ready === "partial") sub.push(m.unknown === 0 ? "every name known" : m.unknown + (m.unknown === 1 ? " unknown name" : " unknown names"));
+    if (state.ready === "partial") sub.push(...reasons(m));
     main.append(el("div", "sub", sub.join(" · ")));
     const go = link("Check", checkUrl(m.slug));
     go.className = "go";
@@ -224,7 +238,7 @@ async function lookUp(q) {
     const name = link(m.title, "https://modrinth.com/mod/" + encodeURIComponent(m.slug));
     name.className = "title";
     const sub = [m.loader === "neoforge" ? "NeoForge" : "Fabric", count(m.downloads) + " downloads"];
-    if (m.verdict === "partial") sub.push(m.unknown === 0 ? "every name known" : m.unknown === 1 ? "1 unknown name" : m.unknown + " unknown names");
+    if (m.verdict === "partial") sub.push(...reasons(m));
     main.append(name, el("div", "sub", sub.join(" · ")));
     const go = link("Check", checkUrl(m.slug));
     go.className = "go";
