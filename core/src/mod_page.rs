@@ -216,8 +216,12 @@ fn kept(name: &str) -> bool {
     (name.ends_with(".class") && !name.starts_with("META-INF/"))
         || crate::meta::Files::wants(name)
         || license_file(name)
+        || name.starts_with(SERVICES)
         || (name.starts_with("assets/") && name.ends_with("/lang/en_us.json"))
 }
+
+/// The folder whose files name the classes Java's `ServiceLoader` loads.
+pub(crate) const SERVICES: &str = "META-INF/services/";
 
 /// Whether this jar entry is a license file: `LICENSE`, `LICENCE.txt`, `license_demo`, `COPYING`... in
 /// the top folder.

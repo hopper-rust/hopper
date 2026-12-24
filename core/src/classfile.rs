@@ -22,6 +22,8 @@ pub struct MixinInfo {
 pub struct ClassInfo {
     pub name: String,
     pub refs: Vec<Ref>,
+    /// The texts in its code that can be a class's name: a class can be loaded by it.
+    pub texts: Vec<String>,
     /// Set when the class carries `@Mixin`.
     pub mixin: Option<MixinInfo>,
     /// Set when the class carries NeoForge's `@Mod`: the sides its `dist` names (`CLIENT`,
@@ -38,6 +40,7 @@ pub struct ParseError(pub &'static str);
 enum Const {
     Utf8(String),
     Class(u16),
+    Text(u16),
     MemberRef(u16, u16),
     /// A name and its descriptor; only the name is read.
     NameAndType(u16),
@@ -172,10 +175,7 @@ pub(crate) fn parse(data: &[u8], limits: &Limits) -> Result<ClassInfo, ParseErro
                 Const::Other
             }
             7 => Const::Class(r.u2()?),
-            8 => {
-                r.u2()?;
-                Const::Other
-            }
+            8 => Const::Text(r.u2()?),
             9..=11 => Const::MemberRef(r.u2()?, r.u2()?),
             12 => {
                 let name = r.u2()?;
@@ -228,6 +228,14 @@ pub(crate) fn parse(data: &[u8], limits: &Limits) -> Result<ClassInfo, ParseErro
                 };
                 if let Some(name) = utf8(*name) {
                     info.refs.push(Ref { class, member: Some(name.to_string()) });
+                }
+            }
+            Const::Text(n) => {
+                if let Some(Const::Utf8(s)) = pool.get(*n as usize)
+                    && class_like(s)
+                    && limits.name(s)
+                {
+                    info.texts.push(s.replace('/', "."));
                 }
             }
             Const::Utf8(_) | Const::NameAndType(_) | Const::Other => {}
@@ -293,6 +301,12 @@ pub(crate) fn parse(data: &[u8], limits: &Limits) -> Result<ClassInfo, ParseErro
         m.methods.dedup();
     }
     Ok(info)
+}
+
+/// Whether a text can be the name of a class in a package.
+fn class_like(text: &str) -> bool {
+    let name = |c: char| c.is_alphanumeric() || matches!(c, '.' | '/' | '_' | '$');
+    (3..=200).contains(&text.len()) && text.contains(['.', '/']) && text.chars().all(name)
 }
 
 /// Reads an attribute table; returns the annotations among its invisible and visible annotation attributes.

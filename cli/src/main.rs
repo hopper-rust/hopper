@@ -149,6 +149,10 @@ fn print(title: &str, file: Option<&str>, report: &Report, game: hopper_core::bu
                 s.requires.iter().map(|r| if r.known { r.id.clone() } else { format!("{} (not checked)", r.id) }).collect();
             println!("  requires other mods: {}", ids.join(", "));
         }
+        if !s.optional_code.is_empty() {
+            let from: Vec<&str> = s.optional_code.iter().map(|o| o.package.as_str()).collect();
+            println!("  optional support for {} (not counted)", from.join(", "));
+        }
         if !s.other_code.is_empty() {
             let from: Vec<String> = s
                 .other_code

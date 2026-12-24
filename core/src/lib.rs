@@ -17,6 +17,7 @@ pub mod mod_page;
 pub mod modrinth;
 #[cfg(all(feature = "modrinth", feature = "convert"))]
 pub mod port;
+mod reach;
 
 use builds::Target;
 use classfile::Ref;
@@ -137,6 +138,10 @@ pub struct Scan {
     /// bundled jar that wasn't read. Hopper can't say what a port needs in its place, so the verdict is partial at best.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub other_code: Vec<OtherCode>,
+    /// The same, when nothing the mod itself starts leads to it (see [`reach`]): support for other mods,
+    /// used only when they're there. It doesn't count. Either this or [`Scan::other_code`] is empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub optional_code: Vec<OtherCode>,
 }
 
 impl Scan {
@@ -309,6 +314,8 @@ const SHIPPED_PACKAGES: &[&str] = &[
     "org.objectweb.asm.",
     "org.quiltmc.loader.",
     "org.spongepowered.asm.",
+    // Guava, as the Mixin library repackages it.
+    "org.spongepowered.include.",
     // Java's, Kotlin's and their annotations. A Kotlin mod names the mod it gets Kotlin from.
     "kotlin.",
     "kotlinx.",
@@ -353,6 +360,7 @@ struct Reading {
     own: BTreeSet<String>,
     /// The classes used that are neither in [`MAPPED_PACKAGES`] nor in `own` so far (see [`other_code`]).
     others: BTreeSet<String>,
+    links: reach::Links,
     mixin_uses: BTreeSet<(String, String)>,
     /// The classes with a name of one or two letters.
     short_names: usize,
@@ -385,8 +393,8 @@ impl Reading {
         };
         self.classes += 1;
         self.short_names += usize::from(short(&class.name));
-        if let Some(dist) = class.neoforge_mod {
-            self.neoforge_dist.get_or_insert(dist);
+        if let Some(dist) = &class.neoforge_mod {
+            self.neoforge_dist.get_or_insert_with(|| dist.clone());
         }
         if let Some(m) = &class.mixin {
             self.mixins += 1;
@@ -408,19 +416,62 @@ impl Reading {
             }
         }
         // A mixin into another mod is only there for when that mod is too, and so is what it uses of it.
-        let patch = class.mixin.is_some_and(|m| !m.targets.is_empty() && m.targets.iter().all(|t| compat_target(t)));
+        let patch = class.mixin.as_ref().is_some_and(|m| !m.targets.is_empty() && m.targets.iter().all(|t| compat_target(t)));
+        self.follow(&class, patch, limits);
         for r in class.refs {
             if !mapped(&r.class) {
-                let new = !patch && other_code(&r.class) && !self.own.contains(&r.class) && !self.others.contains(&r.class);
-                if new && limits.report(r.class.len()) {
-                    self.others.insert(r.class);
-                }
                 continue;
             }
             let length = r.class.len() + r.member.as_ref().map_or(0, String::len);
             if !self.refs.contains(&r) && limits.report(length) {
                 self.refs.insert(r);
             }
+        }
+    }
+
+    /// Notes the names a class uses that aren't in [`MAPPED_PACKAGES`]: the mod's own and other mods'.
+    fn follow(&mut self, class: &classfile::ClassInfo, patch: bool, limits: &Limits) {
+        let mut uses = BTreeSet::new();
+        for r in class.refs.iter().filter(|r| !mapped(&r.class)) {
+            let name = r.class.as_str();
+            if !self.own.contains(name) {
+                if patch || !other_code(name) {
+                    continue;
+                }
+                if !self.others.contains(name) {
+                    if !limits.report(name.len()) {
+                        return;
+                    }
+                    self.others.insert(name.into());
+                }
+            }
+            uses.insert(name);
+        }
+        uses.extend(class.texts.iter().filter(|t| self.own.contains(*t)).map(String::as_str));
+        if self.own.contains(&class.name) {
+            self.links.class(&class.name, &uses, reach::started_by_mixin(class));
+        } else {
+            self.links.give_up();
+        }
+    }
+
+    /// Reads a file in a jar that is read as the mod, when it names the classes of a service.
+    fn service(&mut self, name: &str, file: impl Read, limits: &Limits) {
+        if let Some(service) = name.strip_prefix(mod_page::SERVICES)
+            && let Ok(list) = limits.unpack(file, MAX_FILE)
+        {
+            self.links.service(service, &String::from_utf8_lossy(&list), &self.own, limits);
+        }
+    }
+
+    /// Notes what the metadata of a jar that is read as the mod starts. A jar for more loaders than
+    /// Fabric has code only the others start, so what is optional in it isn't known.
+    fn starts(&mut self, files: &meta::Files) {
+        match &files.fabric {
+            Some(json) if files.neoforge.is_none() && files.forge.is_none() => {
+                self.links.start(meta::entry_points(json, reach::ENTRY_POINTS));
+            }
+            _ => self.links.give_up(),
         }
     }
 
@@ -449,10 +500,14 @@ impl Reading {
         files.add(loader.metadata_file(), main);
         self.licenses.extend(files.licenses().into_iter().map(|s| meta::Stated { file: format!("{name}'s {}", s.file), ..s }));
         self.requires.extend(own.requires);
+        self.starts(&files);
         self.owns(zip.file_names());
         for i in 0..zip.len() {
             let Ok(file) = zip.by_index(i) else { continue };
-            if file.name().ends_with(".class")
+            let name = file.name().to_string();
+            if name.starts_with(mod_page::SERVICES) {
+                self.service(&name, file, limits);
+            } else if file.name().ends_with(".class")
                 && !file.name().starts_with("META-INF/")
                 && let Ok(data) = limits.unpack(file, MAX_FILE)
             {
@@ -515,6 +570,8 @@ fn scan_within(library: &Library, jar: &[u8], limits: &Limits) -> Result<Scan, C
             if limits.report(short.len()) {
                 scan.bundled.push(short);
             }
+        } else if name.starts_with(mod_page::SERVICES) {
+            read.service(&name, file, limits);
         } else if name.ends_with(".class") && !name.starts_with("META-INF/") {
             read.class(&limits.unpack(file, MAX_FILE).map_err(|e| unreadable(&name, e))?, limits);
         }
@@ -529,9 +586,22 @@ fn scan_within(library: &Library, jar: &[u8], limits: &Limits) -> Result<Scan, C
             scan.bundled_at.push(i);
         }
     }
+    read.starts(&files);
     limits.check().map_err(CheckError)?;
-    let Reading { classes, mixins, refs, own, others, mixin_uses, short_names, neoforge_dist, mut requires, ids, licenses } =
-        read;
+    let Reading {
+        classes,
+        mixins,
+        refs,
+        own,
+        others,
+        links,
+        mixin_uses,
+        short_names,
+        neoforge_dist,
+        mut requires,
+        ids,
+        licenses,
+    } = read;
     let mut packages: BTreeMap<String, Vec<String>> = BTreeMap::new();
     // A jar for both loaders is read as Fabric, but has its NeoForge code too.
     let neoforge = files.neoforge.is_some();
@@ -539,7 +609,13 @@ fn scan_within(library: &Library, jar: &[u8], limits: &Limits) -> Result<Scan, C
     for class in others.into_iter().filter(|c| !own.contains(c) && !shipped(c)) {
         packages.entry(package(&class)).or_default().push(class);
     }
-    scan.other_code = packages.into_iter().map(|(package, classes)| OtherCode { package, classes }).collect();
+    let optional = links.only_optional(packages.values().flatten());
+    let code = packages.into_iter().map(|(package, classes)| OtherCode { package, classes }).collect();
+    if optional {
+        scan.optional_code = code
+    } else {
+        scan.other_code = code
+    }
     scan.classes = classes;
     scan.mixins = mixins;
 
@@ -1187,6 +1263,7 @@ mod tests {
             "net/minecraft/client/Minecraft",
             "org/slf4j/Logger",
             "org/joml/Matrix4f",
+            "org/spongepowered/include/com/google/common/collect/ImmutableList",
             "com/azure/json/JsonReader",
             "ca/weblite/objc/Client",
             "net/minecraftforge/fml/ModList",
@@ -1233,6 +1310,104 @@ mod tests {
         assert_eq!(found(library, "META-INF/jars/snakeyaml.jar", "org/yaml/snakeyaml/Yaml"), expected);
         let (read, other) = found(own, "META-INF/jars/demo-core.jar", "p/Part");
         assert_eq!((read, other.is_empty()), (1, true), "{other:?}");
+    }
+
+    #[test]
+    fn code_the_mod_never_starts_is_optional() {
+        let sodium = "net/caffeinemc/mods/sodium/api/Options";
+        let calls = |name: &str, owner: &str| (format!("{name}.class"), class_calling(name, owner, "x"));
+        let json = |entries: &str| format!(r#"{{"id":"demo","version":"1.0","entrypoints":{{{entries}}}}}"#).into_bytes();
+        let main = r#""main":["demo.Main"]"#;
+        // Main leads to A, B and C; Page, which uses Sodium, is only named by `more`.
+        let chain = vec![
+            calls("demo/Main", "demo/A"),
+            calls("demo/A", "demo/B"),
+            calls("demo/B", "demo/C"),
+            calls("demo/C", "java/util/List"),
+        ];
+        let read = |metadata: Vec<u8>, more: Vec<(String, Vec<u8>)>| {
+            let files: Vec<_> = [vec![("fabric.mod.json".to_string(), metadata)], more].concat();
+            let whole = jar(&files.iter().map(|(n, b)| (n.as_str(), b.clone())).collect::<Vec<_>>());
+            let slim = mod_page::slim(Cursor::new(&whole)).unwrap();
+            let [a, b] = [&whole, &slim].map(|jar| {
+                let s = scan(&Library::default(), jar).unwrap();
+                (s.other_code, s.optional_code)
+            });
+            assert_eq!(a, b);
+            assert!(a.0.is_empty() != a.1.is_empty(), "{a:?}");
+            !a.1.is_empty()
+        };
+        let with = |more: Vec<(String, Vec<u8>)>| [chain.clone(), vec![calls("demo/Page", sodium)], more].concat();
+        assert!(read(json(main), with(vec![])));
+        // An entry point another mod calls, and one written as an object, with a member.
+        assert!(read(
+            json(r#""main":[{"adapter":"default","value":"demo.Main::init"}],"sodium:config":["demo.Page"]"#),
+            with(vec![])
+        ));
+        for start in [r#""main":["demo.Main","demo.Page"]"#, r#""main":["demo.Main"],"modmenu":[{"value":"demo.Page::new"}]"#] {
+            assert!(!read(json(start), with(vec![])), "{start}");
+        }
+        // Too little of the mod is led to: it's made for Sodium, or starts in a way Hopper doesn't see.
+        assert!(!read(json(r#""sodium:config":["demo.Page"]"#), with(vec![])));
+        let unseen = (0..3).map(|i| calls(&format!("demo/U{i}"), "java/util/List")).collect();
+        assert!(!read(json(main), with(unseen)));
+        // One of two classes that use it is led to.
+        let mut led = with(vec![]);
+        led[3] = calls("demo/C", sodium);
+        assert!(!read(json(main), led));
+        // Loaded by its name: as text, or as a service the mod loads.
+        let mut by_name = with(vec![]);
+        by_name[3].1 = class_with_text("demo/C", "demo.Page");
+        assert!(!read(json(main), by_name));
+        let service = |name: &str| (format!("META-INF/services/{name}"), b"# Ours\ndemo.Page # x\n".to_vec());
+        assert!(!read(json(main), with(vec![service("demo.C")])));
+        assert!(read(json(main), with(vec![service("net.other.Plugin")])));
+        // A mixin starts what it leads to.
+        let mut mixed = with(vec![]);
+        mixed.push(("demo/Mixin.class".into(), mixin_naming("demo/Page")));
+        assert!(!read(json(main), mixed));
+        // In a jar for more loaders, what only the others start isn't known.
+        let toml = ("META-INF/neoforge.mods.toml".to_string(), neoforge_toml("demo", ""));
+        assert!(!read(json(main), with(vec![toml])));
+        // A bundled part has entry points and services of its own.
+        let part = |entries: &str| {
+            let text = format!(r#"{{"id":"demo-core","version":"1.0","entrypoints":{{{entries}}}}}"#).into_bytes();
+            let page = calls("core/Page", sodium);
+            ("META-INF/jars/demo-core.jar".to_string(), jar(&[("fabric.mod.json", text), (&page.0, page.1.clone())]))
+        };
+        assert!(read(json(main), [chain.clone(), vec![part("")]].concat()));
+        assert!(!read(json(main), [chain.clone(), vec![part(r#""client":["core.Page"]"#)]].concat()));
+    }
+
+    #[test]
+    fn a_neoforge_mod_has_no_optional_code() {
+        let page = class_calling("demo/Page", "mezz/jei/api/IModPlugin", "x");
+        let jar = jar(&[("META-INF/neoforge.mods.toml", neoforge_toml("demo", "")), ("demo/Page.class", page)]);
+        let scan = scan(&Library::default(), &jar).unwrap();
+        assert_eq!((scan.other_code.len(), scan.optional_code.len()), (1, 0));
+    }
+
+    /// A class `name` with the text `text` in its code.
+    fn class_with_text(name: &str, text: &str) -> Vec<u8> {
+        let utf8 = |s: &str| [&[1u8][..], &(s.len() as u16).to_be_bytes(), s.as_bytes()].concat();
+        let mut c = vec![0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 65, 0, 5];
+        c.extend(utf8(name));
+        c.extend([7, 0, 1]);
+        c.extend(utf8(text));
+        c.extend([8, 0, 3]);
+        c.extend([0, 33, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        c
+    }
+
+    /// The mixin class of [`mixin`], into the game, that also names `class` in its code.
+    fn mixin_naming(class: &str) -> Vec<u8> {
+        let mut code = mixin(1, 0, 0);
+        let end = code.windows(12).position(|w| w == [0, 33, 0, 2, 0, 0, 0, 0, 0, 0, 0, 1]).unwrap();
+        code.splice(end..end, [&[1, 0, class.len() as u8][..], class.as_bytes(), &[7, 0, 10]].concat());
+        code[9] += 2;
+        let target = code.windows(6).position(|w| w == b"La/B0;").unwrap();
+        code[target..target + 6].copy_from_slice(b"Lsun/;");
+        code
     }
 
     #[test]

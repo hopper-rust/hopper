@@ -311,6 +311,14 @@ function render(c, picked) {
       for (const x of s.compat_mixins) { const li = el("li"); li.append(el("code", "", x)); u.append(li); }
       d.append(u); more.append(d);
     }
+    if ((s.optional_code || []).length) {
+      const d = el("details"), from = s.optional_code.map((o) => o.package);
+      d.append(el("summary", "", "Optional support for " + from.slice(0, 3).join(", ") + (from.length > 3 ? " and more" : "") + " (not counted)"));
+      const u = el("ul");
+      u.append(el("li", "small", "Only used when those mods are installed too, so a port can leave it out."));
+      for (const o of s.optional_code) for (const x of o.classes) { const li = el("li"); li.append(el("code", "", x)); u.append(li); }
+      d.append(u); more.append(d);
+    }
     if ((s.other_code || []).length) {
       const d = el("details");
       d.append(el("summary", "", "Code it uses that Hopper didn't read: " + counted(s.other_code.reduce((n, o) => n + o.classes.length, 0), "class", "classes")));

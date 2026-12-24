@@ -355,6 +355,15 @@ fn toml_licenses(text: &str) -> Vec<String> {
     std::iter::once(&v).chain(mods).filter_map(|t| t.get("license")).map(license_text).collect()
 }
 
+/// The classes the entry points `keys` of a `fabric.mod.json` name: as text or an object's `value`, which
+/// can go on with a member (`demo.Main::init`).
+pub(crate) fn entry_points(json: &str, keys: &[&str]) -> Vec<String> {
+    let Ok(v) = lenient(json) else { return Vec::new() };
+    let lists = keys.iter().filter_map(|k| v.get("entrypoints")?.get(k)?.as_array());
+    let named = lists.flatten().filter_map(|e| e.as_str().or_else(|| e.get("value")?.as_str()));
+    named.map(|n| n.split("::").next().unwrap_or(n).replace('/', ".")).collect()
+}
+
 /// The loader a jar is made for, from its metadata files alone. None when it is neither.
 pub fn loader_of(jar: &[u8]) -> Option<Loader> {
     loader_in(&crate::limits::Limits::default().open(std::io::Cursor::new(jar)).ok()?)
