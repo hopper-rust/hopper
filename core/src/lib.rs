@@ -133,6 +133,10 @@ pub struct Scan {
     /// The other mods this one can't run without, from its metadata, but for those in its jar. The port needs something in their
     /// place, so with one the library doesn't map, the verdict is partial at best.
     pub requires: Vec<RequiredMod>,
+    /// Code the mod uses that is in none of the classes read, nor the game's: another mod's, or in a
+    /// bundled jar that wasn't read. Hopper can't say what a port needs in its place, so the verdict is partial at best.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub other_code: Vec<OtherCode>,
 }
 
 impl Scan {
@@ -147,6 +151,13 @@ pub struct RequiredMod {
     pub id: String,
     /// The library maps this mod's names, so what the mod uses of it is in the report.
     pub known: bool,
+}
+
+/// The classes of one package a mod uses that Hopper didn't read: `net.caffeinemc.mods`.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct OtherCode {
+    pub package: String,
+    pub classes: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -267,6 +278,65 @@ const GAME_PACKAGES: &[&str] = &[
     "org.lwjgl.",
 ];
 
+/// What comes with the game or a loader, or is a language's own: using it isn't using another mod.
+const SHIPPED_PACKAGES: &[&str] = &[
+    // Minecraft's libraries.
+    "ca.weblite.objc.",
+    "com.azure.json.",
+    "com.google.common.",
+    "com.google.errorprone.",
+    "com.google.gson.",
+    "com.ibm.icu.",
+    "com.jcraft.",
+    "com.microsoft.aad.",
+    "io.netty.",
+    "it.unimi.dsi.fastutil.",
+    "joptsimple.",
+    "net.jpountz.",
+    "org.apache.commons.codec.",
+    "org.apache.commons.compress.",
+    "org.apache.commons.io.",
+    "org.apache.commons.lang3.",
+    "org.apache.logging.",
+    "org.joml.",
+    "org.jspecify.",
+    "org.slf4j.",
+    "oshi.",
+    // The loaders', and Forge's: a jar for several loaders has code for each.
+    "com.llamalad7.mixinextras.",
+    "cpw.mods.",
+    "net.minecraftforge.",
+    "org.objectweb.asm.",
+    "org.quiltmc.loader.",
+    "org.spongepowered.asm.",
+    // Java's, Kotlin's and their annotations. A Kotlin mod names the mod it gets Kotlin from.
+    "kotlin.",
+    "kotlinx.",
+    "org.intellij.lang.",
+    "org.jetbrains.annotations.",
+    "org.w3c.dom.",
+    "org.xml.sax.",
+    // Cloth Config's, one of [`MAPPED_MODS`].
+    "me.shedaniel.cloth.",
+    "me.shedaniel.math.",
+];
+
+/// What only NeoForge brings: Night Config and maven-artifact. A Fabric mod has to bring them itself.
+const NEOFORGE_SHIPPED: &[&str] = &["com.electronwill.nightconfig.", "org.apache.maven.artifact."];
+
+/// Whether a class that isn't in [`MAPPED_PACKAGES`] is another mod's or a library's, unless the mod has it.
+fn other_code(class: &str) -> bool {
+    let named = class.contains('.') && !class.starts_with('[');
+    named && compat_target(class) && !SHIPPED_PACKAGES.iter().any(|p| class.starts_with(p))
+}
+
+/// The package a class is listed under: its first three names.
+fn package(class: &str) -> String {
+    let names = class.split('.').take_while(|n| !n.starts_with(char::is_uppercase)).take(3);
+    let package = names.collect::<Vec<_>>().join(".");
+    if package.is_empty() { class.into() } else { package }
+}
+
 /// A mixin target outside the game: another mod's class (often an optional `@Pseudo` patch for when that
 /// mod is installed, or a config library's screen), or one of the mod's own.
 fn compat_target(class: &str) -> bool {
@@ -279,6 +349,10 @@ struct Reading {
     classes: usize,
     mixins: usize,
     refs: BTreeSet<Ref>,
+    /// The classes in the jars read, by their files' names.
+    own: BTreeSet<String>,
+    /// The classes used that are neither in [`MAPPED_PACKAGES`] nor in `own` so far (see [`other_code`]).
+    others: BTreeSet<String>,
     mixin_uses: BTreeSet<(String, String)>,
     /// The classes with a name of one or two letters.
     short_names: usize,
@@ -292,6 +366,11 @@ struct Reading {
 }
 
 impl Reading {
+    /// Notes the classes in a jar that is read as the mod, before they are read.
+    fn owns<'a>(&mut self, files: impl Iterator<Item = &'a str>) {
+        self.own.extend(files.filter_map(|f| f.strip_suffix(".class")).map(|f| f.replace('/', ".")));
+    }
+
     /// Reads one class file of the mod.
     fn class(&mut self, data: &[u8], limits: &Limits) {
         let class = match classfile::parse(data, limits) {
@@ -328,7 +407,16 @@ impl Reading {
                 }
             }
         }
-        for r in class.refs.into_iter().filter(|r| mapped(&r.class)) {
+        // A mixin into another mod is only there for when that mod is too, and so is what it uses of it.
+        let patch = class.mixin.is_some_and(|m| !m.targets.is_empty() && m.targets.iter().all(|t| compat_target(t)));
+        for r in class.refs {
+            if !mapped(&r.class) {
+                let new = !patch && other_code(&r.class) && !self.own.contains(&r.class) && !self.others.contains(&r.class);
+                if new && limits.report(r.class.len()) {
+                    self.others.insert(r.class);
+                }
+                continue;
+            }
             let length = r.class.len() + r.member.as_ref().map_or(0, String::len);
             if !self.refs.contains(&r) && limits.report(length) {
                 self.refs.insert(r);
@@ -361,6 +449,7 @@ impl Reading {
         files.add(loader.metadata_file(), main);
         self.licenses.extend(files.licenses().into_iter().map(|s| meta::Stated { file: format!("{name}'s {}", s.file), ..s }));
         self.requires.extend(own.requires);
+        self.owns(zip.file_names());
         for i in 0..zip.len() {
             let Ok(file) = zip.by_index(i) else { continue };
             if file.name().ends_with(".class")
@@ -410,6 +499,7 @@ fn scan_within(library: &Library, jar: &[u8], limits: &Limits) -> Result<Scan, C
     let mut inner: Vec<(String, usize)> = Vec::new();
     let loader = meta::loader_in(&zip).unwrap_or_default();
     let own_code = mod_page::own_code(&zip);
+    read.owns(zip.file_names());
 
     for i in 0..zip.len() {
         let file = zip.by_index(i).map_err(|e| CheckError(limits.check().err().unwrap_or(e.to_string())))?;
@@ -440,7 +530,16 @@ fn scan_within(library: &Library, jar: &[u8], limits: &Limits) -> Result<Scan, C
         }
     }
     limits.check().map_err(CheckError)?;
-    let Reading { classes, mixins, refs, mixin_uses, short_names, neoforge_dist, mut requires, ids, licenses } = read;
+    let Reading { classes, mixins, refs, own, others, mixin_uses, short_names, neoforge_dist, mut requires, ids, licenses } =
+        read;
+    let mut packages: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    // A jar for both loaders is read as Fabric, but has its NeoForge code too.
+    let neoforge = files.neoforge.is_some();
+    let shipped = |c: &str| neoforge && NEOFORGE_SHIPPED.iter().any(|p| c.starts_with(p));
+    for class in others.into_iter().filter(|c| !own.contains(c) && !shipped(c)) {
+        packages.entry(package(&class)).or_default().push(class);
+    }
+    scan.other_code = packages.into_iter().map(|(package, classes)| OtherCode { package, classes }).collect();
     scan.classes = classes;
     scan.mixins = mixins;
 
@@ -587,6 +686,14 @@ fn judge(scan: &Scan, mapped: &[Mapped], game: Target) -> (Overall, String) {
     } else if known * 10 >= total * 9 && minor == 0 {
         if scan.requires.iter().any(|r| !r.known) {
             summary += " It can't run without another mod Hopper doesn't check, so it isn't easy.";
+            Overall::Partial
+        } else if !scan.other_code.is_empty() {
+            let names: Vec<&str> = scan.other_code.iter().take(3).map(|o| o.package.as_str()).collect();
+            let more = if scan.other_code.len() > names.len() { " and more" } else { "" };
+            summary += &format!(
+                " It uses code Hopper didn't read, from another mod or a jar inside this one ({}{more}), so it isn't easy.",
+                names.join(", ")
+            );
             Overall::Partial
         } else {
             Overall::Easy
@@ -1059,6 +1166,116 @@ mod tests {
         for (partial, missing, unknown) in [(7, 0, 3), (3, 0, 7), (9, 1, 0), (0, 0, 0)] {
             assert_eq!(judged(partial, missing, unknown, &[other]), judged(partial, missing, unknown, &[]));
         }
+    }
+
+    #[test]
+    fn a_mod_that_uses_code_hopper_did_not_read_is_not_easy() {
+        let uses = |owner: &str| {
+            let more = vec![("demo/Page.class", class_calling("demo/Page", owner, "open"))];
+            let whole = small_mod("demo", more);
+            let slim = mod_page::slim(Cursor::new(&whole)).unwrap();
+            let [a, b] = [&whole, &slim].map(|jar| scan(&Library::default(), jar).unwrap().other_code);
+            assert_eq!(a, b);
+            a
+        };
+        let sodium = "net/caffeinemc/mods/sodium/api/Options";
+        let found = uses(sodium);
+        assert_eq!(found, [OtherCode { package: "net.caffeinemc.mods".into(), classes: vec![sodium.replace('/', ".")] }]);
+        // The mod's own, the game's, its libraries', the loaders' and a mod the library maps.
+        for known in [
+            "demo/Main",
+            "net/minecraft/client/Minecraft",
+            "org/slf4j/Logger",
+            "org/joml/Matrix4f",
+            "com/azure/json/JsonReader",
+            "ca/weblite/objc/Client",
+            "net/minecraftforge/fml/ModList",
+            "java/util/List",
+            "kotlin/Unit",
+            "com/terraformersmc/modmenu/api/ModMenuApi",
+            "me/shedaniel/math/Point",
+            "[Ldemo/Main;",
+        ] {
+            assert_eq!(uses(known), [], "{known}");
+        }
+
+        let mut scan = Scan::default();
+        let row = |status| Mapped {
+            entry: String::new(),
+            fabric: String::new(),
+            horizon: String::new(),
+            status,
+            minor: false,
+            notes: String::new(),
+            via: "call",
+            seen_in: vec![],
+        };
+        scan.mapped.extend((0..9).map(|_| row(Status::Direct)));
+        assert_eq!(judge(&scan, &scan.mapped, Target::Horizon).0, Overall::Easy);
+        scan.other_code = found;
+        let (verdict, summary) = judge(&scan, &scan.mapped, Target::Horizon);
+        assert_eq!(verdict, Overall::Partial);
+        assert!(summary.contains("(net.caffeinemc.mods)"), "{summary}");
+    }
+
+    #[test]
+    fn code_in_a_bundled_jar_counts_as_the_mods_only_when_it_is_read() {
+        let own = part(Some(mod_json("demo-core", None)), "x");
+        let calls = |owner: &str| class_calling("demo/Page", owner, "open");
+        let found = |inner: Vec<u8>, name: &str, owner: &str| {
+            let jar = small_mod("demo", vec![("demo/Page.class", calls(owner)), (name, inner)]);
+            let scan = scan(&Library::default(), &jar).unwrap();
+            (scan.bundled_read.len(), scan.other_code.iter().map(|o| o.package.clone()).collect::<Vec<_>>())
+        };
+        // A library's jar isn't read, so what the mod uses of it is code Hopper didn't read.
+        let library = jar(&[("org/yaml/snakeyaml/Yaml.class", class("org/yaml/snakeyaml/Yaml", "x"))]);
+        let expected = (0, vec!["org.yaml.snakeyaml".to_string()]);
+        assert_eq!(found(library, "META-INF/jars/snakeyaml.jar", "org/yaml/snakeyaml/Yaml"), expected);
+        let (read, other) = found(own, "META-INF/jars/demo-core.jar", "p/Part");
+        assert_eq!((read, other.is_empty()), (1, true), "{other:?}");
+    }
+
+    #[test]
+    fn what_only_neoforge_brings_counts_in_a_jar_that_is_only_for_fabric() {
+        let fabric = ("fabric.mod.json", mod_json("demo", None));
+        let neoforge = ("META-INF/neoforge.mods.toml", neoforge_toml("demo", ""));
+        for owner in ["com/electronwill/nightconfig/core/Config", "org/apache/maven/artifact/versioning/ArtifactVersion"] {
+            let others = |metadata: &[(&'static str, Vec<u8>)]| {
+                let page = ("demo/Page.class", class_calling("demo/Page", owner, "get"));
+                let whole = jar(&[metadata, &[page]].concat());
+                let slim = mod_page::slim(Cursor::new(&whole)).unwrap();
+                let [a, b] = [&whole, &slim].map(|jar| scan(&Library::default(), jar).unwrap().other_code.len());
+                assert_eq!(a, b, "{owner}");
+                a
+            };
+            assert_eq!(others(std::slice::from_ref(&fabric)), 1, "{owner}");
+            assert_eq!(others(std::slice::from_ref(&neoforge)), 0, "{owner}");
+            // For both loaders, whichever file comes first.
+            assert_eq!(others(&[fabric.clone(), neoforge.clone()]), 0, "{owner}");
+            assert_eq!(others(&[neoforge.clone(), fabric.clone()]), 0, "{owner}");
+        }
+    }
+
+    #[test]
+    fn a_mixin_into_another_mod_does_not_count_its_code() {
+        // A mixin into `a.B0` that also names the class in its code: two constants more, after its own ten.
+        let mut code = mixin(1, 0, 0);
+        let end = code.windows(12).position(|w| w == [0, 33, 0, 2, 0, 0, 0, 0, 0, 0, 0, 1]).unwrap();
+        code.splice(end..end, [&[1, 0, 4][..], b"a/B0", &[7, 0, 10]].concat());
+        code[9] += 2;
+        let found = |mixin: Vec<u8>| scan(&Library::default(), &small_mod("demo", vec![("demo/Mixin.class", mixin)])).unwrap();
+        assert_eq!((found(code.clone()).compat_mixins, found(code.clone()).other_code), (vec!["a.B0".to_string()], vec![]));
+        // The same class, but patching the game.
+        let target = code.windows(6).position(|w| w == b"La/B0;").unwrap();
+        code[target..target + 6].copy_from_slice(b"Lsun/;");
+        assert_eq!(found(code).other_code, [OtherCode { package: "a".into(), classes: vec!["a.B0".into()] }]);
+    }
+
+    #[test]
+    fn other_code_is_listed_by_package() {
+        assert_eq!(package("net.caffeinemc.mods.sodium.api.Options"), "net.caffeinemc.mods");
+        assert_eq!(package("dev.ryanhcode.Sable$Part"), "dev.ryanhcode");
+        assert_eq!(package("Demo.Inner"), "Demo.Inner");
     }
 
     #[test]

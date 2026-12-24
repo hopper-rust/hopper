@@ -311,6 +311,14 @@ function render(c, picked) {
       for (const x of s.compat_mixins) { const li = el("li"); li.append(el("code", "", x)); u.append(li); }
       d.append(u); more.append(d);
     }
+    if ((s.other_code || []).length) {
+      const d = el("details");
+      d.append(el("summary", "", "Code it uses that Hopper didn't read: " + counted(s.other_code.reduce((n, o) => n + o.classes.length, 0), "class", "classes")));
+      const u = el("ul");
+      u.append(el("li", "small", "From another mod or a jar inside this one. Check what a port needs in place of these."));
+      for (const o of s.other_code) for (const x of o.classes) { const li = el("li"); li.append(el("code", "", x)); u.append(li); }
+      d.append(u); more.append(d);
+    }
   }
   out.append(card);
 }
@@ -357,16 +365,20 @@ function meaning(r, on, game) {
     const what = game + " can't " + shown.join(", ").replace(/, ([^,]*)$/, " or $1") + " yet.";
     if (works / total >= 0.6) return "Hopper knows most of it, but " + what;
   }
-  if (onlyOthers(r, on)) return "Hopper knows almost everything this mod uses itself. " + needs(unknownMods(r));
+  if (onlyOthers(r, on)) return "Hopper knows almost everything this mod uses itself. " + (unknownMods(r).length ? needs(unknownMods(r)) : uses(r.scan.other_code));
   return MEANING[on.verdict] || "";
 }
 // The mods this one can't run without that the library doesn't map.
 const unknownMods = (r) => (r.scan && r.scan.requires || []).filter((x) => !x.known).map((x) => x.id);
 const needs = (ids) => "But it can't run without " + ids.join(", ").replace(/, ([^,]*)$/, " and $1") +
   (ids.length === 1 ? ", another mod Hopper doesn't check. A port needs something in its place." : ", other mods Hopper doesn't check. A port needs something in their place.");
-// Whether those mods are all that keeps this one from being easy.
+// Code it uses that isn't in its own classes, though it doesn't say it needs another mod.
+const uses = (code) => "But it also uses code Hopper didn't read, from another mod or a jar inside this one (" + code.slice(0, 3).map((o) => o.package).join(", ") + (code.length > 3 ? " and more" : "") +
+  "). Check what a port needs in its place.";
+// Whether those mods and that code are all that keeps this one from being easy.
 function onlyOthers(r, on) {
-  if (on.verdict !== "partial" || !unknownMods(r).length || on.mapped.some((m) => m.status === "missing")) return false;
+  const others = unknownMods(r).length || (r.scan.other_code || []).length;
+  if (on.verdict !== "partial" || !others || on.mapped.some((m) => m.status === "missing")) return false;
   return on.mapped.length * 10 >= (on.mapped.length + r.scan.unknown.length + r.scan.unknown_mixins.length) * 9;
 }
 function knownMeter(s, mapped, game, judged) {

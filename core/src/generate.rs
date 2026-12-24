@@ -987,6 +987,16 @@ fn readme(
             other.join(", ")
         );
     }
+    if !scan.other_code.is_empty() {
+        let _ = writeln!(
+            s,
+            "Code this mod uses that Hopper didn't read, from another mod or a jar inside this one. Check what the port needs in its place:\n"
+        );
+        for o in &scan.other_code {
+            let _ = writeln!(s, "- `{}`: {}", o.package, o.classes.join(", "));
+        }
+        s.push('\n');
+    }
     if !scan.bundled_read.is_empty() {
         let _ = writeln!(s, "Bundled jars read as part of the mod: {}\n", scan.bundled_read.join(", "));
     }
