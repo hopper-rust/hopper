@@ -100,6 +100,8 @@ function el(tag, cls, text) {
   return e;
 }
 function link(text, href) { const a = el("a", "", text); a.href = href; return a; }
+// The newest file, as the survey checks: not every mod has one for the version Check starts with.
+function checkUrl(mod) { return "/?mod=" + encodeURIComponent(mod) + "&game="; }
 function count(n) {
   if (n >= 1e6) return (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + "M";
   if (n >= 1e3) return Math.round(n / 1e3) + "k";
@@ -137,7 +139,7 @@ function drawReady() {
     const sub = [m.loader === "neoforge" ? "NeoForge" : "Fabric", count(m.downloads) + " downloads"];
     if (state.ready === "partial") sub.push(m.unknown === 0 ? "every name known" : m.unknown + (m.unknown === 1 ? " unknown name" : " unknown names"));
     main.append(el("div", "sub", sub.join(" · ")));
-    const go = link("Check", "/?mod=" + encodeURIComponent(m.slug));
+    const go = link("Check", checkUrl(m.slug));
     go.className = "go";
     row.append(el("span", "n", String(i + 1)), main, go);
     return row;
@@ -145,7 +147,7 @@ function drawReady() {
   if (!rows.length) {
     // The page lists the top 300 of each verdict; a mod further down can still be checked.
     const row = el("div", "empty-row", q ? "Not in this list. " : "Nothing here. ");
-    if (q) row.append(link("Check “" + state.q.trim() + "” directly", "/?mod=" + encodeURIComponent(state.q.trim())), ".");
+    if (q) row.append(link("Check “" + state.q.trim() + "” directly", checkUrl(state.q.trim())), ".");
     rows.push(row);
   }
   document.getElementById("ready-rows").replaceChildren(...rows);
@@ -210,7 +212,7 @@ async function lookUp(q) {
   if (turn !== finding) return;
   if (!d.mods.length) {
     const row = el("div", "empty-row", "Not in the survey: it may have no 26.x version on Modrinth, or only run on servers. ");
-    row.append(link("Check “" + q + "” directly", "/?mod=" + encodeURIComponent(q)), ".");
+    row.append(link("Check “" + q + "” directly", checkUrl(q)), ".");
     box.replaceChildren(row);
     note.textContent = "";
     return;
@@ -224,7 +226,7 @@ async function lookUp(q) {
     const sub = [m.loader === "neoforge" ? "NeoForge" : "Fabric", count(m.downloads) + " downloads"];
     if (m.verdict === "partial") sub.push(m.unknown === 0 ? "every name known" : m.unknown === 1 ? "1 unknown name" : m.unknown + " unknown names");
     main.append(name, el("div", "sub", sub.join(" · ")));
-    const go = link("Check", "/?mod=" + encodeURIComponent(m.slug));
+    const go = link("Check", checkUrl(m.slug));
     go.className = "go";
     row.append(main, el("span", "pill p-" + m.verdict, VERDICT[m.verdict] || m.verdict), go);
     return row;

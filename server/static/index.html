@@ -629,7 +629,8 @@ fetch("/api/survey").then((r) => r.json()).then((d) => {
     name.href = "https://modrinth.com/mod/" + encodeURIComponent(m.slug);
     main.append(name, el("div", "sub", (m.loader === "neoforge" ? "NeoForge" : "Fabric") + " · " + count(m.downloads) + " downloads"));
     const go = el("a", "go", "Check");
-    go.href = "/?mod=" + encodeURIComponent(m.slug);
+    // The newest file, as the survey checks: not every mod has one for the version the menu starts with.
+    go.href = "/?mod=" + encodeURIComponent(m.slug) + "&game=";
     row.append(main, go);
     $("ready").append(row);
   }
@@ -668,8 +669,8 @@ async function check(target, game, priv) {
 $("form").addEventListener("submit", (ev) => {
   ev.preventDefault();
   const target = $("mod").value.trim(), game = $("game").value.trim();
-  const q = new URLSearchParams({ mod: target });
-  if (game) q.set("game", game);
+  // An empty game stays in the address: it's "Newest file", and without it the menu's first version is used.
+  const q = new URLSearchParams({ mod: target, game });
   history.replaceState(null, "", "?" + q);
   check(target, game);
 });
