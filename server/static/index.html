@@ -23,9 +23,10 @@
   .port { margin-top: 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
   .port button { background: var(--ink); color: var(--bg); }
   .port .msg { font-size: 14px; color: var(--muted); flex-basis: 100%; }
-  .port label { font-size: 14px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
-  .port select { font: inherit; font-size: 14px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); }
+  .port label { min-width: 0; max-width: 100%; font-size: 14px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  .port select { min-width: 0; font: inherit; font-size: 14px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); }
   .port .msg.bad { color: var(--missing); }
+  .port .other { font-size: 14px; flex-basis: 100%; margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--partial-bg); color: var(--ink); }
   .examples { font-size: 14px; color: var(--muted); text-align: center; }
   .examples a { color: inherit; }
   .private { margin-top: 16px; padding: 14px 16px; border-radius: 10px; background: var(--partial-bg); color: var(--ink); }
@@ -418,21 +419,41 @@ function gameSwitch(c, game) {
   }
   return games;
 }
-// The build picker, remembered per browser and game.
-function buildPicker(game) {
+// Whether a build plays one of the Minecraft versions the checked file is for: the same one, or
+// another update of it (26.4 and 26.4.1). As `Build::fits` in core/src/builds.rs.
+const drop = (version) => version.split(".").slice(0, 2).join(".");
+const fits = (build, games) => !games.length || games.some((g) => drop(g) === drop(build.game));
+// "26.3", "26.2 and 26.3" or "26.1 to 26.3".
+const span = (games) => games.length > 2 ? games[0] + " to " + games[games.length - 1] : games.join(" and ");
+
+// The build picker: the build picked before in this browser for this game, else the newest one for
+// the Minecraft versions of the checked file, `games`. `other` says when the two don't match.
+function buildPicker(game, games) {
   const label = el("label", "", "Build");
   const pick = el("select");
-  pick.title = "The " + GAMES[game] + " build the project is pinned to. Pick the one you play on.";
-  const saved = recall("hopper-build-" + game);
-  for (const b of BUILDS[game] || []) {
-    const o = el("option", "", b.label + (b.newest ? ", newest" : ""));
+  pick.title = "The " + GAMES[game] + " build the project is pinned to, with the Minecraft version it plays. Pick the one you play on.";
+  const saved = recall("hopper-build-" + game), list = BUILDS[game] || [];
+  const first = list.find((b) => b.short === saved) || list.find((b) => fits(b, games)) || list[0];
+  for (const b of list) {
+    const o = el("option", "", b.label + " for " + b.game + (b.newest ? ", newest" : ""));
     o.value = b.short;
-    if (b.short === saved) o.selected = true;
+    o.selected = b === first;
     pick.append(o);
   }
-  pick.addEventListener("change", () => remember("hopper-build-" + game, pick.value));
+  const other = el("p", "other");
+  other.setAttribute("role", "status");
+  const compare = () => {
+    const b = list.find((x) => x.short === pick.value);
+    other.hidden = !b || fits(b, games);
+    if (other.hidden) return;
+    const match = list.find((x) => fits(x, games));
+    other.textContent = "This mod file is for Minecraft " + span(games) + ", but this " + GAMES[game] + " build plays " + b.game + ". Some of the mod's code may not match it. "
+      + (match ? "Pick a build for " + match.game + ", or check" : "Check") + " the mod's file for " + b.game + " if it has one.";
+  };
+  pick.addEventListener("change", () => { remember("hopper-build-" + game, pick.value); compare(); });
+  compare();
   label.append(pick);
-  return { label, pick };
+  return { label, pick, other };
 }
 
 // Opens and closes `box`, everything Hopper read in the mod. The choice is remembered per browser.
@@ -460,7 +481,7 @@ function privateButton(c) {
   lic.href = "https://modrinth.com/mod/" + encodeURIComponent(c.slug);
   const msg = el("span", "msg");
   msg.append("For your own use only, never to publish. Read ", lic, " first: some custom licenses forbid even this.");
-  b.addEventListener("click", () => check(c.slug, $("game").value.trim(), true));
+  b.addEventListener("click", () => check(c.slug, c.asked, true));
   box.append(b, msg);
   return box;
 }
@@ -470,7 +491,7 @@ function portButton(c, priv, game) {
   const box = el("div", "port");
   const b = el("button", "", "Download starter project");
   b.type = "button";
-  const { label, pick } = buildPicker(game);
+  const { label, pick, other } = buildPicker(game, c.games || []);
   const hint = priv
     ? "A private " + GAMES[game] + " project for your own use: the hooks and TODOs, nothing copied from the mod."
     : "A " + GAMES[game] + " project with the hooks in place and TODOs for the logic, pinned to the build you pick.";
@@ -481,8 +502,8 @@ function portButton(c, priv, game) {
     for (const x of [b, ...others]) x.disabled = true;
     msg.className = "msg"; msg.textContent = "Writing the project…";
     try {
-      // The Minecraft version box, not `game`, which says Horizon or Sunrise.
-      const minecraft = $("game").value.trim();
+      // The Minecraft version of the check, not the menu's: it may have been changed since.
+      const minecraft = c.asked;
       const say = (text) => { msg.textContent = text; };
       let made;
       try {
@@ -504,7 +525,7 @@ function portButton(c, priv, game) {
     }
   });
   box.append(b);
-  if ((BUILDS[game] || []).length) box.append(label);
+  if ((BUILDS[game] || []).length) box.append(label, other);
   box.append(msg);
   return box;
 }
@@ -621,6 +642,7 @@ async function check(target, game, priv) {
       say("Asking Modrinth and reading the mod…");
       body = await checkOnServer(target, game);
     }
+    body.asked = game;
     await buildsLoaded;
     render(body);
     $("status").textContent = "Checked " + body.title + ": " + out.querySelector(".verdict").textContent + ".";

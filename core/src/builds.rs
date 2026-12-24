@@ -112,6 +112,13 @@ impl Build {
         }
     }
 
+    /// Whether a mod file for the Minecraft versions `games` is for this build's: the same one, or
+    /// another update of it (`26.4` and `26.4.1`). True when the file's versions aren't known.
+    pub fn fits(&self, games: &[String]) -> bool {
+        let drop = |g: &str| g.splitn(3, '.').take(2).map(str::to_string).collect::<Vec<_>>();
+        games.is_empty() || games.iter().any(|g| drop(g) == drop(&self.game))
+    }
+
     /// Whether this build has the hook or host function `name`.
     pub fn has(&self, name: &str) -> bool {
         !self.lacks.iter().any(|l| l == name)
@@ -141,6 +148,12 @@ pub fn all(target: Target) -> &'static [Build] {
 
 pub fn newest(target: Target) -> &'static Build {
     all(target).last().expect("each target's builds.toml lists at least one build")
+}
+
+/// The newest build of `target` for one of the Minecraft versions `games`, those of a mod's file;
+/// the newest of all when there is none (see [`Build::fits`]).
+pub fn newest_for(target: Target, games: &[String]) -> &'static Build {
+    all(target).iter().rev().find(|b| b.fits(games)).unwrap_or_else(|| newest(target))
 }
 
 /// The build of `target` a commit names (7 or more characters of it); empty or `newest` is the newest.
@@ -178,6 +191,24 @@ mod tests {
             assert!(all(t).iter().all(|b| b.target == t && b.commit.len() == 40));
             assert!(!t.hooks().is_empty(), "{} has hook signatures", t.name());
         }
+    }
+
+    #[test]
+    fn the_build_for_a_mods_minecraft_version() {
+        let game = |t, games: &[&str]| newest_for(t, &games.iter().map(|g| g.to_string()).collect::<Vec<_>>());
+        let h = Target::Horizon;
+        // The newest one that plays it, not the newest of all.
+        let old = game(h, &["26.2", "26.3"]);
+        assert_eq!(old.game, "26.3");
+        assert!(all(h).iter().all(|b| b.game != "26.3" || b.date <= old.date));
+        assert_eq!(game(h, &["26.3", "26.4.1"]).commit, newest(h).commit);
+        assert_eq!(game(h, &["26.4"]).commit, newest(h).commit, "26.4.1 is an update of 26.4");
+        // None plays it, or the versions aren't known: the newest.
+        assert_eq!(game(h, &["26.1"]).commit, newest(h).commit);
+        assert_eq!(game(h, &[]).commit, newest(h).commit);
+        assert!(!newest(h).fits(&["26.1".into()]) && newest(h).fits(&[]));
+        assert!(!newest(h).fits(&["26.40".into()]), "26.40 isn't 26.4");
+        assert_eq!(game(Target::Sunrise, &["26.4.1"]).commit, newest(Target::Sunrise).commit);
     }
 
     #[test]

@@ -35,12 +35,12 @@ fn json(url: &str) -> Result<serde_json::Value, String> {
     serde_json::from_str(&body).map_err(|e| e.to_string())
 }
 
-/// The project that has exactly this file. None only when Modrinth says it doesn't know the file;
+/// The project that has exactly this file, and the Minecraft versions the file is for. None only when Modrinth says it doesn't know the file;
 /// no answer is an error. Modrinth gets the file's hash, never the file.
-pub fn project_of(jar: &[u8]) -> Result<Option<Project>, String> {
+pub fn project_of(jar: &[u8]) -> Result<Option<(Project, Vec<String>)>, String> {
     let Some(version) = found(AGENT.get(&file_url(&sha512(jar))).call())? else { return Ok(None) };
     let id = version["project_id"].as_str().ok_or("Modrinth gave a version without its project")?;
-    read_project(&json(&project_url(id))?, id).map(Some)
+    Ok(Some((read_project(&json(&project_url(id))?, id)?, games_of(&version))))
 }
 
 /// The project whose address is the mod id `id`, as most mods have it: a changed copy of a mod keeps
@@ -241,8 +241,11 @@ mod tests {
         // Nothing listens there: no answer at all.
         assert!(super::found(ureq::get("http://127.0.0.1:1/").call()).unwrap_err().contains("couldn't reach"));
         assert!(super::found(Ok(ureq::Response::new(200, "OK", "<html>").unwrap())).is_err());
-        let version = super::found(Ok(ureq::Response::new(200, "OK", r#"{"project_id":"abc"}"#).unwrap()));
-        assert_eq!(version.unwrap().unwrap()["project_id"], "abc");
+        let version =
+            super::found(Ok(ureq::Response::new(200, "OK", r#"{"project_id":"abc","game_versions":["26.2","26.3"]}"#).unwrap()));
+        let version = version.unwrap().unwrap();
+        assert_eq!(version["project_id"], "abc");
+        assert_eq!(super::games_of(&version), ["26.2", "26.3"]);
         assert!(super::sha512(b"abc").starts_with("ddaf35a193617abacc417349ae204131"));
     }
 
