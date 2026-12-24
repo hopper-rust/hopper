@@ -67,6 +67,7 @@ pub struct Info {
     /// make the verdict *hard*.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub minor: bool,
+    /// Lines of code in public Horizon mods that use what the entry names, each a link to a fixed commit.
     #[serde(default)]
     pub seen_in: Vec<String>,
 }

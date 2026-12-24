@@ -43,7 +43,8 @@ hook = "render_gui_post"
 status = "direct"           # direct | partial | missing
 notes = "Draw with event.draw; draw.size() is the GUI size."
 since_api = "0.2"           # the Horizon mod API version this was checked on
-seen_in = ["https://github.com/selfmonoraque5/skyblock-hud"]   # a tested port that does it
+# The line of a real Horizon mod that uses it, at a fixed commit (optional).
+seen_in = ["https://github.com/selfmonoraque5/earshot/blob/b0e8b29.../src/lib.rs#L72"]
 ```
 
 ### Fields
@@ -65,7 +66,7 @@ seen_in = ["https://github.com/selfmonoraque5/skyblock-hud"]   # a tested port t
 - `info.minor`: optional, only with `missing` (on Horizon, or only on Sunrise). `true` when a port does the same job with it left out, like the mouse cursor's shape. Any other missing API makes the verdict *hard*; a minor one leaves it at *partial* at best. Don't use it for a lost feature, like a button that would do nothing.
 - `info.notes`: what a porter needs to know, in a sentence or two.
 - `info.since_api`: the mod API version you checked it on.
-- `info.seen_in`: optional, links to tested ports that use this mapping.
+- `info.seen_in`: optional, the line of a public Horizon mod that uses what `[to]` names. Open the file on GitHub, press `y` to get the address of that exact version, and click the line's number. The site shows these as "Used in a real mod", so `python scripts/check_library.py --links` opens every link and checks that the line has the name.
 
 ### Sunrise
 

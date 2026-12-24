@@ -2,12 +2,16 @@
 file name, a hook, host function and API type the Horizon SDK has (and the Sunrise SDK, for what the entry
 becomes on Sunrise), a [sunrise] answer where
 Sunrise lacks the hook an entry maps to or names in its notes, and no two entries mapping the same
-Fabric or NeoForge thing the same way."""
+Fabric or NeoForge thing the same way.
+
+With `--links`, also opens every `seen_in` link and checks that the line uses what the entry names.
+That needs the internet, so GitHub's check of a pull request doesn't do it."""
 import json
 import pathlib
 import re
 import sys
 import tomllib
+import urllib.request
 
 from jsonschema import Draft202012Validator
 
@@ -77,6 +81,35 @@ for path in files:
     if key in seen:
         errors.append(f"{name}: same mapping as {seen[key]}")
     seen[key] = name
+
+
+
+def used_at(link, to, opened={}):
+    """What's wrong with a `seen_in` link of an entry that becomes `to`, else None."""
+    file, _, line = link.replace("https://github.com/", "https://raw.githubusercontent.com/").replace("/blob/", "/").partition("#L")
+    if file not in opened:
+        try:
+            with urllib.request.urlopen(file, timeout=30) as answer:
+                opened[file] = answer.read().decode("utf-8").splitlines()
+        except OSError as e:
+            opened[file] = str(e)
+    if isinstance(opened[file], str):
+        return f"{link}: {opened[file]}"
+    code = opened[file][int(line) - 1] if int(line) <= len(opened[file]) else ""
+    # The last part of each name: `Registrar.register_setting / host.chat_line` is register_setting or chat_line.
+    text = " ".join(str(to[k]) for k in ("hook", "host", "api") if k in to)
+    names = {re.split(r"::|\.", name)[-1] for name in re.findall(r"[\w:.]*\w", text)}
+    if not names.intersection(re.findall(r"\w+", code)):
+        return f"{link}: the line has none of {', '.join(sorted(names))}: {code.strip()}"
+    return None
+
+
+if "--links" in sys.argv:
+    for path in files:
+        entry = tomllib.loads(path.read_text(encoding="utf-8"))
+        for link in entry.get("info", {}).get("seen_in", []):
+            if wrong := used_at(link, entry["to"]):
+                errors.append(f"{path.relative_to(root).as_posix()}: seen_in: {wrong}")
 
 for e in errors:
     print(e)
