@@ -25,12 +25,7 @@ crates = sdk / "crates"
 
 # The hook signatures, as scripts/update_hooks.py reads Horizon's.
 source = (crates / "sunrise-mod-vocab" / "generated" / "mod_api_generated.rs").read_text(encoding="utf-8")
-body = source[source.index("pub trait Hooks"):]
-signatures = {}
-for m in re.finditer(r"^fn ([a-z_0-9]+)(\(&self[^{]*?)\s*\{", body, re.M):
-    name, rest = m.group(1), m.group(2)
-    if name not in ("subscribed", "listeners"):
-        signatures[name] = " ".join(f"fn {name}{rest}".split())
+signatures = sdk_names.signatures(source)
 
 # The methods the SDK's source defines on `&self` / `&mut self`: what `host.x(...)` and
 # `draw.x(...)` need. A same-named function of another shape doesn't count (Sunrise's

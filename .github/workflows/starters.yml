@@ -1,0 +1,77 @@
+name: starters
+
+# Compiles starter projects with each game's own mod tool, against the real SDKs. On a pull request
+# and on main: projects of small made-up mods, one of which uses every name in the library. Once a
+# week: projects of real mods from Modrinth, kept out of pull requests so its network can't block one.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "core/**"
+      - "library/**"
+      - "Cargo.*"
+      - "scripts/check_starters.py"
+      - ".github/workflows/starters.yml"
+  pull_request:
+    paths:
+      - "core/**"
+      - "library/**"
+      - "Cargo.*"
+      - "scripts/check_starters.py"
+      - ".github/workflows/starters.yml"
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: starters-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  compile:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - game: horizon
+            repository: https://github.com/horizon-rust/horizon
+            builds: core/data/builds.toml
+          - game: sunrise
+            repository: https://github.com/sunrise-org/sunrise
+            builds: core/data/sunrise/builds.toml
+    name: compile (${{ matrix.game }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GAME: ${{ matrix.game }}
+      REPOSITORY: ${{ matrix.repository }}
+      BUILDS: ${{ matrix.builds }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      # The tool from the commit of the newest build Hopper targets, so a change there can't fail a pull request here.
+      - id: tool
+        run: echo "commit=$(grep -E "^$GAME = " "$BUILDS" | tail -1 | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-${{ matrix.game }}-mod
+          key: ${{ matrix.game }}-mod-${{ runner.os }}-${{ steps.tool.outputs.commit }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          COMMIT: ${{ steps.tool.outputs.commit }}
+        run: cargo install --locked --git "$REPOSITORY" --rev "$COMMIT" "cargo-$GAME-mod"
+      - if: github.event_name != 'schedule'
+        run: cargo run --locked -p hopper-core --features convert --example starters -- starters
+      # Mods whose license allows porting. One that Modrinth no longer has fails this run, which blocks nothing.
+      - if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          cargo build --locked -p hopper-cli
+          mkdir -p "starters/$GAME-real"
+          for mod in appleskin chat-heads commandkeys held-item-info modmenu mouse-tweaks no-mining-cooldown zoomify; do
+            target/debug/hopper port "$mod" --game 26.3 --target "$GAME" --out "starters/$GAME-real/$mod"
+          done
+      - run: python3 scripts/check_starters.py starters "$GAME"

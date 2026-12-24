@@ -5,6 +5,7 @@
 //! writes that came later, or that the target doesn't have.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 const HORIZON_BUILDS: &str = include_str!("../data/builds.toml");
@@ -72,7 +73,27 @@ impl Target {
             text.lines()
                 .filter(|l| !l.starts_with('#'))
                 .filter_map(|l| l.split_once('\t'))
-                .map(|(n, s)| (n.to_string(), s.to_string()))
+                .map(|(n, s)| (n.to_string(), s.split('\t').next().unwrap_or(s).to_string()))
+                .collect()
+        })
+    }
+
+    /// The part each hook that isn't in the `Hooks` trait is a method of: `use_item_on` → `BlockPart`,
+    /// the code of one block. The mod writes it in an `impl` of its own.
+    pub fn parts(self) -> &'static BTreeMap<&'static str, &'static str> {
+        static HORIZON: OnceLock<BTreeMap<&str, &str>> = OnceLock::new();
+        static SUNRISE: OnceLock<BTreeMap<&str, &str>> = OnceLock::new();
+        let (cell, text) = match self {
+            Target::Horizon => (&HORIZON, HORIZON_HOOKS),
+            Target::Sunrise => (&SUNRISE, SUNRISE_HOOKS),
+        };
+        cell.get_or_init(|| {
+            text.lines()
+                .filter(|l| !l.starts_with('#'))
+                .filter_map(|l| {
+                    let mut columns = l.split('\t');
+                    Some((columns.next()?, columns.nth(1)?))
+                })
                 .collect()
         })
     }
@@ -92,6 +113,9 @@ pub struct Build {
     pub mixins: String,
     #[serde(default)]
     pub lacks: Vec<String>,
+    /// The hooks this build has with another signature than the newest one, and that signature.
+    #[serde(default, skip_serializing)]
+    pub was: BTreeMap<String, String>,
 }
 
 impl Build {
@@ -251,6 +275,7 @@ mod tests {
             game: "26.3".into(),
             mixins: String::new(),
             lacks: vec![],
+            was: BTreeMap::new(),
         };
         assert_eq!(b.label(), "Nov 22 (f1bb66f)");
     }

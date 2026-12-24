@@ -93,6 +93,19 @@ A good rule PR also says: which real mods use the pattern, and that a port using
 against the SDK (`cargo-horizon-mod horizon-mod check`, or `cargo check` with the SDK in
 `.horizon/sdk`).
 
+### Starter projects must compile
+
+GitHub compiles starter projects with each game's own mod tool, against the real SDKs
+(`.github/workflows/starters.yml`). They come from small made-up mods in `core/examples/starters.rs`;
+one uses every name in the library, so every hook an entry can lead to is written. If your change
+gives the generator something new to write, add a mod there. To run it yourself, with
+`cargo horizon-mod` installed:
+
+```sh
+cargo run -p hopper-core --features convert --example starters -- starters
+python scripts/check_starters.py starters horizon   # or sunrise
+```
+
 ## 3. Other code
 
 The website (`server/`), the CLI (`cli/`), the checker and generator (`core/`): open an issue first,
