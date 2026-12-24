@@ -30,6 +30,7 @@ use tokio::sync::Semaphore;
 const CHECK_PAGE: &str = include_str!("../static/index.html");
 const DOCS_PAGE: &str = include_str!("../static/docs.html");
 const AUTO_PORTER_PAGE: &str = include_str!("../static/auto-porter.html");
+const NOT_FOUND_PAGE: &str = include_str!("../static/not-found.html");
 const LIBRARY_PAGE: &str = include_str!("../static/library.html");
 const SURVEY_PAGE: &str = include_str!("../static/survey.html");
 const ROADMAP_PAGE: &str = include_str!("../static/roadmap.html");
@@ -299,7 +300,11 @@ struct Pages {
     library: String,
     survey: String,
     roadmap: String,
+    not_found: String,
 }
+
+/// The name of the page for addresses that don't exist. It has no address of its own.
+const NOT_FOUND: &str = "not-found";
 
 /// A page with the shared menu (its own link marked as the current page) and footer.
 fn layout(page: &str, name: &str) -> String {
@@ -313,7 +318,7 @@ fn layout(page: &str, name: &str) -> String {
     });
     page.replace("<!--NAV-->", &nav).replace("<!--FOOTER-->", FOOTER).replace("href=\"/site.css\"", &style).replacen(
         "</head>",
-        &format!("{}</head>", preview_tags(page, name)),
+        &format!("{}</head>", if name == NOT_FOUND { String::new() } else { preview_tags(page, name) }),
         1,
     )
 }
@@ -391,6 +396,14 @@ async fn docs_page(State(app): State<Arc<App>>) -> Response {
 
 async fn auto_porter_page(State(app): State<Arc<App>>) -> Response {
     html(&app.pages.auto_porter)
+}
+
+/// Any address without a page. Programs ask under `/api/`, so there it's JSON like the other errors.
+async fn not_found(State(app): State<Arc<App>>, uri: axum::http::Uri) -> Response {
+    if uri.path().starts_with("/api/") {
+        return error(StatusCode::NOT_FOUND, "there is nothing at this address");
+    }
+    (StatusCode::NOT_FOUND, html(&app.pages.not_found)).into_response()
 }
 
 async fn library_page(State(app): State<Arc<App>>) -> Response {
@@ -481,6 +494,7 @@ async fn main() -> Result<(), String> {
         check: layout(CHECK_PAGE, "check"),
         docs: layout(DOCS_PAGE, "docs"),
         auto_porter: layout(AUTO_PORTER_PAGE, "auto-porter"),
+        not_found: layout(NOT_FOUND_PAGE, NOT_FOUND),
         library: layout(LIBRARY_PAGE, "library"),
         survey: layout(SURVEY_PAGE, "survey"),
         roadmap: layout(&roadmap::render(ROADMAP).fill(ROADMAP_PAGE), "roadmap"),
@@ -524,6 +538,7 @@ async fn main() -> Result<(), String> {
         .route("/web/hopper_web_bg.wasm", get(web_wasm))
         .route("/web/check-worker.js", get(check_worker))
         .route("/api/builds", get(build_list))
+        .fallback(not_found)
         .layer(middleware::from_fn(no_www))
         .with_state(app);
     let listener = tokio::net::TcpListener::bind(a.listen).await.map_err(|e| format!("{}: {e}", a.listen))?;
@@ -570,6 +585,14 @@ mod tests {
             let d = page.split_once("name=\"description\" content=\"").unwrap().1.split_once('"').unwrap().0;
             assert!(d.contains("Minecraft") && !d.contains('\''), "{d}");
         }
+    }
+
+    #[test]
+    fn the_not_found_page_has_no_address() {
+        let out = layout(NOT_FOUND_PAGE, NOT_FOUND);
+        assert!(out.contains("noindex") && !out.contains("canonical") && !out.contains("og:url"));
+        assert!(out.contains("site-nav") && !out.contains("<!--"), "the menu and the footer");
+        assert!(!SITEMAP_PATHS.contains(&NOT_FOUND));
     }
 
     #[test]
