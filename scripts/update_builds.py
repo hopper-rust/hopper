@@ -4,9 +4,10 @@ build's facts in `sdk.json`, its hooks, traits and handle methods in `surface.js
 
     python scripts/update_builds.py <launcher native folder> [commit ...]
 
-Without commits, every build in the folder is read. Name only builds whose SDK can still be
-downloaded (the release `sdk-<commit>` on github.com/horizon-rust/horizon): a starter project can't
-be compiled without it. Horizon's API only grows from build to build,
+Without commits, every build in the folder is read. Name only builds with
+`sdk-<commit>` in Horizon's signed list (https://dl.playhorizon.dev/dist/releases.json, whose
+`payload` is base64): `cargo horizon-mod` can't fetch the SDK of another one, so a starter project
+for it can't be compiled. A release on Horizon's GitHub doesn't count. Horizon's API only grows from build to build,
 so each build is written as the newest one minus what it lacks: the hooks (from core/data/hooks.txt),
 and the host functions and handle methods (the ones Hopper's library and converter write) that the
 build's API doesn't have, and with the hooks that had another signature. A name no build has is printed. core/data/hooks.txt itself comes from the
