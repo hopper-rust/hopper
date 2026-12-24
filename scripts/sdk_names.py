@@ -171,3 +171,32 @@ class Names:
             if not words and " " not in part and part not in self.ends:
                 out.append(part)
         return out
+
+
+def signatures(source):
+    """The hooks in an SDK's `mod_api_generated.rs`: name -> its signature, then for a method of a
+    part (`BlockPart`, the code of one block) a tab and that trait. Such a method isn't in `Hooks`:
+    a mod writes it in an `impl` of its own. A name in both is the one in `Hooks`."""
+    out = {}
+    trait = None
+    for m in re.finditer(r"^pub trait (\w+)|^(?:impl|pub struct)\b|^fn ([a-z_0-9]+)(\(&self[^{]*?)\s*\{", source, re.M):
+        if m.group(2) is None:
+            trait = m.group(1)
+            continue
+        name = m.group(2)
+        if name in ("subscribed", "listeners") or name in out and trait != "Hooks":
+            continue
+        if trait == "Hooks":
+            out[name] = signature(name + m.group(3))
+        elif trait and trait.endswith("Part"):
+            out[name] = f"{signature(name + m.group(3))}\t{trait}"
+    return out
+
+
+def signature(text):
+    """A signature as a mod writes it: `-> Option < mod_api :: PathType >` is `-> Option<PathType>`,
+    with the type from `use mod_api::...`."""
+    text = re.sub(r"(?:\b[a-z_]\w*\s*::\s*)+", "", " ".join(f"fn {text}".split()))
+    takes, arrow, gives = text.partition(" -> ")
+    gives = re.sub(r"\s*([<>;,])\s*", r"\1", gives)
+    return takes + arrow + re.sub(r"([;,])", r"\1 ", gives)

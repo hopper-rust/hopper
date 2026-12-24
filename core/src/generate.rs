@@ -554,7 +554,9 @@ fn imports(signatures: &[&str], extra: &[&str]) -> String {
     let mut names: Vec<String> = extra.iter().map(|s| s.to_string()).collect();
     for sig in signatures {
         for word in sig.split(|c: char| !c.is_ascii_alphanumeric() && c != '_') {
-            if word.starts_with(|c: char| c.is_ascii_uppercase()) && word != "Self" {
+            // The rest are the mod API's; these Rust has itself.
+            let rust = matches!(word, "Self" | "Option" | "Vec" | "Result" | "String" | "Box");
+            if word.starts_with(|c: char| c.is_ascii_uppercase()) && !rust {
                 names.push(word.to_string());
             }
         }
@@ -567,7 +569,11 @@ fn imports(signatures: &[&str], extra: &[&str]) -> String {
 fn lib_rs(id: &str, name: &str, source: &Source, scan: &Scan, entries: &BTreeMap<&str, &Entry>, keys: &[String]) -> String {
     let build = source.build;
     // Only the hooks the targeted build has.
-    let sigs: BTreeMap<&str, &str> = hook_signatures(build.target).into_iter().filter(|(h, _)| build.has(h)).collect();
+    let sigs: BTreeMap<&str, &str> = hook_signatures(build.target)
+        .into_iter()
+        .filter(|(h, _)| build.has(h))
+        .map(|(h, s)| (h, build.was.get(h).map_or(s, String::as_str)))
+        .collect();
     // Each hook, with what of the original lands there.
     let mut by_hook: BTreeMap<&str, Vec<&Mapped>> = BTreeMap::new();
     let mut elsewhere: Vec<&Mapped> = Vec::new();
@@ -588,7 +594,18 @@ fn lib_rs(id: &str, name: &str, source: &Source, scan: &Scan, entries: &BTreeMap
     let register = sigs.get("register").copied().unwrap_or("fn register(&self, r: &mut dyn Registrar, cx: &RegistrationContext)");
     let mut used: Vec<&str> = vec![register];
     used.extend(by_hook.keys().filter_map(|h| sigs.get(h).copied()));
+    // The hooks that are methods of a part, by part.
+    let mut by_part: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for hook in by_hook.keys() {
+        if let Some(part) = build.target.parts().get(hook) {
+            by_part.entry(part).or_default().push(hook);
+        }
+    }
     let mut extra: Vec<&str> = vec!["Hooks"];
+    extra.extend(by_part.keys());
+    if by_part.contains_key("BlockEntityPart") {
+        extra.push("BlockPart");
+    }
     if !keys.is_empty() {
         extra.push("KeyRegistration");
     }
@@ -665,13 +682,17 @@ fn lib_rs(id: &str, name: &str, source: &Source, scan: &Scan, entries: &BTreeMap
     if config {
         let _ = writeln!(s, "        // TODO: one SettingSpec per option of the original's config screen (r.register_setting).");
     }
-    if keys.is_empty() && !config {
+    for part in by_part.keys() {
+        let _ =
+            writeln!(s, "        // TODO: attach `{ty}{part}` (below) to {} it is for: r.{}(...).", owner(part), part_call(part));
+    }
+    if keys.is_empty() && !config && by_part.is_empty() {
         let _ = writeln!(s, "        // Nothing to register: the original has no key mappings or config screen Hopper found.");
     }
     let _ = writeln!(s, "    }}");
 
-    for (hook, rows) in &by_hook {
-        let blocks = code(hook);
+    let method = |s: &mut String, hook: &str| {
+        let (rows, blocks) = (&by_hook[hook], code(hook));
         let uses = |word: &str| {
             blocks
                 .iter()
@@ -750,13 +771,64 @@ fn lib_rs(id: &str, name: &str, source: &Source, scan: &Scan, entries: &BTreeMap
             }
             ends_in_return = !label && b.lines.last().is_some_and(|l| l.starts_with("return"));
         }
-        if flow && !ends_in_return {
-            let _ = writeln!(s, "        Flow::Continue");
+        if let Some(nothing) = does_nothing(&sig).filter(|_| !ends_in_return) {
+            let _ = writeln!(s, "        {nothing}");
         }
         let _ = writeln!(s, "    }}");
+    };
+    for hook in by_hook.keys().filter(|h| !build.target.parts().contains_key(*h)) {
+        method(&mut s, hook);
     }
     let _ = writeln!(s, "}}");
+    for (part, hooks) in &by_part {
+        let _ = writeln!(s, "\n// TODO: the code of {} the original changes or adds, attached in `register`.", owner(part));
+        let _ = writeln!(s, "// Remove `allow(dead_code)` then.\n#[allow(dead_code)]\nstruct {ty}{part};\n");
+        if *part == "BlockEntityPart" {
+            // A block entity's part is also its block's.
+            let _ = writeln!(s, "#[mod_api::{}_part]\nimpl BlockPart for {ty}{part} {{}}\n", build.target.id());
+        }
+        let _ = write!(s, "#[mod_api::{}_part]\nimpl {part} for {ty}{part} {{", build.target.id());
+        hooks.iter().for_each(|hook| method(&mut s, hook));
+        let _ = writeln!(s, "}}");
+    }
     s
+}
+
+/// What a hook returns to leave the game as it is, as the SDK's own default does; none when it returns
+/// nothing.
+fn does_nothing(sig: &str) -> Option<&'static str> {
+    let (_, gives) = sig.rsplit_once(" -> ")?;
+    Some(match gives.split('<').next()? {
+        "Flow" => "Flow::Continue",
+        "bool" => "false",
+        "Vec" => "Vec::new()",
+        _ => "None",
+    })
+}
+
+/// What a part is the code of: `BlockPart` → "each block".
+fn owner(part: &str) -> &'static str {
+    match part {
+        "BlockPart" => "each block",
+        "BlockEntityPart" => "each block entity type",
+        "ItemPart" => "each item",
+        "MenuPart" => "each menu type",
+        "FluidPart" => "each fluid",
+        "MobEffectPart" => "each mob effect",
+        _ => "each entity type",
+    }
+}
+
+/// The `Registrar` function that attaches a part: `BlockEntityPart` → `block_entity_part`.
+fn part_call(part: &str) -> String {
+    let mut out = String::new();
+    for c in part.chars() {
+        if c.is_ascii_uppercase() && !out.is_empty() {
+            out.push('_');
+        }
+        out.push(c.to_ascii_lowercase());
+    }
+    out
 }
 
 fn readme(
@@ -1193,6 +1265,64 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_method_of_a_part_gets_an_impl_of_its_own() {
+        let mut c = Converted::default();
+        for hook in ["client_tick_post", "use_item_on", "use_on", "block_entity_tick"] {
+            c.hooks.insert(hook.into(), vec![]);
+        }
+        for target in Target::ALL {
+            let (lib, _) = files(&c, target);
+            let id = target.id();
+            // The trait each method is written in, in the order of the file.
+            let mut within = "";
+            let methods: Vec<(&str, &str)> = lib
+                .lines()
+                .filter_map(|l| {
+                    within = l.strip_prefix("impl ").and_then(|l| l.split(' ').next()).unwrap_or(within);
+                    Some((within, l.strip_prefix("    fn ")?.split('(').next()?))
+                })
+                .collect();
+            let expected = [
+                ("Hooks", "register"),
+                ("Hooks", "client_tick_post"),
+                ("BlockEntityPart", "block_entity_tick"),
+                ("BlockPart", "use_item_on"),
+                ("ItemPart", "use_on"),
+            ];
+            assert_eq!(methods, expected, "{lib}");
+            // The SDK wants a block's part of a block entity's too.
+            assert!(lib.contains(&format!("#[mod_api::{id}_part]\nimpl BlockPart for KeysBlockEntityPart {{}}")), "{lib}");
+            assert!(lib.contains("attach `KeysBlockPart` (below) to each block it is for: r.block_part(...)"), "{lib}");
+            // They return an answer, unlike most hooks: none, so the game does what it did.
+            assert!(lib.contains(") -> Option<InteractionResult> {\n        None\n    }"), "{lib}");
+            assert!(!lib.contains("Option, ") && !lib.contains("mod_api ::"), "{lib}");
+        }
+    }
+
+    #[test]
+    fn an_older_build_gets_the_signature_it_had() {
+        let mut c = Converted::default();
+        c.hooks.insert("living_breathe".into(), vec![]);
+        let lib = |build: &'static Build| {
+            let source = Source {
+                title: "Keys",
+                url: "https://modrinth.com/mod/keys",
+                license: "MIT",
+                converted: Some((&c, "https://github.com/a/keys")),
+                unconverted: None,
+                source_code: None,
+                build,
+                private: false,
+            };
+            let p = generate(&Library::default(), &source, &jar()).unwrap();
+            String::from_utf8(p.files.into_iter().find(|(n, _)| n == "src/lib.rs").unwrap().1).unwrap()
+        };
+        assert!(lib(builds::newest(Target::Horizon)).contains("fn living_breathe(&self, _host: &mut dyn ServerHost,"));
+        let old = lib(builds::find(Target::Horizon, "7ec3f5b").unwrap());
+        assert!(old.contains("fn living_breathe(&self, _host: &dyn LoopContext,") && !old.contains("ServerHost"), "{old}");
     }
 
     #[test]

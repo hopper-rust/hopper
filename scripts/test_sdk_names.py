@@ -43,5 +43,33 @@ class Unknown(unittest.TestCase):
         self.assertEqual(sunrise.unknown("mod_api::tags::c"), [])
 
 
+SOURCE = """
+pub trait Hooks: Send {
+fn subscribed(&self) -> bool { true }
+fn tick(&self, host: &mut dyn ClientHost, event: &mut TickEvent<'_>) -> Flow { Flow::Continue }
+fn both(&self, host: HostSide) { let _ = host; }
+}
+pub trait BlockPart: Send {
+fn both(&self, level: LevelSide) { let _ = level; }
+fn path_type(&self, host: &dyn Host) -> Option < Option < mod_api :: PathType > > { None }
+}
+impl Hooks for Other {
+fn made_up(&self) { }
+}
+pub trait Dispatch {
+fn other(&self) { }
+}
+"""
+
+
+class Signatures(unittest.TestCase):
+    def test_each_hook_has_its_trait(self):
+        self.assertEqual(sdk_names.signatures(SOURCE), {
+            "tick": "fn tick(&self, host: &mut dyn ClientHost, event: &mut TickEvent<'_>) -> Flow",
+            "both": "fn both(&self, host: HostSide)",
+            "path_type": "fn path_type(&self, host: &dyn Host) -> Option<Option<PathType>>\tBlockPart",
+        })
+
+
 if __name__ == "__main__":
     unittest.main()
