@@ -16,6 +16,7 @@
   .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
   .seg button { font: inherit; font-size: 14px; padding: 5px 11px; border: 0; background: var(--card); color: var(--muted); cursor: pointer; white-space: nowrap; }
   @media (max-width: 640px) { .seg { flex-wrap: wrap; justify-content: center; } .seg button { font-size: 13px; padding: 5px 8px; } .filters { gap: 8px; } }
+  .seg[hidden] { display: none; }
   .seg button + button { border-left: 1px solid var(--line); }
   .seg button[aria-pressed="true"] { background: var(--ink); color: var(--bg); font-weight: 600; }
   .count { color: var(--muted); font-size: 14px; margin: 10px 0; text-align: center; }
@@ -42,6 +43,9 @@
   .b-direct { color: var(--direct); background: var(--direct-bg); }
   .b-partial { color: var(--partial); background: var(--partial-bg); }
   .b-missing { color: var(--missing); background: var(--missing-bg); }
+  .b-used { color: var(--ink); background: var(--soft); }
+  .m[open] .b-used { background: var(--card); box-shadow: inset 0 0 0 1px var(--line); }
+  @media (max-width: 640px) { .m .real .tags { grid-column: 1 / -1; justify-self: start; padding-left: 14px; } }
   .list:empty { display: none; }
   .empty { background: var(--card); border: 1px dashed var(--line); border-radius: 12px; padding: 20px; text-align: center; color: var(--muted); }
   .show-more { margin: 14px auto 0; display: block; font: inherit; font-size: 15px; padding: 8px 18px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); cursor: pointer; }
@@ -64,6 +68,9 @@
     <div class="seg" role="group" aria-label="Status" data-key="status">
       <button type="button" data-v="">Any</button><button type="button" data-v="direct">Works the same</button><button type="button" data-v="partial">Works differently</button><button type="button" data-v="missing">Not there yet</button>
     </div>
+    <div class="seg" role="group" aria-label="Used in a real mod" data-key="used">
+      <button type="button" data-v="1">Used in a real mod</button>
+    </div>
   </div>
   <div id="count" class="count">Loading the library…</div>
   <div id="list" class="list"></div>
@@ -74,7 +81,8 @@
 const PAGE = 40;
 const LABEL = { direct: "Works the same", partial: "Works differently", missing: "Not there yet" };
 const params = new URLSearchParams(location.search);
-const state = { q: params.get("q") || "", game: params.get("game") === "sunrise" ? "sunrise" : "horizon", loader: params.get("loader") || "", status: params.get("status") || "", shown: PAGE };
+const state = { q: params.get("q") || "", game: params.get("game") === "sunrise" ? "sunrise" : "horizon", loader: params.get("loader") || "", status: params.get("status") || "", used: params.get("used") === "1" ? "1" : "", shown: PAGE };
+if (state.game !== "horizon") state.used = "";
 let entries = [];
 
 function el(tag, cls, text) {
@@ -90,11 +98,24 @@ function short(name) {
   return member ? simple + "." + member : simple;
 }
 function norm(s) { return s.toLowerCase().replace(/[$#]/g, "."); }
+// The mods are Horizon mods: they say nothing about Sunrise.
+function used(e) { return (state.game === "horizon" && e.seen_in) || []; }
+// `https://github.com/someone/macro-keys/blob/...` reads as a link to its line, called "Macro Keys".
+function usedIn(links) {
+  const p = el("p", "", "Used in a real mod: ");
+  links.forEach((url, i) => {
+    const a = el("a", "", url.split("/")[4].split("-").map((w) => w[0].toUpperCase() + w.slice(1)).join(" "));
+    a.href = url;
+    p.append(i ? ", " : "", a);
+  });
+  return p;
+}
 function side(e) { return (state.game === "sunrise" && e.sunrise) || e.horizon; }
 
 function matches(e, words) {
   if (state.loader && e.loader !== state.loader) return false;
   const s = side(e);
+  if (state.used && !used(e).length) return false;
   if (state.status && s.status !== state.status) return false;
   return words.every((w) => e.hay.includes(w) || norm(s.to).includes(w) || s.notes.toLowerCase().includes(w));
 }
@@ -114,6 +135,10 @@ function card(e) {
   const top = el("summary");
   const tags = el("span", "tags");
   tags.append(el("span", "loader", e.loader === "neoforge" ? "NeoForge" : "Fabric"), el("span", "badge b-" + s.status, LABEL[s.status]));
+  if (used(e).length) {
+    top.className = "real";
+    tags.prepend(el("span", "badge b-used", "In a real mod"));
+  }
   const to = el("div", "to");
   // What has no API yet can carry the issue that asks for it: "no Horizon API yet (https://...)".
   // Horizon's issue says nothing about Sunrise, so the link only shows on its own game.
@@ -124,6 +149,7 @@ function card(e) {
   const body = el("div", "body");
   body.append(el("div", "full", e.names[0]));
   if (s.notes) body.append(el("p", "", s.notes));
+  if (used(e).length) body.append(usedIn(used(e)));
   if (asked && asked[2].includes("/" + state.game)) {
     const p = el("p", "", "Requested on GitHub: ");
     const a = el("a", "", "issue " + asked[3]);
@@ -161,12 +187,14 @@ function draw() {
     list.after(box);
   }
   document.getElementById("more").hidden = found.length <= state.shown;
+  document.querySelector('[data-key="used"]').hidden = state.game !== "horizon";
   document.querySelectorAll(".seg").forEach((g) => g.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === state[g.dataset.key]))));
   const p = new URLSearchParams();
   if (state.q) p.set("q", state.q);
   if (state.game !== "horizon") p.set("game", state.game);
   if (state.loader) p.set("loader", state.loader);
   if (state.status) p.set("status", state.status);
+  if (state.used) p.set("used", state.used);
   history.replaceState(null, "", location.pathname + (p.toString() ? "?" + p : ""));
 }
 
@@ -180,7 +208,9 @@ input.addEventListener("input", () => {
 document.querySelectorAll(".seg").forEach((g) => g.addEventListener("click", (ev) => {
   const b = ev.target.closest("button");
   if (!b) return;
-  state[g.dataset.key] = b.dataset.v;
+  const key = g.dataset.key;
+  state[key] = key === "used" && state.used ? "" : b.dataset.v;
+  if (state.game !== "horizon") state.used = "";
   state.shown = PAGE;
   draw();
 }));

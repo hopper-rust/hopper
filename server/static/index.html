@@ -173,6 +173,16 @@ function el(tag, cls, text) {
   if (text !== undefined) e.textContent = text;
   return e;
 }
+// `https://github.com/someone/macro-keys/blob/...` reads as a link to its line, called "Macro Keys".
+function usedIn(links) {
+  const p = el("p", "notes", "Used in a real mod: ");
+  links.forEach((url, i) => {
+    const a = el("a", "", url.split("/")[4].split("-").map((w) => w[0].toUpperCase() + w.slice(1)).join(" "));
+    a.href = url;
+    p.append(i ? ", " : "", a);
+  });
+  return p;
+}
 const VERDICT = { easy: "Easy", partial: "Partial", needs_a_person: "Hard", cant_port: "Can't port" };
 const LICENSE = { ok: "OK", careful: "Careful", stop: "Stop" };
 // What a verdict means, in plain words.
@@ -269,6 +279,7 @@ function render(c, picked) {
       }
       if (m.via === "mixin") line.append(" ", el("span", "small", "(mixin)"));
       li.append(line, el("p", "notes", m.notes));
+      if (m.seen_in) li.append(usedIn(m.seen_in));
       ul.append(li);
     }
     more.append(ul);

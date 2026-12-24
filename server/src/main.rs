@@ -218,6 +218,9 @@ fn library_list(library: &Library) -> Vec<u8> {
             if sunrise != horizon {
                 out["sunrise"] = sunrise;
             }
+            if !e.info.seen_in.is_empty() {
+                out["seen_in"] = serde_json::json!(e.info.seen_in);
+            }
             out
         })
         .collect();
@@ -586,6 +589,16 @@ mod tests {
             let d = page.split_once("name=\"description\" content=\"").unwrap().1.split_once('"').unwrap().0;
             assert!(d.contains("Minecraft") && !d.contains('\''), "{d}");
         }
+    }
+
+    #[test]
+    fn only_entries_with_a_link_say_they_are_used() {
+        let library = Library::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../library")).unwrap();
+        let list: Vec<serde_json::Value> = serde_json::from_slice(&library_list(&library)).unwrap();
+        let linked = library.entries.iter().filter(|e| !e.info.seen_in.is_empty()).count();
+        let shown: Vec<_> = list.iter().filter(|e| e.get("seen_in").is_some()).collect();
+        assert!(linked > 0 && shown.len() == linked);
+        assert!(shown.iter().all(|e| e["seen_in"][0].as_str().unwrap().contains("#L")));
     }
 
     #[test]

@@ -164,6 +164,9 @@ pub struct Mapped {
     pub notes: String,
     /// How it is used: `call` (a reference in the code) or `mixin`.
     pub via: &'static str,
+    /// Where real mods use it (see [`library::Info::seen_in`]). Only on Horizon: no Sunrise mod is listed yet.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub seen_in: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -220,6 +223,7 @@ fn on_sunrise(library: &Library, mapped: &[Mapped]) -> Vec<Mapped> {
                 status: on.status,
                 minor: e.info.minor && on.status == Status::Missing,
                 notes: Target::Sunrise.words(on.notes),
+                seen_in: vec![],
                 ..m.clone()
             })
         })
@@ -524,6 +528,7 @@ fn row(e: &library::Entry, r: &Ref, via: &'static str) -> Mapped {
         minor: e.info.minor,
         notes: e.info.notes.clone(),
         via,
+        seen_in: e.info.seen_in.clone(),
     }
 }
 
@@ -621,6 +626,7 @@ mod tests {
             minor,
             notes: String::new(),
             via: "call",
+            seen_in: vec![],
         };
         let verdict = |known: usize, missing: &[bool], unknown: usize| {
             let mut scan = Scan::default();
@@ -1029,6 +1035,7 @@ mod tests {
             minor: false,
             notes: String::new(),
             via: "call",
+            seen_in: vec![],
         };
         let judged = |partial: usize, missing: usize, unknown: usize, requires: &[(&str, bool)]| {
             let mut scan = Scan::default();
