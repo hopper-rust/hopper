@@ -424,7 +424,7 @@ def function_entries(h_cited, s_cited, s_calls, game, keys):
     def covered(cls, member):
         return (cls, member) in keys or (cls.endswith(".ClientLevel") and (cls, None) in keys)
 
-    out = {}
+    rows = {}
     for cls, member in sorted(set(h_cited) | set(s_cited)):
         if covered(cls, member):
             continue
@@ -465,8 +465,21 @@ def function_entries(h_cited, s_cited, s_calls, game, keys):
             sunrise = (kind(s[0]), s[0], "partial", says(s))
         elif says(s) != says(h):
             sunrise = (None, None, None, says(s))
-        out[path] = entry("fabric", cls, member, aliases, kind(h[0]), h[0], "partial", says(h), sunrise)
-    return out
+        rows[path] = (cls, member, aliases, (kind(h[0]), h[0], "partial", says(h), sunrise))
+
+    # Each name goes to one entry: its own, else the one of the nearest class above it.
+    owner = {}
+    for cls, member, aliases, _ in rows.values():
+        for a in aliases:
+            before = owner.get(a)
+            if before is None or game.extends(cls, before):
+                owner[a] = cls
+    for cls, member, _, _ in rows.values():
+        owner[f"{cls}#{member}"] = cls
+    return {
+        path: entry("fabric", cls, member, [a for a in aliases if owner[a] == cls], *rest)
+        for path, (cls, member, aliases, rest) in rows.items()
+    }
 
 
 def main():
