@@ -268,6 +268,7 @@ async fn build_list() -> Response {
                     "short": b.short(),
                     "label": b.label(),
                     "date": b.date,
+                    "game": b.game,
                     "newest": std::ptr::eq(b, newest),
                 })
             })

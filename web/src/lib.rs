@@ -96,7 +96,8 @@ impl Checker {
     }
 
     /// The starter project for the downloaded jar, as a zip, for `target` (`horizon` or
-    /// `sunrise`) pinned to `build` (a commit or its short form; the newest when empty). No code
+    /// `sunrise`) pinned to `build` (a commit or its short form; when empty, the newest one for the Minecraft
+    /// versions of the mod's file). No code
     /// is converted: that reads the mod's source, which the command line does.
     pub fn port(
         &self,
@@ -109,7 +110,11 @@ impl Checker {
         build: &str,
         private: bool,
     ) -> Result<Starter, JsError> {
-        let (p, _) = self.version(project, slug, versions, game)?;
+        let (p, v) = self.version(project, slug, versions, game)?;
+        let build = match Target::parse(target) {
+            Some(t) if build.is_empty() => &builds::newest_for(t, &v.games).commit,
+            _ => build,
+        };
         make_starter(&self.library, &p, jar, target, build, private).map_err(err)
     }
 
@@ -219,6 +224,15 @@ mod tests {
         let mut readme = String::new();
         zip.by_name("demo/README.md").unwrap().read_to_string(&mut readme).unwrap();
         assert!(readme.contains("no code was converted") && readme.contains("hopper port demo"), "{readme}");
+        // The report says which Minecraft versions the file is for, and the project's build plays one.
+        let checked: serde_json::Value =
+            serde_json::from_str(&c.check(project, "demo", versions, None, &jar, false).unwrap()).unwrap();
+        assert_eq!(checked["games"], serde_json::json!(["26.3"]));
+        let starter = c.port(project, "demo", versions, None, &jar, "horizon", "", false).unwrap();
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(starter.bytes)).unwrap();
+        let mut manifest = String::new();
+        zip.by_name("demo/horizon-mod.toml").unwrap().read_to_string(&mut manifest).unwrap();
+        assert!(manifest.contains("game = \"26.3\""), "{manifest}");
         // A build Hopper doesn't know, or another game, is refused.
         let p = mod_page::Project {
             slug: "demo".into(),

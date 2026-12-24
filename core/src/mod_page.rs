@@ -21,6 +21,9 @@ pub struct Checked {
     /// The version and file checked; missing when the license stopped the check.
     pub version: Option<String>,
     pub file: Option<String>,
+    /// The Minecraft versions Modrinth lists for that file; none for a jar that isn't from there.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub games: Vec<String>,
     pub report: Report,
 }
 
@@ -61,6 +64,8 @@ pub struct Version {
     pub number: String,
     pub file_name: String,
     pub file_url: String,
+    /// The Minecraft versions it is for.
+    pub games: Vec<String>,
 }
 
 /// What the network says before anything is downloaded.
@@ -162,6 +167,7 @@ pub fn stopped(project: &Project, private: bool) -> Option<Checked> {
         icon_url: project.icon_url.clone(),
         version: None,
         file: None,
+        games: Vec::new(),
         report,
     })
 }
@@ -195,7 +201,8 @@ pub fn plan(
         return Err("Modrinth gave a version without a usable id".into());
     }
     let number = v["version_number"].as_str().unwrap_or_default().to_string();
-    Ok(Resolved::Ready(project, Version { id, number, file_name, file_url }))
+    let games = v["game_versions"].as_array().into_iter().flatten().filter_map(|g| g.as_str().map(str::to_string)).collect();
+    Ok(Resolved::Ready(project, Version { id, number, file_name, file_url, games }))
 }
 
 /// Whether Hopper reads this jar entry: classes, the loader's metadata, the license, the English
@@ -304,6 +311,7 @@ pub fn report(library: &Library, project: &Project, version: &Version, jar: &[u8
         icon_url: project.icon_url.clone(),
         version: Some(version.number.clone()),
         file: Some(version.file_name.clone()),
+        games: version.games.clone(),
         report,
     })
 }

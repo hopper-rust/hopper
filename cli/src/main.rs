@@ -24,7 +24,8 @@ Options:
   --game <version>    check the newest Fabric (else NeoForge) file for this Minecraft version
                       (not used for a local jar)
   --target <game>     the game to check or port for: horizon (the default) or sunrise
-  --build <commit>    the build `port` targets (default: the newest; `builds` lists them)
+  --build <commit>    the build `port` targets (default: the newest one for the Minecraft version
+                      of the mod's file; `builds` lists them)
   --library <dir>     the library folder (default: ./library, or the repo's)
   --json              print the report as JSON
   --all               list every unknown class, not just the first 15
@@ -205,8 +206,8 @@ fn run() -> Result<(), String> {
         for t in hopper_core::builds::Target::ALL {
             println!("{} (--target {}):", t.name(), t.id());
             for b in hopper_core::builds::all(t).iter().rev() {
-                let newest = if std::ptr::eq(b, hopper_core::builds::newest(t)) { "  (newest, the default)" } else { "" };
-                println!("  {}  {}{newest}", b.short(), b.label());
+                let newest = if std::ptr::eq(b, hopper_core::builds::newest(t)) { "  (newest)" } else { "" };
+                println!("  {}  {}  Minecraft {}{newest}", b.short(), b.label(), b.game);
             }
         }
         return Ok(());
@@ -355,14 +356,21 @@ fn port(library: &Library, a: &Args) -> Result<(), String> {
     if out.exists() {
         return Err(format!("{} already exists", out.display()));
     }
-    let build = hopper_core::builds::find(a.for_game, a.build.as_deref().unwrap_or(""))
-        .ok_or(format!("--build: not a {} build Hopper knows (run `hopper builds`)", a.for_game.name()))?;
+    let named = match a.build.as_deref() {
+        Some(name) => Some(
+            hopper_core::builds::find(a.for_game, name)
+                .ok_or(format!("--build: not a {} build Hopper knows (run `hopper builds`)", a.for_game.name()))?,
+        ),
+        None => None,
+    };
+    // Without --build, the newest one for the Minecraft versions of the mod's file.
+    let build = |games: &[String]| named.unwrap_or_else(|| hopper_core::builds::newest_for(a.for_game, games));
     if let Some(note) = unused_game(&a.target, a.game.as_deref()) {
         println!("{note}\n");
     }
     let local = local_jar(&a.target)?;
     let ported = match local {
-        Some(file) => hopper_core::port::port_jar(library, check_local(library, file, a)?, build)?,
+        Some(file) => hopper_core::port::port_jar(library, check_local(library, file, a)?, build(&[]))?,
         None => hopper_core::port::port(library, &a.target, a.game.as_deref(), build, MAX_JAR, a.private)?,
     };
     if ported.unverified {
@@ -385,6 +393,11 @@ fn port(library: &Library, a: &Args) -> Result<(), String> {
     println!();
     if let Some(note) = &ported.source_note {
         println!("{note}");
+    }
+    let build = build(&c.games);
+    println!("The project is for {} {}, which plays Minecraft {}.", a.for_game.name(), build.label(), build.game);
+    if !build.fits(&c.games) {
+        println!("The mod's file is for Minecraft {}: some of its code may not match that build.", c.games.join(", "));
     }
     println!("Wrote {} ({} files) to {}. Start with its README.md.", project.id, project.files.len(), out.display());
     Ok(())

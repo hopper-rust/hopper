@@ -24,13 +24,13 @@ pub struct Ported {
     pub same_id: Option<modrinth::Project>,
 }
 
-/// Ports `target`; `private` makes a private port when the license allows one (see
-/// [`crate::check_for`]).
+/// Ports `target` to the build that `build` gives for the Minecraft versions of the mod's file;
+/// `private` makes a private port when the license allows one (see [`crate::check_for`]).
 pub fn port(
     library: &Library,
     target: &str,
     game: Option<&str>,
-    build: &Build,
+    build: impl FnOnce(&[String]) -> &'static Build,
     max_jar: u64,
     private: bool,
 ) -> Result<Ported, String> {
@@ -45,7 +45,7 @@ pub fn port(
         license: f.license.clone(),
         source_url: f.source_url.clone(),
     };
-    let (project, source_note) = generate_for(library, &project, jar, build, f.checked.report.private)?;
+    let (project, source_note) = generate_for(library, &project, jar, build(&f.checked.games), f.checked.report.private)?;
     Ok(Ported { checked: f.checked, project, source_note, unverified: false, same_id: None })
 }
 
@@ -125,6 +125,7 @@ fn check_file(library: &Library, p: modrinth::Project, jar: &[u8], name: &str, p
         icon_url: project.icon_url.clone(),
         version: None,
         file: Some(name.to_string()),
+        games: Vec::new(),
         report,
     };
     Ok(Local { checked, unverified, same_id: None, project, jar })
