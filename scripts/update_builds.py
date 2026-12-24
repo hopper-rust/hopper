@@ -8,7 +8,8 @@ Without commits, every build in the folder is read. Horizon's API only grows fro
 so each build is written as the newest one minus what it lacks: the hooks (from core/data/hooks.txt),
 and the host functions and handle methods (the ones Hopper's library and converter write) that the
 build's API doesn't have. A name no build has is printed. core/data/hooks.txt itself comes from the
-newest build (scripts/update_hooks.py)."""
+newest build (scripts/update_hooks.py). Also writes core/data/names.txt, every name the newest
+build's API has, which scripts/check_library.py looks entries up in."""
 import json
 import pathlib
 import sys
@@ -40,6 +41,7 @@ for commit in commits:
     functions = {method_name(m) for t in surface["traits"] for m in t.get("methods", [])}
     functions |= {f["id"].split(":", 1)[1] for f in surface["functions"]}
     builds.append({
+        "surface": surface,
         "horizon": facts["build"]["commit"],
         "date": facts["build"]["date"],
         "game": facts["build"]["game"],
@@ -83,6 +85,8 @@ for b in builds:
     lines += [f'{k} = "{b[k]}"' for k in ("horizon", "date", "game", "mixins")]
     lines.append("lacks = [" + ", ".join(f'"{n}"' for n in lacks) + "]")
 (root / "core" / "data" / "builds.toml").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+sdk_names.write_names(
+    root / "core" / "data" / "names.txt", newest["surface"], f"Horizon SDK {newest['horizon']}", "update_builds.py")
 unknown = sorted(u for u in unknown if u.removeprefix("host.") in shown or u in shown_uses)
 if unknown:
     print(f"not found in {newest['horizon'][:7]}, so not tracked: {', '.join(unknown)}")

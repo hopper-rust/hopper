@@ -104,7 +104,8 @@ When a new Horizon build comes out:
    `core/data/sdk.toml` gets its pins.
 2. `scripts/update_builds.py <launcher native folder>` refreshes `core/data/builds.toml`, the builds
    people can pick on the site, from the `sdk.json` and `surface.json` the Horizon launcher keeps of
-   each build (`%APPDATA%/horizon-launcher/native` on Windows). Each build is written as the newest
+   each build (`%APPDATA%/horizon-launcher/native` on Windows). It also writes `core/data/names.txt`,
+   every name the newest build's API has. Each build is written as the newest
    one minus the hooks, host functions and handle methods it doesn't have yet. Read the names it
    prints: the newest build doesn't have them under that name.
 3. Run `scripts/update_sunrise.py` again on the newest Sunrise SDK (see below). Sunrise's
@@ -115,13 +116,15 @@ When a new Horizon build comes out:
    rewrite those entries. Also search the new hooks for what the `unrequested` ones need.
 
 When a new Sunrise SDK comes out (a release `sdk-<commit>` of sunrise-org/sunrise): download its
-`sdk.json` and `api-source.tar.xz`, unpack the archive next to `sdk.json`, and run
+`sdk.json`, `surface.json` and `api-source.tar.xz`, unpack the archive next to them, and run
 `scripts/update_sunrise.py <that folder>`. It refreshes `core/data/sunrise/hooks.txt` (from the SDK's
-`mod_api_generated.rs`) and `core/data/sunrise/builds.toml`, with what Sunrise lacks of what Hopper
+`mod_api_generated.rs`), `core/data/sunrise/names.txt` (every name in `surface.json`) and
+`core/data/sunrise/builds.toml`, with what Sunrise lacks of what Hopper
 writes for Horizon. Where Sunrise has its own way, the library entry's `[sunrise]` table and the
 generator write it; what Sunrise has no way for is kept as comments in a Sunrise project.
 
-After either update, run `scripts/generate_library.py` again with the new SDK sources, the Minecraft
+After either update, `scripts/check_library.py` lists the entries that name something the new SDK no
+longer has: look each up in the SDK's source and fix it. Then run `scripts/generate_library.py` again with the new SDK sources, the Minecraft
 client jar and a NeoForge checkout (its `--help` says which folders). It rewrites `library/generated/`.
 
 ## Rules for every contribution

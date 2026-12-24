@@ -1,11 +1,13 @@
 """Refreshes Hopper's Sunrise data from a Sunrise SDK release (`sdk-<commit>` in
-sunrise-org/sunrise): its `sdk.json`, and its `api-source.tar.xz` unpacked next to it.
+sunrise-org/sunrise): its `sdk.json` and `surface.json`, and its `api-source.tar.xz` unpacked next to
+them.
 
-    python scripts/update_sunrise.py <folder with sdk.json and the unpacked crates/>
+    python scripts/update_sunrise.py <folder with sdk.json, surface.json and the unpacked crates/>
 
 Writes core/data/sunrise/hooks.txt, the hook signatures as Sunrise's `Hooks` trait declares
 them (from crates/sunrise-mod-vocab/generated/mod_api_generated.rs, the same layout as
-Horizon's), and core/data/sunrise/builds.toml, the SDK a starter project pins, with what it
+Horizon's), core/data/sunrise/names.txt, every name its API has (which scripts/check_library.py
+looks entries up in), and core/data/sunrise/builds.toml, the SDK a starter project pins, with what it
 `lacks`: the hooks and host functions Hopper writes (Horizon's hooks, and `host.x` / `draw.x` in
 the library and converter) whose `fn` the SDK's source doesn't have."""
 import json
@@ -18,6 +20,7 @@ import sdk_names
 root = pathlib.Path(__file__).resolve().parent.parent
 sdk = pathlib.Path(sys.argv[1])
 facts = json.loads((sdk / "sdk.json").read_text(encoding="utf-8"))
+surface = json.loads((sdk / "surface.json").read_text(encoding="utf-8"))
 crates = sdk / "crates"
 
 # The hook signatures, as scripts/update_hooks.py reads Horizon's.
@@ -79,6 +82,7 @@ out = root / "core" / "data" / "sunrise"
 out.mkdir(parents=True, exist_ok=True)
 header = f"# Hook signatures from Sunrise SDK {build['commit']}, written by scripts/update_sunrise.py.\n"
 (out / "hooks.txt").write_text(header + "\n".join(f"{n}\t{s}" for n, s in sorted(signatures.items())) + "\n", encoding="utf-8", newline="\n")
+sdk_names.write_names(out / "names.txt", surface, f"Sunrise SDK {build['commit']}", "update_sunrise.py")
 q = json.dumps
 toml = [
     "# The Sunrise SDK a starter project can target; written by scripts/update_sunrise.py.",
