@@ -284,12 +284,12 @@ pub fn commands(
         }
         out.sunrise.extend(sunrise_lines);
         for p in &parts {
-            if let Part::Arg { name, kind } = p {
-                if let Some(ty) = parse(kind) {
-                    let v = snake(name);
-                    let b = bound(name);
-                    open(format!("if let Ok({b}) = {v}.parse::<{ty}>() {{"), &mut out.run);
-                }
+            if let Part::Arg { name, kind } = p
+                && let Some(ty) = parse(kind)
+            {
+                let v = snake(name);
+                let b = bound(name);
+                open(format!("if let Ok({b}) = {v}.parse::<{ty}>() {{"), &mut out.run);
             }
         }
         for l in code_lines {

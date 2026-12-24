@@ -21,6 +21,7 @@ pip install jsonschema
 python scripts/check_library.py      # checks every library entry
 cargo test                           # the checker, generator and converter tests
 cargo fmt                            # formats the code (CI checks it)
+cargo clippy --workspace --all-targets --all-features   # hints about the code (CI allows none)
 cargo run -q -p hopper-cli -- check https://modrinth.com/mod/commandkeys
 cargo run -q -p hopper-server        # the website on http://127.0.0.1:8080
 ```

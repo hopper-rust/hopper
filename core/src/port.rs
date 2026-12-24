@@ -178,7 +178,7 @@ fn closed_in<R: Read + Seek>(zip: &mut zip::ZipArchive<R>, limits: &Limits) -> R
 
 /// A text file's text. Windows can save one as UTF-16, which starts with a mark that says so.
 fn text(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
-    let units = |unit: fn([u8; 2]) -> u16| bytes.chunks_exact(2).map(|b| unit([b[0], b[1]])).collect::<Vec<_>>();
+    let units = |unit: fn([u8; 2]) -> u16| bytes.as_chunks().0.iter().map(|&b| unit(b)).collect::<Vec<_>>();
     match bytes {
         [0xFF, 0xFE, ..] => String::from_utf16_lossy(&units(u16::from_le_bytes)).into(),
         [0xFE, 0xFF, ..] => String::from_utf16_lossy(&units(u16::from_be_bytes)).into(),

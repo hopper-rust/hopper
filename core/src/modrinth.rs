@@ -98,7 +98,7 @@ pub struct Fetched {
 pub fn fetch(library: &Library, target: &str, game: Option<&str>, max_jar: u64, private: bool) -> Result<Fetched, String> {
     match resolve(target, game, max_jar, private)? {
         Resolved::Stopped(checked, project) => {
-            Ok(Fetched { checked, license: project.license, jar: None, source_url: project.source_url })
+            Ok(Fetched { checked: *checked, license: project.license, jar: None, source_url: project.source_url })
         }
         Resolved::Ready(project, version) => {
             let jar = download(&version, max_jar)?;
@@ -119,7 +119,7 @@ pub fn resolve(target: &str, game: Option<&str>, max_jar: u64, private: bool) ->
     let p = json(&project_url(slug))?;
     let project = read_project(&p, slug)?;
     if let Some(checked) = stopped(&project, private) {
-        return Ok(Resolved::Stopped(checked, project));
+        return Ok(Resolved::Stopped(Box::new(checked), project));
     }
     let versions = json(&versions_url(&project, game))?;
     plan(&p, project, &versions, game, max_jar)

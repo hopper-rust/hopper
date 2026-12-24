@@ -23,10 +23,13 @@ const IN_MEMORY: usize = 500;
 /// Larger results stay on disk only. Real reports are at most 0.3 MB.
 const MAX_IN_MEMORY: usize = 1 << 20;
 
+/// A result, and when it was put in memory.
+type Kept = (Instant, Arc<Vec<u8>>);
+
 pub struct Cache {
     dir: Option<PathBuf>,
     stamp: String,
-    memory: Mutex<HashMap<String, (Instant, Arc<Vec<u8>>)>>,
+    memory: Mutex<HashMap<String, Kept>>,
     working: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
@@ -112,10 +115,11 @@ impl Cache {
             return;
         }
         let mut memory = self.memory.lock().unwrap_or_else(|e| e.into_inner());
-        if memory.len() >= IN_MEMORY && !memory.contains_key(key) {
-            if let Some(oldest) = memory.iter().min_by_key(|(_, (at, _))| *at).map(|(k, _)| k.clone()) {
-                memory.remove(&oldest);
-            }
+        if memory.len() >= IN_MEMORY
+            && !memory.contains_key(key)
+            && let Some(oldest) = memory.iter().min_by_key(|(_, (at, _))| *at).map(|(k, _)| k.clone())
+        {
+            memory.remove(&oldest);
         }
         memory.insert(key.to_string(), (Instant::now(), body));
     }

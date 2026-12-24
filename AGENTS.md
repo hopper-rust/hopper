@@ -33,6 +33,7 @@ Run these, and fix what they report:
 python scripts/check_library.py   # every library entry (needs: pip install jsonschema)
 cargo fmt --check                 # CI fails on unformatted code: run `cargo fmt` to fix it
 cargo test --locked
+cargo clippy --locked --workspace --all-targets --all-features -- -D warnings   # Rust code only
 ```
 
 CI runs the same checks, and a PR is only merged when they pass.
