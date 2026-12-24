@@ -34,7 +34,7 @@ def check(project, work):
         # The SDK's own crates may warn; a starter's crate is `mod-<id>`.
         warned = re.search(r"^warning: `mod-[^`]*` .* generated \d+ warning", run.stdout, re.M)
         if run.returncode or warned:
-            return run.stdout
+            return run.stdout or f"exit code {run.returncode}, no output"
     return None
 
 
