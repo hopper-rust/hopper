@@ -1,5 +1,6 @@
 """Checks every library entry: valid TOML, matches the schema, a kebab-case
-file name, a hook the Horizon SDK has (and the Sunrise SDK, for a [sunrise] hook), a [sunrise] answer where
+file name, a hook, host function and API type the Horizon SDK has (and the Sunrise SDK, for what the entry
+becomes on Sunrise), a [sunrise] answer where
 Sunrise lacks the hook an entry maps to or names in its notes, and no two entries mapping the same
 Fabric or NeoForge thing the same way."""
 import json
@@ -10,6 +11,8 @@ import tomllib
 
 from jsonschema import Draft202012Validator
 
+import sdk_names
+
 root = pathlib.Path(__file__).resolve().parent.parent
 validator = Draft202012Validator(json.loads((root / "schema" / "entry.schema.json").read_text(encoding="utf-8")))
 def hook_names(path):
@@ -18,6 +21,23 @@ def hook_names(path):
 
 hooks = hook_names(root / "core" / "data" / "hooks.txt")
 sunrise_hooks = hook_names(root / "core" / "data" / "sunrise" / "hooks.txt")
+# Each game's name, list of names, and how `#[mod_api::horizon_mod]` reads there (`Target::words` in core/src/builds.rs).
+horizon_names = ("Horizon", "core/data/names.txt", sdk_names.Names(root / "core" / "data" / "names.txt"))
+sunrise_names = ("Sunrise", "core/data/sunrise/names.txt", sdk_names.Names(root / "core" / "data" / "sunrise" / "names.txt"))
+
+
+def unknown_names(table, game):
+    """What's wrong with a table's `host` and `api` on a game."""
+    title, file, names = game
+    for field in ("host", "api"):
+        text = table.get(field)
+        if isinstance(text, str):
+            if game is sunrise_names:
+                text = text.replace("mod_api::horizon_mod", "mod_api::sunrise_mod")
+            for word in names.unknown(text):
+                yield f"{field} {word} isn't in {file} (the names the {title} SDK has)"
+
+
 # Only names with an underscore: a hook like `screen` or `zoom` is also a plain word in the notes.
 horizon_only = {h for h in hooks - sunrise_hooks if "_" in h}
 seen = {}
@@ -42,6 +62,12 @@ for path in files:
     sunrise_hook = sunrise.get("hook")
     if sunrise_hook and sunrise_hook not in sunrise_hooks:
         errors.append(f"{name}: no hook {sunrise_hook} in core/data/sunrise/hooks.txt (the Sunrise SDK's hooks)")
+    errors += [f"{name}: {e}" for e in unknown_names(entry.get("to", {}), horizon_names)]
+    errors += [f"{name}: [sunrise] {e}" for e in unknown_names(sunrise, sunrise_names)]
+    # What `[to]` says is shown on Sunrise too, unless the entry says something else for it (`Entry::on`).
+    if not sunrise.keys() & {"hook", "host", "api"} and sunrise.get("status", entry.get("info", {}).get("status")) != "missing":
+        errors += [f"{name}: {e}: add a [sunrise] table with what it becomes there"
+                   for e in unknown_names(entry.get("to", {}), sunrise_names)]
     if hook in hooks - sunrise_hooks and not sunrise.keys() & {"hook", "host", "api", "status"}:
         errors.append(f"{name}: Sunrise has no hook {hook}: add a [sunrise] table with what it becomes there, or its status")
     if "notes" not in sunrise:
