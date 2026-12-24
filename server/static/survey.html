@@ -64,7 +64,7 @@
   </div>
 
   <h2 id="ready" class="center">Ready to port</h2>
-  <p class="note center">Mods whose license allows porting and that Hopper knows best, the most downloaded first. <strong>Easy</strong>: Hopper knows almost everything they use. <strong>Partial</strong>: a good part, the ones with the fewest unknown names first. Check one to get its starter project.</p>
+  <p class="note center">Mods whose license allows porting and that Hopper knows best, the most downloaded first. <strong>Easy</strong>: Hopper knows almost every name they use, which doesn't make every port quick. <strong>Partial</strong>: a good part, the ones with the fewest unknown names first. Check one to get its starter project.</p>
   <div class="find">
     <input id="ready-q" type="search" placeholder="Find a mod" autocomplete="off" aria-label="Find a mod in the list">
     <div class="seg" role="group" aria-label="Verdict" data-list="ready">
@@ -151,6 +151,7 @@ function drawReady() {
     main.append(link(m.title, "https://modrinth.com/mod/" + encodeURIComponent(m.slug)));
     main.firstChild.className = "title";
     const sub = [m.loader === "neoforge" ? "NeoForge" : "Fabric", count(m.downloads) + " downloads"];
+    if (m.classes !== undefined) sub.push(some(m.classes, "class", "classes"));
     if (state.ready === "partial") sub.push(...reasons(m));
     main.append(el("div", "sub", sub.join(" · ")));
     const go = link("Check", checkUrl(m.slug));
@@ -238,6 +239,7 @@ async function lookUp(q) {
     const name = link(m.title, "https://modrinth.com/mod/" + encodeURIComponent(m.slug));
     name.className = "title";
     const sub = [m.loader === "neoforge" ? "NeoForge" : "Fabric", count(m.downloads) + " downloads"];
+    if (m.classes !== undefined) sub.push(some(m.classes, "class", "classes"));
     if (m.verdict === "partial") sub.push(...reasons(m));
     main.append(name, el("div", "sub", sub.join(" · ")));
     const go = link("Check", checkUrl(m.slug));
