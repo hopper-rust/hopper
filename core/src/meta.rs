@@ -2,6 +2,7 @@
 //! for NeoForge. Read from the jar, without running anything.
 
 use serde::Serialize;
+use std::collections::BTreeSet;
 
 /// The loader a jar is made for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -353,6 +354,50 @@ fn toml_licenses(text: &str) -> Vec<String> {
     let Some(v) = parsed.and_then(|t| serde_json::to_value(t).ok()) else { return vec![UNREADABLE.to_string()] };
     let mods = v.get("mods").map(|m| m.as_array().map_or(std::slice::from_ref(m), Vec::as_slice)).unwrap_or_default();
     std::iter::once(&v).chain(mods).filter_map(|t| t.get("license")).map(license_text).collect()
+}
+
+/// What a `fabric.mod.json` has a loader or Mixin start.
+#[derive(Default)]
+pub(crate) struct Starts {
+    /// The classes its entry points name, each with the key it is under.
+    pub entry_points: Vec<(String, String)>,
+    /// The classes of its language adapters.
+    pub adapters: Vec<String>,
+    /// The files of its mixin configs.
+    pub configs: BTreeSet<String>,
+}
+
+pub(crate) fn starts(json: &str) -> Starts {
+    let Ok(v) = lenient(json) else { return Starts::default() };
+    let object = |key: &str| v.get(key).and_then(|o| o.as_object()).into_iter().flatten();
+    // As text, or an object's `value`, which can go on with a member (`demo.Main::init`).
+    let class = |e: &serde_json::Value| {
+        let name = e.as_str().or_else(|| e.get("value")?.as_str())?;
+        Some(name.split("::").next().unwrap_or(name).replace('/', "."))
+    };
+    let entry_points = object("entrypoints").flat_map(|(key, list)| {
+        list.as_array().into_iter().flatten().filter_map(class).map(|class| (key.clone(), class)).collect::<Vec<_>>()
+    });
+    let configs = v.get("mixins").and_then(|m| m.as_array()).into_iter().flatten();
+    Starts {
+        entry_points: entry_points.collect(),
+        adapters: object("languageAdapters").filter_map(|(_, c)| c.as_str().map(str::to_string)).collect(),
+        configs: configs.filter_map(|c| c.as_str().or_else(|| c.get("config")?.as_str())).map(str::to_string).collect(),
+    }
+}
+
+/// The class a mixin config names as its plugin. An error when it can't be read.
+pub(crate) fn mixin_plugin(config: &str) -> Result<Option<String>, serde_json::Error> {
+    #[derive(serde::Deserialize)]
+    struct Config {
+        plugin: Option<String>,
+    }
+    Ok(serde_json::from_str::<Config>(config.trim_start_matches('\u{feff}'))?.plugin)
+}
+
+/// Whether a bundled jar's metadata says it is Fabric API or one of its modules.
+pub(crate) fn fabric_api(json: &str) -> bool {
+    lenient(json).is_ok_and(|v| v["id"] == "fabric-api" || !v["custom"]["fabric-api:module-lifecycle"].is_null())
 }
 
 /// The loader a jar is made for, from its metadata files alone. None when it is neither.

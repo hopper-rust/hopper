@@ -987,6 +987,13 @@ fn readme(
             other.join(", ")
         );
     }
+    if !scan.optional_code.is_empty() {
+        let _ = writeln!(s, "Optional support for other mods, for when those are installed too. The port works without it:\n");
+        for o in &scan.optional_code {
+            let _ = writeln!(s, "- `{}`: {}", o.package, o.classes.join(", "));
+        }
+        s.push('\n');
+    }
     if !scan.other_code.is_empty() {
         let _ = writeln!(
             s,

@@ -22,6 +22,10 @@ pub struct MixinInfo {
 pub struct ClassInfo {
     pub name: String,
     pub refs: Vec<Ref>,
+    /// The texts in its code that can be a class's name or an entry point's key, which can start a class.
+    pub texts: Vec<String>,
+    /// The classes its annotations name (`@JsonAdapter(Reader.class)`).
+    pub annotated: Vec<String>,
     /// Set when the class carries `@Mixin`.
     pub mixin: Option<MixinInfo>,
     /// Set when the class carries NeoForge's `@Mod`: the sides its `dist` names (`CLIENT`,
@@ -38,6 +42,7 @@ pub struct ParseError(pub &'static str);
 enum Const {
     Utf8(String),
     Class(u16),
+    Text(u16),
     MemberRef(u16, u16),
     /// A name and its descriptor; only the name is read.
     NameAndType(u16),
@@ -76,6 +81,8 @@ enum Value {
     /// An enum constant's name (`CLIENT`).
     Enum(String),
     Array(Vec<Value>),
+    /// What an annotation in an annotation names.
+    Nested(Vec<Value>),
     Other,
 }
 
@@ -100,7 +107,19 @@ fn flatten(v: &Value, out: &mut Vec<String>) {
     match v {
         Value::Str(s) | Value::Class(s) | Value::Enum(s) => out.push(s.clone()),
         Value::Array(items) => items.iter().for_each(|i| flatten(i, out)),
-        Value::Other => {}
+        Value::Nested(_) | Value::Other => {}
+    }
+}
+
+/// The classes a value names, arrays of them too.
+fn classes(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::Class(s) => {
+            let class = s.trim_start_matches('[').strip_prefix('L').and_then(|s| s.strip_suffix(';'));
+            out.extend(class.map(|s| s.replace('/', ".")));
+        }
+        Value::Array(items) | Value::Nested(items) => items.iter().for_each(|i| classes(i, out)),
+        Value::Str(_) | Value::Enum(_) | Value::Other => {}
     }
 }
 
@@ -172,10 +191,7 @@ pub(crate) fn parse(data: &[u8], limits: &Limits) -> Result<ClassInfo, ParseErro
                 Const::Other
             }
             7 => Const::Class(r.u2()?),
-            8 => {
-                r.u2()?;
-                Const::Other
-            }
+            8 => Const::Text(r.u2()?),
             9..=11 => Const::MemberRef(r.u2()?, r.u2()?),
             12 => {
                 let name = r.u2()?;
@@ -230,6 +246,14 @@ pub(crate) fn parse(data: &[u8], limits: &Limits) -> Result<ClassInfo, ParseErro
                     info.refs.push(Ref { class, member: Some(name.to_string()) });
                 }
             }
+            Const::Text(n) => {
+                if let Some(Const::Utf8(s)) = pool.get(*n as usize)
+                    && name_like(s)
+                    && limits.name(s)
+                {
+                    info.texts.push(s.clone());
+                }
+            }
             Const::Utf8(_) | Const::NameAndType(_) | Const::Other => {}
         }
     }
@@ -258,6 +282,7 @@ pub(crate) fn parse(data: &[u8], limits: &Limits) -> Result<ClassInfo, ParseErro
                 }
             }
             for a in attributes(&mut r, &utf8)? {
+                a.values.iter().for_each(|(_, v)| classes(v, &mut info.annotated));
                 if let Some(key) = names_target_method(&a.ty) {
                     injected.extend(a.strings(key));
                 }
@@ -265,6 +290,7 @@ pub(crate) fn parse(data: &[u8], limits: &Limits) -> Result<ClassInfo, ParseErro
         }
     }
     for a in attributes(&mut r, &utf8)? {
+        a.values.iter().for_each(|(_, v)| classes(v, &mut info.annotated));
         if a.ty == MIXIN {
             let mut targets: Vec<String> = a.strings("value");
             targets.extend(a.strings("targets"));
@@ -293,6 +319,12 @@ pub(crate) fn parse(data: &[u8], limits: &Limits) -> Result<ClassInfo, ParseErro
         m.methods.dedup();
     }
     Ok(info)
+}
+
+/// Whether a text can be the name of a class, or the key of an entry point (`demo:client-plugins`).
+fn name_like(text: &str) -> bool {
+    let name = |c: char| c.is_alphanumeric() || matches!(c, '.' | '/' | '_' | '$' | ':' | '-');
+    (2..=200).contains(&text.len()) && text.chars().all(name)
 }
 
 /// Reads an attribute table; returns the annotations among its invisible and visible annotation attributes.
@@ -339,10 +371,7 @@ fn value<'a>(r: &mut Reader<'a>, utf8: &dyn Fn(u16) -> Option<&'a str>, depth: u
             r.u2()?;
             Value::Enum(utf8(r.u2()?).unwrap_or_default().to_string())
         }
-        b'@' => {
-            annotation(r, utf8, deeper)?;
-            Value::Other
-        }
+        b'@' => Value::Nested(annotation(r, utf8, deeper)?.values.into_iter().map(|(_, v)| v).collect()),
         b'[' => {
             let n = r.u2()?;
             let mut items = Vec::new();
