@@ -23,7 +23,7 @@ hooks = hook_names(root / "core" / "data" / "hooks.txt")
 sunrise_hooks = hook_names(root / "core" / "data" / "sunrise" / "hooks.txt")
 # Each game's name, list of names, and how `#[mod_api::horizon_mod]` reads there (`Target::words` in core/src/builds.rs).
 horizon_names = ("Horizon", "core/data/names.txt", sdk_names.Names(root / "core" / "data" / "names.txt"))
-sunrise_names = ("Sunrise", "core/data/sunrise/names.txt", sdk_names.Names(root / "core" / "data" / "sunrise" / "names.txt"))
+sunrise_names = ("Sunrise", "core/data/sunrise/names.txt", sdk_names.Names(root / "core" / "data" / "sunrise" / "names.txt", sdk_names.SUNRISE_PLAIN))
 
 
 def unknown_names(table, game):

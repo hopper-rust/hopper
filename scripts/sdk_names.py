@@ -96,10 +96,11 @@ def write_names(path, surface, sdk, script):
 # What an entry's `api` or `host` may be that isn't in an SDK's list of names.
 PLAIN = {
     "char", "log::info!", "[i32; 3]", "#[listener(priority = N)]", "assets/<mod id>/sounds.json",
-    # surface.json has no constants outside types: these three keys are in both SDKs' sources, and
-    # `tags::c`, a module of tag constants, is in Sunrise's.
-    "mod_api::ENERGY", "mod_api::FLUIDS", "mod_api::ITEMS", "mod_api::tags::c",
+    # surface.json has no constants outside types: these three keys are in both SDKs' sources.
+    "mod_api::ENERGY", "mod_api::FLUIDS", "mod_api::ITEMS",
 }
+# The same, on Sunrise only: its module of tag constants.
+SUNRISE_PLAIN = PLAIN | {"mod_api::tags::c"}
 # The traits a mod calls through as one: `host.x` is a method of any of the first's.
 UNIONS = {
     "host": lambda kind: kind.endswith("Host") or kind.startswith("Host"),
@@ -112,10 +113,10 @@ UNIONS = {
 
 
 class Names:
-    """A names.txt, to look up what library entries map to."""
+    """A names.txt, to look up what library entries map to, and what an entry may say besides."""
 
-    def __init__(self, path):
-        self.all, self.gives = set(), {}
+    def __init__(self, path, plain=PLAIN):
+        self.all, self.gives, self.plain = set(), {}, plain
         for line in path.read_text(encoding="utf-8").splitlines():
             if line and not line.startswith("#"):
                 name, _, trait = line.partition(" -> ")
@@ -145,7 +146,7 @@ class Names:
 
     def unknown(self, text):
         """The names in an entry's `api` or `host` that the SDK doesn't have."""
-        if text in PLAIN:
+        if text in self.plain:
             return []
         out = []
         # `host.setting_bool / setting_f64`: the later names are called on the same value.

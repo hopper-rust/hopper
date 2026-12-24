@@ -5,7 +5,7 @@ import unittest
 import sdk_names
 
 data = pathlib.Path(__file__).resolve().parent.parent / "core" / "data"
-GAMES = [sdk_names.Names(data / "names.txt"), sdk_names.Names(data / "sunrise" / "names.txt")]
+GAMES = [sdk_names.Names(data / "names.txt"), sdk_names.Names(data / "sunrise" / "names.txt", sdk_names.SUNRISE_PLAIN)]
 
 REAL = [
     "host.commands().run_command", "host.setting_bool / setting_f64", "host.transaction", "draw.text / host.text_width",
@@ -39,6 +39,8 @@ class Unknown(unittest.TestCase):
         self.assertTrue(sunrise.unknown("mod_api::AttachmentType"))
         self.assertTrue(horizon.unknown("mod_api::AttachmentDescriptor"))
         self.assertEqual(sunrise.unknown("mod_api::AttachmentDescriptor"), [])
+        self.assertTrue(horizon.unknown("mod_api::tags::c"))
+        self.assertEqual(sunrise.unknown("mod_api::tags::c"), [])
 
 
 if __name__ == "__main__":
