@@ -241,14 +241,65 @@ class Asking(unittest.TestCase):
 
 
 class Trim(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = pathlib.Path(folder.name)
+        self.jars = self.folder / "jars"
+
+    def file(self, name, used, size=10):
+        path = self.folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x" * size)
+        os.utime(path, (used, used))
+        return path
+
+    def left(self, files):
+        return [f.exists() for f in files]
+
     def test_deletes_the_jars_not_used_for_the_longest(self):
-        with tempfile.TemporaryDirectory() as folder:
-            jars = pathlib.Path(folder)
-            for used, name in enumerate(("oldest", "old", "new")):
-                (jars / f"{name}.jar").write_bytes(b"x" * 10)
-                os.utime(jars / f"{name}.jar", (used, used))
-            trim(jars, 25)
-            self.assertEqual({f.stem for f in jars.iterdir()}, {"old", "new"})
+        # The oldest is of an older Hopper.
+        names = (f"1-26.3-26.3/{'0a' * 64}", f"2-26.4.1-26.3/{'1b' * 64}", f"2-26.4.1-26.3/{'2c' * 64}")
+        files = [self.file(f"jars/{name}.jar", used) for used, name in enumerate(names)]
+        trim(self.jars, 25)
+        self.assertEqual(self.left(files), [False, True, True])
+
+    def test_other_files_stay_and_dont_count(self):
+        ours, name = "jars/1-26.4.1-26.3", "ab" * 64
+        others = [self.file(f, 0, 1000) for f in (
+            "jars/my-own-mod.jar",
+            f"jars/{name}.jar",
+            "jars/mods/my-own-mod.jar",
+            f"jars/mods/{name}.jar",
+            f"jars/mods/1-26.4.1-26.3/{name}.jar",
+            f"{ours}/my-own-mod.jar",
+            f"{ours}/mods/{name}.jar",
+            f"{ours}/{name[1:]}.jar",
+            f"{ours}/{name}0.jar",
+            f"{ours}/{'g' * 128}.jar",
+            f"{ours}/{'CD' * 64}.jar",
+            f"{ours}/{name}.jar.txt",
+            *(f"jars/{folder}/{name}.jar" for folder in ("1", "1-26.3", "x-26.3-26.3", "1-26.3-26.3-old", "1-26.3-26.3-26.3", "1-mods-26.3")),
+        )]
+        old, new = self.file(f"{ours}/{name}.jar", 1), self.file(f"{ours}/{'ef' * 64}.jar", 2)
+        trim(self.jars, 25)
+        self.assertEqual(self.left([old, new]), [True, True], "the other files don't count")
+        trim(self.jars, 15)
+        self.assertEqual(self.left([old, new]), [False, True])
+        self.assertEqual([str(f) for f in others if not f.exists()], [])
+
+    def test_links_are_left_alone(self):
+        name = "ab" * 64
+        elsewhere = self.file(f"elsewhere/{name}.jar", 0)
+        links = [self.jars / "1-26.3-26.3", self.jars / f"1-26.4.1-26.3/{name}.jar"]
+        links[1].parent.mkdir(parents=True)
+        try:
+            links[0].symlink_to(elsewhere.parent, target_is_directory=True)
+            links[1].symlink_to(elsewhere)
+        except OSError as e:
+            self.skipTest(f"no links here: {e}")
+        trim(self.jars, 0)
+        self.assertEqual(self.left([elsewhere, *links]), [True] * 3)
 
 
 if __name__ == "__main__":

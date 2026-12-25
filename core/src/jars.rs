@@ -17,6 +17,7 @@ pub struct Jars {
 impl Jars {
     /// The jars in `dir` that this Hopper can use. What is kept of a jar depends on [`SLIM_VERSION`] and on the newest
     /// builds' Minecraft (see [`crate::meta::Parts`]), so each has its own folder.
+    /// `scripts/survey.py` deletes old jars by these names (`KEPT_JAR`): change them there too.
     pub fn open(dir: &Path) -> Result<Self, String> {
         let games = Target::ALL.map(|t| builds::newest(t).game.as_str()).join("-");
         let folder = dir.join(format!("{SLIM_VERSION}-{games}"));

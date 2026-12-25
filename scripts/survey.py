@@ -31,6 +31,7 @@ import json
 import os
 import pathlib
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -70,6 +71,9 @@ PASSING = ("Modrinth answered 429", "Modrinth answered 5", "couldn't reach Modri
 RETRIES = (5, 30, 60)
 # How the worker's errors start when this computer is at fault, usually its full disk: no mod can be checked then.
 CANT_SAVE = "this computer can't save"
+# The jars Hopper keeps, as `Jars` in core/src/jars.rs names them: `<SLIM_VERSION>-<Horizon's Minecraft>-<Sunrise's>`,
+# such as `1-26.4.1-26.3`, and in it `<SHA-512>.jar`.
+KEPT_JAR = re.compile(r"[0-9]+(-[0-9]+(\.[0-9]+)+){2}/[0-9a-f]{128}\.jar")
 
 
 def write_whole(path, text):
@@ -328,10 +332,17 @@ class Checker:
             jobs = [job for job, needed in zip(jobs, more) if needed]
 
 
+def kept_jars(jars):
+    """The jars Hopper keeps in this folder, also those of an older Hopper. Whatever else is there isn't Hopper's."""
+    for f in jars.glob("*/*.jar"):
+        if KEPT_JAR.fullmatch(f"{f.parent.name}/{f.name}") and not f.parent.is_symlink() and not f.is_symlink() and f.is_file():
+            yield f
+
+
 def trim(jars, limit):
-    """Keeps the jars under `limit` bytes together: the ones used last stay."""
+    """Keeps Hopper's jars under `limit` bytes together: the ones used last stay."""
     kept = 0
-    for time_used, size, path in sorted(((s.st_mtime, s.st_size, f) for f in jars.rglob("*.jar") for s in [f.stat()]), reverse=True):
+    for time_used, size, path in sorted(((s.st_mtime, s.st_size, f) for f in kept_jars(jars) for s in [f.stat()]), reverse=True):
         kept += size
         if kept > limit:
             path.unlink()
@@ -379,7 +390,7 @@ def main():
     ap.add_argument("--jobs", type=int, default=4, help="how many mods to download and check at a time")
     ap.add_argument("--pause", type=float, help="does nothing anymore: the requests to Modrinth are always spaced out")
     ap.add_argument("--jars", default=str(root / "jars"), help="the folder for the jars it keeps")
-    ap.add_argument("--jars-limit", type=float, default=20, help="the most gigabytes of jars to keep")
+    ap.add_argument("--jars-limit", type=float, default=20, help="the most gigabytes of jars to keep; files in that folder that aren't Hopper's don't count and stay")
     ap.add_argument("--library", help="the library folder (default: the one next to hopper, or ./library)")
     ap.add_argument("--compare", help="an earlier survey.json: the report shows the verdicts before and after")
     ap.add_argument("--hopper", default=str(root / "target" / "release" / ("hopper.exe" if sys.platform == "win32" else "hopper")))
