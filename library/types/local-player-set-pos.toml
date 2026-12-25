@@ -12,5 +12,5 @@ notes = "host.set_local_player_position([x, y, z]) moves your own player's feet 
 since_api = "0.2"
 
 [sunrise]
-api = "EntityRef::teleport_to"
-notes = "Server side only: entity.teleport_to(host, pos, None) moves the player as /tp does. A client can't move its own player."
+api = "EntityRef::set_pos"
+notes = "On a client, entity.set_pos(host, [x, y, z]) moves your own player there at once (host.local_player(), then player.entity()), with no collision check; the next tick tells the server, which decides, so servers can see it as cheating. It works on most other entities the client tracks too, until the server's next update. On a server, use entity.teleport_to(host, pos, None) for players: set_pos doesn't tell the player's client, so the move is undone."

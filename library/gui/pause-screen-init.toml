@@ -12,5 +12,5 @@ notes = "No screen object to build: host.open_pause_screen() opens the pause men
 since_api = "0.2"
 
 [sunrise]
-status = "missing"
-notes = "No call opens the pause menu. host.close_screen() closes your own screen, and then Escape opens it."
+hook = "screen_opening"
+notes = "In a world, screen_opening can open the pause menu in place of another screen: return Some(ScreenOpening::Vanilla(ScreenTarget::Pause)). To open it yourself, call host.mod_screen_open(mod_id) and give that answer when event.new.mod_screen is your mod; the call then returns false. If your own screen is already open, close it first (host.mod_screen_close). host.open_vanilla_screen_child doesn't take ScreenTarget::Pause: it returns false."
