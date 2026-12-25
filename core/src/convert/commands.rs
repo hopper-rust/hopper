@@ -25,15 +25,28 @@ enum Part {
     },
 }
 
-impl Part {
-    /// Brigadier tries a word before an argument, and an argument that takes less before one that takes more.
-    fn order(&self) -> u8 {
-        match self {
-            Part::Word(_) => 0,
-            Part::Arg { kind: "word", .. } => 2,
-            Part::Arg { kind: "text", .. } => 3,
-            Part::Arg { .. } => 1,
+/// The order Brigadier tries commands in. At each place a word that matches wins; otherwise the arguments
+/// are tried as they were registered, whatever their types: `CommandNode.getRelevantNodes` returns the
+/// values of a `LinkedHashMap`. The first command that fits all of the line runs.
+#[derive(Default)]
+struct Tried {
+    /// Each word or argument, by the one before it (0 at the start) and its name, numbered as registered.
+    /// Registering a name again at the same place adds to the first one, as `CommandNode.addChild` does.
+    nodes: BTreeMap<(usize, String), usize>,
+}
+
+impl Tried {
+    /// Where a command comes: commands sorted by this are in the order they are tried in.
+    fn order(&mut self, parts: &[Part]) -> Vec<usize> {
+        let mut at = 0;
+        let mut order = Vec::with_capacity(parts.len());
+        for part in parts {
+            let (Part::Word(name) | Part::Arg { name, .. }) = part;
+            let next = self.nodes.len() + 1;
+            at = *self.nodes.entry((at, name.clone())).or_insert(next);
+            order.push(if matches!(part, Part::Word(_)) { 0 } else { at });
         }
+        order
     }
 }
 
@@ -212,7 +225,8 @@ pub fn commands<'t>(
     room: &mut usize,
 ) -> Commands {
     let mut out = Commands { register: Vec::new(), run: Vec::new(), sunrise: Vec::new(), seen: 0, done: 0 };
-    let mut ordered: Vec<(Vec<u8>, Vec<String>)> = Vec::new();
+    let mut tried = Tried::default();
+    let mut ordered: Vec<(Vec<usize>, Vec<String>)> = Vec::new();
     let mut stack = vec![body];
     let mut found = Vec::new();
     while let Some(n) = stack.pop() {
@@ -231,6 +245,7 @@ pub fn commands<'t>(
             out.sunrise.push(LEFT_OUT.into());
             continue;
         }
+        let order = tried.order(&parts);
         let Some(listener) = executes.child_by_field_name("arguments").and_then(|a| named(a).into_iter().next()) else {
             continue;
         };
@@ -342,9 +357,9 @@ pub fn commands<'t>(
             depth -= 1;
             out.run.push(format!("{}}}", "    ".repeat(depth)));
         }
-        ordered.push((parts.iter().map(Part::order).collect(), out.run.split_off(from)));
+        ordered.push((order, out.run.split_off(from)));
     }
-    // The first that fits what was typed runs.
+    // The first that fits what was typed runs. The sort is stable: commands Brigadier has no order for stay as registered.
     ordered.sort_by(|a, b| a.0.cmp(&b.0));
     let rest = std::mem::take(&mut out.run);
     out.run = ordered.into_iter().flat_map(|(_, lines)| lines).chain(rest).collect();

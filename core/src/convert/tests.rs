@@ -259,8 +259,48 @@ class A {
 }"#);
     let run = &c.hooks["command"][0].lines;
     let usages: Vec<&str> = run.iter().filter_map(|l| l.strip_prefix("// /")).collect();
-    assert_eq!(usages, ["home list", "home <n:integer>", "home <name:word>"]);
+    assert_eq!(usages, ["home list", "home <name:word>", "home <n:integer>"]);
     assert!(run.iter().any(|l| l.trim() == "// TODO (Java): only for a n that is IntegerArgumentType.integer(1, 9)"), "{run:?}");
+}
+
+#[test]
+fn arguments_are_tried_as_registered() {
+    let usages = |registered: &[&str]| {
+        let c = run(&format!(
+            r#"
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+class A {{
+    void init() {{
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, access) -> {{ {} }});
+    }}
+}}"#,
+            registered.iter().map(|tree| format!("dispatcher.register({tree});")).collect::<String>()
+        ));
+        let run = &c.hooks["command"][0].lines;
+        run.iter().filter_map(|l| l.strip_prefix("// /").map(str::to_string)).collect::<Vec<_>>()
+    };
+    let n = "argument(\"n\", IntegerArgumentType.integer())";
+    let name = "argument(\"name\", StringArgumentType.word())";
+    let rest = "argument(\"rest\", StringArgumentType.greedyString())";
+    let run = "executes(context -> { return 1; })";
+
+    // A text before a number, and a word before both.
+    let tree = format!("literal(\"a\").then({rest}.{run}).then({n}.{run}).then(literal(\"b\").{run})");
+    assert_eq!(usages(&[&tree]), ["a b", "a <rest:text>", "a <n:integer>"]);
+
+    // `/a 5 b` runs `<n> <name>`: `<n>` is tried first, and the word `b` is only after `<name>`.
+    let tree = format!("literal(\"a\").then({n}.then({name}.{run})).then({name}.then(literal(\"b\").{run}))");
+    assert_eq!(usages(&[&tree]), ["a <n:integer> <name:word>", "a <name:word> b"]);
+
+    // The same start registered again: what is new goes to the first `<n>`, which is still before `<name>`.
+    let trees = [
+        format!("literal(\"a\").then({n}.then(literal(\"b\").{run}))"),
+        format!("literal(\"a\").then({name}.then({n}.{run}))"),
+        format!("literal(\"a\").then({n}.then({name}.{run}))"),
+    ];
+    let trees: Vec<&str> = trees.iter().map(String::as_str).collect();
+    let got = usages(&trees);
+    assert_eq!(got, ["a <n:integer> b", "a <n:integer> <name:word>", "a <name:word> <n:integer>"]);
 }
 
 #[test]
