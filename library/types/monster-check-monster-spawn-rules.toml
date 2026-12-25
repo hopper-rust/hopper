@@ -1,0 +1,17 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.world.entity.monster.Monster"
+member = "checkMonsterSpawnRules"
+aliases = ["net.minecraft.world.entity.monster.Monster#isDarkEnoughToSpawn"]
+
+[to]
+api = "SpawnPlacementsRegistrar::declare_spawn_placement"
+
+[info]
+status = "partial"
+notes = "You don't write the check yourself: r.declare_spawn_placement(path, rule) gives your mob its placement, heightmap, ground tag, light and biome tag. To force or stop one spawn, set event.result in mob_spawn_placement_check, which runs after the game's own rule."
+since_api = "0.2"
+
+[sunrise]
+hook = "mob_spawn_placement_check"
+notes = "Server side: level.check_spawn_rules(host, kind, pos, reason, LightOverride::Real) runs a type's whole spawn rule, monsters' light check included. To force or stop one spawn, set event.result in mob_spawn_placement_check, which runs after the rule."
