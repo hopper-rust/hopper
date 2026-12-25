@@ -103,6 +103,27 @@ fn glfw_names() {
 }
 
 #[test]
+fn input_constants_names() {
+    let named = |name: &str| glfw_key_name(&format!("InputConstants.KEY_{name}"));
+    assert_eq!(named("R").as_deref(), Some("key.keyboard.r"));
+    assert_eq!(named("7").as_deref(), Some("key.keyboard.7"));
+    assert_eq!(named("F12").as_deref(), Some("key.keyboard.f12"));
+    assert_eq!(named("GRAVE").as_deref(), Some("key.keyboard.grave.accent"));
+    assert_eq!(named("LSHIFT").as_deref(), Some("key.keyboard.left.shift"));
+    assert_eq!(named("NUMPAD4").as_deref(), Some("key.keyboard.keypad.4"));
+    // Names it doesn't know, and another class's.
+    assert_eq!((named("SOMETHING"), named("FN"), named("NUMPAD12"), named("é")), (None, None, None, None));
+    assert_eq!(glfw_key_name("Mine.KEY_R"), None);
+
+    let c = run(r#"
+import com.mojang.blaze3d.platform.InputConstants;
+class G {
+    static final KeyMapping OPEN = new KeyMapping("key.g.open", InputConstants.Type.KEYSYM, InputConstants.KEY_LBRACKET, KeyMapping.Category.MISC);
+}"#);
+    assert_eq!(c.key_defaults["key.g.open"], "key.keyboard.left.bracket");
+}
+
+#[test]
 fn hud_elements_by_layer() {
     let c = run(r#"
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
