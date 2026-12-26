@@ -62,8 +62,8 @@
 <h2 align="center">Where it stands</h2>
 
 <p align="center">
-  Hopper checked all <b>16,755</b> Fabric and NeoForge mods for Minecraft 26.x that run on the client:<br>
-  <b>3,879</b> easy · <b>3,523</b> partial · <b>3,219</b> hard · <b>6,112</b> stopped by their license. 22 couldn't be read.<br>
+  Hopper checked all <b>17,007</b> Fabric and NeoForge mods for Minecraft 26.x that run on the client:<br>
+  <b>4,524</b> easy · <b>4,549</b> partial · <b>1,699</b> hard · <b>6,210</b> stopped by their license. 25 couldn't be read.<br>
   <a href="https://usehopper.dev/survey">See the mods ready to port and the most wanted mappings</a> · <a href="ROADMAP.md">What's next</a>
 </p>
 
