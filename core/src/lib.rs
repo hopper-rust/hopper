@@ -685,6 +685,11 @@ fn scan_within(library: &Library, jar: &[u8], limits: &Limits) -> Result<Scan, C
     for r in &refs {
         let found = library.find(&r.class, r.member.as_deref());
         if found.is_empty() {
+            // The mod's own class: Cloth Config, YACL and Fabric API are mods too, and theirs have the names
+            // the library maps.
+            if own.contains(&r.class) {
+                continue;
+            }
             let members = unknown.entry(r.class.clone()).or_default();
             if let Some(m) = &r.member {
                 members.insert(m.clone());
@@ -1241,6 +1246,19 @@ mod tests {
             ["config/forgeconfigapiport-config-registry"]
         );
         assert!(found.unknown.is_empty());
+    }
+
+    #[test]
+    fn a_settings_librarys_own_classes_are_its_own() {
+        let popup = class_calling("demo/Main", "dev/isxander/yacl3/demo/Popup", "open");
+        let unknown = |more: Vec<(&str, Vec<u8>)>| {
+            let files = [vec![("fabric.mod.json", mod_json("demo", None)), ("demo/Main.class", popup.clone())], more].concat();
+            scan(&Library::default(), &jar(&files)).unwrap().unknown.iter().map(|u| u.class.clone()).collect::<Vec<_>>()
+        };
+        // Another mod uses YACL's class; YACL itself has it.
+        assert_eq!(unknown(vec![]), ["dev.isxander.yacl3.demo.Popup"]);
+        let own = class_calling("dev/isxander/yacl3/demo/Popup", "dev/isxander/yacl3/demo/Popup", "open");
+        assert!(unknown(vec![("dev/isxander/yacl3/demo/Popup.class", own)]).is_empty());
     }
 
     #[test]
