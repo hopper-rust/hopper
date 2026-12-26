@@ -1,0 +1,17 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.world.level.block.entity.BlockEntity"
+member = "collectComponents"
+aliases = ["net.minecraft.world.level.block.entity.BlockEntity#components", "net.minecraft.world.level.block.entity.BlockEntity#applyComponentsFromItemStack", "net.minecraft.world.level.block.entity.BlockEntity#applyComponents", "net.minecraft.world.level.block.entity.BlockEntity#removeComponentsFromTag", "net.minecraft.world.level.block.entity.EnderChestBlockEntity#components"]
+
+[to]
+hook = "block_entity_collect_components"
+
+[info]
+status = "partial"
+notes = "On your own part, block_entity_collect_components says which components the block entity gives the item it becomes. The game puts an item's components on the block entity it places, so there is nothing to call."
+since_api = "0.2"
+
+[sunrise]
+hook = "set_placed_by"
+notes = "No method says which components the item gets. Saved data already goes with the item (Ctrl + Pick Block, a loot table that copies the block entity) and comes back on placing. For components of your own, set them on the dropped stack in block_drops (it doesn't run for explosions: loot_drops can change those stacks), and read event.stack in set_placed_by on the block's part."
