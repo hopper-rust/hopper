@@ -10,8 +10,10 @@ use std::sync::OnceLock;
 
 const HORIZON_BUILDS: &str = include_str!("../data/builds.toml");
 const HORIZON_HOOKS: &str = include_str!("../data/hooks.txt");
+const HORIZON_CLIENT_HOOKS: &str = include_str!("../data/client_hooks.txt");
 const SUNRISE_BUILDS: &str = include_str!("../data/sunrise/builds.toml");
 const SUNRISE_HOOKS: &str = include_str!("../data/sunrise/hooks.txt");
+const SUNRISE_CLIENT_HOOKS: &str = include_str!("../data/sunrise/client_hooks.txt");
 
 /// The game a starter project is for. Sunrise is a fork of Horizon with the same kind of mod
 /// API; its own crate, manifest and tool.
@@ -76,6 +78,16 @@ impl Target {
                 .map(|(n, s)| (n.to_string(), s.split('\t').next().unwrap_or(s).to_string()))
                 .collect()
         })
+    }
+
+    /// Whether a hook with this signature is the client's: it is given a `ClientHost`, or it is one of
+    /// those the SDK's source puts on the client without one (`create_skull_models`).
+    pub fn client_hook(self, name: &str, sig: &str) -> bool {
+        let others = match self {
+            Target::Horizon => HORIZON_CLIENT_HOOKS,
+            Target::Sunrise => SUNRISE_CLIENT_HOOKS,
+        };
+        sig.contains("ClientHost") || others.lines().any(|l| l == name)
     }
 
     /// The part each hook that isn't in the `Hooks` trait is a method of: `use_item_on` → `BlockPart`,
@@ -200,6 +212,18 @@ pub fn oldest_with<'a>(target: Target, names: impl IntoIterator<Item = &'a str> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn client_hooks_without_a_client_host_are_real_hooks() {
+        for (target, text) in [(Target::Horizon, HORIZON_CLIENT_HOOKS), (Target::Sunrise, SUNRISE_CLIENT_HOOKS)] {
+            let names: Vec<&str> = text.lines().filter(|l| !l.starts_with('#')).collect();
+            assert!(names.contains(&"create_skull_models"), "{}", target.name());
+            for name in names {
+                assert!(target.hooks().iter().any(|(h, _)| h == name), "{name} on {}", target.name());
+            }
+        }
+        assert!(!Target::Horizon.client_hook("server_tick", "fn server_tick(&self, host: &mut dyn ServerHost)"));
+    }
 
     #[test]
     fn reads_the_builds() {
