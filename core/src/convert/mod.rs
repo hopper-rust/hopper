@@ -278,8 +278,51 @@ fn neoforge_listeners<'t>(root: Node<'t>, src: &str, imported: &BTreeMap<String,
     out
 }
 
-/// `GLFW.GLFW_KEY_LEFT_SHIFT` → `key.keyboard.left.shift`, as Controls names keys.
+/// The key of Minecraft's own `InputConstants.KEY_LSHIFT`, given as `LSHIFT` → `key.keyboard.left.shift`.
+/// `None` for a name it doesn't know, so that no wrong default key is written.
+fn input_key_name(name: &str) -> Option<String> {
+    let key = match name {
+        "RETURN" => "enter",
+        "NUMPADENTER" => "keypad.enter",
+        "NUMPADEQUALS" => "keypad.equal",
+        "LSHIFT" => "left.shift",
+        "RSHIFT" => "right.shift",
+        "LCONTROL" => "left.control",
+        "RCONTROL" => "right.control",
+        "LALT" => "left.alt",
+        "RALT" => "right.alt",
+        "LGUI" => "left.win",
+        "RGUI" => "right.win",
+        "LBRACKET" => "left.bracket",
+        "RBRACKET" => "right.bracket",
+        "GRAVE" => "grave.accent",
+        "EQUALS" => "equal",
+        "PAGEUP" => "page.up",
+        "PAGEDOWN" => "page.down",
+        "CAPSLOCK" => "caps.lock",
+        "SCROLLLOCK" => "scroll.lock",
+        "NUMLOCK" => "num.lock",
+        "PRINTSCREEN" => "print.screen",
+        "ESCAPE" | "SPACE" | "TAB" | "BACKSPACE" | "DELETE" | "INSERT" | "HOME" | "END" | "PAUSE" | "UP" | "DOWN" | "LEFT"
+        | "RIGHT" | "MINUS" | "COMMA" | "PERIOD" | "SLASH" | "BACKSLASH" | "SEMICOLON" | "APOSTROPHE" => name,
+        _ => match name.as_bytes() {
+            [b'A'..=b'Z' | b'0'..=b'9'] | [b'F', b'1'..=b'9'] | [b'F', b'1', b'0'..=b'9'] | [b'F', b'2', b'0'..=b'4'] => name,
+            [b'N', b'U', b'M', b'P', b'A', b'D', digit @ b'0'..=b'9'] => {
+                return Some(format!("key.keyboard.keypad.{}", *digit as char));
+            }
+            _ => return None,
+        },
+    };
+    Some(format!("key.keyboard.{}", key.to_ascii_lowercase()))
+}
+
+/// `GLFW.GLFW_KEY_LEFT_SHIFT`, or `InputConstants.KEY_LSHIFT` → `key.keyboard.left.shift`, as Controls names keys.
 pub fn glfw_key_name(constant: &str) -> Option<String> {
+    if let Some((class, name)) = constant.rsplit_once(".KEY_")
+        && class.rsplit('.').next() == Some("InputConstants")
+    {
+        return input_key_name(name);
+    }
     let name = constant.rsplit('.').next()?.strip_prefix("GLFW_KEY_")?;
     if name == "UNKNOWN" {
         return Some("key.keyboard.unknown".into());
