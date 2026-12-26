@@ -499,6 +499,9 @@ impl Reading {
         maybe.extend(class.texts.iter().chain(&dotted).chain(&class.annotated).map(String::as_str));
         if self.own.contains(&class.name) {
             self.links.class(&class.name, &uses, &maybe, class.started || reach::started_by_mixin(class));
+            if class.plugin {
+                self.links.plugin(&class.name);
+            }
         } else {
             self.links.give_up();
         }
@@ -1715,6 +1718,17 @@ mod tests {
         let service = |name: &'static str| (name, b"demo.Page".to_vec());
         assert!(!optional(vec![main("demo/A"), service("META-INF/services/net.neoforged.neoforgespi.locating.IModFileReader")]));
         assert!(optional(vec![main("demo/A"), service("META-INF/services/mezz.jei.api.Other")]));
+        // Classes that another mod starts by their annotation don't lower the share the mod starts itself, but it
+        // has to start half of all.
+        let pages = |count: usize, ty: &str| {
+            let names = ["demo/P1.class", "demo/P2.class", "demo/P3.class", "demo/P4.class"];
+            let page =
+                |file: &&'static str| (*file, class_marked(file.trim_end_matches(".class"), "mezz/jei/api/IModPlugin", ty));
+            optional([vec![main("demo/A")], names[..count].iter().map(page).collect()].concat())
+        };
+        assert!(pages(3, "Lmezz/jei/api/JeiPlugin;"));
+        assert!(!pages(3, "Lx/Other;"));
+        assert!(!pages(4, "Lmezz/jei/api/JeiPlugin;"));
     }
 
     /// A class `name` that names the class `owner` and has the annotation `@<ty>`, as `Lx/A;`, without values.
