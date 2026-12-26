@@ -30,6 +30,8 @@ pub struct Source<'a> {
     pub source_code: Option<&'a str>,
     /// The build the project targets: a Horizon build or a Sunrise SDK (`build.target`).
     pub build: &'a Build,
+    /// The hash of the mod's jar, as Modrinth has it, when it does: the port can use the files in it.
+    pub sha512: Option<&'a str>,
     /// A private port, for the person's own use: the license stops porting but allows asking
     /// (see [`crate::license::LicenseCheck::private`]). Nothing from the mod is copied in: no
     /// language file, no license file, no converted code.
@@ -279,7 +281,7 @@ fn pascal(id: &str) -> String {
 }
 
 /// A TOML basic string.
-fn toml_str(s: &str) -> String {
+pub(crate) fn toml_str(s: &str) -> String {
     let mut out = String::from("\"");
     for c in s.chars() {
         match c {
@@ -339,6 +341,11 @@ pub fn generate(library: &Library, source: &Source, jar: &[u8]) -> Result<Projec
     // The scan already read it, so this succeeds; its environment also knows NeoForge's `@Mod(dist)`.
     let mut meta = crate::meta::read(&meta_files)?;
     meta.environment = scan.environment.clone();
+    let own_code = !crate::mod_page::classes(jar)?.is_empty();
+    let original = source.sha512.filter(|_| !private).and_then(|sha512| {
+        let original = crate::original::original(zip.file_names(), own_code, source.build)?;
+        Some((original.manifest(&meta.id, &meta.version, sha512)?, original.readme(source.build.target)))
+    });
     let mut read = |name: &str| -> Option<Vec<u8>> { limits.unpack(zip.by_name(name).ok()?, MAX_FILE).ok() };
     let lang = read(&format!("assets/{}/lang/en_us.json", meta.id)).map(plain_lang);
     let mut licenses = license_files(&mut zip, &limits);
@@ -395,7 +402,9 @@ pub fn generate(library: &Library, source: &Source, jar: &[u8]) -> Result<Projec
     files.push(("Cargo.toml".to_string(), cargo_toml(&id, &name, &license.id, target).into_bytes()));
     files.push((
         format!("{}-mod.toml", target.id()),
-        manifest(&id, &name, &meta.description, &license.id, &credits, side, source.build).into_bytes(),
+        (manifest(&id, &name, &meta.description, &license.id, &credits, side, source.build)
+            + original.as_ref().map_or("", |(manifest, _)| manifest))
+        .into_bytes(),
     ));
     files.push(("src/lib.rs".to_string(), lib_rs(&id, &name, source, &scan, &entries, &keys).into_bytes()));
     // A private port copies nothing from the mod: its key names are read from the lang file, but
@@ -409,7 +418,19 @@ pub fn generate(library: &Library, source: &Source, jar: &[u8]) -> Result<Projec
     let needs = needed(&scan, &entries, source.converted.map(|(c, _)| c), target);
     files.push((
         "README.md".to_string(),
-        readme(&id, &name, source, &license.id, &credits, &scan, &license_names, &needs, &entries).into_bytes(),
+        readme(
+            &id,
+            &name,
+            source,
+            &license.id,
+            &credits,
+            &scan,
+            &license_names,
+            original.as_ref().and_then(|(_, text)| text.as_deref()),
+            &needs,
+            &entries,
+        )
+        .into_bytes(),
     ));
     let description = if private { "" } else { meta.description.as_str() };
     files.push(("PORTING.md".to_string(), porting_md(library, &name, description, source, &scan, &entries).into_bytes()));
@@ -1024,6 +1045,7 @@ fn readme(
     credits: &str,
     scan: &Scan,
     license_names: &[String],
+    original: Option<&str>,
     needs: &BTreeSet<String>,
     entries: &BTreeMap<&str, &Entry>,
 ) -> String {
@@ -1095,6 +1117,9 @@ fn readme(
         );
     }
     let _ = writeln!(s, "{}", build_steps(id, target));
+    if let Some(original) = original {
+        let _ = writeln!(s, "{original}");
+    }
     if let (None, Some(why)) = (source.converted, source.unconverted) {
         let _ = writeln!(s, "## Converted code\n\n{why}\n");
     }
@@ -1262,6 +1287,7 @@ mod tests {
             unconverted: None,
             source_code: None,
             build: builds::newest(Target::Horizon),
+            sha512: None,
             private: false,
         };
         let code = |name: &str| {
@@ -1283,6 +1309,7 @@ mod tests {
                 unconverted: None,
                 source_code: code,
                 build: builds::newest(target),
+                sha512: None,
                 private: false,
             };
             let p = generate(&Library::default(), &source, &jar()).unwrap();
@@ -1335,6 +1362,7 @@ mod tests {
             unconverted: None,
             source_code: None,
             build: builds::newest(target),
+            sha512: None,
             private: false,
         };
         let p = generate(&Library::default(), &source, &jar()).unwrap();
@@ -1424,6 +1452,7 @@ mod tests {
                 unconverted: None,
                 source_code: None,
                 build,
+                sha512: None,
                 private: false,
             };
             let p = generate(&library, &source, &calling(class, member)).unwrap();
@@ -1502,6 +1531,7 @@ mod tests {
                 unconverted: None,
                 source_code: None,
                 build: builds::newest(target),
+                sha512: None,
                 private: false,
             };
             let p = generate(&Library::default(), &source, &jar()).unwrap();
@@ -1583,6 +1613,7 @@ mod tests {
                 unconverted: None,
                 source_code: None,
                 build,
+                sha512: None,
                 private: false,
             };
             let p = generate(&Library::default(), &source, &jar()).unwrap();
@@ -1612,6 +1643,7 @@ mod tests {
             unconverted: None,
             source_code: None,
             build: builds::newest(Target::Horizon),
+            sha512: None,
             private: false,
         };
         let p = generate(&Library::default(), &source, &jar).unwrap();
@@ -1631,6 +1663,7 @@ mod tests {
                 url: "https://modrinth.com/mod/keys",
                 license: "MIT",
                 converted: None,
+                sha512: None,
                 unconverted: None,
                 source_code: None,
                 build: builds::newest(target),
@@ -1671,6 +1704,7 @@ mod tests {
                 title: "Demo",
                 url: "https://modrinth.com/mod/demo",
                 license: "MIT",
+                sha512: None,
                 converted: None,
                 unconverted: None,
                 source_code: None,
