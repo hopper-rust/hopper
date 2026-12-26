@@ -92,11 +92,10 @@ fn hook_signatures(target: Target) -> BTreeMap<&'static str, &'static str> {
     target.hooks().iter().map(|(n, s)| (n.as_str(), s.as_str())).collect()
 }
 
-/// Whether a mod for `environment` can have the hook with this signature: the game refuses to start with a
-/// `side = "server"` mod that listens to a client hook. The ones given a `ClientHost` are told apart; the
-/// client's few `register_*` hooks without one map from classes a server doesn't have.
-fn side_fits(environment: &str, sig: &str) -> bool {
-    environment != "server" || !sig.contains("ClientHost")
+/// Whether a mod for `environment` can have the hook: the game refuses to start with a `side = "server"`
+/// mod that listens to a client hook.
+fn side_fits(environment: &str, target: Target, hook: &str, sig: &str) -> bool {
+    environment != "server" || !target.client_hook(hook, sig)
 }
 
 /// The `host.x` and `draw.x` functions a line of Rust calls, the handle methods a library answer
@@ -580,7 +579,7 @@ fn lib_rs(id: &str, name: &str, source: &Source, scan: &Scan, entries: &BTreeMap
     let sigs: BTreeMap<&str, &str> = all
         .iter()
         .map(|(h, s)| (*h, *s))
-        .filter(|(h, s)| build.has(h) && side_fits(&scan.environment, s))
+        .filter(|(h, s)| build.has(h) && side_fits(&scan.environment, build.target, h, s))
         .map(|(h, s)| (h, build.was.get(h).map_or(s, String::as_str)))
         .collect();
     // Each hook, with what of the original lands there.
@@ -648,8 +647,8 @@ fn lib_rs(id: &str, name: &str, source: &Source, scan: &Scan, entries: &BTreeMap
             });
             let client = entries
                 .get(m.entry.as_str())
-                .and_then(|e| all.get(e.on(build.target).hook?))
-                .is_some_and(|sig| !side_fits(&scan.environment, sig));
+                .and_then(|e| all.get_key_value(e.on(build.target).hook?))
+                .is_some_and(|(h, sig)| !side_fits(&scan.environment, build.target, h, sig));
             let note = match (newer, build.target) {
                 (false, _) if client => ", on the client: a server-only mod can't have it".to_string(),
                 (false, _) => String::new(),
@@ -951,7 +950,7 @@ fn readme(
         let client: Vec<String> = c
             .hooks
             .keys()
-            .filter(|h| sigs.get(h.as_str()).is_some_and(|s| !side_fits(&scan.environment, s)))
+            .filter(|h| sigs.get(h.as_str()).is_some_and(|s| !side_fits(&scan.environment, build.target, h, s)))
             .map(|h| format!("`{h}`"))
             .collect();
         if !client.is_empty() {
@@ -1198,6 +1197,11 @@ mod tests {
 
     /// A jar whose one class calls `class.member()`.
     fn calling(class: &str, member: &str) -> Vec<u8> {
+        calling_on("*", class, member)
+    }
+
+    /// The same, of a mod for `environment`.
+    fn calling_on(environment: &str, class: &str, member: &str) -> Vec<u8> {
         use std::io::Write;
         let utf8 = |s: &str| [&[1u8][..], &(s.len() as u16).to_be_bytes(), s.as_bytes()].concat();
         let mut c = vec![0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 65, 0, 9];
@@ -1212,7 +1216,7 @@ mod tests {
         let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         let o = zip::write::SimpleFileOptions::default();
         z.start_file("fabric.mod.json", o).unwrap();
-        z.write_all(br#"{"id":"keys","name":"Keys","environment":"*"}"#).unwrap();
+        write!(z, r#"{{"id":"keys","name":"Keys","environment":"{environment}"}}"#).unwrap();
         z.start_file("keys/Main.class", o).unwrap();
         z.write_all(&c).unwrap();
         z.finish().unwrap().into_inner()
@@ -1397,6 +1401,40 @@ mod tests {
         let lib = file("src/lib.rs");
         assert!(lib.contains("fn player_logged_in(") && !lib.contains("fn command(") && !lib.contains("ClientHost"), "{lib}");
         assert!(file("README.md").contains("Code Hopper converted for `command` isn't in"));
+    }
+
+    #[test]
+    fn a_server_only_mod_gets_no_client_hooks_without_a_client_host() {
+        let library = Library::load(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../library"))).unwrap();
+        let lib = |target: Target, environment: &str, class: &str, member: &str| {
+            let source = Source {
+                title: "Keys",
+                url: "https://modrinth.com/mod/keys",
+                license: "MIT",
+                converted: None,
+                unconverted: None,
+                source_code: None,
+                build: builds::newest(target),
+                private: false,
+            };
+            let p = generate(&library, &source, &calling_on(environment, class, member)).unwrap();
+            String::from_utf8(p.files.into_iter().find(|(n, _)| n == "src/lib.rs").unwrap().1).unwrap()
+        };
+        let skull = ("net/minecraft/world/level/block/SkullBlock$Type", "getSerializedName");
+        let key = ("net/minecraft/util/context/ContextKey", "<init>");
+        let reload = ("net/minecraft/server/packs/resources/ResourceManagerReloadListener", "onResourceManagerReload");
+        for (target, (class, member), hook) in [
+            (Target::Horizon, skull, "create_skull_models"),
+            (Target::Sunrise, skull, "create_skull_models"),
+            (Target::Horizon, key, "register_entity_render_state_modifiers"),
+            (Target::Sunrise, reload, "client_resources_reloaded"),
+        ] {
+            let method = format!("fn {hook}(");
+            assert!(lib(target, "*", class, member).contains(&method), "{hook} on {}", target.name());
+            let server = lib(target, "server", class, member);
+            assert!(!server.contains(&method), "{server}");
+            assert!(server.contains("a server-only mod can't have it"), "{server}");
+        }
     }
 
     #[test]

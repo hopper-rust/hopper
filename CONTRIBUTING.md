@@ -140,6 +140,11 @@ When a new Sunrise SDK comes out (a release `sdk-<commit>` of sunrise-org/sunris
 writes for Horizon. Where Sunrise has its own way, the library entry's `[sunrise]` table and the
 generator write it; what Sunrise has no way for is kept as comments in a Sunrise project.
 
+After either one, run `scripts/update_client_hooks.py <Horizon's crates> <Sunrise's crates>` with the
+`crates` folder of each SDK's `api-source.tar.xz`. It refreshes `core/data/client_hooks.txt` and
+`core/data/sunrise/client_hooks.txt`: the client hooks whose signature has no `ClientHost`. The
+generator leaves those out of a server-only mod.
+
 After either update, `scripts/check_library.py` lists the entries that name something the new SDK no
 longer has: look each up in the SDK's source and fix it. Then run `scripts/generate_library.py` again with the new SDK sources, the Minecraft
 client jar and a NeoForge checkout (its `--help` says which folders). It rewrites `library/generated/`.
