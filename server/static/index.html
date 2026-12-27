@@ -397,6 +397,8 @@ const uses = (code) => "But it also uses code Hopper didn't read, from another m
   "). Check what a port needs in its place.";
 // Whether those mods and that code are all that keeps this one from being easy.
 function onlyOthers(r, on) {
+  // A mod stopped at its license was never read.
+  if (!r.scan) return false;
   const others = unknownMods(r).length || (r.scan.other_code || []).length;
   if (on.verdict !== "partial" || !others || on.mapped.some((m) => m.status === "missing")) return false;
   return on.mapped.length * 10 >= (on.mapped.length + r.scan.unknown.length + r.scan.unknown_mixins.length) * 9;
