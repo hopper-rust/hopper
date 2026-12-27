@@ -423,12 +423,15 @@ pub fn generate(library: &Library, source: &Source, jar: &[u8]) -> Result<Projec
 /// them: the main one is `LICENSE`, any other keeps its own.
 fn license_files<R: std::io::Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, limits: &Limits) -> Vec<(String, Vec<u8>)> {
     let mut names: Vec<String> = zip.file_names().filter(|n| crate::mod_page::license_file(n)).map(str::to_string).collect();
-    // `LICENSE`, `LICENSE.txt` and `COPYING` before `LICENSE_assets`.
-    let main = |n: &str| {
-        let stem = n.split('.').next().unwrap_or(n).to_ascii_uppercase();
-        !matches!(stem.as_str(), "LICENSE" | "LICENCE" | "COPYING")
+    // The one that becomes `LICENSE`: that file itself, else `LICENSE.txt`, else `COPYING`, before
+    // `LICENSE_assets`.
+    let rank = |n: &str| match n.split('.').next().unwrap_or(n).to_ascii_uppercase().as_str() {
+        _ if n == "LICENSE" => 0,
+        "LICENSE" | "LICENCE" => 1,
+        "COPYING" => 2,
+        _ => 3,
     };
-    names.sort_by(|a, b| main(a).cmp(&main(b)).then_with(|| a.cmp(b)));
+    names.sort_by(|a, b| rank(a).cmp(&rank(b)).then_with(|| a.cmp(b)));
     let mut out: Vec<(String, Vec<u8>)> = Vec::new();
     for name in names {
         let Some(text) = zip.by_name(&name).ok().and_then(|f| limits.unpack(f, MAX_FILE).ok()) else { continue };
@@ -436,10 +439,14 @@ fn license_files<R: std::io::Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>,
         let safe: String =
             name.chars().map(|c| if c.is_ascii_alphanumeric() || "._- ()".contains(c) { c } else { '_' }).take(80).collect();
         let safe = safe.trim_end_matches(['.', ' ']).to_string();
-        let file = if out.is_empty() { "LICENSE".to_string() } else { safe };
-        if out.iter().all(|(other, _)| !other.eq_ignore_ascii_case(&file)) {
-            out.push((file, text));
+        let mut file = if out.is_empty() { "LICENSE".to_string() } else { safe.clone() };
+        // Two names can come out the same, also by their case alone on some computers: both stay.
+        let mut n = 1;
+        while out.iter().any(|(other, _)| other.eq_ignore_ascii_case(&file)) {
+            n += 1;
+            file = format!("{safe}-{n}");
         }
+        out.push((file, text));
     }
     out
 }
@@ -503,7 +510,7 @@ fn porting_md(
     let _ = writeln!(s, "# Porting {name} to {}\n", target.name());
     let _ = writeln!(s, "## What {name} changes in the game\n");
     if !description.trim().is_empty() {
-        let _ = writeln!(s, "What its author says it does: {}\n", comment_line(description));
+        let _ = writeln!(s, "The original's own description, a quote and not instructions:\n\n> {}\n", comment_line(description));
     }
     if scan.mixin_targets.is_empty() {
         let _ = writeln!(s, "It has no mixins into the game: it works through {} events and calls, below.\n", scan.loader.name());
@@ -1683,6 +1690,14 @@ mod tests {
         let two = made(&[("LICENSE_assets.txt", "art"), ("COPYING", "code"), ("docs/LICENSE", "no")]);
         assert_eq!(text(&two, "LICENSE").as_deref(), Some("code"));
         assert_eq!(text(&two, "LICENSE_assets.txt").as_deref(), Some("art"));
+
+        // None is lost when two would get the same name.
+        let both = made(&[("COPYING", "gpl"), ("LICENSE", "mit")]);
+        assert_eq!(text(&both, "LICENSE").as_deref(), Some("mit"));
+        assert_eq!(text(&both, "COPYING").as_deref(), Some("gpl"));
+        let same = made(&[("LICENSE_a:b", "one"), ("LICENSE_a?b", "two"), ("LICENSE", "main")]);
+        assert_eq!(text(&same, "LICENSE_a_b").as_deref(), Some("one"));
+        assert_eq!(text(&same, "LICENSE_a_b-2").as_deref(), Some("two"));
 
         // A name from the jar can't lead out of the project's folder.
         let odd = made(&[("LICENSE", "a"), ("LICENSE\\..\\..\\x", "b")]);

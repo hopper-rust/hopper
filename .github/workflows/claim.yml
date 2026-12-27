@@ -17,6 +17,8 @@ jobs:
     concurrency:
       group: claim-${{ github.event.issue.number }}
       cancel-in-progress: false
+      # Each waits its turn: without this, a newer comment drops the one that is waiting.
+      queue: max
     if: >-
       !github.event.issue.pull_request && github.event.issue.state == 'open' &&
       github.event.comment.user.type == 'User' &&
@@ -34,7 +36,10 @@ jobs:
           issue="repos/$GITHUB_REPOSITORY/issues/$NUMBER"
           say() { gh api "$issue/comments" -f body="$1" --silent; }
           # Asked now, not taken from the event: someone may have claimed it since.
-          holders=$(gh api "$issue" --jq '[.assignees[].login] | join(" ")')
+          assignees() { gh api "$issue" --jq '[.assignees[].login] | join(" ")'; }
+          # It may have been closed since the comment.
+          [ "$(gh api "$issue" --jq .state)" = open ] || exit 0
+          holders=$(assignees)
           mine() { case " $holders " in *" $WHO "*) true ;; *) false ;; esac; }
 
           case "$command" in
@@ -56,7 +61,11 @@ jobs:
             /unclaim)
               if mine; then
                 gh api -X DELETE "$issue/assignees" -f "assignees[]=$WHO" --silent
-                say "@$WHO no longer has this one: it's free to \`/claim\`."
+                if [ -n "$(assignees)" ]; then
+                  say "@$WHO no longer has this one. Someone else is still on it."
+                else
+                  say "@$WHO no longer has this one: it's free to \`/claim\`."
+                fi
               fi
               ;;
           esac
