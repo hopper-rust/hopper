@@ -69,10 +69,10 @@ for path in files:
     errors += [f"{name}: {e}" for e in unknown_names(entry.get("to", {}), horizon_names)]
     errors += [f"{name}: [sunrise] {e}" for e in unknown_names(sunrise, sunrise_names)]
     # What `[to]` says is shown on Sunrise too, unless the entry says something else for it (`Entry::on`).
-    if not sunrise.keys() & {"hook", "host", "api"} and sunrise.get("status", entry.get("info", {}).get("status")) != "missing":
+    if not sunrise.keys() & {"hook", "host", "api", "rust"} and sunrise.get("status", entry.get("info", {}).get("status")) != "missing":
         errors += [f"{name}: {e}: add a [sunrise] table with what it becomes there"
                    for e in unknown_names(entry.get("to", {}), sunrise_names)]
-    if hook in hooks - sunrise_hooks and not sunrise.keys() & {"hook", "host", "api", "status"}:
+    if hook in hooks - sunrise_hooks and not sunrise.keys() & {"hook", "host", "api", "rust", "status"}:
         errors.append(f"{name}: Sunrise has no hook {hook}: add a [sunrise] table with what it becomes there, or its status")
     if "notes" not in sunrise:
         for word in sorted(horizon_only.intersection(re.findall(r"\w+", entry.get("info", {}).get("notes", "")))):
