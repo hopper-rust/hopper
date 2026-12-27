@@ -105,9 +105,10 @@ impl Finder {
     }
 }
 
-/// Whether the library maps `name` (`Class` or `Class#member`) by now.
-fn known(library: &Library, name: &str) -> bool {
+/// Whether the library maps `name` (`Class` or `Class#member`) by now, as a call or as a mixin's target.
+fn known(library: &Library, name: &str, mixin: bool) -> bool {
     match name.split_once('#') {
+        Some((class, member)) if mixin => !library.find_mixin(class, Some(member)).is_empty(),
         Some((class, member)) => !library.find(class, Some(member)).is_empty(),
         None => library.entries.iter().any(|e| e.keys().any(|(c, m)| c == name && m.is_none())),
     }
@@ -122,8 +123,9 @@ pub fn page_data(library: &Library) -> Vec<u8> {
     easy.sort_by_key(|m| std::cmp::Reverse(m.downloads));
     let mut partial: Vec<&Mod> = s.mods.iter().filter(|m| m.verdict == "partial").collect();
     closest(&mut partial);
-    let wanted = |list: &[(String, u32)]| -> Vec<Value> {
-        list.iter().filter(|(name, _)| !known(library, name)).take(WANTED).map(|(name, mods)| json!([name, mods])).collect()
+    let wanted = |list: &[(String, u32)], mixin: bool| -> Vec<Value> {
+        let unknown = list.iter().filter(|(name, _)| !known(library, name, mixin));
+        unknown.take(WANTED).map(|(name, mods)| json!([name, mods])).collect()
     };
     // An entry can get a Horizon API (and move) after the survey ran.
     let still_missing = |id: &str| library.entries.iter().any(|e| e.id == id && e.info.status == Status::Missing);
@@ -133,8 +135,8 @@ pub fn page_data(library: &Library) -> Vec<u8> {
         "verdicts": s.verdicts,
         "easy": easy.iter().take(READY).collect::<Vec<_>>(),
         "partial": partial.iter().take(READY).collect::<Vec<_>>(),
-        "members": wanted(&s.unknown_members),
-        "mixins": wanted(&s.unknown_mixins),
+        "members": wanted(&s.unknown_members, false),
+        "mixins": wanted(&s.unknown_mixins, true),
         "missing": missing,
     });
     serde_json::to_vec(&out).unwrap_or_default()
@@ -185,7 +187,7 @@ mod tests {
         assert!(data["easy"].as_array().is_some_and(|l| !l.is_empty()));
         for list in ["members", "mixins"] {
             for item in data[list].as_array().unwrap() {
-                assert!(!known(&library, item[0].as_str().unwrap()), "{item}");
+                assert!(!known(&library, item[0].as_str().unwrap(), list == "mixins"), "{item}");
             }
         }
         let missing = data["missing"].as_array().unwrap();

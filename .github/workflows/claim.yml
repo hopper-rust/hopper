@@ -1,0 +1,71 @@
+name: Claim
+
+# A comment of `/claim` on an open issue assigns it to whoever wrote it; `/unclaim` gives it up.
+# Anyone can comment, so nothing from the comment or the issue is ever pasted into a script: the
+# login and the number come in through env, and the comment is only compared, in `if`.
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  issues: write
+
+jobs:
+  claim:
+    # One claim at a time per issue, so two people can't both get it. On the job, so that other
+    # comments, whose job is skipped, don't take a waiting claim's place.
+    concurrency:
+      group: claim-${{ github.event.issue.number }}
+      cancel-in-progress: false
+      # Each waits its turn: without this, a newer comment drops the one that is waiting.
+      queue: max
+    if: >-
+      !github.event.issue.pull_request && github.event.issue.state == 'open' &&
+      github.event.comment.user.type == 'User' &&
+      (startsWith(github.event.comment.body, '/claim') || startsWith(github.event.comment.body, '/unclaim'))
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.issue.number }}
+          WHO: ${{ github.event.comment.user.login }}
+          BODY: ${{ github.event.comment.body }}
+        run: |
+          # The first line alone is the command: `/claimed` and `/claim it for me?` aren't.
+          command=$(printf '%s\n' "$BODY" | head -n 1 | sed 's/[[:space:]]*$//')
+          issue="repos/$GITHUB_REPOSITORY/issues/$NUMBER"
+          say() { gh api "$issue/comments" -f body="$1" --silent; }
+          # Asked now, not taken from the event: someone may have claimed it since.
+          assignees() { gh api "$issue" --jq '[.assignees[].login] | join(" ")'; }
+          # It may have been closed since the comment.
+          [ "$(gh api "$issue" --jq .state)" = open ] || exit 0
+          holders=$(assignees)
+          mine() { case " $holders " in *" $WHO "*) true ;; *) false ;; esac; }
+
+          case "$command" in
+            /claim)
+              if mine; then
+                say "@$WHO, this one is already yours."
+              elif [ -n "$holders" ]; then
+                say "@$WHO, someone is already working on this one. See the [other open issues](https://github.com/$GITHUB_REPOSITORY/issues?q=is%3Aopen+is%3Aissue+no%3Aassignee)."
+              else
+                # GitHub drops an assignee it can't set without an error, so read the answer.
+                got=$(gh api "$issue/assignees" -f "assignees[]=$WHO" --jq '[.assignees[].login] | join(" ")')
+                if [ -n "$got" ]; then
+                  say "@$WHO, it's yours. [CONTRIBUTING.md](https://github.com/$GITHUB_REPOSITORY/blob/main/CONTRIBUTING.md) says how to start. If you can't finish it, comment \`/unclaim\`."
+                else
+                  say "@$WHO, GitHub didn't let me assign you. A maintainer can do it by hand."
+                fi
+              fi
+              ;;
+            /unclaim)
+              if mine; then
+                gh api -X DELETE "$issue/assignees" -f "assignees[]=$WHO" --silent
+                if [ -n "$(assignees)" ]; then
+                  say "@$WHO no longer has this one. Someone else is still on it."
+                else
+                  say "@$WHO no longer has this one: it's free to \`/claim\`."
+                fi
+              fi
+              ;;
+          esac

@@ -132,6 +132,9 @@ pub struct Scan {
     pub unknown: Vec<Unknown>,
     /// Mixin targets the library doesn't know: `Class#method`.
     pub unknown_mixins: Vec<String>,
+    /// Every mixin target in the game, known to the library or not: what the mod changes. `Class#method`.
+    #[serde(skip)]
+    pub mixin_targets: Vec<String>,
     /// Mixins into another mod's classes (or the mod's own): compatibility patches, needed only next to
     /// that other mod, so they don't count towards the verdict. `Class#method`.
     pub compat_mixins: Vec<String>,
@@ -766,7 +769,8 @@ fn scan_within(library: &Library, jar: &[u8], limits: &Limits) -> Result<Scan, C
             continue;
         }
         let member = (!method.is_empty()).then_some(method.as_str());
-        let found = library.find(class, member);
+        scan.mixin_targets.push(if method.is_empty() { class.clone() } else { format!("{class}#{method}") });
+        let found = library.find_mixin(class, member);
         if found.is_empty() {
             scan.unknown_mixins.push(if method.is_empty() { class.clone() } else { format!("{class}#{method}") });
         }
@@ -785,7 +789,7 @@ fn scan_within(library: &Library, jar: &[u8], limits: &Limits) -> Result<Scan, C
     Ok(scan)
 }
 
-fn row(e: &library::Entry, r: &Ref, via: &'static str) -> Mapped {
+pub(crate) fn row(e: &library::Entry, r: &Ref, via: &'static str) -> Mapped {
     let fabric = match &r.member {
         Some(m) => format!("{}#{m}", r.class),
         None => r.class.clone(),
@@ -857,6 +861,10 @@ fn judge(scan: &Scan, mapped: &[Mapped], game: Target) -> (Overall, String) {
         if scan.requires.iter().any(|r| !r.known) {
             summary += " It can't run without another mod Hopper doesn't check, so it isn't easy.";
             Overall::Partial
+        } else if !scan.mixin_targets.is_empty() && scan.unknown_mixins.len() == scan.mixin_targets.len() {
+            // Its changes to the game are often all a mod is for, however many names around them are known.
+            summary += " Hopper knows none of the changes it makes to the game itself, so it isn't easy.";
+            Overall::Partial
         } else if !scan.other_code.is_empty() {
             let names: Vec<&str> = scan.other_code.iter().take(3).map(|o| o.package.as_str()).collect();
             let more = if scan.other_code.len() > names.len() { " and more" } else { "" };
@@ -882,6 +890,29 @@ fn judge(scan: &Scan, mapped: &[Mapped], game: Target) -> (Overall, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mod_whose_game_changes_are_all_unknown_is_not_easy() {
+        let judged = |targets: &[&str], unknown: &[&str]| {
+            let text = |l: &[&str]| l.iter().map(|s| s.to_string()).collect();
+            let scan = Scan { mixin_targets: text(targets), unknown_mixins: text(unknown), ..Scan::default() };
+            let known = Mapped {
+                entry: "a".into(),
+                fabric: "a".into(),
+                horizon: "a".into(),
+                status: Status::Direct,
+                minor: false,
+                notes: String::new(),
+                via: "call",
+                seen_in: Vec::new(),
+            };
+            judge(&scan, &vec![known; 20], Target::Horizon).0
+        };
+        assert_eq!(judged(&["a.B#c"], &["a.B#c"]), Overall::Partial);
+        // One known change is enough, and a mod without mixins has none to know.
+        assert_eq!(judged(&["a.B#c", "a.B#d"], &["a.B#c"]), Overall::Easy);
+        assert_eq!(judged(&[], &[]), Overall::Easy);
+    }
 
     #[test]
     fn mixins_into_other_mods_are_compatibility() {

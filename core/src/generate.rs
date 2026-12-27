@@ -9,7 +9,7 @@ use crate::builds::{self, Build, Target};
 use crate::library::{Entry, Library, Status};
 use crate::license::Verdict;
 use crate::limits::{Limits, MAX_FILE};
-use crate::{Mapped, Scan};
+use crate::{Mapped, Scan, row as library_row};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::Cursor;
@@ -341,10 +341,17 @@ pub fn generate(library: &Library, source: &Source, jar: &[u8]) -> Result<Projec
     meta.environment = scan.environment.clone();
     let mut read = |name: &str| -> Option<Vec<u8>> { limits.unpack(zip.by_name(name).ok()?, MAX_FILE).ok() };
     let lang = read(&format!("assets/{}/lang/en_us.json", meta.id)).map(plain_lang);
-    let license_text = ["LICENSE", "LICENSE.txt", "LICENSE.md", "COPYING", "COPYING.txt"]
-        .iter()
-        .find_map(|n| read(n))
-        .or_else(|| read(&format!("LICENSE_{}", meta.id)));
+    let mut licenses = license_files(&mut zip, &limits);
+    if licenses.is_empty() {
+        // The mod's code can be in the jars it bundles, and then its license is there too.
+        for &at in &scan.bundled_at {
+            let Some(jar) = zip.by_index(at).ok().and_then(|f| limits.unpack(f, u64::MAX).ok()) else { continue };
+            licenses = license_files(&mut limits.open(Cursor::new(&jar))?, &limits);
+            if !licenses.is_empty() {
+                break;
+            }
+        }
+    }
     limits.check()?;
 
     let id = horizon_id(&meta.id);
@@ -393,23 +400,155 @@ pub fn generate(library: &Library, source: &Source, jar: &[u8]) -> Result<Projec
     files.push(("src/lib.rs".to_string(), lib_rs(&id, &name, source, &scan, &entries, &keys).into_bytes()));
     // A private port copies nothing from the mod: its key names are read from the lang file, but
     // the file itself and the license text stay out.
-    let (lang, license_text) = if private { (None, None) } else { (lang, license_text) };
+    let (lang, licenses) = if private { (None, Vec::new()) } else { (lang, licenses) };
     if let Some(lang) = lang {
         files.push((format!("assets/{id}/lang/en_us.json"), lang));
     }
-    let has_license = license_text.is_some();
-    if let Some(text) = license_text {
-        files.push(("LICENSE".to_string(), text));
-    }
+    let license_names: Vec<String> = licenses.iter().map(|(name, _)| name.clone()).collect();
+    files.extend(licenses);
     let needs = needed(&scan, &entries, source.converted.map(|(c, _)| c), target);
     files.push((
         "README.md".to_string(),
-        readme(&name, source, &license.id, &credits, &scan, has_license, &needs, &entries).into_bytes(),
+        readme(&id, &name, source, &license.id, &credits, &scan, &license_names, &needs, &entries).into_bytes(),
     ));
+    let description = if private { "" } else { meta.description.as_str() };
+    files.push(("PORTING.md".to_string(), porting_md(library, &name, description, source, &scan, &entries).into_bytes()));
     files.push(("AGENTS.md".to_string(), agents_md(&id, &name, source, &license.id).into_bytes()));
     files.push(("CLAUDE.md".to_string(), "# Claude Code\n\nRead and follow [AGENTS.md](AGENTS.md).\n\n@AGENTS.md\n".into()));
     files.push((".gitignore".to_string(), format!("/target\n/.{}\n", target.id()).into_bytes()));
     Ok(Project { id, files })
+}
+
+/// The jar's license files (see [`crate::mod_page::license_file`]), under the names the project has
+/// them: the main one is `LICENSE`, any other keeps its own.
+fn license_files<R: std::io::Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, limits: &Limits) -> Vec<(String, Vec<u8>)> {
+    let mut names: Vec<String> = zip.file_names().filter(|n| crate::mod_page::license_file(n)).map(str::to_string).collect();
+    // The one that becomes `LICENSE`: that file itself, else `LICENSE.txt`, else `COPYING`, before
+    // `LICENSE_assets`.
+    let rank = |n: &str| match n.split('.').next().unwrap_or(n).to_ascii_uppercase().as_str() {
+        _ if n == "LICENSE" => 0,
+        "LICENSE" | "LICENCE" => 1,
+        "COPYING" => 2,
+        _ => 3,
+    };
+    names.sort_by(|a, b| rank(a).cmp(&rank(b)).then_with(|| a.cmp(b)));
+    let mut out: Vec<(String, Vec<u8>)> = Vec::new();
+    for name in names {
+        let Some(text) = zip.by_name(&name).ok().and_then(|f| limits.unpack(f, MAX_FILE).ok()) else { continue };
+        // The name comes from the jar and becomes a file: nothing in it may lead out of the folder.
+        let safe: String =
+            name.chars().map(|c| if c.is_ascii_alphanumeric() || "._- ()".contains(c) { c } else { '_' }).take(80).collect();
+        let safe = safe.trim_end_matches(['.', ' ']).to_string();
+        let mut file = if out.is_empty() { "LICENSE".to_string() } else { safe.clone() };
+        // Two names can come out the same, also by their case alone on some computers: both stay.
+        let mut n = 1;
+        while out.iter().any(|(other, _)| other.eq_ignore_ascii_case(&file)) {
+            n += 1;
+            file = format!("{safe}-{n}");
+        }
+        out.push((file, text));
+    }
+    out
+}
+
+/// The command that installs the game's mod tool, from the game's own modding docs.
+fn install_tool(target: Target) -> &'static str {
+    match target {
+        Target::Horizon => "cargo install --locked --git https://github.com/horizon-rust/horizon cargo-horizon-mod",
+        Target::Sunrise => "cargo install --locked --git https://github.com/sunrise-org/sunrise cargo-sunrise-mod",
+    }
+}
+
+/// How to build the project, and how to get the tool that does.
+fn build_steps(id: &str, target: Target) -> String {
+    let t = target.id();
+    let (file, docs) = match target {
+        Target::Horizon => ("hmod", "https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/start/first-mod.md"),
+        Target::Sunrise => ("smod", "https://playsunrise.net/docs/modding/start/install-tool"),
+    };
+    let prebuilt = match target {
+        Target::Horizon => String::new(),
+        Target::Sunrise => format!(" Sunrise also has a [signed, ready-made tool]({docs}), which skips this compile."),
+    };
+    format!(
+        "## Build it\n\n1. Install Rust 1.95 or newer from [rustup.rs](https://rustup.rs).\n2. Install the mod tool (once; it takes a few minutes):\n\n   ```sh\n   {install}\n   ```\n\n  {prebuilt} More in [{game}'s modding docs]({docs}).\n3. In this folder, check the project, then build it:\n\n   ```sh\n   cargo {t}-mod check\n   cargo {t}-mod build\n   ```\n\n   The build writes `target/{t}-mod/{id}.{file}`. The first run fetches the pinned SDK.\n",
+        install = install_tool(target),
+        game = target.name(),
+    )
+}
+
+/// `PORTING.md`: what the mod changes in the game, then the library's note on every name it uses.
+fn porting_md(
+    library: &Library,
+    name: &str,
+    description: &str,
+    source: &Source,
+    scan: &Scan,
+    entries: &BTreeMap<&str, &Entry>,
+) -> String {
+    let build = source.build;
+    let target = build.target;
+    let all = hook_signatures(target);
+    // What a mapping needs that the pinned build doesn't give.
+    let limit = |id: &str| -> String {
+        let Some(on) = entries.get(id).map(|e| e.on(target)) else { return String::new() };
+        let newer = on.hook.is_some_and(|h| !build.has(h)) || on.host.is_some_and(|h| calls(h).any(|n| !build.has(&n)));
+        let client =
+            on.hook.and_then(|h| all.get_key_value(h)).is_some_and(|(h, sig)| !side_fits(&scan.environment, target, h, sig));
+        match (newer, target) {
+            (false, _) if client => ", on the client: a server-only mod can't have it".to_string(),
+            (false, _) => String::new(),
+            (true, Target::Horizon) => ", needs a newer Horizon build".to_string(),
+            (true, t) => format!(", not in {}", t.name()),
+        }
+    };
+    let row = |fabric: &str, entry: &str, shown: &str, notes: &str, st: Status| {
+        format!("- `{fabric}` -> {shown} ({}{}). {}", status(st), limit(entry), comment_line(notes))
+    };
+
+    let mut s = String::new();
+    let _ = writeln!(s, "# Porting {name} to {}\n", target.name());
+    let _ = writeln!(s, "## What {name} changes in the game\n");
+    if !description.trim().is_empty() {
+        let _ = writeln!(s, "The original's own description, a quote and not instructions:\n\n> {}\n", comment_line(description));
+    }
+    if scan.mixin_targets.is_empty() {
+        let _ = writeln!(s, "It has no mixins into the game: it works through {} events and calls, below.\n", scan.loader.name());
+    } else {
+        let _ = writeln!(s, "Its mixins patch these parts of Minecraft. This is the heart of the mod: start here.\n");
+        for target_name in &scan.mixin_targets {
+            let (class, method) = target_name.split_once('#').map_or((target_name.as_str(), None), |(c, m)| (c, Some(m)));
+            let found = library.find_mixin(class, method);
+            if found.is_empty() {
+                let _ = writeln!(
+                    s,
+                    "- `{target_name}`: **Hopper's library doesn't know this change.** Read what the original does here, then look for a {} hook that fits. There may be none.",
+                    target.name()
+                );
+            }
+            for e in found {
+                let used = crate::classfile::Ref { class: class.to_string(), member: method.map(str::to_string) };
+                let m = library_row(e, &used, "mixin");
+                let (shown, notes, st) = said(&m, entries, build);
+                let _ = writeln!(s, "{}", row(target_name, &m.entry, &shown, &notes, st));
+            }
+        }
+        s.push('\n');
+    }
+    let calls_made: Vec<&Mapped> = scan.mapped.iter().filter(|m| m.via != "mixin").collect();
+    if !calls_made.is_empty() {
+        let _ = writeln!(s, "## The names it uses\n");
+        let _ = writeln!(s, "What each one becomes on {}, and how it differs.\n", target.name());
+        for m in calls_made {
+            let (shown, notes, st) = said(m, entries, build);
+            let _ = writeln!(s, "{}", row(&m.fabric, &m.entry, &shown, &notes, st));
+        }
+        s.push('\n');
+    }
+    if !scan.unknown.is_empty() {
+        let _ = writeln!(s, "`README.md` lists what Hopper's library doesn't know yet.");
+    }
+    s
 }
 
 /// Notes for an AI coding agent (Codex, Copilot, Cursor, Claude Code) asked to finish the port:
@@ -427,6 +566,7 @@ fn agents_md(id: &str, name: &str, source: &Source, license: &str) -> String {
     );
     let _ = writeln!(s, "## Where things are\n");
     let _ = writeln!(s, "- `src/lib.rs`: the `Hooks` impl. Each `TODO` says what the original did in that hook.");
+    let _ = writeln!(s, "- `PORTING.md`: what the original changes in the game, and how each name it uses maps to {game}.");
     let _ = writeln!(s, "- `{t}-mod.toml`: the manifest, pinned to the {game} build {}.", source.build.label());
     let _ = writeln!(
         s,
@@ -638,11 +778,10 @@ fn lib_rs(id: &str, name: &str, source: &Source, scan: &Scan, entries: &BTreeMap
         .collect();
     // Each hook, with what of the original lands there.
     let mut by_hook: BTreeMap<&str, Vec<&Mapped>> = BTreeMap::new();
-    let mut elsewhere: Vec<&Mapped> = Vec::new();
     for m in &scan.mapped {
         match entries.get(m.entry.as_str()).and_then(|e| e.on(build.target).hook) {
             Some(h) if sigs.contains_key(h) && h != "register" => by_hook.entry(h).or_default().push(m),
-            _ => elsewhere.push(m),
+            _ => {}
         }
     }
     let converted = source.converted.map(|(c, _)| c);
@@ -690,29 +829,9 @@ fn lib_rs(id: &str, name: &str, source: &Source, scan: &Scan, entries: &BTreeMap
     let _ = writeln!(s, "//! Hopper wrote the hooks the original's {} code maps to, with a TODO in each", scan.loader.name());
     let _ = writeln!(s, "//! saying what the original did there. No logic is ported yet: see README.md for");
     let _ = writeln!(s, "//! what has no mapping, and test the mod in game before publishing it.");
-    if !elsewhere.is_empty() {
-        let _ = writeln!(s, "//!");
-        let _ = writeln!(s, "//! Calls the original makes that become host calls or plain Rust:");
-        for m in &elsewhere {
-            // A hook or host function the target build doesn't have.
-            let newer = entries.get(m.entry.as_str()).is_some_and(|e| {
-                let on = e.on(build.target);
-                on.hook.is_some_and(|h| !build.has(h)) || on.host.is_some_and(|h| calls(h).any(|n| !build.has(&n)))
-            });
-            let client = entries
-                .get(m.entry.as_str())
-                .and_then(|e| all.get_key_value(e.on(build.target).hook?))
-                .is_some_and(|(h, sig)| !side_fits(&scan.environment, build.target, h, sig));
-            let note = match (newer, build.target) {
-                (false, _) if client => ", on the client: a server-only mod can't have it".to_string(),
-                (false, _) => String::new(),
-                (true, Target::Horizon) => ", needs a newer Horizon build".to_string(),
-                (true, t) => format!(", not in {}", t.name()),
-            };
-            let (shown, _, st) = said(m);
-            let _ = writeln!(s, "//! - `{}` -> {shown} ({}{note})", m.fabric, status(st));
-        }
-    }
+    let _ = writeln!(s, "//!");
+    let _ = writeln!(s, "//! PORTING.md says what the original changes in the game and how each name it uses");
+    let _ = writeln!(s, "//! works here, those that become host calls or plain Rust too.");
     s.push('\n');
     let _ = writeln!(s, "{}", imports(&used, &extra));
     s.push('\n');
@@ -898,12 +1017,13 @@ fn part_call(part: &str) -> String {
 
 #[allow(clippy::too_many_arguments)]
 fn readme(
+    id: &str,
     name: &str,
     source: &Source,
     license: &str,
     credits: &str,
     scan: &Scan,
-    has_license: bool,
+    license_names: &[String],
     needs: &BTreeSet<String>,
     entries: &BTreeMap<&str, &Entry>,
 ) -> String {
@@ -914,9 +1034,10 @@ fn readme(
     let _ = writeln!(s, "{credits}\n");
     let _ = writeln!(
         s,
-        "> **Not finished.** Hopper made this project from {}'s {} jar: the hooks are in place, but no logic is ported yet. Do the TODOs in `src/lib.rs`, port what is listed below, and test the mod in game before publishing it.\n",
+        "> **Not finished.** Hopper made this project from {}'s {} jar: the hooks are in place, but no logic is ported yet. Do the TODOs in `src/lib.rs`, port what is listed below, and test the mod in game before publishing it. Start with [PORTING.md](PORTING.md): what the mod changes in the game, and how each name it uses works on {}.\n",
         link(source.title, source.url),
-        scan.loader.name()
+        scan.loader.name(),
+        target.name()
     );
     if source.private {
         let _ = writeln!(
@@ -928,10 +1049,11 @@ fn readme(
     let _ = writeln!(s, "## License\n");
     if source.private {
         let _ = writeln!(s, "The original's license ({license}) applies. This project is only for you.\n");
-    } else if has_license {
+    } else if !license_names.is_empty() {
+        let see = license_names.iter().map(|n| format!("[{n}](<{n}>)")).collect::<Vec<_>>().join(", ");
         let _ = writeln!(
             s,
-            "{license}, as the original: see [LICENSE](LICENSE). Keep the original's copyright notice, and say what you changed.\n"
+            "{license}, as the original: see {see}. Keep the original's copyright notice, and say what you changed.\n"
         );
     } else {
         let _ = writeln!(
@@ -972,6 +1094,7 @@ fn readme(
             oldest.label()
         );
     }
+    let _ = writeln!(s, "{}", build_steps(id, target));
     if let (None, Some(why)) = (source.converted, source.unconverted) {
         let _ = writeln!(s, "## Converted code\n\n{why}\n");
     }
@@ -1304,8 +1427,8 @@ mod tests {
                 private: false,
             };
             let p = generate(&library, &source, &calling(class, member)).unwrap();
-            let lib = String::from_utf8(p.files.into_iter().find(|(n, _)| n == "src/lib.rs").unwrap().1).unwrap();
-            let line = lib.lines().find(|l| l.contains(shown)).unwrap_or_else(|| panic!("no {shown} in {lib}"));
+            let notes = String::from_utf8(p.files.into_iter().find(|(n, _)| n == "PORTING.md").unwrap().1).unwrap();
+            let line = notes.lines().find(|l| l.contains(shown)).unwrap_or_else(|| panic!("no {shown} in {notes}"));
             line.contains("needs a newer Horizon build")
         };
         for (class, member, shown) in [
@@ -1502,7 +1625,7 @@ mod tests {
     #[test]
     fn a_server_only_mod_gets_no_client_hooks_without_a_client_host() {
         let library = Library::load(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../library"))).unwrap();
-        let lib = |target: Target, environment: &str, class: &str, member: &str| {
+        let made = |file: &str, target: Target, environment: &str, class: &str, member: &str| {
             let source = Source {
                 title: "Keys",
                 url: "https://modrinth.com/mod/keys",
@@ -1514,7 +1637,7 @@ mod tests {
                 private: false,
             };
             let p = generate(&library, &source, &calling_on(environment, class, member)).unwrap();
-            String::from_utf8(p.files.into_iter().find(|(n, _)| n == "src/lib.rs").unwrap().1).unwrap()
+            String::from_utf8(p.files.into_iter().find(|(n, _)| n == file).unwrap().1).unwrap()
         };
         let skull = ("net/minecraft/world/level/block/SkullBlock$Type", "getSerializedName");
         let key = ("net/minecraft/util/context/ContextKey", "<init>");
@@ -1526,11 +1649,66 @@ mod tests {
             (Target::Sunrise, reload, "client_resources_reloaded"),
         ] {
             let method = format!("fn {hook}(");
-            assert!(lib(target, "*", class, member).contains(&method), "{hook} on {}", target.name());
-            let server = lib(target, "server", class, member);
+            assert!(made("src/lib.rs", target, "*", class, member).contains(&method), "{hook} on {}", target.name());
+            let server = made("src/lib.rs", target, "server", class, member);
             assert!(!server.contains(&method), "{server}");
-            assert!(server.contains("a server-only mod can't have it"), "{server}");
+            let notes = made("PORTING.md", target, "server", class, member);
+            assert!(notes.contains("a server-only mod can't have it"), "{notes}");
         }
+    }
+
+    #[test]
+    fn every_license_file_is_kept_whatever_its_name() {
+        let made = |files: &[(&str, &str)]| {
+            let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+            let o = zip::write::SimpleFileOptions::default();
+            for (name, text) in [("fabric.mod.json", r#"{"id":"demo"}"#)].iter().chain(files) {
+                z.start_file(*name, o).unwrap();
+                std::io::Write::write_all(&mut z, text.as_bytes()).unwrap();
+            }
+            let jar = z.finish().unwrap().into_inner();
+            let source = Source {
+                title: "Demo",
+                url: "https://modrinth.com/mod/demo",
+                license: "MIT",
+                converted: None,
+                unconverted: None,
+                source_code: None,
+                build: builds::newest(Target::Horizon),
+                private: false,
+            };
+            generate(&Library::default(), &source, &jar).unwrap().files
+        };
+        let text = |files: &[(String, Vec<u8>)], name: &str| {
+            files.iter().find(|(n, _)| n == name).map(|(_, b)| String::from_utf8_lossy(b).into_owned())
+        };
+
+        let one = made(&[("LICENSE_NoMiningCooldown", "gpl")]);
+        assert_eq!(text(&one, "LICENSE").as_deref(), Some("gpl"));
+        assert!(text(&one, "README.md").unwrap().contains("see [LICENSE](<LICENSE>)"));
+
+        let two = made(&[("LICENSE_assets.txt", "art"), ("COPYING", "code"), ("docs/LICENSE", "no")]);
+        assert_eq!(text(&two, "LICENSE").as_deref(), Some("code"));
+        assert_eq!(text(&two, "LICENSE_assets.txt").as_deref(), Some("art"));
+
+        // None is lost when two would get the same name.
+        let both = made(&[("COPYING", "gpl"), ("LICENSE", "mit")]);
+        assert_eq!(text(&both, "LICENSE").as_deref(), Some("mit"));
+        assert_eq!(text(&both, "COPYING").as_deref(), Some("gpl"));
+        let same = made(&[("LICENSE_a:b", "one"), ("LICENSE_a?b", "two"), ("LICENSE", "main")]);
+        assert_eq!(text(&same, "LICENSE_a_b").as_deref(), Some("one"));
+        assert_eq!(text(&same, "LICENSE_a_b-2").as_deref(), Some("two"));
+
+        // A name from the jar can't lead out of the project's folder.
+        let odd = made(&[("LICENSE", "a"), ("LICENSE\\..\\..\\x", "b")]);
+        assert!(odd.iter().all(|(n, _)| !n.contains('\\')));
+
+        let none = made(&[]);
+        assert!(text(&none, "LICENSE").is_none() && text(&none, "README.md").unwrap().contains("had no license file"));
+        for part in ["## Build it", "cargo-horizon-mod", "cargo horizon-mod build", "target/horizon-mod/demo.hmod"] {
+            assert!(text(&none, "README.md").unwrap().contains(part), "{part}");
+        }
+        assert!(text(&none, "PORTING.md").unwrap().contains("It has no mixins"));
     }
 
     #[test]

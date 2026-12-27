@@ -9,6 +9,9 @@ There are three ways to help, from easiest to hardest:
 2. [Add a converter rule](#2-converter-rules): Rust, with a test.
 3. [Other code](#3-other-code): open an issue first.
 
+**Taking an open issue:** comment `/claim` on it and it's assigned to you, so two people don't do the
+same work. Comment `/unclaim` if you can't finish it.
+
 Before you start, read the [rules](#rules-for-every-contribution) at the bottom. PRs that break them
 are closed, however good the rest is.
 
