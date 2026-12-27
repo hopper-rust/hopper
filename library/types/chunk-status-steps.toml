@@ -9,5 +9,9 @@ api = "mod_api::VanillaStages"
 
 [info]
 status = "partial"
-notes = "The steps before FULL can't be seen or waited for: chunk.status(host) only knows Full. To act during generation, use a feature, a structure type or a chunk generator, whose vanilla_stages() says which vanilla steps still run; to act on a finished chunk, the chunk_load hook."
+notes = "The steps of a chunk of the world before FULL can't be seen or waited for: chunk.status(host) only knows Full. To act during generation, use a feature, a structure type or a chunk generator, whose vanilla_stages() says which vanilla steps still run; to act on a finished chunk, the chunk_load hook."
 since_api = "0.2"
+
+[sunrise]
+api = "mod_api::GenerationStage"
+notes = "A chunk of the world only shows Full in chunk.status(host). To see a step, server side, level.detached_generator(host) and its generate_chunk([x, z], stage) make a chunk in memory up to GenerationStage::Biomes, Noise, Surface, Carvers, Features or Light, and leave the world alone. To act during generation, use a feature, a structure type or a chunk generator, whose vanilla_stages() says which vanilla steps still run; to act on a finished chunk, the chunk_load hook."
