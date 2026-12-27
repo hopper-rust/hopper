@@ -1,0 +1,16 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.world.level.chunk.ProtoChunk"
+aliases = ["net.minecraft.world.level.chunk.ProtoChunk#<init>"]
+
+[to]
+api = "mod_api::ChunkAccess"
+
+[info]
+status = "partial"
+notes = "A half-made chunk is only seen from inside world generation: ChunkAccess in a chunk generator, FeatureContext in a feature, PieceContext in a structure piece. Server side, level.generate_chunk(host, [x, z], None) makes a whole new chunk in memory and leaves the world alone, but it can't stop at a step."
+since_api = "0.2"
+
+[sunrise]
+api = "LevelRef::detached_generator"
+notes = "Inside world generation: ChunkAccess in a chunk generator, FeatureContext in a feature, PieceContext in a structure piece. To make one yourself, server side, level.detached_generator(host) and its generate_chunk([x, z], stage): a chunk in memory, made up to GenerationStage::Biomes, Noise, Surface, Carvers, Features or Light. The world is left alone."
