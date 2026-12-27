@@ -16,6 +16,11 @@ One TOML file per mapping. The folder says what kind of thing it maps:
 
 Name the file after the Fabric side, in kebab case: `events/hud-render-callback.toml`. NeoForge entries start with `neoforge-`: `events/neoforge-client-tick-post.toml`. Minecraft's own classes are the same on both loaders since 26.1, so they need one entry, not one per loader.
 
+## Which entry answers
+
+An entry for one member answers before one for its whole class. A mixin changes a method, so only an
+entry that names that method answers for it: an entry for the class doesn't, unless it says `missing`.
+
 ## Generated entries
 
 Most entries in `generated/` come from what Horizon's and Sunrise's SDKs say about themselves: each hook names the NeoForge event it matches, and many host functions cite the Minecraft method they stand for. `scripts/generate_library.py` turns those into entries, keeping only names it finds in the real Minecraft 26.x client jar or NeoForge's source, and only when the function is named after the method (a description that mentions a method in passing is no mapping). It only writes what the SDK says outright: a method no Horizon function cites gets no entry, since not mentioning it is no proof Horizon can't do it. Their notes are the SDK's own first sentence.

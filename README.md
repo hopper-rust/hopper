@@ -29,6 +29,10 @@
   <a href="https://usehopper.dev"><img src="https://img.shields.io/badge/Check%20a%20mod-usehopper.dev-d2602a?style=for-the-badge" alt="Check a mod on usehopper.dev"></a>
 </p>
 
+<p align="center">
+  <img src="assets/screenshot.png" alt="The result of checking Mouse Tweaks: its license allows porting, the verdict is Easy, and a starter project can be downloaded" width="700">
+</p>
+
 <p align="center"><sub>Hopper is not an official Horizon or Sunrise project. It is made by mod authors, for mod authors, and is not endorsed by the Horizon or Sunrise teams.</sub></p>
 
 <h2 align="center">What it does</h2>
