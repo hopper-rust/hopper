@@ -9,5 +9,8 @@ api = "LevelRef::biome_at"
 
 [info]
 status = "partial"
-notes = "Server side: level.biome_at(host, pos) answers for loaded chunks; there is no call that works the biome out for a place not made yet."
+notes = "Server side: level.biome_at(host, pos) answers for loaded chunks; for a place not made yet, level.generate_chunk(host, [x, z], None) makes a chunk's sections with their biomes, without touching the world, and host.terrain_surface(dimension, &[(x, z)]) gives the surface biome of a column."
 since_api = "0.2"
+
+[sunrise]
+notes = "Server side: level.biome_at(host, pos) answers for loaded chunks. For a place not made yet, take level.detached_generator(host) and call generate_chunk([x, z], GenerationStage::Biomes) on it: a chunk with only its biomes, without touching the world."
