@@ -343,7 +343,7 @@ pub fn generate(library: &Library, source: &Source, jar: &[u8]) -> Result<Projec
     meta.environment = scan.environment.clone();
     let own_code = !crate::mod_page::classes(jar)?.is_empty();
     let original = source.sha512.filter(|_| !private).and_then(|sha512| {
-        let original = crate::original::original(zip.file_names(), own_code, source.build)?;
+        let original = crate::original::original(zip.file_names().flatten(), own_code, source.build)?;
         Some((original.manifest(&meta.id, &meta.version, sha512)?, original.readme(source.build.target)))
     });
     let mut read = |name: &str| -> Option<Vec<u8>> { limits.unpack(zip.by_name(name).ok()?, MAX_FILE).ok() };

@@ -30,8 +30,8 @@ pub(crate) struct Original {
 /// a loot table or an advancement that only costs that file, but a missing name in a tag makes the game drop the
 /// whole tag, vanilla's too, and one in a registry stops the game. The game also refuses some of
 /// vanilla's files that need the mod's code. None when there is nothing to take, or `build` can't take only a part.
-pub(crate) fn original<'n>(names: impl Iterator<Item = &'n str>, code: bool, build: &Build) -> Option<Original> {
-    let folders: BTreeSet<String> = names.filter_map(folder).collect();
+pub(crate) fn original(names: impl Iterator<Item = impl AsRef<str>>, code: bool, build: &Build) -> Option<Original> {
+    let folders: BTreeSet<String> = names.filter_map(|n| folder(n.as_ref())).collect();
     // Horizon's `take` came on 2026-11-24.
     let parts = build.target == Target::Horizon && build.date.as_str() >= "2026-11-24";
     if folders.is_empty() || code && !parts {

@@ -306,7 +306,7 @@ pub(crate) fn classes(jar: &[u8]) -> Result<BTreeSet<String>, String> {
     };
     for i in 0..zip.len() {
         let entry = zip.by_index(i).map_err(|e| limits.check().err().unwrap_or(e.to_string()))?;
-        let name = entry.name().to_string();
+        let name = entry_name(&entry);
         add(&mut out, &name);
         if !name.ends_with(".jar") {
             continue;
@@ -314,7 +314,7 @@ pub(crate) fn classes(jar: &[u8]) -> Result<BTreeSet<String>, String> {
         let bytes = limits.unpack(entry, u64::MAX).map_err(|e| format!("{name}: {e}"))?;
         // One that isn't read is empty.
         if let Ok(inner) = limits.open(std::io::Cursor::new(&bytes)) {
-            inner.file_names().for_each(|n| add(&mut out, n));
+            inner.file_names().flatten().for_each(|n| add(&mut out, &n));
         }
     }
     limits.check()?;
@@ -340,8 +340,12 @@ fn copy<R: Read + Seek>(
     // The mixin configs, which name the plugins Mixin starts.
     let configs = code.filter(|_| loader == Loader::Fabric).map(|text| crate::meta::starts(text).configs).unwrap_or_default();
     let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    let folders: BTreeSet<String> =
-        zip.file_names().filter(|n| depth == 0 && !n.ends_with('/')).filter_map(crate::original::folder).collect();
+    let folders: BTreeSet<String> = zip
+        .file_names()
+        .flatten()
+        .filter(|n| depth == 0 && !n.ends_with('/'))
+        .filter_map(|n| crate::original::folder(&n))
+        .collect();
     for folder in folders {
         let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
         out.add_directory(folder, stored).map_err(|e| e.to_string())?;
