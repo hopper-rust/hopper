@@ -251,7 +251,7 @@ pub(crate) fn games_of(version: &serde_json::Value) -> Vec<String> {
 
 /// Raise it whenever [`slim`] keeps something else of the same jar: jars saved before ([`crate::jars::Jars`]) aren't
 /// used then.
-pub const SLIM_VERSION: u32 = 2;
+pub const SLIM_VERSION: u32 = 3;
 
 /// Whether Hopper reads this jar entry: classes, the loader's metadata, the license, the English
 /// language file. Textures, sounds, models and the rest are left out: only their folders are kept, empty.
