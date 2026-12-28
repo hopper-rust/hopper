@@ -255,7 +255,7 @@ pub(super) fn commands<'a>(of: Mod<'a>, body: Node<'a>, finder: &Finder<'a>, roo
             })
             .collect();
         let shape = HookShape { hook: "command", params: &[Role::Command], flow: true, ..HookShape::default() };
-        let mut t = Translator::new(of, &listener, shape).with_args(args);
+        let mut t = Translator::new(of, &listener, shape).with_args(args.clone());
         let only_if = asked.iter().map(|c| c.split_whitespace().collect::<Vec<_>>().join(" "));
         let mut code_lines: Vec<String> = only_if.map(|c| format!("// TODO (Java): only if .requires{c}")).collect();
         let limits =
@@ -278,7 +278,20 @@ pub(super) fn commands<'a>(of: Mod<'a>, body: Node<'a>, finder: &Finder<'a>, roo
             if used(&v) { v } else { format!("_{v}") }
         };
 
-        let sunrise_lines = sunrise(&line, &parts, &code_lines, &bound);
+        // The same code as Sunrise has it.
+        let mut t_sunrise = Translator::new(of, &listener, shape).with_args(args.clone()).for_sunrise();
+        let mut for_sunrise: Vec<String> = code_lines[..conditions].to_vec();
+        for_sunrise.extend(t_sunrise.body(listener.body));
+        if !for_sunrise.last().is_some_and(|l| l.starts_with("return")) {
+            for_sunrise.push("return Flow::Cancel;".into());
+        }
+        out.written.add(t_sunrise.written);
+        let used = |v: &str| for_sunrise.iter().any(|l| !l.trim_start().starts_with("//") && has_word(l, v));
+        let sunrise_bound = |name: &str| {
+            let v = variable(name);
+            if used(&v) { v } else { format!("_{v}") }
+        };
+        let sunrise_lines = sunrise(&line, &parts, &for_sunrise, &sunrise_bound);
 
         let from = out.run.len();
         // `if let ["a", "b", n] = <words>[..] { if let Ok(n) = n.parse::<i64>() { ... } }`

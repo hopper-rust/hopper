@@ -107,6 +107,8 @@ import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.minecraft.ChatFormatting;
+import me.shedaniel.autoconfig.ConfigData;
+import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -118,6 +120,10 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.ARGB;
 import org.lwjgl.glfw.GLFW;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -125,6 +131,14 @@ import java.util.List;
 public class Main implements ClientModInitializer {
     private static final Minecraft CLIENT = Minecraft.getInstance();
     private static KeyMapping open;
+    // Java's numbers: a colour past an `int`, a `long` beside an `int`, and a product that wraps.
+    static final int WRAP = 100000 * 100000;
+    static final long FAR = 3000000000L;
+    static final long WIDE = 100000L * 100000;
+    static int color;
+    static int ticks;
+    static long last;
+    static long big;
 
     @Override
     public void onInitializeClient() {
@@ -133,6 +147,22 @@ public class Main implements ClientModInitializer {
             while (open.consumeClick()) {
                 client.player.sendSystemMessage(Component.literal("Hello"));
             }
+        });
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            ticks++;
+            color = 0xFF00FF00;
+            if (color == 0xFFFFFFFF) color = WRAP;
+            last = ticks;
+            if (last > ticks) ticks = 0;
+            if (ticks > 3000000000L || ticks > FAR) ticks = 0;
+            long seen = ticks;
+            if (seen > last) last = seen;
+            big = WIDE;
+            // What the two games ask their own way.
+            if (DemoConfig.get().shown && client.player.onGround()) client.player.sendSystemMessage(Component.literal("Down"));
+            if (client.player.isSwimming()) DemoConfig.get().shown = false;
+            Component said = Component.literal("Said");
+            if (said.getString().isEmpty()) return;
         });
         // A second listener on the same hook, and methods of the mod's own.
         ClientTickEvents.END_CLIENT_TICK.register(Main::tick);
@@ -242,6 +272,21 @@ public class Main implements ClientModInitializer {
         String shown(String name) { return name.isEmpty() ? "none" : name + ": " + at * 2; }
     }
 }
+
+class DemoConfig implements ConfigData {
+    static DemoConfig get() { return null; }
+    boolean shown = true;
+}
+
+// It leaves out the HUD and draws its own: `render_gui_pre` has nothing to draw with.
+@Mixin(net.minecraft.client.gui.Hud.class)
+class HudMixin {
+    @Inject(method = "extractRenderState", at = @At("HEAD"), cancellable = true)
+    private void demo$hud(GuiGraphicsExtractor graphics, DeltaTracker delta, CallbackInfo ci) {
+        if (!Minecraft.getInstance().isPaused()) ci.cancel();
+        graphics.fill(0, 0, 10, 10, 0xFF00FF00);
+    }
+}
 "#;
 
 fn mods(library: &Library) -> Vec<Mod> {
@@ -269,7 +314,14 @@ fn mods(library: &Library) -> Vec<Mod> {
             id: "converted",
             jar: [simple("converted", &keys, None), lang("converted")].concat(),
             java: Some(KEYS_JAVA),
-            hooks: &["client_tick_post", "client_chat_received", "register_client_commands", "render_gui_post", "server_started"],
+            hooks: &[
+                "client_tick_post",
+                "client_chat_received",
+                "register_client_commands",
+                "render_gui_pre",
+                "render_gui_post",
+                "server_started",
+            ],
         },
         Mod {
             id: "hud",

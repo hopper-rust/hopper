@@ -82,6 +82,11 @@ fn value(e: Node, src: &str, levels: usize) -> Option<(String, bool)> {
     let part = |name: &str| value(e.child_by_field_name(name)?, src, levels.checked_sub(1)?);
     match e.kind() {
         "true" | "false" => Some((t.to_string(), false)),
+        // Past an `int`, or wrapped round: what comes out, with its type.
+        _ if whole(e, src, levels).is_some_and(|n| n.wrapped || i32::try_from(n.value).is_err()) => {
+            let n = whole(e, src, levels)?.value;
+            Some((if i32::try_from(n).is_ok() { n.to_string() } else { format!("{n}i64") }, false))
+        }
         "decimal_integer_literal" => Some((t.trim_end_matches(['L', 'l']).to_string(), false)),
         "decimal_floating_point_literal" => {
             let n = t.trim_end_matches(['f', 'F', 'd', 'D']);
@@ -100,6 +105,49 @@ fn value(e: Node, src: &str, levels: usize) -> Option<(String, bool)> {
             let fits =
                 matches!(op, "+" | "-" | "*") && x == y && ![&a, &b].iter().any(|n| matches!(n.as_str(), "true" | "false"));
             fits.then(|| (format!("({a} {op} {b})"), x))
+        }
+        _ => None,
+    }
+}
+
+/// What Java gets for whole numbers that are written out.
+struct Whole {
+    value: i64,
+    long: bool,
+    /// It went past its type on the way.
+    wrapped: bool,
+}
+
+fn whole(e: Node, src: &str, levels: usize) -> Option<Whole> {
+    let part = |name: &str| whole(e.child_by_field_name(name)?, src, levels.checked_sub(1)?);
+    // `exact` as Java has it in an `int` or a `long`.
+    let cut = |exact: i128, long: bool, wrapped: bool| {
+        let value = if long { exact as i64 } else { i64::from(exact as i32) };
+        Whole { value, long, wrapped: wrapped || i128::from(value) != exact }
+    };
+    match e.kind() {
+        "decimal_integer_literal" => {
+            let t = text(e, src).replace('_', "");
+            let long = t.ends_with(['L', 'l']);
+            // `2147483648` is only there behind a `-`.
+            let value = t.trim_end_matches(['L', 'l']).parse().ok()?;
+            Some(Whole { value, long, wrapped: false })
+        }
+        "parenthesized_expression" => whole(e.named_child(0)?, src, levels.checked_sub(1)?),
+        "unary_expression" if text(e.child_by_field_name("operator")?, src) == "-" => {
+            let n = part("operand")?;
+            Some(cut(-i128::from(n.value), n.long, n.wrapped))
+        }
+        "binary_expression" => {
+            let (a, b) = (part("left")?, part("right")?);
+            let (x, y) = (i128::from(a.value), i128::from(b.value));
+            let exact = match text(e.child_by_field_name("operator")?, src) {
+                "+" => x.checked_add(y)?,
+                "-" => x.checked_sub(y)?,
+                "*" => x.checked_mul(y)?,
+                _ => return None,
+            };
+            Some(cut(exact, a.long || b.long, a.wrapped || b.wrapped))
         }
         _ => None,
     }
@@ -248,6 +296,17 @@ impl<'t> State<'t> {
     }
 }
 
+/// Whether a file has `import static a.Class.name;` or `import static a.Class.*;`.
+fn imports_static(src: &str, class: &str, name: &str) -> bool {
+    src.split(';').any(|statement| {
+        let Some(last) = statement.lines().map(str::trim).rfind(|l| !l.is_empty()) else { return false };
+        let Some(path) = last.strip_prefix("import static ") else { return false };
+        path.trim()
+            .rsplit_once('.')
+            .is_some_and(|(of, member)| (member == name || member == "*") && of.rsplit('.').next() == Some(class))
+    })
+}
+
 /// `fooBar`, `foo$bar` and `FOO_BAR` → `FOO_BAR`.
 fn constant_name(name: &str) -> String {
     let mut out = String::new();
@@ -337,7 +396,13 @@ impl<'o, 't> Check<'o, 't> {
                 Some(other) if other != field => continue,
                 Some(_) => {}
                 // A variable of that name, in a class that hasn't the field.
-                None if to.kind() == "identifier" && file != class.place.file && !class.open => continue,
+                None if to.kind() == "identifier"
+                    && file != class.place.file
+                    && !class.open
+                    && !imports_static(self.own.files[file].text, class.written, field.1) =>
+                {
+                    continue;
+                }
                 None => return false,
             }
             if !self.is_converted(file, change) || !self.runs_converted(file, change, &mut BTreeSet::new()) {

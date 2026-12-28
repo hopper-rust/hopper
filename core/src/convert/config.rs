@@ -54,6 +54,16 @@ fn number(node: Node, src: &str) -> Option<f64> {
     t.trim_end_matches(['f', 'F', 'd', 'D', 'L', 'l']).parse().ok().filter(|n: &f64| n.is_finite())
 }
 
+/// The name of the config that one with an old config's name is kept beside: `ConfigV1` → `Config`.
+fn current_name(name: &str) -> Option<String> {
+    let numbered = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    let numbered = numbered.strip_suffix('V').filter(|_| !name.ends_with('V'));
+    let marked = ["Old", "Legacy"].iter().find_map(|mark| {
+        name.strip_prefix(mark).or_else(|| name.strip_suffix(mark)).filter(|rest| rest.starts_with(char::is_uppercase))
+    });
+    numbered.map(|n| n.trim_end_matches('_')).or(marked).filter(|n| !n.is_empty()).map(str::to_string)
+}
+
 /// A number with its bounds. Its steps are Java's own for a whole one, and else small ones.
 fn range(min: f64, max: f64, default: f64, whole: bool) -> Option<SettingKind> {
     let step = match max - min {
@@ -219,8 +229,19 @@ impl<'t> Config<'t> {
                 out.options.insert((index, *name), Entry { at: declared.start_byte(), setting, values, holder: false, fraction });
             }
         }
+        out.leave_old(own);
         out.name();
         out
+    }
+
+    /// Leaves out the options of an old config class that is kept to move its settings over: `ConfigV1`,
+    /// `OldConfig` or `LegacyConfig` beside `Config`.
+    fn leave_old(&mut self, own: &Own<'t>) {
+        let names: BTreeSet<&str> = self.options.keys().map(|(class, _)| own.classes()[*class].written).collect();
+        self.options.retain(|(class, _), _| {
+            let name = own.classes()[*class].written;
+            !current_name(name).is_some_and(|current| names.contains(current.as_str()))
+        });
     }
 
     /// Gives two of one key their classes' names too, and leaves out what still has none of its own.
@@ -493,6 +514,19 @@ public class ModConfig extends MidnightConfig {
             "if host.setting_bool(\"enabled\").unwrap_or(true) && host.setting_f64(\"speed\").unwrap_or(0.5) < 1.0 {"
         );
         assert_eq!(settings.iter().map(|s| s.key.as_str()).collect::<Vec<_>>(), ["enabled", "speed"]);
+    }
+
+    #[test]
+    fn an_old_config_kept_to_move_settings_over_is_left_out() {
+        let config =
+            |name: &str| format!("public class {name} implements ConfigData {{\n    public boolean enabled = true;\n}}\n");
+        for old in ["DemoConfigV1", "OldDemoConfig", "LegacyDemoConfig"] {
+            let c = run(&[&config("DemoConfig"), &config(old)]);
+            let java: Vec<&str> = c.settings.iter().map(|s| s.java.as_str()).collect();
+            assert_eq!(java, ["DemoConfig.enabled"], "{old}");
+        }
+        // With no current one beside it, it is the config.
+        assert_eq!(run(&[&config("DemoConfigV2")]).settings.len(), 1);
     }
 
     #[test]

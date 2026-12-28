@@ -1612,3 +1612,95 @@ class Main implements ClientModInitializer {{
         ["let w = {", made, "    graphics.width(&mod_api::Text::literal(\"abc\"))", "};", "if w > 5 {"]
     );
 }
+
+/// The converted lines of the client tick of a mod whose main class has `members`, on Horizon and on Sunrise.
+fn tick_of(imports: &str, members: &str, code: &str, others: &[(&str, &str)]) -> (Converted, String, String) {
+    let java = format!(
+        "package demo;\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\n{imports}\
+         public class Main {{\n{members}\n    public void onInitializeClient() {{\n        \
+         ClientTickEvents.END_CLIENT_TICK.register(client -> {{\n{code}\n        }});\n    }}\n}}\n"
+    );
+    let mut files = vec![JavaFile { path: "demo/Main.java".into(), text: java }];
+    files.extend(others.iter().map(|(path, text)| JavaFile { path: (*path).into(), text: (*text).into() }));
+    let c = convert(&Library::default(), &files, &key_id);
+    let joined = |blocks: Option<&Vec<Block>>| {
+        blocks.into_iter().flatten().flat_map(|b| &b.lines).map(|l| format!("{l}\n")).collect::<String>()
+    };
+    let horizon = joined(c.hooks.get("client_tick_post"));
+    let sunrise = joined(c.sunrise.get("client_tick_post").or_else(|| c.hooks.get("client_tick_post")));
+    (c, horizon, sunrise)
+}
+
+#[test]
+fn a_colour_in_an_int_wraps_as_javas_does() {
+    let (_, lines, _) = tick_of("", "    static int color;", "color = 0xFF00FF00;\nif (color == 0xFFFFFFFF) color = 0;", &[]);
+    assert!(lines.contains("COLOR.store(0xFF00FF00u32 as i32, Relaxed);"), "{lines}");
+    assert!(lines.contains("COLOR.load(Relaxed) == (0xFFFFFFFFu32 as i32)"), "{lines}");
+}
+
+#[test]
+fn an_int_beside_a_long_is_made_one() {
+    let members = "    static int ticks;\n    static long last;\n    static final long FAR = 3000000000L;";
+    let code = "ticks++;\nlast = ticks;\nif (last > ticks) ticks = 0;\nif (ticks > 3000000000L) ticks = 0;\n\
+                if (ticks > FAR) ticks = 0;\nlong seen = ticks;\nif (seen > last) last = seen;";
+    let (_, lines, _) = tick_of("", members, code, &[]);
+    for line in [
+        "LAST.store((TICKS.load(Relaxed)) as i64, Relaxed);",
+        "if LAST.load(Relaxed) > (TICKS.load(Relaxed) as i64) {",
+        "if (TICKS.load(Relaxed) as i64) > 3000000000i64 {",
+        "let seen = TICKS.load(Relaxed) as i64;",
+        "if seen > LAST.load(Relaxed) {",
+    ] {
+        assert!(lines.contains(line), "no {line} in\n{lines}");
+    }
+    assert_eq!(lines.matches("> 3000000000i64").count(), 2, "{lines}");
+}
+
+#[test]
+fn a_constant_past_an_int_is_worked_out() {
+    let members = "    static final int WRAP = 100000 * 100000;\n    static final long WIDE = 100000L * 100000;\n\
+                       static int got;\n    static long big;";
+    let code = "got = WRAP;\nbig = WIDE;\ngot = 100000 * 100000;";
+    let (_, lines, _) = tick_of("", members, code, &[]);
+    assert!(lines.contains("GOT.store(1410065408, Relaxed);"), "{lines}");
+    assert!(lines.contains("10000000000i64"), "{lines}");
+    // Written out in the code, it wraps as Java does.
+    assert!(lines.contains("GOT.store((100000_i32).wrapping_mul(100000), Relaxed);"), "{lines}");
+}
+
+#[test]
+fn settings_and_texts_and_the_player_as_sunrise_has_them() {
+    let imports = "import net.minecraft.client.Minecraft;\nimport net.minecraft.network.chat.Component;\n";
+    let code = "Component text = Component.literal(\"x\");\nif (text.getString().isEmpty()) return;\n\
+                if (client.player.onGround() && client.player.isSwimming()) return;";
+    let (_, horizon, sunrise) = tick_of(imports, "", code, &[]);
+    assert!(horizon.contains("host.text_string(&text).unwrap_or_default()"), "{horizon}");
+    assert!(horizon.contains("host.local_is_on_ground() && host.local_is_swimming()"), "{horizon}");
+    assert!(sunrise.contains("host.text_string(&text)") && !sunrise.contains("unwrap_or_default"), "{sunrise}");
+    assert!(sunrise.contains("p.entity().on_ground(host)") && sunrise.contains("p.entity().is_swimming(host)"), "{sunrise}");
+    assert!(!sunrise.contains("local_is_"), "{sunrise}");
+}
+
+#[test]
+fn settings_stay_java_on_sunrise() {
+    let config = "package demo;\npublic class DemoConfig implements ConfigData {\n    public static DemoConfig get() { return null; }\n    \
+                  public boolean shown = true;\n}\n";
+    let code = "if (DemoConfig.get().shown) return;\nDemoConfig.get().shown = false;";
+    let (c, horizon, sunrise) = tick_of("", "", code, &[("demo/DemoConfig.java", config)]);
+    assert_eq!(c.settings.len(), 1);
+    assert!(horizon.contains("host.setting_bool(\"shown\")") && horizon.contains("host.set_setting(ID, \"shown\""), "{horizon}");
+    assert!(!sunrise.contains("host.setting") && !sunrise.contains("set_setting"), "{sunrise}");
+    assert_eq!(sunrise.matches("// TODO (Java):").count(), 2, "{sunrise}");
+}
+
+#[test]
+fn a_field_changed_through_a_static_import_stays_java() {
+    for import in ["on", "*"] {
+        let other = format!(
+            "package demo;\nimport static demo.Main.{import};\npublic class Other {{\n    void reset() {{ on = true; }}\n}}\n"
+        );
+        let (c, lines, _) = tick_of("", "    static boolean on;", "on = !on;", &[("demo/Other.java", &other)]);
+        assert!(c.variables.is_empty(), "{lines}");
+        assert!(lines.contains("// TODO (Java): on = !on;"), "{lines}");
+    }
+}

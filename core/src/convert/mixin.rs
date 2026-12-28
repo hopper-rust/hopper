@@ -194,11 +194,17 @@ pub(super) fn injected<'t>(library: &Library, nodes: &[Node<'t>], finder: &Finde
                 let place = if at.is_empty() { String::new() } else { format!(", at {at}") };
                 let class = library_name(target);
                 let from = format!("@{kind} in {}.{name}{place}", class.rsplit('.').next().unwrap_or(&class));
+                // `render_gui_pre` has no draw context: drawing there stays Java.
+                let of_hook = roles.iter().map(|role| match role {
+                    Role::Draw if shape.hook == "render_gui_pre" => Role::Other,
+                    role => *role,
+                });
+                let of_hook = of_hook.collect();
                 let fields: &[_] = match target.as_str() {
                     "net.minecraft.client.Minecraft" => &[("player", Role::Player), ("level", Role::Level)],
                     _ => &[],
                 };
-                out.push(Injected { shape, layer, roles: roles.clone(), fields, from, method });
+                out.push(Injected { shape, layer, roles: of_hook, fields, from, method });
             }
         }
     }

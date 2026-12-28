@@ -152,7 +152,15 @@ impl<'a> Translator<'a> {
     /// What a variable of the type `ty` starts as: its Rust, what it is, and whether it is gone once used.
     pub(super) fn first_value(&mut self, ty: &str, value: Node<'a>, changes: bool) -> Option<(String, Option<Kind>, bool)> {
         let kind = Kind::of_type(ty).or_else(|| self.kind(value));
-        let rust = if kind == Some(Kind::Fraction) { self.fraction(value)? } else { self.expr(value)? };
+        let mut rust = if kind == Some(Kind::Fraction) { self.fraction(value)? } else { self.expr(value)? };
+        // Rust wouldn't make a `long` of it by itself.
+        if matches!(ty, "long" | "Long") && self.wide(value) != Some(true) {
+            rust = match rust.parse::<i64>() {
+                Ok(_) => format!("{rust}i64"),
+                Err(_) if rust.contains(' ') => format!("({rust}) as i64"),
+                Err(_) => format!("{rust} as i64"),
+            };
+        }
         let moved = self.is_moved(value);
         // It may hold joined text later.
         if kind == Some(Kind::String) && changes && !moved {
@@ -224,7 +232,18 @@ impl<'a> Translator<'a> {
                 return Some(format!("{name} = {};", format(&parts)));
             }
             (Some(Kind::String), "=") if !self.is_moved(right) => format!("{}.to_string()", self.expr(right)?),
-            _ => self.expr(right)?,
+            _ => {
+                let value = self.expr(right)?;
+                let to = match left.kind() {
+                    "identifier" => self.frame.wide.get(self.t(left)).copied(),
+                    _ => None,
+                };
+                match (to, self.wide(right)) {
+                    (Some(true), Some(false)) => format!("({value}) as i64"),
+                    (Some(false), Some(true)) => format!("({value}) as i32"),
+                    _ => value,
+                }
+            }
         };
         Some(format!("{name} {op} {value};"))
     }

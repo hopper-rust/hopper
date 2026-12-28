@@ -68,6 +68,8 @@ struct Frame<'a> {
     kinds: BTreeMap<String, Kind>,
     moved: BTreeSet<String>,
     read_again: BTreeSet<&'a str>,
+    /// The whole-number locals: whether each is an `i64` in Rust.
+    wide: BTreeMap<String, bool>,
     /// Each converted `let`: its Rust name and the Java it came from (none for a parameter), checked once
     /// the body is done.
     lets: Vec<(String, Option<String>)>,
@@ -99,6 +101,7 @@ impl<'a> Frame<'a> {
             reassigned: reassigned(&nodes, src),
             kinds: BTreeMap::new(),
             moved: BTreeSet::new(),
+            wide: BTreeMap::new(),
             read_again: kinds::read_again(&nodes, src),
             lets: Vec::new(),
             types: Vars::new(),
@@ -124,6 +127,7 @@ impl<'a> Frame<'a> {
         self.locals.remove(name);
         self.kinds.remove(name);
         self.moved.remove(name);
+        self.wide.remove(name);
     }
 }
 
@@ -313,6 +317,30 @@ fn code_follows(lines: &[String], i: usize) -> bool {
 /// `x`, what a call gives, beside an operator: `Objects.equals(a, b)` is a comparison in Rust.
 fn compared(call: Node, x: String) -> String {
     if call.kind() == "method_invocation" && x.contains(" == ") { format!("({x})") } else { x }
+}
+
+/// A hex literal without its suffix, whether it is past what an `int` holds, and whether it is a `long`.
+fn hex(literal: &str) -> (String, bool, bool) {
+    let n = literal.trim_end_matches(['L', 'l']).replace('_', "");
+    let value = u64::from_str_radix(n.trim_start_matches("0x").trim_start_matches("0X"), 16);
+    let big = value.is_ok_and(|v| v > i32::MAX as u64);
+    (n, big, literal.ends_with(['L', 'l']))
+}
+
+/// `code` as an `i64`.
+fn widened(code: String) -> String {
+    if code.contains(' ') { format!("(({code}) as i64)") } else { format!("({code} as i64)") }
+}
+
+/// Whether two numbers that are both written out give what an `int` doesn't hold.
+fn wraps(a: &str, op: &str, b: &str) -> bool {
+    let (Ok(a), Ok(b)) = (a.parse::<i32>(), b.parse::<i32>()) else { return false };
+    match op {
+        "+" => a.checked_add(b).is_none(),
+        "-" => a.checked_sub(b).is_none(),
+        "*" => a.checked_mul(b).is_none(),
+        _ => false,
+    }
 }
 
 /// An argument whose place is only in the call: it changes something, or is code itself.
@@ -532,7 +560,7 @@ impl<'a> Translator<'a> {
 
     /// The statements of a block. What is declared in it means nothing after it.
     fn block(&mut self, block: Node<'a>, depth: usize) -> Vec<String> {
-        let Frame { roles, keys, configs, locals, kinds, moved, types, .. } = self.frame.clone();
+        let Frame { roles, keys, configs, locals, kinds, moved, wide, types, .. } = self.frame.clone();
         let mut out = Vec::new();
         let list = named(block);
         let mut at = 0;
@@ -541,7 +569,7 @@ impl<'a> Translator<'a> {
             out.extend(lines);
             at += taken;
         }
-        self.frame = Frame { roles, keys, configs, locals, kinds, moved, types, ..self.frame.clone() };
+        self.frame = Frame { roles, keys, configs, locals, kinds, moved, wide, types, ..self.frame.clone() };
         one_graphics(out)
     }
 
@@ -647,6 +675,9 @@ impl<'a> Translator<'a> {
         for name in names {
             let Some(var) = vars.get(name).cloned() else { continue };
             self.frame.forget(name);
+            if matches!(var.ty, Ty::Int | Ty::Long) {
+                self.frame.wide.insert(name.to_string(), var.ty == Ty::Long);
+            }
             // Without the types, only of these it is clear what they are.
             let kind = match var.ty {
                 Ty::Bool | Ty::Int | Ty::Long => Some((None, false)),
@@ -945,6 +976,7 @@ impl<'a> Translator<'a> {
                 self.frame.configs.insert(java.to_string(), class);
                 continue;
             }
+            let wide = self.declared_width(ty, value);
             let (value, kind, moved) = self.first_value(ty, value, changes)?;
             let rust = variable(java);
             // `int count = getInteger(context, "count")`: already bound by that name.
@@ -954,6 +986,7 @@ impl<'a> Translator<'a> {
             }
             self.frame.forget(java);
             self.frame.declare(java, rust, kind, moved);
+            self.frame.wide.extend(wide.map(|wide| (java.to_string(), wide)));
         }
         Some(out)
     }
@@ -1082,6 +1115,8 @@ impl<'a> Translator<'a> {
                 frame.configs.extend((!changes).then(|| (java.to_string(), class)));
                 continue;
             }
+            let wide = self.declared_width(ty, arg);
+            frame.wide.extend(wide.map(|wide| (java.to_string(), wide)));
             let Some((value, kind, moved)) = self.first_value(ty, arg, changes) else {
                 // What it is, only the call says, so what uses it stays Java: something has to.
                 let mut nodes = Vec::new();
@@ -1178,7 +1213,12 @@ impl<'a> Translator<'a> {
             }
             let value = self.expr(right)?;
             let value = match self.of.state.cast(field) {
-                Some(ty) if value.parse::<i64>().is_err() && (ty == "i64" || !self.args.is_empty()) => {
+                // Java cuts a `long` down where `+=` puts it in an `int`.
+                Some(ty)
+                    if value.parse::<i64>().is_err()
+                        && !(ty == "i64" && value.ends_with("i64") && !value.contains(' '))
+                        && (ty == "i64" || !self.args.is_empty() || self.wide(right) == Some(true)) =>
+                {
                     format!("({value}) as {ty}")
                 }
                 _ => value,
@@ -1264,6 +1304,10 @@ impl<'a> Translator<'a> {
 
     /// An option's value. One of an enum's values is only compared: see [`Self::binary`].
     fn option_value(&self, option: &Entry) -> Option<String> {
+        // Sunrise takes the key that registering the setting gave back, not its name.
+        if self.sunrise {
+            return None;
+        }
         let key = &option.setting.key;
         match option.setting.kind {
             SettingKind::Toggle(default) => Some(format!("host.setting_bool({key:?}).unwrap_or({default})")),
@@ -1277,7 +1321,7 @@ impl<'a> Translator<'a> {
 
     /// `config.mode == Mode.LEFT`.
     fn option_is(&self, option: Node, value: Node) -> Option<String> {
-        let option = self.read_option(option)?;
+        let option = self.read_option(option).filter(|_| !self.sunrise)?;
         let (class, constant) = self.t(value).rsplit_once('.')?;
         let own = self.of.own;
         let class = own.class(self.frame.place, class).filter(|class| Some(*class) == option.values)?;
@@ -1288,7 +1332,7 @@ impl<'a> Translator<'a> {
     /// `config.enabled = !config.enabled;`: the game keeps settings itself.
     fn set_option(&mut self, option: Node<'a>, value: Node<'a>) -> Option<String> {
         let option = self.option(option)?;
-        if self.read_only || !matches!(option.setting.kind, SettingKind::Toggle(_)) {
+        if self.sunrise || self.read_only || !matches!(option.setting.kind, SettingKind::Toggle(_)) {
             return None;
         }
         let value = match self.expr(value)?.as_str() {
@@ -1301,7 +1345,8 @@ impl<'a> Translator<'a> {
     /// `Config.save()`, `AutoConfig.getConfigHolder(Config.class).save()`: a setting is kept when it is set.
     fn saves_config(&self, e: Node) -> bool {
         let name = e.child_by_field_name("name").map_or("", |n| self.t(n));
-        if e.kind() != "method_invocation" || !matches!(name, "save" | "saveConfig" | "write") || !self.arg_nodes(e).is_empty() {
+        let saving = matches!(name, "save" | "saveConfig" | "write");
+        if self.sunrise || e.kind() != "method_invocation" || !saving || !self.arg_nodes(e).is_empty() {
             return false;
         }
         let Some(object) = e.child_by_field_name("object") else { return false };
@@ -1604,13 +1649,18 @@ impl<'a> Translator<'a> {
         }
         // What the local player does.
         if args.is_empty() && object.is_some_and(|o| self.is_player(o)) {
+            // Written out, so that scripts/update_sunrise.py and update_builds.py see the names. Sunrise asks
+            // the player's entity, which has no such call for gliding.
+            let of_entity = |what: &str| format!("host.local_player().and_then(|p| p.entity().{what}(host)).unwrap_or(false)");
             let asked = match name {
-                "isFallFlying" => "local_is_fall_flying",
-                "onGround" | "isOnGround" => "local_is_on_ground",
-                "isSwimming" => "local_is_swimming",
+                "isFallFlying" => "host.local_is_fall_flying()".to_string(),
+                "onGround" | "isOnGround" if self.sunrise => of_entity("on_ground"),
+                "onGround" | "isOnGround" => "host.local_is_on_ground()".to_string(),
+                "isSwimming" if self.sunrise => of_entity("is_swimming"),
+                "isSwimming" => "host.local_is_swimming()".to_string(),
                 _ => return None,
             };
-            return Some((format!("host.{asked}()"), false));
+            return Some((asked, false));
         }
         // `LOGGER.info("Loaded {} things", count)`.
         if matches!(name, "info" | "warn" | "error" | "debug" | "trace") && object.is_some_and(|o| self.is_logger(o)) {
@@ -1715,7 +1765,9 @@ impl<'a> Translator<'a> {
             return Some(if [a, b].iter().any(|n| self.kind(**n) == Some(Kind::Fraction)) {
                 (format!("f64::{name}({}, {})", self.fraction(*a)?, self.fraction(*b)?), false)
             } else {
-                (format!("std::cmp::{name}({}, {})", self.expr(*a)?, self.expr(*b)?), false)
+                let (x, y) = (self.expr(*a)?, self.expr(*b)?);
+                let (x, y) = self.same_width((*a, x), (*b, y));
+                (format!("std::cmp::{name}({x}, {y})"), false)
             });
         }
         // `InputConstants.isKeyDown(window, GLFW.GLFW_KEY_LEFT_SHIFT)`.
@@ -1734,7 +1786,9 @@ impl<'a> Translator<'a> {
             (Kind::Text, "getString", []) => {
                 let text = self.expr(object)?;
                 let text = text.strip_suffix(".clone()").unwrap_or(&text);
-                Some(format!("host.text_string(&{text}).unwrap_or_default()"))
+                // Sunrise's gives the text itself.
+                let or = if self.sunrise { "" } else { ".unwrap_or_default()" };
+                Some(format!("host.text_string(&{text}){or}"))
             }
             (Kind::String, "isEmpty", []) => Some(format!("{}.is_empty()", self.looked_at(object)?)),
             (Kind::String, "toLowerCase", []) => Some(format!("{}.to_lowercase()", self.looked_at(object)?)),
@@ -1923,13 +1977,17 @@ impl<'a> Translator<'a> {
                 let n = t.trim_end_matches(['L', 'l']).replace('_', "");
                 Some(if n.parse::<i32>().is_ok() { n } else { format!("{n}i64") })
             }
-            // Java's int wraps `0xFFFFFFFF` round to -1; in Rust it is a u32 (as colours are).
-            "hex_integer_literal" => {
-                let n = t.trim_end_matches(['L', 'l']).replace('_', "");
-                let big = u64::from_str_radix(n.trim_start_matches("0x").trim_start_matches("0X"), 16)
-                    .is_ok_and(|v| v > i32::MAX as u64);
-                Some(if big { format!("{n}u32") } else { n })
-            }
+            // Java's int wraps `0xFFFFFFFF` round to -1, and so does the port's.
+            "hex_integer_literal" => Some(match hex(t) {
+                (n, true, false) => {
+                    let cast = format!("{n}u32 as i32");
+                    // Beside an operator, `as i32 <` wouldn't parse, and `-` would be of the u32.
+                    let inside = e.parent().is_some_and(|p| matches!(p.kind(), "binary_expression" | "unary_expression"));
+                    if inside { format!("({cast})") } else { cast }
+                }
+                (n, true, true) => format!("{n}i64"),
+                (n, false, _) => n,
+            }),
             "decimal_floating_point_literal" => {
                 let n = t.trim_end_matches(['f', 'F', 'd', 'D']);
                 // `.5` and `5.`: Rust wants a digit on both sides.
@@ -1973,6 +2031,83 @@ impl<'a> Translator<'a> {
         }
     }
 
+    /// Whether a whole number is an `i64` in Rust, or an `i32`. None for anything else, and for a plain
+    /// literal, which Rust makes either.
+    fn wide(&self, e: Node) -> Option<bool> {
+        let of_type = |ty: &str| match ty {
+            "long" | "Long" => Some(true),
+            "int" | "Integer" | "short" | "byte" => Some(false),
+            _ => None,
+        };
+        let both = |a: Option<bool>, b: Option<bool>| a.into_iter().chain(b).max();
+        let child = |name: &str| self.wide(e.child_by_field_name(name)?);
+        if matches!(e.kind(), "identifier" | "field_access" | "method_invocation")
+            && let Some(option) = self.read_option(e)
+        {
+            return matches!(option.setting.kind, SettingKind::Range { .. }).then_some(false).filter(|_| !option.fraction);
+        }
+        match e.kind() {
+            "decimal_integer_literal" => {
+                let t = self.t(e).replace('_', "");
+                t.parse::<i32>().is_err().then_some(true)
+            }
+            "hex_integer_literal" => match hex(self.t(e)) {
+                (_, _, true) => Some(true),
+                (_, big, false) => big.then_some(false),
+            },
+            "parenthesized_expression" => self.wide(*named(e).first()?),
+            "unary_expression" => child("operand"),
+            "ternary_expression" => both(child("consequence"), child("alternative")),
+            "binary_expression" => match self.t(e.child_by_field_name("operator")?) {
+                "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" => both(child("left"), child("right")),
+                "<<" | ">>" => child("left"),
+                _ => None,
+            },
+            // A command's whole number is an `i64`.
+            "identifier" if self.args.contains_key(self.t(e)) => Some(true),
+            "identifier" if self.frame.locals.contains_key(self.t(e)) => self.frame.wide.get(self.t(e)).copied(),
+            "identifier" | "field_access" => {
+                let (class, name) = self.of.own.field(self.frame.place, e, &self.frame.variables)?;
+                of_type(self.of.own.classes()[class].fields.get(name)?)
+            }
+            "method_invocation" => {
+                let own = self.of.own;
+                if let Some(method) = own.called(self.frame.place, e, &self.frame.variables) {
+                    return of_type(own.type_of(method));
+                }
+                let object = e.child_by_field_name("object").map(|o| self.t(o));
+                match self.t(e.child_by_field_name("name")?) {
+                    "currentTimeMillis" if object == Some("System") => Some(true),
+                    "getInteger" | "getLong" if object.is_some_and(|o| o.ends_with("ArgumentType")) => Some(true),
+                    "max" | "min" if object == Some("Math") => {
+                        self.arg_nodes(e).into_iter().fold(None, |wide, a| both(wide, self.wide(a)))
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Two numbers that Java takes together: it makes a `long` of an `int` beside one.
+    fn same_width(&self, (l, a): (Node, String), (r, b): (Node, String)) -> (String, String) {
+        match (self.wide(l), self.wide(r)) {
+            (Some(true), Some(false)) => (a, widened(b)),
+            (Some(false), Some(true)) => (widened(a), b),
+            _ => (a, b),
+        }
+    }
+
+    /// The width of a local of the type `ty`, which starts as `value`.
+    pub(super) fn declared_width(&self, ty: &str, value: Node) -> Option<bool> {
+        match ty {
+            "long" | "Long" => Some(true),
+            // A command's whole number stays an `i64`.
+            "int" | "Integer" | "var" => Some(self.wide(value) == Some(true)),
+            _ => None,
+        }
+    }
+
     /// `a ? b : c`.
     fn either(&mut self, e: Node<'a>) -> Option<String> {
         let [condition, a, b] = ["condition", "consequence", "alternative"].map(|name| e.child_by_field_name(name));
@@ -1984,7 +2119,8 @@ impl<'a> Translator<'a> {
             if self.kind(a) != self.kind(b) || self.is_moved(a) != self.is_moved(b) {
                 return None;
             }
-            (self.expr(a)?, self.expr(b)?)
+            let (x, y) = (self.expr(a)?, self.expr(b)?);
+            self.same_width((a, x), (b, y))
         };
         Some(match condition.as_str() {
             "true" => x,
@@ -2043,6 +2179,11 @@ impl<'a> Translator<'a> {
             return self.fractions(l, op, r);
         }
         let (a, b) = (self.looked_at(l)?, self.looked_at(r)?);
+        // What Java wraps round, `cargo build` refuses.
+        if wraps(&a, op, &b) {
+            return None;
+        }
+        let (a, b) = self.same_width((l, a), (r, b));
         Some(format!("{} {op} {}", compared(l, a), compared(r, b)))
     }
 }

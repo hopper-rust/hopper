@@ -807,15 +807,10 @@ fn listeners<'t>(library: &Library, of: Mod<'t>, nodes: &[Vec<Node<'t>>]) -> (Co
             *seen += t.seen;
             out.converted += t.done;
             written.add(t.written);
-            // Code about HUD layers again, as Sunrise has them.
-            let sunrise = if matches!(shape.hook, "gui_layer_pre" | "gui_layer_post") {
-                let mut t = translator().for_sunrise();
-                let lines = from(guarded(sunrise_guard, t.body(body)));
-                written.add(t.written);
-                lines
-            } else {
-                lines.clone()
-            };
+            // The code again, as Sunrise has it: its HUD layers, settings, texts and players differ.
+            let mut t = translator().for_sunrise();
+            let sunrise = from(guarded(sunrise_guard, t.body(body)));
+            written.add(t.written);
             room = room.saturating_sub(code_size(&lines));
             let hook = shape.hook.to_string();
             if sunrise != lines {
