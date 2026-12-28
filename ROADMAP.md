@@ -4,7 +4,7 @@ What Hopper can do today, what comes next, and what it won't do. The order can c
 
 ## Done
 
-- **Library:** more than 3,400 mappings, searchable on [usehopper.dev/library](https://usehopper.dev/library), from Fabric, NeoForge and Minecraft names to Horizon and Sunrise, each checked against their SDKs and Minecraft 26.3.
+- **Library:** more than 5,500 mappings, searchable on [usehopper.dev/library](https://usehopper.dev/library), from Fabric, NeoForge and Minecraft names to Horizon and Sunrise, each checked against their SDKs and Minecraft 26.3 or 26.4.1.
 - **Checker:** reads Fabric and NeoForge mods. Paste a Modrinth link, get *fully portable*, *easy*, *partial* or *hard*, on the command line and on [usehopper.dev](https://usehopper.dev). The license is checked first.
 - **Generator:** a starting Horizon project that builds, pinned to the Horizon build you pick.
 - **Converter:** on the command line, turns part of a mod's Java into Rust: the code inside common Fabric and NeoForge events (client tick, HUD, chat, join and leave, start and stop, and Fabric client commands), mixins where it's sure which hook matches, and the mod's own classes that need little of the game. The rest stays as TODOs or is listed in the project's notes.
@@ -33,7 +33,7 @@ Hopper will eventually turn a link into a finished mod by itself, for small, sim
 ## All the time
 
 - **Grow the library.** Every *hard* report lists names Hopper doesn't know yet: each one is a small library entry anyone can add.
-- **Missing Horizon APIs.** Some things mods do have no Horizon API yet (showing a toast, a detached camera, your own arm under a held item). We ask Horizon for them and update the library when they land.
+- **Missing Horizon APIs.** Some things mods do have no Horizon API yet (reading the whole scoreboard, finding a path for a mob, keeping two dropped items from merging). We ask Horizon for them and update the library when they land.
 
 ## Maybe later
 
