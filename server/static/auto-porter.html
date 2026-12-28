@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Auto porter · Hopper</title>
-<meta name="description" content="Why no button can turn a Fabric or NeoForge Minecraft mod into a finished Horizon or Sunrise mod yet, and what Hopper does today.">
+<meta name="description" content="What Hopper ports to Horizon and Sunrise by itself today, and what a modder still has to finish.">
 <link rel="icon" href="/logo.png">
 <link rel="stylesheet" href="/site.css">
 <style>
@@ -21,9 +21,6 @@
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
   .card b { display: block; margin-bottom: 4px; }
   .card p { margin: 0; font-size: 14px; color: var(--muted); }
-  .steps { counter-reset: step; }
-  .steps b { display: flex; flex-direction: column; align-items: center; gap: 8px; }
-  .steps b::before { counter-increment: step; content: counter(step); display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 99px; background: var(--accent); color: var(--accent-ink); font-size: 13px; }
   .links { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
   .btn { padding: 10px 18px; border: 1px solid var(--line); border-radius: 8px; font-weight: 600; text-decoration: none; color: var(--ink); background: var(--card); }
   .btn:hover { border-color: var(--muted); }
@@ -36,38 +33,39 @@
 <main id="content" tabindex="-1">
   <div class="hero">
     <h1>Auto porter</h1>
-    <p class="tag">Paste a mod, get a finished Horizon or Sunrise mod.</p>
-    <span class="state">Planned, not possible yet</span>
+    <p class="tag">Hopper ports what it has a rule for, and marks the rest for you.</p>
+    <span class="state">Works in part</span>
   </div>
-  <p class="note">Hopper will eventually be an auto porter. Today it starts a port for you, and a modder has to finish it. Here is why.</p>
+  <p class="note">Some mods need no more work. Most still need a modder to finish them. The goal is a link in, a finished mod out.</p>
 
   <h2>What works today</h2>
-  <p class="lead">Hopper does the first two steps by itself.</p>
-  <div class="cards steps">
-    <div class="card"><b>Check the mod</b><p>Hopper reads the license, and finds what the mod uses and what it becomes.</p></div>
-    <div class="card"><b>Start the project</b><p>Hopper writes a project that builds, with the hooks in place and TODOs for the rest.</p></div>
-    <div class="card"><b>Finish it</b><p>A modder writes the mod's own code in Rust and tests it in game.</p></div>
+  <p class="lead">How far Hopper gets depends on the mod.</p>
+  <div class="cards">
+    <div class="card"><b>Mods that are only files</b><p>Textures, recipes, data packs, translations: when the game itself reads them all, the port uses them all and nothing is left to write.</p></div>
+    <div class="card"><b>Mods with code</b><p>Hopper writes a project with the hooks in place. On the command line, it also turns part of the mod's Java into Rust.</p></div>
+    <div class="card"><b>What's left for you</b><p>What Hopper has no rule for stays as a TODO or is listed in the project's notes. A modder writes it in Rust and tests the mod in game.</p></div>
   </div>
 
-  <h2>Why it can't do the last step yet</h2>
+  <h2>Why it can't do it all yet</h2>
   <p class="lead">Six things are in the way.</p>
   <div class="cards">
     <div class="card"><b>It's another game</b><p>Mods are Java code made for Minecraft's own code. Horizon and Sunrise are written in Rust and don't have it.</p></div>
-    <div class="card"><b>Mixins</b><p>Many mods change the inside of Minecraft's code. On Horizon and Sunrise, that code isn't there to change.</p></div>
+    <div class="card"><b>Mixins</b><p>Many mods change the inside of Minecraft's code. Hopper converts one only when it's sure which hook runs at the same moment.</p></div>
     <div class="card"><b>Close isn't the same</b><p>Most things have a match that works a little differently. What to do about it depends on the mod.</p></div>
-    <div class="card"><b>Every mod is different</b><p>Hopper knows Minecraft's names. It can't know what a mod's own code is for.</p></div>
+    <div class="card"><b>It needs the source</b><p>Hopper converts Java that is public on GitHub. It doesn't read Kotlin, and never decompiles a mod.</p></div>
     <div class="card"><b>It builds, but does it work?</b><p>A mod can build and still do nothing. Someone has to play it, so Hopper leaves a TODO and never guesses.</p></div>
     <div class="card"><b>Licenses</b><p>Some mods may not be ported at all. No tool changes that.</p></div>
   </div>
 
   <h2>What comes next</h2>
-  <p class="lead">The auto porter will start with small and simple mods. First, Hopper has to learn to read a mod's whole code, move its mixins to the right hooks, and test the result in game. There is no date yet, and big mods may always need a modder. It won't use AI: Hopper only follows rules. <a href="/roadmap">See the roadmap</a></p>
+  <p class="lead">More rules, so that more of a mod's code is converted, and more testing in game. Small and simple mods come first. There is no date, and big mods may always need a modder. It won't use AI: Hopper only follows rules. <a href="/roadmap">See the roadmap</a></p>
 
-  <h2>Until then</h2>
-  <p class="lead">See how much of a mod Hopper knows, and start from there.</p>
+  <h2>Try it</h2>
+  <p class="lead">Check a mod here. To have its code converted too, use <code>hopper port</code> on the command line.</p>
   <div class="links">
     <a class="btn go" href="/">Check a mod</a>
     <a class="btn" href="/survey#ready">Mods ready to port</a>
+    <a class="btn" href="/docs#cli">Command line</a>
   </div>
 </main>
 <!--FOOTER-->

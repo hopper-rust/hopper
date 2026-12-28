@@ -2,7 +2,7 @@
 
 Hopper's website: the page, and a small JSON API.
 
-- `GET /`, `/docs`, `/auto-porter`, `/roadmap`: the check page, the docs, why there is no auto porter yet, and the roadmap (made from `ROADMAP.md` at start). They share the menu (`static/nav.html`), footer (`static/footer.html`) and `/site.css`, filled in at start.
+- `GET /`, `/docs`, `/auto-porter`, `/roadmap`: the check page, the docs, what Hopper ports by itself and what it can't yet, and the roadmap (made from `ROADMAP.md` at start). They share the menu (`static/nav.html`), footer (`static/footer.html`) and `/site.css`, filled in at start.
 - `/ports` and the pages under it (the old list of finished ports) redirect to `/auto-porter`.
 - `www.<site>` redirects to `<site>`.
 - `GET /api/check?mod=<Modrinth link or slug>&game=<Minecraft version>`: the checker's report for Horizon, as JSON, with Sunrise's verdict, summary and mappings under `sunrise`. `game` is optional; without it the newest version is checked. Hopper takes the Fabric file when the mod has one for that Minecraft version, and the NeoForge file otherwise.

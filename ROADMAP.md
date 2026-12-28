@@ -7,7 +7,7 @@ What Hopper can do today, what comes next, and what it won't do. The order can c
 - **Library:** more than 3,400 mappings, searchable on [usehopper.dev/library](https://usehopper.dev/library), from Fabric, NeoForge and Minecraft names to Horizon and Sunrise, each checked against their SDKs and Minecraft 26.3.
 - **Checker:** reads Fabric and NeoForge mods. Paste a Modrinth link, get *fully portable*, *easy*, *partial* or *hard*, on the command line and on [usehopper.dev](https://usehopper.dev). The license is checked first.
 - **Generator:** a starting Horizon project that builds, pinned to the Horizon build you pick.
-- **Converter:** turns the code inside common Fabric and NeoForge events (client tick, HUD, chat, join and leave, start and stop, and Fabric client commands) into Rust.
+- **Converter:** on the command line, turns part of a mod's Java into Rust: the code inside common Fabric and NeoForge events (client tick, HUD, chat, join and leave, start and stop, and Fabric client commands), mixins where it's sure which hook matches, and the mod's own classes that need little of the game. The rest stays as TODOs or is listed in the project's notes.
 - **NeoForge mods:** read, mapped and converted like Fabric ones: `@SubscribeEvent` and `addListener` listeners, HUD layers, chat, ticks, and the event's getters.
 - **Library from real mods:** a survey runs the checker on the 100 most downloaded Fabric and NeoForge client mods for 26.x and lists what Hopper doesn't know yet ([survey/README.md](https://github.com/hopper-rust/hopper/blob/main/survey/README.md)). Entries written from it, and 820 generated from the SDKs by `scripts/generate_library.py`, took that list from 0 *easy* and 5 *partial* (2026-11-29) to 7 *easy* and 38 *partial* (2026-12-24), with *hard* down from 69 to 29 (26 can't be ported because of their license). As for converter rules: measured on the source of 72 of those mods, the event listeners the converter reads hold only about 100 statements in all, since mods keep their code in their own classes and in mixins. So the converter isn't where the next gains are.
 - **The big survey:** the checker ran on all 17,160 Fabric and NeoForge mods for 26.x that run on the client, on Hopper's server ([survey/all/README.md](https://github.com/hopper-rust/hopper/blob/main/survey/all/README.md)). The first run (2026-12-02) had 453 *easy*, 2,739 *partial* and 6,975 *hard*. The latest (2026-12-28) had 164 *fully portable*, 5,164 *easy*, 3,903 *partial* and 1,505 *hard*; 6,267 were stopped by their license, and 157 couldn't be read. It ranks the names Hopper doesn't know by how many mods use them.
@@ -28,7 +28,7 @@ Most client mods change the game with mixins: 60 of the 72 open-source mods in t
 
 ### 2. An auto porter
 
-Hopper will eventually turn a link into a finished mod by itself, for small, simple mods first. It can't be done yet: [usehopper.dev/auto-porter](https://usehopper.dev/auto-porter) says why, and what has to come first. There is no date.
+Hopper will eventually turn a link into a finished mod by itself, for small, simple mods first. Part of it works today: mods that are only files the game itself reads are ported completely, and `hopper port` converts part of the code of others. [usehopper.dev/auto-porter](https://usehopper.dev/auto-porter) says what is still missing. There is no date.
 
 ## All the time
 
