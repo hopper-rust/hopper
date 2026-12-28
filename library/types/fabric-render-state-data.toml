@@ -3,9 +3,13 @@ loader = "fabric"
 class = "net.fabricmc.fabric.api.client.rendering.v1.FabricRenderState"
 
 [to]
-rust = "a HashMap keyed by the entity's id"
+hook = "register_entity_render_state_modifiers"
 
 [info]
 status = "partial"
-notes = "No render state to put data on. Keep it in a map of your own, keyed by the entity's id: the drawing hooks give the id, and entity_leave_level tells when to drop it."
+notes = "In register_entity_render_state_modifiers, register a modifier for the entity type: it stores values with values.set(key, tag), which your renderer and layers read in the same frame."
 since_api = "0.2"
+
+[sunrise]
+hook = "register_render_state_modifiers"
+notes = "In register_render_state_modifiers, register a modifier for the entity type: it puts your own data on the render state with state.set_render_data(&key, value), for your renderer and layers to read."
