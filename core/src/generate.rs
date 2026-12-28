@@ -52,6 +52,8 @@ pub struct Classes {
     pub files: Vec<(String, String)>,
     /// They keep values while the game runs, which needs `Kept`.
     pub keeps: bool,
+    /// They draw, which needs `Graphics`.
+    pub draws: bool,
     /// How many Java statements became Rust.
     pub statements: usize,
     /// How many methods did, and how many of the same classes stay Java.
@@ -447,10 +449,18 @@ pub fn generate(library: &Library, source: &Source, jar: &[u8]) -> Result<Projec
     ));
     files.push(("src/lib.rs".to_string(), code.into_bytes()));
     let classes = source.converted.map_or(&[][..], |(c, _)| &c.classes.files);
-    if !classes.is_empty() {
+    let draws = source.converted.is_some_and(|(c, _)| c.classes.draws);
+    if !classes.is_empty() || draws {
         let mut list: String = classes.iter().map(|(name, _)| format!("pub mod {name};\n")).collect();
         if source.converted.is_some_and(|(c, _)| c.classes.keeps) {
             list += &format!("\n{}", include_str!("convert/classes/kept.txt"));
+        }
+        if draws {
+            let own = match target {
+                Target::Horizon => include_str!("convert/classes/graphics_horizon.txt"),
+                Target::Sunrise => include_str!("convert/classes/graphics_sunrise.txt"),
+            };
+            list += &format!("\n{}{own}", include_str!("convert/classes/graphics.txt"));
         }
         files.push(("src/classes/mod.rs".to_string(), list.into_bytes()));
         files.extend(classes.iter().map(|(name, code)| (format!("src/classes/{name}.rs"), code.clone().into_bytes())));
@@ -923,7 +933,7 @@ fn lib_rs(
     let _ = writeln!(s, "{}", imports(&used, &extra));
     let after_imports = s.len();
     s.push('\n');
-    if converted.is_some_and(|c| !c.classes.files.is_empty()) {
+    if converted.is_some_and(|c| !c.classes.files.is_empty() || c.classes.draws) {
         s.push_str("/// The original's own classes that need little of the game, for the port's code to use.\n");
         s.push_str("#[allow(unused)]\nmod classes;\n\n");
     }
@@ -1696,7 +1706,7 @@ mod tests {
     fn the_mods_own_classes_have_their_files() {
         let written = vec![("side".to_string(), "pub struct Side {}\n".to_string())];
         let c = Converted {
-            classes: Classes { files: written, keeps: true, statements: 4, methods: 2, left: 1 },
+            classes: Classes { files: written, keeps: true, draws: false, statements: 4, methods: 2, left: 1 },
             ..Converted::default()
         };
         let (lib, readme) = files(&c, Target::Horizon);
