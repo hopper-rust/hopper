@@ -49,6 +49,9 @@ const WEB_JS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/hopper_web.js"))
 const WEB_WASM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/hopper_web_bg.wasm"));
 /// Runs the browser checker off the page.
 const CHECK_WORKER: &str = include_str!("../static/check-worker.js");
+/// The addresses the check page and its worker load the browser checker from. They're sent with
+/// its version (see [`versioned`]), so a browser never runs old code with new.
+const CHECKER_FILES: [&str; 4] = ["/web/check-worker.js", "/web/hopper_web.js", "/web/hopper_web_bg.wasm", "/api/library/full"];
 /// Where to report a security problem (RFC 9116). Renew Expires before it passes.
 const SECURITY_TXT: &str = include_str!("../static/security.txt");
 
@@ -71,6 +74,8 @@ struct App {
     library_list: Vec<u8>,
     /// Every entry in full, for the browser checker.
     library_full: Vec<u8>,
+    /// [`CHECK_WORKER`], loading this version of the browser checker.
+    check_worker: String,
     /// The survey page's lists (`survey.rs`).
     survey: Vec<u8>,
     /// Every surveyed mod, to look one up by name.
@@ -250,8 +255,12 @@ async fn web_js() -> Response {
     web_file(WEB_JS, "text/javascript; charset=utf-8")
 }
 
-async fn check_worker() -> Response {
-    web_file(if WEB_JS.is_empty() { &[] } else { CHECK_WORKER.as_bytes() }, "text/javascript; charset=utf-8")
+async fn check_worker(State(app): State<Arc<App>>) -> Response {
+    if WEB_JS.is_empty() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let headers = [(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "public, max-age=600")];
+    (headers, app.check_worker.clone()).into_response()
 }
 
 async fn web_wasm() -> Response {
@@ -311,16 +320,26 @@ struct Pages {
 /// The name of the page for addresses that don't exist. It has no address of its own.
 const NOT_FOUND: &str = "not-found";
 
+/// A short number that changes when any of `parts` does, to put in an address.
+fn version_of(parts: &[&[u8]]) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    parts.hash(&mut h);
+    format!("{:x}", h.finish() & 0xffff_ffff)
+}
+
+/// `text` (the check page or its worker) with `?v=version` on each of [`CHECKER_FILES`].
+fn versioned(text: &str, version: &str) -> String {
+    CHECKER_FILES
+        .iter()
+        .fold(text.to_string(), |text, file| text.replace(&format!("\"{file}\""), &format!("\"{file}?v={version}\"")))
+}
+
 /// A page with the shared menu (its own link marked as the current page) and footer.
 fn layout(page: &str, name: &str) -> String {
     let nav = NAV.replace(&format!("data-page=\"{name}\""), &format!("data-page=\"{name}\" aria-current=\"page\""));
     // The stylesheet's address changes with its content, so browsers don't keep an old one.
-    let style = format!("href=\"/site.css?v={:x}\"", {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        STYLE.hash(&mut h);
-        h.finish() & 0xffff_ffff
-    });
+    let style = format!("href=\"/site.css?v={}\"", version_of(&[STYLE.as_bytes()]));
     page.replace("<!--NAV-->", &nav).replace("<!--FOOTER-->", FOOTER).replace("href=\"/site.css\"", &style).replacen(
         "</head>",
         &format!("{}</head>", if name == NOT_FOUND { String::new() } else { preview_tags(page, name) }),
@@ -338,12 +357,7 @@ fn preview_tags(page: &str, name: &str) -> String {
     let description = between("<meta name=\"description\" content=\"", "\"");
     let path = if name == "check" { String::new() } else { name.to_string() };
     // The picture's address changes with it, since Discord keeps a picture by its address.
-    let picture = {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        PREVIEW_IMAGE.hash(&mut h);
-        h.finish() & 0xffff_ffff
-    };
+    let picture = version_of(&[PREVIEW_IMAGE]);
     // What the site is, for search engines: on the home page only.
     let about = if name == "check" { ABOUT } else { "" };
     // No og:site_name: the titles already say Hopper, and Discord would show it twice.
@@ -353,7 +367,7 @@ fn preview_tags(page: &str, name: &str) -> String {
          <meta property=\"og:title\" content=\"{title}\">\n\
          <meta property=\"og:description\" content=\"{description}\">\n\
          <meta property=\"og:url\" content=\"{SITE}/{path}\">\n\
-         <meta property=\"og:image\" content=\"{SITE}/og.png?v={picture:x}\">\n\
+         <meta property=\"og:image\" content=\"{SITE}/og.png?v={picture}\">\n\
          <meta property=\"og:image:width\" content=\"1200\">\n\
          <meta property=\"og:image:height\" content=\"630\">\n\
          <meta property=\"og:image:alt\" content=\"Fabric and NeoForge flowing through Hopper into Horizon and Sunrise\">\n\
@@ -495,7 +509,7 @@ async fn main() -> Result<(), String> {
         library.entries.len(),
         a.listen
     );
-    let pages = Pages {
+    let mut pages = Pages {
         check: layout(CHECK_PAGE, "check"),
         docs: layout(DOCS_PAGE, "docs"),
         auto_porter: layout(AUTO_PORTER_PAGE, "auto-porter"),
@@ -507,11 +521,14 @@ async fn main() -> Result<(), String> {
     let library_list = library_list(&library);
     let survey = survey::page_data(&library);
     let library_full = serde_json::to_vec(&library.entries).map_err(|e| e.to_string())?;
+    let checker = version_of(&[CHECK_WORKER.as_bytes(), WEB_JS, WEB_WASM, &library_full]);
+    pages.check = versioned(&pages.check, &checker);
     let app = Arc::new(App {
         pages,
         library,
         library_list,
         library_full,
+        check_worker: versioned(CHECK_WORKER, &checker),
         survey,
         finder: survey::Finder::load(),
         cache: Cache::new(a.cache, stamp),
@@ -591,6 +608,19 @@ mod tests {
         for page in [CHECK_PAGE, LIBRARY_PAGE] {
             let d = page.split_once("name=\"description\" content=\"").unwrap().1.split_once('"').unwrap().0;
             assert!(d.contains("Minecraft") && !d.contains('\''), "{d}");
+        }
+    }
+
+    #[test]
+    fn the_checker_is_loaded_by_its_version() {
+        let version = version_of(&[b"one build"]);
+        assert_ne!(version, version_of(&[b"another build"]));
+        let (page, worker) = (versioned(CHECK_PAGE, &version), versioned(CHECK_WORKER, &version));
+        // Each file is loaded by the page or the worker, and only with its version.
+        for file in CHECKER_FILES {
+            let with = format!("\"{file}?v={version}\"");
+            assert!(page.contains(&with) || worker.contains(&with), "{file}");
+            assert!(!page.contains(&format!("\"{file}\"")) && !worker.contains(&format!("\"{file}\"")), "{file}");
         }
     }
 
