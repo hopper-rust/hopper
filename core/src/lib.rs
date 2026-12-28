@@ -414,8 +414,8 @@ impl Reading {
     }
 
     /// Notes the classes in a jar that is read as the mod, before they are read.
-    fn owns<'a>(&mut self, files: impl Iterator<Item = &'a str>) {
-        self.own.extend(files.filter_map(|f| f.strip_suffix(".class")).map(|f| f.replace('/', ".")));
+    fn owns(&mut self, files: impl Iterator<Item = impl AsRef<str>>) {
+        self.own.extend(files.filter_map(|f| f.as_ref().strip_suffix(".class").map(|c| c.replace('/', "."))));
     }
 
     /// Reads one class file of the mod.
@@ -572,14 +572,14 @@ impl Reading {
         self.licenses.extend(files.licenses().into_iter().map(|s| meta::Stated { file: format!("{name}'s {}", s.file), ..s }));
         self.requires.extend(own.requires);
         self.starts(&files, &mut zip, limits);
-        self.owns(zip.file_names());
+        self.owns(zip.file_names().flatten());
         for i in 0..zip.len() {
             let Ok(file) = zip.by_index(i) else { continue };
-            let name = file.name().to_string();
+            let name = limits::entry_name(&file);
             if name.starts_with(mod_page::SERVICES) {
                 self.service(&name, file, limits);
-            } else if file.name().ends_with(".class")
-                && !file.name().starts_with("META-INF/")
+            } else if name.ends_with(".class")
+                && !name.starts_with("META-INF/")
                 && let Ok(data) = limits.unpack(file, MAX_FILE)
             {
                 self.class(&data, limits);
@@ -595,7 +595,7 @@ impl Reading {
         }
         for i in 0..zip.len() {
             let Ok(file) = zip.by_index(i) else { continue };
-            if !loader.bundles(file.name()) {
+            if !loader.bundles(&limits::entry_name(&file)) {
                 continue;
             }
             let Ok(jar) = limits.unpack(file, u64::MAX) else { continue };
@@ -625,11 +625,11 @@ fn scan_within(library: &Library, jar: &[u8], limits: &Limits) -> Result<Scan, C
     let mut inner: Vec<(String, usize)> = Vec::new();
     let loader = meta::loader_in(&zip).unwrap_or_default();
     let own_code = mod_page::own_code(&zip);
-    read.owns(zip.file_names());
+    read.owns(zip.file_names().flatten());
 
     for i in 0..zip.len() {
         let file = zip.by_index(i).map_err(|e| CheckError(limits.check().err().unwrap_or(e.to_string())))?;
-        let name = file.name().to_string();
+        let name = limits::entry_name(&file);
         if meta::Files::wants(&name) {
             let bytes = limits.metadata(&name, file).map_err(|e| unreadable(&name, e))?;
             files.add(&name, String::from_utf8_lossy(&bytes).into_owned());
@@ -1872,7 +1872,8 @@ mod tests {
         let slim = mod_page::slim(Cursor::new(&nested)).unwrap();
         let mut zip = zip::ZipArchive::new(Cursor::new(&slim)).unwrap();
         let inner = Limits::default().unpack(zip.by_name("META-INF/jars/inner.jar").unwrap(), 1 << 20).unwrap();
-        let names: Vec<String> = zip::ZipArchive::new(Cursor::new(&inner)).unwrap().file_names().map(str::to_string).collect();
+        let names: Vec<String> =
+            zip::ZipArchive::new(Cursor::new(&inner)).unwrap().file_names().map(|n| n.unwrap().into_owned()).collect();
         assert_eq!(names, ["fabric.mod.json", "META-INF/jars/inner.jar"]);
         // Not all 300: the ids are looked for a few jars deep.
         assert!(slim.len() < 4096, "{}", slim.len());

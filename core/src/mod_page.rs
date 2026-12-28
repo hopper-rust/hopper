@@ -5,6 +5,7 @@
 use crate::Report;
 use crate::library::Library;
 use crate::limits::Limits;
+use crate::limits::entry_name;
 use crate::meta::{Loader, Parts};
 use serde::Serialize;
 use std::io::{Read, Seek};
@@ -290,7 +291,7 @@ pub(crate) fn slim_within(jar: impl Read + Seek, limits: &Limits) -> Result<Vec<
 
 /// Whether an open jar has classes itself, next to those in the jars it bundles.
 pub(crate) fn own_code<R: Read + Seek>(zip: &ZipArchive<R>) -> bool {
-    zip.file_names().any(|n| n.ends_with(".class") && !n.starts_with("META-INF/"))
+    zip.file_names().flatten().any(|n| n.ends_with(".class") && !n.starts_with("META-INF/"))
 }
 
 /// The text of a file in a jar, when it has it.
@@ -314,7 +315,7 @@ fn copy<R: Read + Seek>(
     let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     for i in 0..zip.len() {
         // From the jar's list of files, so that what isn't kept isn't read.
-        let Some(name) = zip.name_for_index(i).map(str::to_string) else { continue };
+        let Some(name) = zip.name_for_index(i).and_then(Result::ok).map(|n| n.into_owned()) else { continue };
         let config = configs.contains(&name) && !loader.bundles(&name);
         let keep = if code.is_some() { config || kept(&name) } else { name == loader.metadata_file() };
         if keep {
@@ -345,7 +346,7 @@ fn bundled_mod<R: Read + Seek>(
         return None;
     }
     let file = zip.by_index(index).ok()?;
-    let name = file.name().to_string();
+    let name = entry_name(&file);
     let bytes = limits.unpack(file, u64::MAX).ok()?;
     let mut inner = limits.open(std::io::Cursor::new(&bytes)).ok()?;
     let part = parts
