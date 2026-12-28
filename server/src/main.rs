@@ -10,8 +10,9 @@ mod roadmap;
 mod survey;
 
 use axum::extract::Request;
+use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
@@ -173,7 +174,10 @@ async fn result(app: Arc<App>, client: String, q: CheckQuery) -> Response {
     }
 }
 
-async fn check(State(app): State<Arc<App>>, headers: HeaderMap, Query(q): Query<CheckQuery>) -> Response {
+async fn check(State(app): State<Arc<App>>, headers: HeaderMap, q: Result<Query<CheckQuery>, QueryRejection>) -> Response {
+    let Ok(Query(q)) = q else {
+        return error(StatusCode::BAD_REQUEST, "Say which mod to check, like /api/check?mod=sodium.");
+    };
     result(app, limit::client(&headers), q).await
 }
 
@@ -296,6 +300,15 @@ async fn no_www(request: Request, next: Next) -> Response {
         return (StatusCode::MOVED_PERMANENTLY, [(header::LOCATION, to)]).into_response();
     }
     next.run(request).await
+}
+
+/// No other site may show Hopper inside a frame of its own (clickjacking).
+async fn no_framing(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("frame-ancestors 'none'"));
+    response
 }
 
 struct Pages {
@@ -425,7 +438,10 @@ struct FindQuery {
 }
 
 /// Up to 20 surveyed mods matching a name, with their verdict on the survey's day.
-async fn survey_find(State(app): State<Arc<App>>, Query(f): Query<FindQuery>) -> Response {
+async fn survey_find(State(app): State<Arc<App>>, f: Result<Query<FindQuery>, QueryRejection>) -> Response {
+    let Ok(Query(f)) = f else {
+        return error(StatusCode::BAD_REQUEST, "Say what to look for, like /api/survey/find?q=sodium.");
+    };
     ([(header::CACHE_CONTROL, "public, max-age=600")], Json(app.finder.find(&f.q))).into_response()
 }
 
@@ -528,6 +544,8 @@ async fn main() -> Result<(), String> {
         .route("/roadmap", get(roadmap_page))
         .route("/site.css", get(style))
         .route("/logo.png", get(logo))
+        // Browsers ask for this on their own; the PNG logo does for an icon.
+        .route("/favicon.ico", get(logo))
         .route("/og.png", get(preview_image))
         .route("/.well-known/security.txt", get(security_txt))
         .route("/sitemap.xml", get(sitemap))
@@ -545,6 +563,7 @@ async fn main() -> Result<(), String> {
         .route("/api/builds", get(build_list))
         .fallback(not_found)
         .layer(middleware::from_fn(no_www))
+        .layer(middleware::from_fn(no_framing))
         .with_state(app);
     let listener = tokio::net::TcpListener::bind(a.listen).await.map_err(|e| format!("{}: {e}", a.listen))?;
     axum::serve(listener, router)
