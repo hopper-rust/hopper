@@ -119,6 +119,9 @@ pub struct Scan {
     /// but write to the log (see [`idle`]). The game reads such files as they are, from the mod's own jar.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub only_files: bool,
+    /// Why a port of a mod that is only files can't use them from the original's jar.
+    #[serde(skip)]
+    no_original: bool,
     /// The folders of such a mod that the game doesn't read, but another mod can: `data/demo/puffish_skills`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub other_files: Vec<String>,
@@ -217,6 +220,25 @@ pub fn check(library: &Library, license: &str, jar: Option<&[u8]>) -> Result<Rep
     check_for(library, license, jar, false)
 }
 
+/// For a mod that is only files, when its port can't name the original's jar.
+const NO_ORIGINAL: &str = "This mod is only files, such as textures, recipes or translations, but the starter project can't use \
+    them from the mod's jar: put its asset and data files into the port yourself.";
+
+impl Report {
+    /// The port has none of the mod's files: Modrinth doesn't have the jar, or the port is private.
+    pub(crate) fn without_original_files(&mut self) {
+        let mut change = |verdict: &mut Overall, summary: &mut String| {
+            if *verdict == Overall::FullyPortable {
+                (*verdict, *summary) = (Overall::Partial, NO_ORIGINAL.into());
+            }
+        };
+        change(&mut self.verdict, &mut self.summary);
+        if let Some(s) = &mut self.sunrise {
+            change(&mut s.verdict, &mut s.summary);
+        }
+    }
+}
+
 /// [`check`], for a private port when `private`: a license that stops porting but allows a
 /// private port (custom or unknown) is read anyway. The survey never asks for this.
 pub fn check_for(library: &Library, license: &str, jar: Option<&[u8]>, private: bool) -> Result<Report, CheckError> {
@@ -240,7 +262,11 @@ pub fn check_for(library: &Library, license: &str, jar: Option<&[u8]>, private: 
     let mapped = on_sunrise(library, &scan.mapped);
     let (on_verdict, on_summary) = judge(&scan, &mapped, Target::Sunrise);
     let sunrise = Some(OnSunrise { verdict: on_verdict, summary: on_summary, mapped });
-    Ok(Report { license, scan: Some(scan), verdict, summary, private, sunrise })
+    let mut report = Report { license, scan: Some(scan), verdict, summary, private, sunrise };
+    if private {
+        report.without_original_files();
+    }
+    Ok(report)
 }
 
 /// A scan's mappings as they are on Sunrise, sorted the same way.
@@ -738,6 +764,7 @@ fn scan_within(library: &Library, jar: &[u8], limits: &Limits) -> Result<Scan, C
     }
 
     let mut meta = meta::read(&files).map_err(CheckError)?;
+    scan.no_original = scan.only_files && !original::can_name(&meta.id, &meta.version);
     scan.stated_licenses = files.licenses();
     scan.stated_licenses.extend(licenses);
     if meta.loader == meta::Loader::NeoForge {
@@ -896,12 +923,18 @@ fn judge(scan: &Scan, mapped: &[Mapped], game: Target) -> (Overall, String) {
     }
     let verdict = if scan.only_files {
         let others: Vec<&str> = scan.requires.iter().filter(|r| !r.known).map(|r| r.id.as_str()).collect();
-        if !scan.other_files.is_empty() {
-            let kinds: BTreeSet<&str> = scan.other_files.iter().filter_map(|f| f.rsplit('/').next()).collect();
+        // Sunrise reads global loot modifiers itself; Horizon doesn't.
+        let unread: Vec<&String> =
+            scan.other_files.iter().filter(|f| game != Target::Sunrise || !f.ends_with("/loot_modifiers")).collect();
+        if !unread.is_empty() {
+            let kinds: BTreeSet<&str> = unread.iter().filter_map(|f| f.rsplit('/').next()).collect();
             summary = format!(
-                "This mod is only files, but some are for another mod: the game itself doesn't read the folders named {}.",
+                "This mod is only files, but some are for another mod or an older Minecraft: the game itself doesn't read the folders named {}.",
                 kinds.into_iter().take(5).collect::<Vec<_>>().join(", ")
             );
+            Overall::Partial
+        } else if others.is_empty() && scan.no_original {
+            summary = NO_ORIGINAL.into();
             Overall::Partial
         } else if others.is_empty() {
             summary = format!(
@@ -1162,6 +1195,18 @@ mod tests {
         assert!(!mixes.0 && mixes.1 != Overall::FullyPortable);
         // Neither files nor code.
         assert_eq!(verdict(&[json()]), (false, Overall::NeedsAPerson));
+        // A port that can't name the jar hasn't got the files: a private one, or one of a mod the game can't name.
+        let plain = jar(&[json(), texture.clone()]);
+        let private = check_for(&Library::default(), "LicenseRef-Custom", Some(&plain), true).unwrap();
+        assert_eq!(private.verdict, Overall::Partial);
+        assert_eq!(private.sunrise.unwrap().verdict, Overall::Partial);
+        let nameless = ("fabric.mod.json", mod_json("Demo.Mod", None));
+        assert_eq!(verdict(&[nameless, texture.clone()]), (true, Overall::Partial));
+        // Loot modifiers: Sunrise reads them, Horizon doesn't.
+        let loot = ("data/demo/loot_modifiers/a.json", b"{}".to_vec());
+        let scanned = scan(&Library::default(), &jar(&[json(), loot])).unwrap();
+        assert_eq!(judge(&scanned, &scanned.mapped, Target::Horizon).0, Overall::Partial);
+        assert_eq!(judge(&scanned, &scanned.mapped, Target::Sunrise).0, Overall::FullyPortable);
         // Files for another mod.
         let needs = ("fabric.mod.json", requiring("demo", &["minecraft", "other"]));
         assert_eq!(verdict(&[needs, texture.clone()]), (true, Overall::Partial));
