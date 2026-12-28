@@ -17,6 +17,7 @@ pub mod meta;
 pub mod mod_page;
 #[cfg(feature = "modrinth")]
 pub mod modrinth;
+mod original;
 #[cfg(all(feature = "modrinth", feature = "convert"))]
 pub mod port;
 mod reach;
@@ -94,6 +95,8 @@ impl Report {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Overall {
+    /// Hopper's port has all of it: the mod is only files (see [`Scan::only_files`]).
+    FullyPortable,
     Easy,
     Partial,
     NeedsAPerson,
@@ -115,6 +118,13 @@ pub struct Scan {
     pub stated_licenses: Vec<meta::Stated>,
     pub classes: usize,
     pub mixins: usize,
+    /// The mod is only files, such as textures, recipes or translations: it has no code, or code that does nothing
+    /// but write to the log (see [`idle`]). The game reads such files as they are, from the mod's own jar.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub only_files: bool,
+    /// The folders of such a mod that the game doesn't read, but another mod can: `data/demo/puffish_skills`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub other_files: Vec<String>,
     /// Jars bundled inside (jar-in-jar).
     pub bundled: Vec<String>,
     /// The bundled jars read as the mod (see [`meta::Parts`]): the mod's own parts, or, when the jar
@@ -367,6 +377,8 @@ fn compat_target(class: &str) -> bool {
 struct Reading {
     classes: usize,
     mixins: usize,
+    /// Whether a class does more than write to the log (see [`idle`]), or can't be read.
+    works: bool,
     refs: BTreeSet<Ref>,
     /// The classes in the jars read, by their files' names.
     own: BTreeSet<String>,
@@ -388,6 +400,26 @@ struct Reading {
     ids: BTreeSet<String>,
     /// The licenses they state.
     licenses: Vec<meta::Stated>,
+}
+
+/// Whether using `r` does nothing in the game: what a mod's main class needs to be started, to write to the log
+/// and to hold text.
+fn idle(r: &Ref) -> bool {
+    const LOG: &[&str] = &["org.slf4j.", "org.apache.logging.log4j."];
+    const TYPES: &[&str] =
+        &["net.neoforged.bus.api.IEventBus", "net.neoforged.fml.ModContainer", "net.neoforged.api.distmarker.Dist"];
+    let member = r.member.as_deref();
+    match r.class.as_str() {
+        "java.lang.Object" | "java.lang.String" | "java.lang.StringBuilder" | "java.io.PrintStream" => true,
+        "java.lang.invoke.StringConcatFactory" | "java.lang.invoke.MethodHandles" | "java.lang.invoke.MethodHandles$Lookup" => {
+            true
+        }
+        "java.lang.System" => matches!(member, None | Some("out" | "err")),
+        "java.lang.Class" => matches!(member, None | Some("getName" | "getSimpleName")),
+        "net.neoforged.fml.common.Mod" => true,
+        class if TYPES.contains(&class) => member.is_none(),
+        class => class.starts_with("net.fabricmc.api.") || LOG.iter().any(|p| class.starts_with(p)),
+    }
 }
 
 /// A name that Fabric mods had for one of Minecraft's classes up to 1.21.11: `net.minecraft.class_310`. Since
@@ -433,10 +465,12 @@ impl Reading {
                 if e.0 == classfile::TOO_DEEP {
                     limits.stop("its annotations nest too deeply");
                 }
+                self.works = true;
                 return;
             }
         };
         self.classes += 1;
+        self.works |= class.mixin.is_some() || !class.refs.iter().all(|r| self.own.contains(&r.class) || idle(r));
         self.short_names += usize::from(short(&class.name));
         self.forge_starts |= class.started;
         if let Some(dist) = &class.neoforge_mod {
@@ -679,6 +713,7 @@ fn scan_within(library: &Library, jar: &[u8], limits: &Limits) -> Result<Scan, C
     let Reading {
         classes,
         mixins,
+        works,
         refs,
         own,
         others,
@@ -702,6 +737,11 @@ fn scan_within(library: &Library, jar: &[u8], limits: &Limits) -> Result<Scan, C
     }
     scan.classes = classes;
     scan.mixins = mixins;
+    // What is in a jar inside this one isn't in the port.
+    scan.only_files = !works && scan.bundled.is_empty() && zip.file_names().flatten().any(|f| original::folder(&f).is_some());
+    if scan.only_files {
+        scan.other_files = original::for_others(zip.file_names().flatten());
+    }
 
     let mut meta = meta::read(&files).map_err(CheckError)?;
     scan.stated_licenses = files.licenses();
@@ -860,7 +900,30 @@ fn judge(scan: &Scan, mapped: &[Mapped], game: Target) -> (Overall, String) {
             n => format!(" {n} mixins patch other mods (for when those are installed too); they aren't counted."),
         };
     }
-    let verdict = if total == 0 {
+    let verdict = if scan.only_files {
+        let others: Vec<&str> = scan.requires.iter().filter(|r| !r.known).map(|r| r.id.as_str()).collect();
+        if !scan.other_files.is_empty() {
+            let kinds: BTreeSet<&str> = scan.other_files.iter().filter_map(|f| f.rsplit('/').next()).collect();
+            summary = format!(
+                "This mod is only files, but some are for another mod: the game itself doesn't read the folders named {}.",
+                kinds.into_iter().take(5).collect::<Vec<_>>().join(", ")
+            );
+            Overall::Partial
+        } else if others.is_empty() {
+            summary = format!(
+                "This mod is only files, such as textures, recipes or translations, and {} reads those as they are: \
+                 Hopper's port has all of it. Test it in the game.",
+                game.name()
+            );
+            Overall::FullyPortable
+        } else {
+            summary = format!(
+                "This mod is only files, but they are for another mod ({}), which Hopper doesn't check.",
+                others.join(", ")
+            );
+            Overall::Partial
+        }
+    } else if total == 0 {
         summary = "This mod uses nothing Hopper maps: it may not need Minecraft at all, or it only bundles other mods.".into();
         Overall::NeedsAPerson
     } else if missing > minor {
@@ -1076,6 +1139,40 @@ mod tests {
     fn small_mod(id: &str, more: Vec<(&str, Vec<u8>)>) -> Vec<u8> {
         jar(&[vec![("fabric.mod.json", mod_json(id, None)), ("demo/Main.class", class("demo/Main", "getInstance"))], more]
             .concat())
+    }
+
+    #[test]
+    fn a_mod_that_is_only_files_is_fully_portable() {
+        let texture = ("assets/demo/textures/block/a.png", vec![0]);
+        let verdict = |entries: &[(&str, Vec<u8>)]| {
+            let whole = jar(entries);
+            let slim = mod_page::slim(Cursor::new(&whole)).unwrap();
+            let [a, b] = [&whole, &slim].map(|jar| {
+                let s = scan(&Library::default(), jar).unwrap();
+                (s.only_files, judge(&s, &s.mapped, Target::Horizon).0)
+            });
+            assert_eq!(a, b);
+            a
+        };
+        let json = || ("fabric.mod.json", mod_json("demo", None));
+        let main = |owner: &str, member: &str| ("demo/Main.class", class_calling("demo/Main", owner, member));
+        assert_eq!(verdict(&[json(), texture.clone()]), (true, Overall::FullyPortable));
+        // A main class that only writes to the log.
+        assert_eq!(verdict(&[json(), texture.clone(), main("org/slf4j/Logger", "info")]), (true, Overall::FullyPortable));
+        // Code that does something: its own files don't make up for that.
+        for owner in ["net/minecraft/client/Minecraft", "java/nio/file/Files", "other/Library"] {
+            let (files, verdict) = verdict(&[json(), texture.clone(), main(owner, "write")]);
+            assert!(!files && verdict != Overall::FullyPortable, "{owner}");
+        }
+        let mixes = verdict(&[json(), texture.clone(), ("demo/Mixin.class", mixin(1, 0, 0))]);
+        assert!(!mixes.0 && mixes.1 != Overall::FullyPortable);
+        // Neither files nor code.
+        assert_eq!(verdict(&[json()]), (false, Overall::NeedsAPerson));
+        // Files for another mod.
+        let needs = ("fabric.mod.json", requiring("demo", &["minecraft", "other"]));
+        assert_eq!(verdict(&[needs, texture.clone()]), (true, Overall::Partial));
+        let skills = ("data/demo/puffish_skills/a.json", b"{}".to_vec());
+        assert_eq!(verdict(&[json(), texture, skills]), (true, Overall::Partial));
     }
 
     #[test]
