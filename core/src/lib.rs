@@ -227,7 +227,7 @@ const NO_ORIGINAL: &str = "This mod is only files, such as textures, recipes or 
 impl Report {
     /// The port has none of the mod's files: Modrinth doesn't have the jar, or the port is private.
     pub(crate) fn without_original_files(&mut self) {
-        let mut change = |verdict: &mut Overall, summary: &mut String| {
+        let change = |verdict: &mut Overall, summary: &mut String| {
             if *verdict == Overall::FullyPortable {
                 (*verdict, *summary) = (Overall::Partial, NO_ORIGINAL.into());
             }
