@@ -415,8 +415,8 @@ impl Reading {
     }
 
     /// Notes the classes in a jar that is read as the mod, before they are read.
-    fn owns<'a>(&mut self, files: impl Iterator<Item = &'a str>) {
-        self.own.extend(files.filter_map(|f| f.strip_suffix(".class")).map(|f| f.replace('/', ".")));
+    fn owns(&mut self, files: impl Iterator<Item = impl AsRef<str>>) {
+        self.own.extend(files.filter_map(|f| f.as_ref().strip_suffix(".class").map(|c| c.replace('/', "."))));
     }
 
     /// Reads one class file of the mod.
@@ -500,6 +500,9 @@ impl Reading {
         maybe.extend(class.texts.iter().chain(&dotted).chain(&class.annotated).map(String::as_str));
         if self.own.contains(&class.name) {
             self.links.class(&class.name, &uses, &maybe, class.started || reach::started_by_mixin(class));
+            if class.plugin {
+                self.links.plugin(&class.name);
+            }
         } else {
             self.links.give_up();
         }
@@ -570,14 +573,14 @@ impl Reading {
         self.licenses.extend(files.licenses().into_iter().map(|s| meta::Stated { file: format!("{name}'s {}", s.file), ..s }));
         self.requires.extend(own.requires);
         self.starts(&files, &mut zip, limits);
-        self.owns(zip.file_names());
+        self.owns(zip.file_names().flatten());
         for i in 0..zip.len() {
             let Ok(file) = zip.by_index(i) else { continue };
-            let name = file.name().to_string();
+            let name = limits::entry_name(&file);
             if name.starts_with(mod_page::SERVICES) {
                 self.service(&name, file, limits);
-            } else if file.name().ends_with(".class")
-                && !file.name().starts_with("META-INF/")
+            } else if name.ends_with(".class")
+                && !name.starts_with("META-INF/")
                 && let Ok(data) = limits.unpack(file, MAX_FILE)
             {
                 self.class(&data, limits);
@@ -593,7 +596,7 @@ impl Reading {
         }
         for i in 0..zip.len() {
             let Ok(file) = zip.by_index(i) else { continue };
-            if !loader.bundles(file.name()) {
+            if !loader.bundles(&limits::entry_name(&file)) {
                 continue;
             }
             let Ok(jar) = limits.unpack(file, u64::MAX) else { continue };
@@ -623,11 +626,11 @@ fn scan_within(library: &Library, jar: &[u8], limits: &Limits) -> Result<Scan, C
     let mut inner: Vec<(String, usize)> = Vec::new();
     let loader = meta::loader_in(&zip).unwrap_or_default();
     let own_code = mod_page::own_code(&zip);
-    read.owns(zip.file_names());
+    read.owns(zip.file_names().flatten());
 
     for i in 0..zip.len() {
         let file = zip.by_index(i).map_err(|e| CheckError(limits.check().err().unwrap_or(e.to_string())))?;
-        let name = file.name().to_string();
+        let name = limits::entry_name(&file);
         if meta::Files::wants(&name) {
             let bytes = limits.metadata(&name, file).map_err(|e| unreadable(&name, e))?;
             files.add(&name, String::from_utf8_lossy(&bytes).into_owned());
@@ -1716,6 +1719,17 @@ mod tests {
         let service = |name: &'static str| (name, b"demo.Page".to_vec());
         assert!(!optional(vec![main("demo/A"), service("META-INF/services/net.neoforged.neoforgespi.locating.IModFileReader")]));
         assert!(optional(vec![main("demo/A"), service("META-INF/services/mezz.jei.api.Other")]));
+        // Classes that another mod starts by their annotation don't lower the share the mod starts itself, but it
+        // has to start half of all.
+        let pages = |count: usize, ty: &str| {
+            let names = ["demo/P1.class", "demo/P2.class", "demo/P3.class", "demo/P4.class"];
+            let page =
+                |file: &&'static str| (*file, class_marked(file.trim_end_matches(".class"), "mezz/jei/api/IModPlugin", ty));
+            optional([vec![main("demo/A")], names[..count].iter().map(page).collect()].concat())
+        };
+        assert!(pages(3, "Lmezz/jei/api/JeiPlugin;"));
+        assert!(!pages(3, "Lx/Other;"));
+        assert!(!pages(4, "Lmezz/jei/api/JeiPlugin;"));
     }
 
     /// A class `name` that names the class `owner` and has the annotation `@<ty>`, as `Lx/A;`, without values.
@@ -1859,7 +1873,8 @@ mod tests {
         let slim = mod_page::slim(Cursor::new(&nested)).unwrap();
         let mut zip = zip::ZipArchive::new(Cursor::new(&slim)).unwrap();
         let inner = Limits::default().unpack(zip.by_name("META-INF/jars/inner.jar").unwrap(), 1 << 20).unwrap();
-        let names: Vec<String> = zip::ZipArchive::new(Cursor::new(&inner)).unwrap().file_names().map(str::to_string).collect();
+        let names: Vec<String> =
+            zip::ZipArchive::new(Cursor::new(&inner)).unwrap().file_names().map(|n| n.unwrap().into_owned()).collect();
         assert_eq!(names, ["fabric.mod.json", "META-INF/jars/inner.jar"]);
         // Not all 300: the ids are looked for a few jars deep.
         assert!(slim.len() < 4096, "{}", slim.len());

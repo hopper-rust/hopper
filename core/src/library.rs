@@ -27,6 +27,7 @@ pub struct Sunrise {
     pub hook: Option<String>,
     pub host: Option<String>,
     pub api: Option<String>,
+    pub rust: Option<String>,
     pub notes: String,
     pub status: Option<Status>,
 }
@@ -122,7 +123,10 @@ impl Entry {
                 match (&s.hook, s.host.as_ref().or(s.api.as_ref())) {
                     (Some(h), _) => On { hook: Some(h), host: None, shown: format!("hook {h}"), notes, status },
                     (None, Some(h)) => On { hook: None, host: Some(h), shown: h.clone(), notes, status },
-                    (None, None) => On { notes, status, ..horizon },
+                    (None, None) => match &s.rust {
+                        Some(r) => On { hook: None, host: None, shown: format!("plain Rust: {r}"), notes, status },
+                        None => On { notes, status, ..horizon },
+                    },
                 }
             }
             _ => horizon,
@@ -366,6 +370,12 @@ mod tests {
         // Sunrise's own way of a hook.
         assert_eq!(entry("events/brigadier-command-context").on(Target::Sunrise).hook, Some("register_client_commands"));
         assert_eq!(entry("events/brigadier-command-context").on(Target::Horizon).hook, Some("command"));
+
+        // Plain Rust on Sunrise where Horizon has an API.
+        let text = entry("config/yacl-string-controller-builder");
+        assert_eq!(text.on(Target::Horizon).host, Some("SettingSpec::text"));
+        let s = text.on(Target::Sunrise);
+        assert_eq!((s.host, s.shown.as_str()), (None, "plain Rust: a config file"));
 
         // No Sunrise note talks about Horizon.
         for e in lib.entries.iter().filter_map(|e| e.sunrise.as_ref()) {

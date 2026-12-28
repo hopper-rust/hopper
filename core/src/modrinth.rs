@@ -266,7 +266,7 @@ pub fn java_sources(source_url: &str, loader: crate::meta::Loader, max: u64) -> 
     for i in 0..zip.len() {
         let f = zip.by_index(i).map_err(|e| e.to_string())?;
         // Paths start with the `<repo>-<branch>/` folder.
-        let name = f.name().split_once('/').map_or("", |(_, rest)| rest).to_string();
+        let name = crate::limits::entry_name(&f).split_once('/').map_or("", |(_, rest)| rest).to_string();
         let skip = name.split('/').any(|seg| matches!(seg, "test" | "tests") || other_loader_folder(seg, loader));
         if !name.ends_with(".java") || skip || f.size() > MAX_SOURCE {
             continue;
@@ -379,7 +379,7 @@ mod tests {
 
         let small = slim(std::io::Cursor::new(&jar)).unwrap();
         let mut out = zip::ZipArchive::new(std::io::Cursor::new(&small)).unwrap();
-        let mut names: Vec<String> = out.file_names().map(str::to_string).collect();
+        let mut names: Vec<String> = out.file_names().map(|n| n.unwrap().into_owned()).collect();
         names.sort();
         let want = [
             "LICENSE",

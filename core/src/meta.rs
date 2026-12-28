@@ -407,7 +407,7 @@ pub fn loader_of(jar: &[u8]) -> Option<Loader> {
 
 /// [`loader_of`], for a jar that is already open.
 pub fn loader_in<R: std::io::Read + std::io::Seek>(zip: &zip::ZipArchive<R>) -> Option<Loader> {
-    let has = |name: &str| zip.file_names().any(|n| n == name);
+    let has = |name: &str| zip.file_names().flatten().any(|n| n == name);
     if has("fabric.mod.json") {
         Some(Loader::Fabric)
     } else if has("META-INF/neoforge.mods.toml") {

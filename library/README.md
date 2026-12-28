@@ -78,7 +78,7 @@ seen_in = ["https://github.com/selfmonoraque5/earshot/blob/b0e8b29.../src/lib.rs
 Sunrise is a fork of Horizon, and most entries read the same on both: a Sunrise project shows the same note with "Horizon" changed to "Sunrise", so write notes that are true of both where you can. Where Sunrise does it another way, add a `[sunrise]` table:
 
 - `notes`: what to read on Sunrise instead of `info.notes`,
-- at most one of `hook`, `host` or `api`: what it becomes on Sunrise (leave them out to keep `[to]`),
+- at most one of `hook`, `host`, `api` or `rust`: what it becomes on Sunrise (leave them out to keep `[to]`),
 - `status`: only when it differs on Sunrise, like an API Sunrise has and Horizon lacks.
 
 Sunrise projects use the table, and Horizon projects ignore it. Every entry was checked against Sunrise's SDK (`sdk-ba1f24e`).

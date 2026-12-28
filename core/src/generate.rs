@@ -443,7 +443,8 @@ pub fn generate(library: &Library, source: &Source, jar: &[u8]) -> Result<Projec
 /// The jar's license files (see [`crate::mod_page::license_file`]), under the names the project has
 /// them: the main one is `LICENSE`, any other keeps its own.
 fn license_files<R: std::io::Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, limits: &Limits) -> Vec<(String, Vec<u8>)> {
-    let mut names: Vec<String> = zip.file_names().filter(|n| crate::mod_page::license_file(n)).map(str::to_string).collect();
+    let mut names: Vec<String> =
+        zip.file_names().flatten().filter(|n| crate::mod_page::license_file(n)).map(|n| n.into_owned()).collect();
     // The one that becomes `LICENSE`: that file itself, else `LICENSE.txt`, else `COPYING`, before
     // `LICENSE_assets`.
     let rank = |n: &str| match n.split('.').next().unwrap_or(n).to_ascii_uppercase().as_str() {
