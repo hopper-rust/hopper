@@ -397,7 +397,8 @@ pub fn generate(library: &Library, source: &Source, jar: &[u8]) -> Result<Projec
     let mut files = Vec::new();
     let target = source.build.target;
     let code = lib_rs(&id, &name, source, &scan, &entries, &keys);
-    files.push(("Cargo.toml".to_string(), cargo_toml(&id, &name, &license.id, target).into_bytes()));
+    let logs = code.lines().any(|l| !l.trim_start().starts_with("//") && l.contains("log::"));
+    files.push(("Cargo.toml".to_string(), cargo_toml(&id, &name, &license.id, target, logs).into_bytes()));
     files.push((
         format!("{}-mod.toml", target.id()),
         manifest(&id, &name, &meta.description, &license.id, &credits, side, source.build).into_bytes(),
@@ -640,7 +641,7 @@ fn agents_md(id: &str, name: &str, source: &Source, license: &str) -> String {
     s
 }
 
-fn cargo_toml(id: &str, name: &str, license: &str, target: Target) -> String {
+fn cargo_toml(id: &str, name: &str, license: &str, target: Target, logs: bool) -> String {
     format!(
         r#"[package]
 name = "mod-{crate_name}"
@@ -653,11 +654,12 @@ description = {description}
 [dependencies]
 # The pinned SDK's API crate, fetched into .{t}/sdk/ by any `cargo {t}-mod` command.
 {t}-mod-api = {{ path = ".{t}/sdk/api/crates/{t}-mod-api" }}
-"#,
+{log}"#,
         crate_name = id.replace('_', "-"),
         license = toml_str(license),
         description = toml_str(&format!("{name} for {}, started with Hopper.", target.name())),
         t = target.id(),
+        log = if logs { "log = \"0.4\"\n" } else { "" },
     )
 }
 
