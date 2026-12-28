@@ -7,7 +7,7 @@ use super::classes::{self, Ex, Game, Hook, Ready, Ty, Vars};
 use super::config::{Config, Entry};
 use super::mixin::annotations;
 use super::own::{Method, Own, Place, simple};
-use super::state::{Field, State, Written};
+use super::state::{self, Field, State, Written};
 use super::{HookShape, Listener, Role, text, walk};
 use crate::builds::Target;
 use crate::generate::SettingKind;
@@ -318,6 +318,9 @@ fn code_follows(lines: &[String], i: usize) -> bool {
 fn compared(call: Node, x: String) -> String {
     if call.kind() == "method_invocation" && x.contains(" == ") { format!("({x})") } else { x }
 }
+
+/// Java's smallest `int`, as Rust takes it.
+const LEAST: &str = "-2147483648";
 
 /// A hex literal without its suffix, whether it is past what an `int` holds, and whether it is a `long`.
 fn hex(literal: &str) -> (String, bool, bool) {
@@ -1955,7 +1958,11 @@ impl<'a> Translator<'a> {
         if n.kind() == "hex_integer_literal" {
             return Some(t.trim_end_matches(['L', 'l']).to_string());
         }
-        self.expr(n).map(|x| format!("({x}) as u32"))
+        self.expr(n).map(|x| match x.parse::<i32>() {
+            // Without its type, Rust would make a u32 of the number behind the `-`.
+            Ok(i32::MIN..0) => format!("({x}_i32) as u32"),
+            _ => format!("({x}) as u32"),
+        })
     }
 
     fn expr(&mut self, e: Node<'a>) -> Option<String> {
@@ -2009,7 +2016,15 @@ impl<'a> Translator<'a> {
             "unary_expression" => {
                 let op = self.t(e.child_by_field_name("operator")?);
                 let operand = e.child_by_field_name("operand")?;
+                // Java's smallest `int` is its own negative, and Rust won't write it in parts.
+                let least = |n: state::Whole| !n.long && n.value.unsigned_abs() == 1 << 31;
+                if op == "-" && state::whole(operand, self.frame.src, 8).is_some_and(least) {
+                    return Some(LEAST.to_string());
+                }
                 let x = self.expr(operand)?;
+                if op == "-" && x == LEAST {
+                    return Some(x);
+                }
                 let x = compared(operand, x);
                 matches!(op, "!" | "-").then(|| format!("{op}{x}"))
             }
@@ -2056,6 +2071,8 @@ impl<'a> Translator<'a> {
                 (_, big, false) => big.then_some(false),
             },
             "parenthesized_expression" => self.wide(*named(e).first()?),
+            // The `2147483648` behind a `-` makes no `long` of it.
+            "unary_expression" if state::whole(e, self.frame.src, 8).is_some_and(|n| n.value == i64::from(i32::MIN)) => None,
             "unary_expression" => child("operand"),
             "ternary_expression" => both(child("consequence"), child("alternative")),
             "binary_expression" => match self.t(e.child_by_field_name("operator")?) {

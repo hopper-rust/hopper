@@ -82,8 +82,12 @@ fn value(e: Node, src: &str, levels: usize) -> Option<(String, bool)> {
     let part = |name: &str| value(e.child_by_field_name(name)?, src, levels.checked_sub(1)?);
     match e.kind() {
         "true" | "false" => Some((t.to_string(), false)),
-        // Past an `int`, or wrapped round: what comes out, with its type.
-        _ if whole(e, src, levels).is_some_and(|n| n.wrapped || i32::try_from(n.value).is_err()) => {
+        // Past an `int`, wrapped round, or the smallest `int`, which Rust won't take in parts: what comes
+        // out, with its type. A hex literal by itself stays as written.
+        _ if e.kind() != "hex_integer_literal"
+            && whole(e, src, levels)
+                .is_some_and(|n| n.wrapped || i32::try_from(n.value).is_err() || n.value == i64::from(i32::MIN)) =>
+        {
             let n = whole(e, src, levels)?.value;
             Some((if i32::try_from(n).is_ok() { n.to_string() } else { format!("{n}i64") }, false))
         }
@@ -111,14 +115,14 @@ fn value(e: Node, src: &str, levels: usize) -> Option<(String, bool)> {
 }
 
 /// What Java gets for whole numbers that are written out.
-struct Whole {
-    value: i64,
-    long: bool,
+pub(super) struct Whole {
+    pub value: i64,
+    pub long: bool,
     /// It went past its type on the way.
     wrapped: bool,
 }
 
-fn whole(e: Node, src: &str, levels: usize) -> Option<Whole> {
+pub(super) fn whole(e: Node, src: &str, levels: usize) -> Option<Whole> {
     let part = |name: &str| whole(e.child_by_field_name(name)?, src, levels.checked_sub(1)?);
     // `exact` as Java has it in an `int` or a `long`.
     let cut = |exact: i128, long: bool, wrapped: bool| {
@@ -131,6 +135,14 @@ fn whole(e: Node, src: &str, levels: usize) -> Option<Whole> {
             let long = t.ends_with(['L', 'l']);
             // `2147483648` is only there behind a `-`.
             let value = t.trim_end_matches(['L', 'l']).parse().ok()?;
+            Some(Whole { value, long, wrapped: false })
+        }
+        // As many bits as its type has: the top one is the sign.
+        "hex_integer_literal" => {
+            let t = text(e, src).replace('_', "");
+            let long = t.ends_with(['L', 'l']);
+            let bits = u64::from_str_radix(t.get(2..)?.trim_end_matches(['L', 'l']), 16).ok()?;
+            let value = if long { bits as i64 } else { i64::from(u32::try_from(bits).ok()? as i32) };
             Some(Whole { value, long, wrapped: false })
         }
         "parenthesized_expression" => whole(e.named_child(0)?, src, levels.checked_sub(1)?),

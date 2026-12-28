@@ -135,6 +135,9 @@ public class Main implements ClientModInitializer {
     static final int WRAP = 100000 * 100000;
     static final long FAR = 3000000000L;
     static final long WIDE = 100000L * 100000;
+    static final int LOW = -2147483648;
+    static final int SIGN = -0x80000000;
+    static int low = -0x80000000;
     static int color;
     static int ticks;
     static long last;
@@ -158,6 +161,13 @@ public class Main implements ClientModInitializer {
             long seen = ticks;
             if (seen > last) last = seen;
             big = WIDE;
+            // The smallest `int`, which Rust won't take in parts.
+            color = LOW;
+            color = SIGN;
+            color = -0x80000000;
+            low = -2147483648;
+            big = -2147483648;
+            if (color == -LOW || low == -0x80000000) color = 0;
             // What the two games ask their own way.
             if (DemoConfig.get().shown && client.player.onGround()) client.player.sendSystemMessage(Component.literal("Down"));
             if (client.player.isSwimming()) DemoConfig.get().shown = false;

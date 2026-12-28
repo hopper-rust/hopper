@@ -1669,6 +1669,24 @@ fn a_constant_past_an_int_is_worked_out() {
 }
 
 #[test]
+fn the_smallest_int_is_written_as_one_number() {
+    let members = "    static final int LOW = -2147483648;\n    static int color;\n    static long big;";
+    let code = "color = LOW;\ncolor = -2147483648;\nbig = -2147483648;\nif (color == -LOW) color = 0;";
+    let (_, lines, _) = tick_of("", members, code, &[]);
+    assert_eq!(lines.matches("COLOR.store(-2147483648, Relaxed);").count(), 2, "{lines}");
+    assert!(lines.contains("BIG.store(-2147483648, Relaxed);"), "{lines}");
+    assert!(lines.contains("if COLOR.load(Relaxed) == -2147483648 {"), "{lines}");
+}
+
+#[test]
+fn a_hex_that_is_the_smallest_int_is_worked_out() {
+    let members = "    static final int LOW = -0x80000000;\n    static int color;";
+    let code = "color = -0x80000000;\ncolor = LOW;\ncolor = -(-0x80000000);";
+    let (_, lines, _) = tick_of("", members, code, &[]);
+    assert_eq!(lines.matches("COLOR.store(-2147483648, Relaxed);").count(), 3, "{lines}");
+}
+
+#[test]
 fn settings_and_texts_and_the_player_as_sunrise_has_them() {
     let imports = "import net.minecraft.client.Minecraft;\nimport net.minecraft.network.chat.Component;\n";
     let code = "Component text = Component.literal(\"x\");\nif (text.getString().isEmpty()) return;\n\
