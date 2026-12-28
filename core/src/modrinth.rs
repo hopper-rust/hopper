@@ -514,6 +514,7 @@ mod tests {
         let want = [
             "LICENSE",
             "META-INF/jars/library.jar",
+            "assets/demo/lang/",
             "assets/demo/lang/en_us.json",
             "assets/demo/sounds/",
             "assets/demo/textures/",
@@ -521,7 +522,7 @@ mod tests {
             "fabric.mod.json",
         ];
         // Whatever else is kept needs another SLIM_VERSION, so that jars saved before aren't used.
-        assert_eq!((super::SLIM_VERSION, names.as_slice()), (2, &want.map(String::from)[..]));
+        assert_eq!((super::SLIM_VERSION, names.as_slice()), (3, &want.map(String::from)[..]));
         // Kept entries read back unchanged; a bundled jar is only its name.
         let mut class = Vec::new();
         out.by_name("com/demo/Demo.class").unwrap().read_to_end(&mut class).unwrap();

@@ -396,7 +396,7 @@ pub fn generate(library: &Library, source: &Source, jar: &[u8]) -> Result<Projec
     let limits = Limits::default();
     let mut zip = limits.open(Cursor::new(jar))?;
     meta.environment = scan.environment.clone();
-    let own_code = !crate::mod_page::classes(jar)?.is_empty();
+    let own_code = !scan.only_files && !crate::mod_page::classes(jar)?.is_empty();
     let original = source.sha512.filter(|_| !private).and_then(|sha512| {
         let original = crate::original::original(zip.file_names().flatten(), own_code, source.build)?;
         Some((original.manifest(&meta.id, &meta.version, sha512)?, original.readme(source.build.target)))
