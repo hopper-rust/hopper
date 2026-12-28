@@ -261,6 +261,12 @@ impl<R: Seek> Seek for Counted<'_, R> {
     }
 }
 
+/// A jar entry's name. One that says it is UTF-8 and isn't is still named, with marks for the
+/// bytes that can't be read, so nothing is passed over for its name.
+pub(crate) fn entry_name<R: Read + ?Sized>(file: &zip::read::ZipFile<'_, R>) -> String {
+    file.name().map_or_else(|_| String::from_utf8_lossy(file.name_raw()).into_owned(), |n| n.into_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,10 +312,10 @@ mod tests {
         let jar_with = |name: &str, comment: &str, extra: usize| {
             let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
             let mut options = zip::write::FileOptions::<zip::write::ExtendedFileOptions>::default();
-            options.add_extra_data(0xCAFE, vec![0; extra].into_boxed_slice(), true).unwrap();
+            options.add_extra_field(0xFAFA, vec![0; extra], true).unwrap();
             out.start_file(name, options).unwrap();
             out.start_file("b", zip::write::SimpleFileOptions::default()).unwrap();
-            out.set_comment(comment);
+            out.set_comment(comment).unwrap();
             out.finish().unwrap()
         };
         let jar = |name: &str, comment: &str| jar_with(name, comment, 0);

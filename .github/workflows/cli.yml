@@ -66,3 +66,5 @@ jobs:
         run: |
           gh release view cli-latest >/dev/null 2>&1 || gh release create cli-latest --target "$GITHUB_SHA" --title "Hopper command line (latest)" --notes "The \`hopper\` command for Windows and Linux (64-bit), with its library. Unpack it, open a terminal in the folder and run \`hopper\`. How to use it: https://usehopper.dev/docs#cli. Built again whenever Hopper changes, so download it again to update."
           gh release upload cli-latest dist/* --clobber
+          # The tag stays where the release was first made, and "Source code" downloads follow the tag.
+          gh api -X PATCH "repos/$GH_REPO/git/refs/tags/cli-latest" -f sha="$GITHUB_SHA" -F force=true

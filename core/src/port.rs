@@ -164,10 +164,11 @@ fn closed_license_file(jar: &[u8], scan: &crate::Scan) -> Result<Option<String>,
 fn closed_in<R: Read + Seek>(zip: &mut zip::ZipArchive<R>, limits: &Limits) -> Result<Option<String>, String> {
     for i in 0..zip.len() {
         let entry = zip.by_index(i).map_err(|e| limits.check().err().unwrap_or(e.to_string()))?;
-        if !crate::mod_page::license_file(entry.name()) {
+        let name = crate::limits::entry_name(&entry);
+        if !crate::mod_page::license_file(&name) {
             continue;
         }
-        let name = crate::meta::one_line(entry.name());
+        let name = crate::meta::one_line(&name);
         let bytes = limits.unpack(entry, MAX_FILE).map_err(|e| format!("{name}: {e}"))?;
         if crate::license::closed_text(&text(&bytes)) {
             return Ok(Some(name));
