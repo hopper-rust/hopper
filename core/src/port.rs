@@ -8,10 +8,11 @@ use crate::library::Library;
 use crate::limits::{Limits, MAX_FILE};
 use crate::meta::Stated;
 use crate::modrinth::{self, Checked};
+use std::collections::BTreeSet;
 use std::io::{Cursor, Read, Seek};
 
-/// The source zip is at most this big.
-const MAX_SOURCE: u64 = 30 << 20;
+/// The source zip is at most this big. Most of a big one is textures and sounds, which aren't kept.
+const MAX_SOURCE: u64 = 200 << 20;
 
 pub struct Ported {
     pub checked: Checked,
@@ -106,6 +107,9 @@ fn check_file(
     }
     let jar = modrinth::slim(std::io::Cursor::new(jar))?;
     let mut report = crate::check_for(library, &p.license, Some(&jar), private).map_err(|e| e.0)?;
+    if unverified {
+        report.without_original_files();
+    }
     let scan = report.scan.as_ref().ok_or(report.summary.as_str())?;
     let title = if unverified && !scan.name.is_empty() { scan.name.clone() } else { p.title };
     let mut conflict = None;
@@ -203,6 +207,49 @@ pub fn port_jar(library: &Library, local: Local, build: impl FnOnce(&[String]) -
     Ok(Ported { checked, project, source_note, unverified, same_id })
 }
 
+/// Whether a source file's class is in the mod's jar: a repository can have other mods too, and classes that
+/// came after the jar.
+fn in_jar(classes: &BTreeSet<String>, path: &str) -> bool {
+    let Some(path) = path.strip_suffix(".java") else { return false };
+    let folders = path.match_indices('/').map(|(at, _)| &path[at + 1..]);
+    std::iter::once(path).chain(folders).any(|class| classes.contains(class))
+}
+
+/// The Java files of the mod's classes, and the address they were read from: the branch or tag for the
+/// jar's version, or else the default branch.
+fn read_source(src: &str, jar: &[u8], build: &Build) -> Result<(Vec<JavaFile>, String), String> {
+    let loader = crate::meta::loader_of(jar).unwrap_or_default();
+    let classes = crate::mod_page::classes(jar)?;
+    if classes.is_empty() {
+        return Err("the mod has no code of its own".into());
+    }
+    let read = |at: Option<&modrinth::Ref>| -> Result<Vec<JavaFile>, String> {
+        let files = modrinth::java_sources(src, at, loader, MAX_SOURCE)?.into_iter();
+        let files = files.filter(|(path, _)| in_jar(&classes, path)).map(|(path, text)| JavaFile { path, text }).collect();
+        Ok(convert::one_of_each(files, &build.game, loader))
+    };
+    let refs = modrinth::refs(src).unwrap_or_default();
+    let version = generate::metadata(jar)?.version;
+    let at = crate::branches::fitting(&refs, &version, &build.game, loader);
+    let fitting = at.zip(modrinth::github_repo(src)).and_then(|(at, (owner, repo))| {
+        let files = read(Some(at)).ok().filter(|files| !files.is_empty())?;
+        Some((files, format!("https://github.com/{owner}/{repo}/tree/{}", at.name)))
+    });
+    // Its name can mislead: when it lacks more than a few of the jar's classes, the default branch may have more.
+    let files = match fitting {
+        Some((files, from)) if files.len() * 20 >= classes.len() * 19 => return Ok((files, from)),
+        Some((files, from)) => match read(None) {
+            Ok(others) if others.len() > files.len() => others,
+            _ => return Ok((files, from)),
+        },
+        None => read(None)?,
+    };
+    if files.is_empty() {
+        return Err(format!("the source at {src} has none of the mod's classes as Java"));
+    }
+    Ok((files, src.to_string()))
+}
+
 /// The project for a downloaded jar: converts what the mod's public source allows (only called
 /// once the license allowed the jar to be downloaded), then generates. Also gives why nothing
 /// was converted, when nothing was. A private port reads no source. `jar` comes with the hash that Modrinth has
@@ -219,17 +266,10 @@ pub fn generate_for(
         _ if private => (None, Some("A private port: Hopper didn't read the mod's source code.".to_string())),
         None if p.slug.is_empty() => (None, Some("Hopper had only the mod's jar, so nothing was converted.".to_string())),
         None => (None, Some("The mod links no source code on Modrinth, so nothing was converted.".to_string())),
-        Some(src) => {
-            let loader = crate::meta::loader_of(jar).unwrap_or_default();
-            match modrinth::java_sources(src, loader, MAX_SOURCE) {
-                Ok(files) => {
-                    let files = files.into_iter().map(|(path, text)| JavaFile { path, text }).collect();
-                    let files = convert::one_of_each(files, &build.game, loader);
-                    (Some((convert::convert(library, &files, &generate::key_id), src.to_string())), None)
-                }
-                Err(e) => (None, Some(format!("Nothing was converted: {e}."))),
-            }
-        }
+        Some(src) => match read_source(src, jar, build) {
+            Ok((files, from)) => (Some((convert::convert(library, &files, &generate::key_id), from)), None),
+            Err(why) => (None, Some(format!("Nothing was converted: {why}."))),
+        },
     };
     let source = Source {
         title: &p.title,
@@ -267,6 +307,28 @@ mod tests {
     fn fabric(license: Option<&str>) -> Vec<u8> {
         let license = license.map(|l| format!(r#","license":"{l}""#)).unwrap_or_default();
         jar(("fabric.mod.json", &format!(r#"{{"id":"demo","name":"Demo","authors":["Ana"]{license}}}"#)), &[])
+    }
+
+    #[test]
+    fn only_the_source_of_classes_in_the_jar_is_read() {
+        let inner =
+            jar(("fabric.mod.json", r#"{"id":"demo-core"}"#), &[("demo/core/Core.class", ""), ("demo/core/Core$1.class", "")]);
+        let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, bytes) in [("demo/Main.class", &b""[..]), ("META-INF/jars/core.jar", &inner), ("META-INF/jars/other.jar", b"")]
+        {
+            z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(bytes).unwrap();
+        }
+        let classes = crate::mod_page::classes(&z.finish().unwrap().into_inner()).unwrap();
+        assert_eq!(classes.iter().collect::<Vec<_>>(), ["demo/Main", "demo/core/Core"]);
+        for path in ["demo/Main.java", "src/main/java/demo/Main.java", "core/src/client/java/demo/core/Core.java"] {
+            assert!(in_jar(&classes, path), "{path}");
+        }
+        for path in
+            ["src/main/java/other/Main.java", "Main.java", "src/main/java/demo/Main.kt", "src/main/java/a.demo/Main2.java"]
+        {
+            assert!(!in_jar(&classes, path), "{path}");
+        }
     }
 
     /// A jar Modrinth doesn't know, with the license someone typed.
@@ -336,6 +398,17 @@ mod tests {
         // Texts alone are the whole mod when there is no code, and in the port's own files when there is.
         assert!(of(known("MIT"), &[], false).0.contains("[[jar]]"));
         assert!(!of(known("MIT"), &[("demo/Main.class", "")], false).0.contains("[[jar]]"));
+    }
+
+    #[test]
+    fn only_files_from_a_jar_modrinth_hasnt_got_are_not_fully_portable() {
+        let texture = ("assets/demo/textures/a.png", "not really");
+        let verdict = |p| {
+            let jar = jar(("fabric.mod.json", r#"{"id":"demo","version":"1.0"}"#), &[texture]);
+            made(p, &jar, false).unwrap().checked.report.verdict
+        };
+        assert_eq!(verdict(known("MIT")), crate::Overall::FullyPortable);
+        assert_eq!(verdict(typed("MIT")), crate::Overall::Partial);
     }
 
     #[test]

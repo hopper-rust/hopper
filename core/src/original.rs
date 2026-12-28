@@ -16,8 +16,8 @@ pub(crate) fn folder(name: &str) -> Option<String> {
     content.then(|| format!("{top}/{namespace}/{kind}"))
 }
 
-/// The folders of a namespace that the game itself reads, in Minecraft 26.3, and the names some had before 1.21,
-/// which mods for several versions still bring along.
+/// The folders of a namespace that the game itself reads, in Minecraft 26.3, and NeoForge's that Horizon and Sunrise
+/// read too.
 const GAME_FOLDERS: &[(&str, &[&str])] = &[
     (
         "assets",
@@ -42,7 +42,6 @@ const GAME_FOLDERS: &[(&str, &[&str])] = &[
         "data",
         &[
             "advancement",
-            "advancements",
             "banner_pattern",
             "block_transformer",
             "cat_sound_variant",
@@ -55,6 +54,7 @@ const GAME_FOLDERS: &[(&str, &[&str])] = &[
             "cow_sound_variant",
             "cow_variant",
             "damage_type",
+            "data_maps",
             "datapacks",
             "decorated_pot_pattern",
             "dialog",
@@ -64,23 +64,18 @@ const GAME_FOLDERS: &[(&str, &[&str])] = &[
             "enchantment_provider",
             "frog_variant",
             "function",
-            "functions",
             "instrument",
             "item_modifier",
-            "item_modifiers",
             "jukebox_song",
             "loot_table",
-            "loot_tables",
+            "neoforge",
             "painting_variant",
             "pig_sound_variant",
             "pig_variant",
             "predicate",
-            "predicates",
             "recipe",
-            "recipes",
             "slot_source",
             "structure",
-            "structures",
             "sulfur_cube_archetype",
             "tags",
             "test_environment",
@@ -100,14 +95,39 @@ const GAME_FOLDERS: &[(&str, &[&str])] = &[
     ),
 ];
 
-/// The folders in a jar that the game doesn't read, but another mod can: `data/demo/puffish_skills`.
+/// What some folders were called before 1.21, and are called now. Mods for several versions bring both.
+const OLD_NAMES: &[(&str, &str)] = &[
+    ("advancements", "advancement"),
+    ("functions", "function"),
+    ("item_modifiers", "item_modifier"),
+    ("loot_tables", "loot_table"),
+    ("predicates", "predicate"),
+    ("recipes", "recipe"),
+    ("structures", "structure"),
+];
+
+/// The folders in a jar that the game doesn't read: another mod's (`data/demo/puffish_skills`), or ones only an
+/// older Minecraft read (`data/demo/recipes` with no `data/demo/recipe` next to it).
 pub(crate) fn for_others(names: impl Iterator<Item = impl AsRef<str>>) -> Vec<String> {
     let folders: BTreeSet<String> = names.filter_map(|n| folder(n.as_ref())).collect();
     let read = |f: &String| {
         let (top, kind) = (f.split('/').next().unwrap_or_default(), f.rsplit('/').next().unwrap_or_default());
         GAME_FOLDERS.iter().any(|(t, kinds)| *t == top && kinds.contains(&kind))
     };
-    folders.into_iter().filter(|f| !read(f)).collect()
+    // An old folder next to the one with today's name is a copy for older versions.
+    let copy = |f: &String| {
+        let (start, kind) = f.rsplit_once('/').unwrap_or_default();
+        start.starts_with("data/")
+            && OLD_NAMES.iter().any(|(old, new)| *old == kind && folders.contains(&format!("{start}/{new}")))
+    };
+    folders.iter().filter(|f| !read(f) && !copy(f)).cloned().collect()
+}
+
+/// Whether a manifest can name the original's jar: the game doesn't take every id, or an empty version.
+pub(crate) fn can_name(id: &str, version: &str) -> bool {
+    let plain = id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-".contains(&b));
+    let starts = !id.contains('-') || id.starts_with(|c: char| c.is_ascii_lowercase());
+    plain && starts && (2..=64).contains(&id.len()) && !version.is_empty()
 }
 
 /// What a port takes of the original's jar.
@@ -158,10 +178,8 @@ fn list(paths: &[String]) -> String {
 impl Original {
     /// For the manifest: the jar with this hash, of the mod `id`. None if the game wouldn't take the id.
     pub fn manifest(&self, id: &str, version: &str, sha512: &str) -> Option<String> {
-        let plain = id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-".contains(&b));
         let hash = sha512.len() == 128 && sha512.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-        let starts = !id.contains('-') || id.starts_with(|c: char| c.is_ascii_lowercase());
-        if !(plain && starts && (2..=64).contains(&id.len()) && !version.is_empty() && hash) {
+        if !(can_name(id, version) && hash) {
             return None;
         }
         let table = format!("[[jar]]\nid = {}\nversion = {}\nsha512 = {}\n", toml_str(id), toml_str(version), toml_str(sha512));
@@ -243,6 +261,11 @@ mod tests {
         assert!(for_others(names.into_iter()).is_empty());
         let others = ["data/demo/puffish_skills/a.json", "assets/demo/optifine/cit/a.png", "assets/demo/recipe/a.json"];
         assert_eq!(for_others(others.into_iter()), ["assets/demo/optifine", "assets/demo/recipe", "data/demo/puffish_skills"]);
+        // NeoForge's that both games read, and old names: a copy next to today's is fine, alone it isn't read.
+        let read = ["data/demo/neoforge/biome_modifier/a.json", "data/demo/data_maps/item/a.json"];
+        let both = ["data/demo/recipe/a.json", "data/demo/recipes/a.json"];
+        assert!(for_others(read.into_iter().chain(both)).is_empty());
+        assert_eq!(for_others(["data/demo/recipes/a.json"].into_iter()), ["data/demo/recipes"]);
         assert_eq!(original(["assets/a\"b/textures/a.png", "assets/demo/", "data/demo"].into_iter(), true, newest), None);
 
         let hash = "0a".repeat(64);

@@ -47,9 +47,27 @@ pub struct Block {
     pub lines: Vec<String>,
 }
 
+/// The mod's own classes that need little of the game, in Rust.
+#[derive(Debug, Clone, Default)]
+pub struct Classes {
+    /// Their files in `src/classes/`, by the name of the module.
+    pub files: Vec<(String, String)>,
+    /// They keep values while the game runs, which needs `Kept`.
+    pub keeps: bool,
+    /// They draw, which needs `Graphics`.
+    pub draws: bool,
+    /// How many Java statements became Rust.
+    pub statements: usize,
+    /// How many methods did, and how many of the same classes stay Java.
+    pub methods: usize,
+    pub left: usize,
+}
+
 /// What the converter made of a mod's Java source (see `convert`).
 #[derive(Clone, Debug, Default)]
 pub struct Converted {
+    /// The mod's own classes that need little of the game.
+    pub classes: Classes,
     /// Hook name → the code converted for it.
     pub hooks: BTreeMap<String, Vec<Block>>,
     /// Hook name → the code a Sunrise project has there instead, where Sunrise does it another
@@ -59,9 +77,35 @@ pub struct Converted {
     pub key_defaults: BTreeMap<String, String>,
     /// The lang keys of the key mappings the source makes, whatever they start with.
     pub keys: BTreeSet<String>,
+    /// The mod's own variables that the code uses: their names, and their declarations.
+    pub variables: Vec<(String, String)>,
+    /// The options of the mod's config that Horizon has settings for.
+    pub settings: Vec<Setting>,
     /// Java statements seen inside listeners, and how many became Rust.
     pub statements: usize,
     pub converted: usize,
+    /// Java statements in the listeners of events without rules, which are in their hooks as Java.
+    pub kept: usize,
+}
+
+/// An option of the mod's config, as a setting of the port.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Setting {
+    pub key: String,
+    /// What it is called, where the mod's lang file has no name for it.
+    pub label: String,
+    /// The lang keys its name may have, or how they end.
+    pub lang: Vec<String>,
+    pub kind: SettingKind,
+    /// The Java class and field.
+    pub java: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum SettingKind {
+    Toggle(bool),
+    Range { min: f64, max: f64, step: f64, default: f64 },
+    Choice { options: Vec<String>, default: usize },
 }
 
 /// The id a key mapping is registered under: `key.<mod>.main.edit` becomes `main_edit`, unique
@@ -210,7 +254,11 @@ fn for_build(c: &Converted, target: Target) -> Converted {
             }
         }
         for line in out.hooks.values_mut().flatten().flat_map(|b| &mut b.lines) {
-            *line = sunrise_keys(line);
+            *line = sunrise_keys(line).replace("host.set_setting(ID, ", "host.set_setting(");
+            if line.trim() == "host.open_mod_settings(ID);" {
+                let indent = &line[..line.len() - line.trim_start().len()];
+                *line = format!("{indent}// TODO: open the mod's settings page. Sunrise has no function for it.");
+            }
         }
     }
     out
@@ -310,6 +358,19 @@ fn comment_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// What a jar's metadata file says.
+pub(crate) fn metadata(jar: &[u8]) -> Result<crate::meta::Meta, String> {
+    let limits = Limits::default();
+    let mut zip = limits.open(Cursor::new(jar))?;
+    let mut files = crate::meta::Files::default();
+    for name in ["fabric.mod.json", "META-INF/neoforge.mods.toml", "META-INF/MANIFEST.MF"] {
+        if let Some(bytes) = zip.by_name(name).ok().and_then(|f| limits.metadata(name, f).ok()) {
+            files.add(name, String::from_utf8_lossy(&bytes).into_owned());
+        }
+    }
+    crate::meta::read(&files)
+}
+
 /// Generates the project. Refuses a license that stops porting (unless it allows a private
 /// port and one was asked for), and an obfuscated mod.
 pub fn generate(library: &Library, source: &Source, jar: &[u8]) -> Result<Project, String> {
@@ -330,16 +391,10 @@ pub fn generate(library: &Library, source: &Source, jar: &[u8]) -> Result<Projec
         return Err("This mod is obfuscated, so Hopper doesn't port it.".into());
     }
 
+    // The scan already read it, so this succeeds; its environment also knows NeoForge's `@Mod(dist)`.
+    let mut meta = metadata(jar)?;
     let limits = Limits::default();
     let mut zip = limits.open(Cursor::new(jar))?;
-    let mut meta_files = crate::meta::Files::default();
-    for name in ["fabric.mod.json", "META-INF/neoforge.mods.toml", "META-INF/MANIFEST.MF"] {
-        if let Some(bytes) = zip.by_name(name).ok().and_then(|f| limits.metadata(name, f).ok()) {
-            meta_files.add(name, String::from_utf8_lossy(&bytes).into_owned());
-        }
-    }
-    // The scan already read it, so this succeeds; its environment also knows NeoForge's `@Mod(dist)`.
-    let mut meta = crate::meta::read(&meta_files)?;
     meta.environment = scan.environment.clone();
     let own_code = !scan.only_files && !crate::mod_page::classes(jar)?.is_empty();
     let original = source.sha512.filter(|_| !private).and_then(|sha512| {
@@ -379,16 +434,13 @@ pub fn generate(library: &Library, source: &Source, jar: &[u8]) -> Result<Projec
     };
 
     // Lang keys of key mappings: `key.<mod>.<action>`, not the categories.
-    let mut keys: Vec<String> = lang
-        .as_deref()
-        .and_then(|l| serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(l).ok())
-        .map(|m| {
-            m.keys()
-                .filter(|k| k.starts_with("key.") && !k.starts_with("key.categories") && !k.starts_with("key.category"))
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default();
+    let named = lang.as_deref().and_then(|l| serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(l).ok());
+    let named = named.unwrap_or_default();
+    let mut keys: Vec<String> = named
+        .keys()
+        .filter(|k| k.starts_with("key.") && !k.starts_with("key.categories") && !k.starts_with("key.category"))
+        .cloned()
+        .collect();
     // Not every mod starts them with `key.`: the converted code reads these too, so they must exist.
     for k in source.converted.iter().flat_map(|(c, _)| &c.keys) {
         if keys.iter().all(|known| key_id(known) != key_id(k)) {
@@ -399,14 +451,36 @@ pub fn generate(library: &Library, source: &Source, jar: &[u8]) -> Result<Projec
     let entries: BTreeMap<&str, &Entry> = library.entries.iter().map(|e| (e.id.as_str(), e)).collect();
     let mut files = Vec::new();
     let target = source.build.target;
-    files.push(("Cargo.toml".to_string(), cargo_toml(&id, &name, &license.id, target).into_bytes()));
+    // Settings are the client's.
+    let settings = source.converted.filter(|_| scan.environment != "server").map_or(&[][..], |(c, _)| &c.settings);
+    let settings: Vec<String> = settings.iter().map(|s| setting(s, &named)).collect();
+    let code = lib_rs(&id, &name, source, &scan, &entries, (&keys, &settings));
+    let logs = code.lines().any(|l| !l.trim_start().starts_with("//") && l.contains("log::"));
+    files.push(("Cargo.toml".to_string(), cargo_toml(&id, &name, &license.id, target, logs).into_bytes()));
     files.push((
         format!("{}-mod.toml", target.id()),
         (manifest(&id, &name, &meta.description, &license.id, &credits, side, source.build)
             + original.as_ref().map_or("", |(manifest, _)| manifest))
         .into_bytes(),
     ));
-    files.push(("src/lib.rs".to_string(), lib_rs(&id, &name, source, &scan, &entries, &keys).into_bytes()));
+    files.push(("src/lib.rs".to_string(), code.into_bytes()));
+    let classes = source.converted.map_or(&[][..], |(c, _)| &c.classes.files);
+    let draws = source.converted.is_some_and(|(c, _)| c.classes.draws);
+    if !classes.is_empty() || draws {
+        let mut list: String = classes.iter().map(|(name, _)| format!("pub mod {name};\n")).collect();
+        if source.converted.is_some_and(|(c, _)| c.classes.keeps) {
+            list += &format!("\n{}", include_str!("convert/classes/kept.txt"));
+        }
+        if draws {
+            let own = match target {
+                Target::Horizon => include_str!("convert/classes/graphics_horizon.txt"),
+                Target::Sunrise => include_str!("convert/classes/graphics_sunrise.txt"),
+            };
+            list += &format!("\n{}{own}", include_str!("convert/classes/graphics.txt"));
+        }
+        files.push(("src/classes/mod.rs".to_string(), list.into_bytes()));
+        files.extend(classes.iter().map(|(name, code)| (format!("src/classes/{name}.rs"), code.clone().into_bytes())));
+    }
     // A private port copies nothing from the mod: its key names are read from the lang file, but
     // the file itself and the license text stay out.
     let (lang, licenses) = if private { (None, Vec::new()) } else { (lang, licenses) };
@@ -656,7 +730,7 @@ fn agents_md(id: &str, name: &str, source: &Source, license: &str) -> String {
     s
 }
 
-fn cargo_toml(id: &str, name: &str, license: &str, target: Target) -> String {
+fn cargo_toml(id: &str, name: &str, license: &str, target: Target, logs: bool) -> String {
     format!(
         r#"[package]
 name = "mod-{crate_name}"
@@ -669,11 +743,12 @@ description = {description}
 [dependencies]
 # The pinned SDK's API crate, fetched into .{t}/sdk/ by any `cargo {t}-mod` command.
 {t}-mod-api = {{ path = ".{t}/sdk/api/crates/{t}-mod-api" }}
-"#,
+{log}"#,
         crate_name = id.replace('_', "-"),
         license = toml_str(license),
         description = toml_str(&format!("{name} for {}, started with Hopper.", target.name())),
         t = target.id(),
+        log = if logs { "log = \"0.4\"\n" } else { "" },
     )
 }
 
@@ -788,7 +863,32 @@ fn imports(signatures: &[&str], extra: &[&str]) -> String {
     format!("use mod_api::{{self, {}}};", names.join(", "))
 }
 
-fn lib_rs(id: &str, name: &str, source: &Source, scan: &Scan, entries: &BTreeMap<&str, &Entry>, keys: &[String]) -> String {
+/// The Rust that registers a setting, under the name the mod's lang file has for it.
+fn setting(s: &Setting, named: &serde_json::Map<String, serde_json::Value>) -> String {
+    let lang =
+        s.lang.iter().find_map(|end| named.keys().find(|k| *k == end || end.starts_with('.') && k.ends_with(end.as_str())));
+    let start = format!("{}, {}", toml_str(&s.key), toml_str(lang.unwrap_or(&s.label)));
+    let spec = match &s.kind {
+        SettingKind::Toggle(default) => format!("toggle({start}, {default})"),
+        SettingKind::Range { min, max, step, default } => format!("range({start}, {min:?}, {max:?}, {step:?}, {default:?})"),
+        SettingKind::Choice { options, default } => {
+            let options = options.iter().map(|o| toml_str(o)).collect::<Vec<_>>().join(", ");
+            format!("choice({start}, [{options}], {default})")
+        }
+    };
+    format!("        // `{}` in the original.\n        let _ = r.register_setting(SettingSpec::{spec});", s.java)
+}
+
+/// `own`: the lang keys of the mod's key mappings, and the Rust that registers each of its settings.
+fn lib_rs(
+    id: &str,
+    name: &str,
+    source: &Source,
+    scan: &Scan,
+    entries: &BTreeMap<&str, &Entry>,
+    own: (&[String], &[String]),
+) -> String {
+    let (keys, settings) = own;
     let build = source.build;
     // Only the hooks the targeted build has, and for a server-only mod not the client's.
     let all = hook_signatures(build.target);
@@ -832,6 +932,9 @@ fn lib_rs(id: &str, name: &str, source: &Source, scan: &Scan, entries: &BTreeMap
     if !keys.is_empty() {
         extra.push("KeyRegistration");
     }
+    if !settings.is_empty() {
+        extra.push("SettingSpec");
+    }
     let any_code = |word: &str| by_hook.keys().flat_map(|h| code(h)).flat_map(|b| &b.lines).any(|l| l.contains(word));
     if any_code("Text::") {
         extra.push("Text");
@@ -856,8 +959,14 @@ fn lib_rs(id: &str, name: &str, source: &Source, scan: &Scan, entries: &BTreeMap
     let _ = writeln!(s, "//! works here, those that become host calls or plain Rust too.");
     s.push('\n');
     let _ = writeln!(s, "{}", imports(&used, &extra));
+    let after_imports = s.len();
     s.push('\n');
+    if converted.is_some_and(|c| !c.classes.files.is_empty() || c.classes.draws) {
+        s.push_str("/// The original's own classes that need little of the game, for the port's code to use.\n");
+        s.push_str("#[allow(unused)]\nmod classes;\n\n");
+    }
     let _ = writeln!(s, "pub const ID: &str = {};", toml_str(id));
+    let after_id = s.len();
     s.push('\n');
     let ty = pascal(id);
     let _ = writeln!(s, "#[derive(Default)]\nstruct {ty};\n");
@@ -865,7 +974,8 @@ fn lib_rs(id: &str, name: &str, source: &Source, scan: &Scan, entries: &BTreeMap
 
     // register: the key mappings, and a TODO for settings.
     let config = scan.mapped.iter().any(|m| m.entry.starts_with("config/"));
-    let reg = if keys.is_empty() { register.replace("r:", "_r:") } else { register.to_string() }.replace("cx:", "_cx:");
+    let reg = if keys.is_empty() && settings.is_empty() { register.replace("r:", "_r:") } else { register.to_string() }
+        .replace("cx:", "_cx:");
     let _ = writeln!(s, "    {reg} {{");
     for k in keys {
         let action = key_id(k);
@@ -887,14 +997,31 @@ fn lib_rs(id: &str, name: &str, source: &Source, scan: &Scan, entries: &BTreeMap
             toml_str(k)
         );
     }
-    if config {
+    if !settings.is_empty() {
+        let _ =
+            writeln!(s, "        // The options of the original's config. One changes nothing until your code reads it, with");
+        let read = match build.target {
+            Target::Horizon => "host.setting_bool, setting_f64 or setting_choice",
+            Target::Sunrise => "host.setting_bool, setting_f64 or setting_choice and the key that registering it gives back",
+        };
+        let _ = writeln!(s, "        // {read}: take out the ones the port doesn't need.");
+    }
+    for setting in settings {
+        let _ = writeln!(s, "{setting}");
+    }
+    if config && !settings.is_empty() {
+        let _ = writeln!(
+            s,
+            "        // TODO: the other options of the original's config screen, if there are any (r.register_setting)."
+        );
+    } else if config {
         let _ = writeln!(s, "        // TODO: one SettingSpec per option of the original's config screen (r.register_setting).");
     }
     for part in by_part.keys() {
         let _ =
             writeln!(s, "        // TODO: attach `{ty}{part}` (below) to {} it is for: r.{}(...).", owner(part), part_call(part));
     }
-    if keys.is_empty() && !config && by_part.is_empty() {
+    if keys.is_empty() && settings.is_empty() && !config && by_part.is_empty() {
         let _ = writeln!(s, "        // Nothing to register: the original has no key mappings or config screen Hopper found.");
     }
     let _ = writeln!(s, "    }}");
@@ -909,7 +1036,19 @@ fn lib_rs(id: &str, name: &str, source: &Source, scan: &Scan, entries: &BTreeMap
                 .any(|l| !l.trim_start().starts_with("//") && l.contains(word))
         };
         let mut sig = sigs[hook].to_string();
-        if !uses("host.") {
+        // What a command does gets a `host` of its own.
+        let uses_host = blocks.iter().filter(|b| too_new(b, build).is_empty()).any(|b| {
+            let mut inner = None;
+            b.lines.iter().any(|l| {
+                let (code, pad) = (l.trim_start(), l.len() - l.trim_start().len());
+                if inner.is_some_and(|inner| pad > inner) {
+                    return false;
+                }
+                inner = (code.contains("|host, ") && code.ends_with('{')).then_some(pad);
+                inner.is_none() && !code.starts_with("//") && (l.contains("host.") || l.contains(", host)"))
+            })
+        });
+        if !uses_host {
             sig = sig.replace("host:", "_host:");
         }
         if !uses("event.") {
@@ -959,7 +1098,10 @@ fn lib_rs(id: &str, name: &str, source: &Source, scan: &Scan, entries: &BTreeMap
                 }
                 continue;
             }
-            let _ = writeln!(s, "        // Converted from {} by Hopper's rules: check it.", b.file);
+            let _ = match b.lines.iter().all(|l| l.trim_start().starts_with("//")) {
+                true => writeln!(s, "        // From {}, which Hopper has no rules for:", b.file),
+                false => writeln!(s, "        // Converted from {} by Hopper's rules: check it.", b.file),
+            };
             // In a labelled block, so that a `return` in it goes on with the next one.
             let label = i + 1 < blocks.len() && b.lines.iter().any(|l| ends(l));
             if label {
@@ -997,7 +1139,43 @@ fn lib_rs(id: &str, name: &str, source: &Source, scan: &Scan, entries: &BTreeMap
         hooks.iter().for_each(|hook| method(&mut s, hook));
         let _ = writeln!(s, "}}");
     }
+    if let Some(c) = converted {
+        let (import, variables) = variables(c, &s);
+        s.insert_str(after_id, &variables);
+        s.insert_str(after_imports, &import);
+    }
     s
+}
+
+/// The mod's own variables that the code in `lib` uses: what they import, and their declarations.
+fn variables(c: &Converted, lib: &str) -> (String, String) {
+    let real = |l: &&str| !l.starts_with("//");
+    let lines: BTreeSet<&str> = lib.lines().map(str::trim).filter(real).collect();
+    let uses = |l: &str, name: &str, how: &str| {
+        let edge = |i: usize| !l[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_');
+        l.match_indices(&format!("{name}.{how}")).any(|(i, _)| edge(i))
+    };
+    let mut out = String::new();
+    let mut types = BTreeSet::new();
+    for (name, declared) in &c.variables {
+        if !lines.iter().any(|l| ["load(", "store(", "fetch_"].iter().any(|how| uses(l, name, how))) {
+            continue;
+        }
+        types.extend(["AtomicBool", "AtomicI32", "AtomicI64"].into_iter().filter(|ty| declared.contains(ty)));
+        // Code for a hook that this build doesn't have isn't there, or only as a comment.
+        let all = c.hooks.values().flatten().flat_map(|b| &b.lines).map(|l| l.trim()).filter(real);
+        let missing = all.filter(|l| uses(l, name, "store(") || uses(l, name, "fetch_")).any(|l| !lines.contains(l));
+        if missing {
+            let _ =
+                writeln!(out, "// TODO: some of the code that changes this isn't here, since this build lacks what it needs.");
+        }
+        let _ = writeln!(out, "{declared}");
+    }
+    if types.is_empty() {
+        return Default::default();
+    }
+    let types = types.into_iter().collect::<Vec<_>>().join(", ");
+    (format!("use std::sync::atomic::{{{types}, Ordering::Relaxed}};\n"), format!("\n{out}"))
 }
 
 /// What a hook returns to leave the game as it is, as the SDK's own default does; none when it returns
@@ -1131,8 +1309,22 @@ fn readme(
         } else {
             let _ = writeln!(
                 s,
-                "Hopper converted {} of the {} Java statements in the listeners it knows, from the source at {from}. Each converted block starts with `// Converted from ...: check it.`, and what it couldn't convert is kept as `// TODO (Java):` lines. Converted code may still need fixing before it builds.\n",
+                "Hopper converted {} of the {} Java statements in the listeners it has rules for, from the source at {from}. Each converted block starts with `// Converted from ...: check it.`, and what it couldn't convert is kept as `// TODO (Java):` lines. Converted code may still need fixing before it builds.\n",
                 c.converted, c.statements
+            );
+        }
+        if c.kept > 0 {
+            let _ = writeln!(
+                s,
+                "Hopper also put {} of the Java statements in its other listeners and in its mixins in the hooks that these map to, as `// TODO (Java):` lines. Those blocks start with `// From ...`: port them by hand.\n",
+                c.kept
+            );
+        }
+        if c.classes.methods > 0 {
+            let _ = writeln!(
+                s,
+                "`src/classes/` has the mod's own classes that need little of the game, in Rust: {} methods with {} Java statements. {} more methods of these classes are listed there as `// TODO (Java):`. Call them from the hooks as `classes::name::Name::method(..)`.\n",
+                c.classes.methods, c.classes.statements, c.classes.left
             );
         }
         // Code converted for a hook this build doesn't have has no method to go in: say so.
@@ -1441,7 +1633,7 @@ mod tests {
 
     #[test]
     fn an_older_build_is_warned_about_handle_methods_it_lacks() {
-        let library = Library::load(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../library"))).unwrap();
+        let library = crate::library::whole();
         // The newest build before `LevelRef::is_village` and `PlayerRef::award_advancement`.
         let old = builds::find(Target::Horizon, "7ec3f5b").unwrap();
         let warned = |build: &'static Build, class: &str, member: &str, shown: &str| {
@@ -1456,7 +1648,7 @@ mod tests {
                 sha512: None,
                 private: false,
             };
-            let p = generate(&library, &source, &calling(class, member)).unwrap();
+            let p = generate(library, &source, &calling(class, member)).unwrap();
             let notes = String::from_utf8(p.files.into_iter().find(|(n, _)| n == "PORTING.md").unwrap().1).unwrap();
             let line = notes.lines().find(|l| l.contains(shown)).unwrap_or_else(|| panic!("no {shown} in {notes}"));
             line.contains("needs a newer Horizon build")
@@ -1515,6 +1707,81 @@ mod tests {
         );
         assert_eq!(after("if host.playing() {")[1..4], ["break 'listener0;", "}", "}"]);
         assert!(!lib.contains(&"'listener1: {"));
+    }
+
+    #[test]
+    fn options_become_settings() {
+        let setting = |key: &str, lang: &str, kind| Setting {
+            key: key.into(),
+            label: "A \"label\"".into(),
+            lang: vec![lang.into()],
+            kind,
+            java: format!("Config.{key}"),
+        };
+        let c = Converted {
+            settings: vec![
+                setting("hide", ".option.hide", SettingKind::Toggle(true)),
+                setting("size", "key.keys.open", SettingKind::Range { min: 0.0, max: 2.5, step: 0.1, default: 1.0 }),
+                setting("side", "side", SettingKind::Choice { options: vec!["Left".into(), "Right".into()], default: 1 }),
+            ],
+            ..Converted::default()
+        };
+        for target in [Target::Horizon, Target::Sunrise] {
+            let (lib, _) = files(&c, target);
+            for line in [
+                "// `Config.hide` in the original.\n        let _ = r.register_setting(SettingSpec::toggle(\"hide\", \"A \\\"label\\\"\", true));",
+                "r.register_setting(SettingSpec::range(\"size\", \"A \\\"label\\\"\", 0.0, 2.5, 0.1, 1.0));",
+                "r.register_setting(SettingSpec::choice(\"side\", \"A \\\"label\\\"\", [\"Left\", \"Right\"], 1));",
+            ] {
+                assert!(lib.contains(line), "{line}\n{lib}");
+            }
+            assert!(lib.contains("SettingSpec, ") || lib.contains(", SettingSpec}"), "{lib}");
+        }
+        let named = serde_json::from_str(r#"{"text.autoconfig.keys.option.hide":"Hide it"}"#).unwrap();
+        assert!(super::setting(&c.settings[0], &named).contains("toggle(\"hide\", \"text.autoconfig.keys.option.hide\", true)"));
+    }
+
+    #[test]
+    fn the_mods_own_classes_have_their_files() {
+        let written = vec![("side".to_string(), "pub struct Side {}\n".to_string())];
+        let c = Converted {
+            classes: Classes { files: written, keeps: true, draws: false, statements: 4, methods: 2, left: 1 },
+            ..Converted::default()
+        };
+        let (lib, readme) = files(&c, Target::Horizon);
+        assert!(lib.contains("#[allow(unused)]\nmod classes;\n"), "{lib}");
+        assert!(readme.contains("2 methods with 4 Java statements. 1 more"), "{readme}");
+        assert!(!files(&Converted::default(), Target::Horizon).0.contains("mod classes"));
+    }
+
+    #[test]
+    fn sunrise_cannot_open_the_settings_page() {
+        let hooks = BTreeMap::from([("client_tick_post".into(), block(&["host.open_mod_settings(ID);"]))]);
+        let c = Converted { hooks, statements: 1, converted: 1, ..Converted::default() };
+        assert!(files(&c, Target::Horizon).0.contains("host.open_mod_settings(ID);"));
+        let (lib, _) = files(&c, Target::Sunrise);
+        assert!(!lib.contains("host.open_mod_settings") && lib.contains("// TODO: open the mod's settings page."), "{lib}");
+    }
+
+    #[test]
+    fn code_without_rules_says_so() {
+        let kept = Block { file: "Keys.java".into(), lines: vec!["// TODO (Java): load(server);".into()] };
+        let converted = block(&["let _ = host.is_paused();", "// TODO (Java): load(client);"]);
+        let c = Converted {
+            hooks: BTreeMap::from([("client_tick_post".into(), converted), ("server_started".into(), vec![kept])]),
+            statements: 2,
+            converted: 1,
+            kept: 1,
+            ..Converted::default()
+        };
+        let (lib, readme) = files(&c, Target::Horizon);
+        assert!(readme.contains("converted 1 of the 2 Java statements in the listeners it has rules for"), "{readme}");
+        assert!(readme.contains("1 of the Java statements in its other listeners and in its mixins"), "{readme}");
+        assert!(
+            lib.contains("        // From Keys.java, which Hopper has no rules for:\n        // TODO (Java): load(server);\n"),
+            "{lib}"
+        );
+        assert_eq!(lib.matches("// Converted from").count(), 1, "{lib}");
     }
 
     #[test]

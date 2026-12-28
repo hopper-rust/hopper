@@ -4,9 +4,13 @@ class = "net.neoforged.fml.ModLoader"
 aliases = ["net.neoforged.fml.ModLoadingIssue", "net.neoforged.fml.ModLoadingIssue$Severity", "net.neoforged.fml.loading.LoadingModList#getModLoadingIssues", "net.neoforged.fml.loading.LoadingModList#hasErrors"]
 
 [to]
-rust = "return an Err from register"
+api = "RegistrationContext::refuse"
 
 [info]
 status = "partial"
-notes = "Mods can't post loading events or add loading errors. When your mod can't work, log why, and leave its parts out."
+notes = "Mods can't post loading events. In register, context.refuse(reason) stops your mod from loading with that reason, and context.warn(key, args) shows a warning on the Mods screen."
 since_api = "0.2"
+
+[sunrise]
+api = "DiagnosticsRegistrar::refuse"
+notes = "Mods can't post loading events. In register, on the registrar, r.refuse(reason) stops your mod from loading with that reason, and r.warn(key, args) shows a warning on the Mods screen."
