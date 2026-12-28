@@ -8,5 +8,8 @@ missing = "unrequested"
 
 [info]
 status = "missing"
-notes = "How chunks and their entities are written to disk can't be changed or called. level.request_save(host) asks for a save, and data of your own on a chunk is an attachment with Holder::Chunk."
+notes = "How chunks and their entities are written to disk can't be changed. A saved chunk's blocks can be read without loading it, server side: level.read_saved_chunk(host, [x, z]) starts it, level.saved_chunk_state(host, read) says when it's Ready, and level.saved_chunk_take(host, read) hands over the sections once. level.saved_chunk_modified(host, [x, z]) is when it was last written. level.request_save(host) asks for a save, and data of your own on a chunk is an attachment with Holder::Chunk."
 since_api = "0.2"
+
+[sunrise]
+notes = "How chunks and their entities are written to disk can't be changed. A saved chunk can be read: level.saved_chunk_reader(host) gives a reader, and its read([x, z]) a snapshot. chunk_data_load and chunk_data_save change your own data in a chunk's save, and level.request_save(host) asks for a save."
