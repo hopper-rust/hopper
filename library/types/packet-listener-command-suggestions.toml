@@ -1,0 +1,17 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.client.multiplayer.ClientPacketListener"
+member = "commandSuggestions"
+aliases = ["net.minecraft.client.multiplayer.ClientPacketListener#getCommands", "net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl#commandSuggestions"]
+
+[to]
+hook = "client_packet_body"
+
+[info]
+status = "partial"
+notes = "The client has no command tree to read or parse a line with. The server's tree arrives as a packet: client_packet_body with event.packet.id minecraft:commands gives its bytes, which you decode yourself; one sent in the configuration phase, before the world, isn't heard. Your own commands go in register_client_commands, and host.client_session().client_command_invocation(line) parses a line that uses one; it answers None for the server's commands."
+since_api = "0.2"
+
+[sunrise]
+hook = "register_client_commands"
+notes = "The client has no command tree to read or parse a line with: client_packet only hears that minecraft:commands arrived, without its fields. Your own commands go in register_client_commands, and the chat box shows them beside the server's."
