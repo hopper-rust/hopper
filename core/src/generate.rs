@@ -979,8 +979,11 @@ fn lib_rs(
     if !settings.is_empty() {
         let _ =
             writeln!(s, "        // The options of the original's config. One changes nothing until your code reads it, with");
-        let _ =
-            writeln!(s, "        // host.setting_bool, setting_f64 or setting_choice: take out the ones the port doesn't need.");
+        let read = match build.target {
+            Target::Horizon => "host.setting_bool, setting_f64 or setting_choice",
+            Target::Sunrise => "host.setting_bool, setting_f64 or setting_choice and the key that registering it gives back",
+        };
+        let _ = writeln!(s, "        // {read}: take out the ones the port doesn't need.");
     }
     for setting in settings {
         let _ = writeln!(s, "{setting}");

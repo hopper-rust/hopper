@@ -240,6 +240,22 @@ abstract class DemoMixin {{
     const SAY: &str = "this.player.sendSystemMessage(Component.literal(\"Hi\"));";
     const SAYS: &str = "let _ = host.chat_line(Text::literal(\"Hi\"));";
 
+    /// `render_gui_pre` has nothing to draw with, so a mixin that only gets that hook keeps its drawing Java.
+    #[test]
+    fn drawing_where_the_hud_is_left_out_stays_java() {
+        let members = r#"
+    @Inject(method = "extractRenderState", at = @At("HEAD"), cancellable = true)
+    private void demo$hud(GuiGraphicsExtractor graphics, DeltaTracker delta, CallbackInfo ci) {
+        graphics.fill(0, 0, 10, 10, -1);
+        ci.cancel();
+    }"#;
+        let c = run("@Mixin(Hud.class)", members);
+        let lines = lines(&c, "render_gui_pre");
+        assert!(lines.iter().any(|l| l == "// TODO (Java): graphics.fill(0, 0, 10, 10, -1);"), "{lines:?}");
+        assert!(lines.iter().any(|l| l.contains("return Flow::Cancel;")), "{lines:?}");
+        assert!(!lines.iter().any(|l| l.contains("event.draw")), "{lines:?}");
+    }
+
     #[test]
     fn the_client_tick() {
         let members = |at: &str| {
