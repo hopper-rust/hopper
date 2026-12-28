@@ -2,12 +2,17 @@
 loader = "fabric"
 class = "net.minecraft.network.protocol.login.ClientboundCustomQueryPacket"
 member = "<init>"
-aliases = ["net.minecraft.network.protocol.login.ClientboundCustomQueryPacket#payload", "net.minecraft.network.protocol.login.ClientboundCustomQueryPacket#transactionId", "net.minecraft.network.protocol.login.ServerboundCustomQueryAnswerPacket#<init>", "net.minecraft.network.protocol.login.ServerboundCustomQueryAnswerPacket#payload", "net.minecraft.network.protocol.login.ServerboundCustomQueryAnswerPacket#transactionId", "net.minecraft.network.protocol.login.ClientboundLoginFinishedPacket", "net.minecraft.network.protocol.login.ServerboundHelloPacket", "net.minecraft.network.protocol.login.custom.CustomQueryPayload", "net.minecraft.network.protocol.login.custom.CustomQueryAnswerPayload", "net.minecraft.server.network.ServerLoginPacketListenerImpl#handleCustomQueryPacket"]
+aliases = ["net.minecraft.network.protocol.login.ClientboundCustomQueryPacket#payload", "net.minecraft.network.protocol.login.ClientboundCustomQueryPacket#transactionId", "net.minecraft.network.protocol.login.ServerboundCustomQueryAnswerPacket#<init>", "net.minecraft.network.protocol.login.ServerboundCustomQueryAnswerPacket#payload", "net.minecraft.network.protocol.login.ServerboundCustomQueryAnswerPacket#transactionId", "net.minecraft.network.protocol.login.custom.CustomQueryPayload", "net.minecraft.network.protocol.login.custom.CustomQueryAnswerPayload", "net.minecraft.server.network.ServerLoginPacketListenerImpl#handleCustomQueryPacket"]
 
 [to]
-missing = "unrequested"
+api = "PayloadRegistrar::configuration_to_server_typed"
 
 [info]
-status = "missing"
-notes = "A mod can't ask or answer anything while a player logs in. Send a payload of your own once they are in the world, in player_logged_in, and disconnect them if the answer is wrong or never comes."
+status = "partial"
+notes = "To check that a client has your mod, and the same version, you need no query: a payload registered without optional() is required, with the exact version you gave registrar, and a client without it is refused at join. The client can also send before it is in the world: register with configuration_to_server_typed, and the server's handler answers with context.reply or refuses with context.disconnect. The server can't send first, or hold the player back until an answer comes. For a question the server must start, send a payload of your own in player_logged_in, and disconnect them if the answer is wrong or never comes."
 since_api = "0.2"
+
+[sunrise]
+hook = "register_configuration_tasks"
+status = "partial"
+notes = "No queries during the login itself, but you can ask right after it, before the player is in the world. In register_configuration_tasks, add a ConfigurationTask: its start sends with context.send_payload (ask context.has_channel first: a client without your mod can't answer). Read the answer in a handler registered with configuration_to_server_typed, and end the task there with context.finish_configuration_task(&task_type), or refuse the client with context.disconnect. A task has no time limit: count in its tick, and call context.fail when no answer comes."
