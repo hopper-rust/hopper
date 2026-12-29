@@ -9,5 +9,5 @@ api = "PayloadRegistrar::configuration_to_server_typed"
 
 [info]
 status = "partial"
-notes = "Declare the payload in register with r.payload_handlers().registrar(\"1\").configuration_to_server_typed, and answer the server from the handler of its own configuration payload. Nothing can be sent before the server has spoken."
+notes = "In register, keep the token that r.payload_handlers().registrar(\"1\").configuration_to_server_typed returns. To answer the server, call token.reply(context, &value) in the handler of its configuration payload. To send first, call token.send(host, &value) with a &mut ClientHost, as in client_tick_pre, once host.has_channel(&id) (canSend) is true. That is only after the two sides have agreed on their channels: before it, a send is refused. It only talks to a server running the same mod on the mod API."
 since_api = "0.2"
