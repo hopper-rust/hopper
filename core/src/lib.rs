@@ -945,7 +945,8 @@ fn judge(scan: &Scan, mapped: &[Mapped], unknown_mixins: &[String], game: Target
     let known = direct + partial;
     let total = known + missing + unknown;
     let mut summary = format!(
-        "{direct} direct, {partial} partial and {missing} missing mappings; {} and {} the library doesn't know yet.",
+        "{direct} direct, {partial} partial and {}; {} and {} the library doesn't know yet.",
+        counted(missing, "missing mapping", "missing mappings"),
         counted(scan.unknown.len(), "class", "classes"),
         counted(unknown_mixins.len(), "mixin target", "mixin targets")
     );
