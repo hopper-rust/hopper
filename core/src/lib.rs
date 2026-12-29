@@ -80,6 +80,8 @@ pub struct OnSunrise {
     pub summary: String,
     /// [`Scan::mapped`], as it reads on Sunrise.
     pub mapped: Vec<Mapped>,
+    /// [`Scan::unknown_mixins`], for Sunrise.
+    pub unknown_mixins: Vec<String>,
 }
 
 impl Report {
@@ -89,6 +91,7 @@ impl Report {
             self.verdict = on.verdict;
             self.summary = on.summary;
             scan.mapped = on.mapped;
+            scan.unknown_mixins = on.unknown_mixins;
         }
         self
     }
@@ -263,15 +266,38 @@ pub fn check_for(library: &Library, license: &str, jar: Option<&[u8]>, private: 
         return Err(CheckError("the license allows porting, but no jar was given".into()));
     };
     let scan = scan(library, jar)?;
-    let (verdict, summary) = judge(&scan, &scan.mapped, Target::Horizon);
-    let mapped = on_sunrise(library, &scan.mapped);
-    let (on_verdict, on_summary) = judge(&scan, &mapped, Target::Sunrise);
-    let sunrise = Some(OnSunrise { verdict: on_verdict, summary: on_summary, mapped });
+    let (verdict, summary) = judge(&scan, &scan.mapped, &scan.unknown_mixins, Target::Horizon);
+    let (rows, unknown_mixins) = sunrise_mixins(library, &scan);
+    let mapped = on_sunrise(library, &rows);
+    let (on_verdict, on_summary) = judge(&scan, &mapped, &unknown_mixins, Target::Sunrise);
+    let sunrise = Some(OnSunrise { verdict: on_verdict, summary: on_summary, mapped, unknown_mixins });
     let mut report = Report { license, scan: Some(scan), verdict, summary, private, sunrise };
     if private {
         report.without_original_files();
     }
     Ok(report)
+}
+
+/// A scan's mappings with the entries that answer its mixins on Sunrise, and the mixin targets no
+/// entry answers there: an entry for a whole class only does when that game has no API for it
+/// (see [`Library::find_mixin`]).
+fn sunrise_mixins(library: &Library, scan: &Scan) -> (Vec<Mapped>, Vec<String>) {
+    let mut rows: Vec<Mapped> = scan.mapped.iter().filter(|m| m.via != "mixin").cloned().collect();
+    let mut unknown = Vec::new();
+    for target in &scan.mixin_targets {
+        let (class, method) = target.split_once('#').map_or((target.as_str(), None), |(c, m)| (c, Some(m)));
+        let found = library.find_mixin(class, method, Target::Sunrise);
+        if found.is_empty() {
+            unknown.push(target.clone());
+        }
+        for e in found {
+            if rows.iter().all(|m| m.entry != e.id) {
+                rows.push(row(e, &Ref { class: class.to_string(), member: method.map(str::to_string) }, "mixin"));
+            }
+        }
+    }
+    sort_rows(&mut rows);
+    (rows, unknown)
 }
 
 /// A scan's mappings as they are on Sunrise, sorted the same way.
@@ -848,7 +874,7 @@ fn scan_within(library: &Library, jar: &[u8], limits: &Limits) -> Result<Scan, C
         }
         let member = (!method.is_empty()).then_some(method.as_str());
         scan.mixin_targets.push(if method.is_empty() { class.clone() } else { format!("{class}#{method}") });
-        let found = library.find_mixin(class, member);
+        let found = library.find_mixin(class, member, Target::Horizon);
         if found.is_empty() {
             scan.unknown_mixins.push(if method.is_empty() { class.clone() } else { format!("{class}#{method}") });
         }
@@ -905,7 +931,7 @@ pub fn counted(n: usize, one: &str, many: &str) -> String {
 }
 
 /// The verdict and summary for a scan, with its mappings on `game`.
-fn judge(scan: &Scan, mapped: &[Mapped], game: Target) -> (Overall, String) {
+fn judge(scan: &Scan, mapped: &[Mapped], unknown_mixins: &[String], game: Target) -> (Overall, String) {
     if scan.obfuscated {
         return (
             Overall::CantPort,
@@ -914,14 +940,14 @@ fn judge(scan: &Scan, mapped: &[Mapped], game: Target) -> (Overall, String) {
     }
     let count = |s: Status| mapped.iter().filter(|m| m.status == s).count();
     let (direct, partial, missing) = (count(Status::Direct), count(Status::Partial), count(Status::Missing));
-    let unknown = scan.unknown.len() + scan.unknown_mixins.len();
+    let unknown = scan.unknown.len() + unknown_mixins.len();
     let minor = mapped.iter().filter(|m| m.status == Status::Missing && m.minor).count();
     let known = direct + partial;
     let total = known + missing + unknown;
     let mut summary = format!(
         "{direct} direct, {partial} partial and {missing} missing mappings; {} and {} the library doesn't know yet.",
         counted(scan.unknown.len(), "class", "classes"),
-        counted(scan.unknown_mixins.len(), "mixin target", "mixin targets")
+        counted(unknown_mixins.len(), "mixin target", "mixin targets")
     );
     if !scan.compat_mixins.is_empty() {
         summary += &match scan.compat_mixins.len() {
@@ -968,7 +994,7 @@ fn judge(scan: &Scan, mapped: &[Mapped], game: Target) -> (Overall, String) {
         if scan.requires.iter().any(|r| !r.known) {
             summary += " It can't run without another mod Hopper doesn't check, so it isn't easy.";
             Overall::Partial
-        } else if !scan.mixin_targets.is_empty() && scan.unknown_mixins.len() == scan.mixin_targets.len() {
+        } else if !scan.mixin_targets.is_empty() && unknown_mixins.len() == scan.mixin_targets.len() {
             // Its changes to the game are often all a mod is for, however many names around them are known.
             summary += " Hopper knows none of the changes it makes to the game itself, so it isn't easy.";
             Overall::Partial
@@ -1013,7 +1039,7 @@ mod tests {
                 via: "call",
                 seen_in: Vec::new(),
             };
-            judge(&scan, &vec![known; 20], Target::Horizon).0
+            judge(&scan, &vec![known; 20], &scan.unknown_mixins, Target::Horizon).0
         };
         assert_eq!(judged(&["a.B#c"], &["a.B#c"]), Overall::Partial);
         // One known change is enough, and a mod without mixins has none to know.
@@ -1049,7 +1075,7 @@ mod tests {
             scan.mapped.extend((0..known).map(|_| mapped(Status::Direct, false)));
             scan.mapped.extend(missing.iter().map(|&minor| mapped(Status::Missing, minor)));
             scan.unknown.extend((0..unknown).map(|_| Unknown { class: String::new(), members: vec![] }));
-            judge(&scan, &scan.mapped, Target::Horizon).0
+            judge(&scan, &scan.mapped, &scan.unknown_mixins, Target::Horizon).0
         };
         assert_eq!(verdict(99, &[], 1), Overall::Easy);
         // Something is still missing: partial at best, even when all the rest is known.
@@ -1094,6 +1120,33 @@ mod tests {
         assert_eq!(on.verdict, Overall::Easy);
         let rows: Vec<(&str, &str)> = on.mapped.iter().map(|m| (m.horizon.as_str(), m.notes.as_str())).collect();
         assert_eq!(rows, [("host.same", "Sunrise does it."), ("host.add_toast", "Its own.")]);
+
+        // A whole class with no API on one game only: a mixin into any of its methods has no answer on
+        // the other.
+        let class_wide = |on_horizon: &str, on_sunrise: &str| {
+            Library::new(vec![
+                toml::from_str(&format!(
+                    "[from]\nloader = \"fabric\"\nclass = \"a.B\"\n\n[to]\nrust = \"x\"\n\n[info]\nstatus = \"{on_horizon}\"\n\
+                     notes = \"x\"\nsince_api = \"0.2\"\n\n[sunrise]\nstatus = \"{on_sunrise}\"\nnotes = \"y\"\n"
+                ))
+                .unwrap(),
+            ])
+        };
+        for (on_horizon, on_sunrise, answered) in [("partial", "missing", true), ("missing", "partial", false)] {
+            let library = class_wide(on_horizon, on_sunrise);
+            let scan = Scan {
+                mixin_targets: vec!["a.B#c".into()],
+                mapped: library
+                    .find_mixin("a.B", Some("c"), Target::Horizon)
+                    .into_iter()
+                    .map(|e| row(e, &Ref { class: "a.B".into(), member: Some("c".into()) }, "mixin"))
+                    .collect(),
+                ..Scan::default()
+            };
+            assert_eq!(scan.mapped.is_empty(), answered);
+            let (rows, unknown) = sunrise_mixins(&library, &scan);
+            assert_eq!((rows.len(), unknown.len()), if answered { (1, 0) } else { (0, 1) });
+        }
 
         // For one game, its answers take the main place and the other's are gone.
         let sunrise = report().for_game(Target::Sunrise);
@@ -1184,7 +1237,7 @@ mod tests {
             let slim = mod_page::slim(Cursor::new(&whole)).unwrap();
             let [a, b] = [&whole, &slim].map(|jar| {
                 let s = scan(&Library::default(), jar).unwrap();
-                (s.only_files, judge(&s, &s.mapped, Target::Horizon).0)
+                (s.only_files, judge(&s, &s.mapped, &s.unknown_mixins, Target::Horizon).0)
             });
             assert_eq!(a, b);
             a
@@ -1213,8 +1266,8 @@ mod tests {
         // Loot modifiers: Sunrise reads them, Horizon doesn't.
         let loot = ("data/demo/loot_modifiers/a.json", b"{}".to_vec());
         let scanned = scan(&Library::default(), &jar(&[json(), loot])).unwrap();
-        assert_eq!(judge(&scanned, &scanned.mapped, Target::Horizon).0, Overall::Partial);
-        assert_eq!(judge(&scanned, &scanned.mapped, Target::Sunrise).0, Overall::FullyPortable);
+        assert_eq!(judge(&scanned, &scanned.mapped, &scanned.unknown_mixins, Target::Horizon).0, Overall::Partial);
+        assert_eq!(judge(&scanned, &scanned.mapped, &scanned.unknown_mixins, Target::Sunrise).0, Overall::FullyPortable);
         // Files for another mod.
         let needs = ("fabric.mod.json", requiring("demo", &["minecraft", "other"]));
         assert_eq!(verdict(&[needs, texture.clone()]), (true, Overall::Partial));
@@ -1543,7 +1596,7 @@ mod tests {
             scan.mapped.extend((0..missing).map(|_| row(Status::Missing)));
             scan.unknown.extend((0..unknown).map(|_| Unknown { class: String::new(), members: vec![] }));
             scan.requires.extend(requires.iter().map(|&(id, known)| RequiredMod { id: id.into(), known }));
-            let [horizon, sunrise] = Target::ALL.map(|t| judge(&scan, &scan.mapped, t));
+            let [horizon, sunrise] = Target::ALL.map(|t| judge(&scan, &scan.mapped, &scan.unknown_mixins, t));
             assert_eq!(horizon.0, sunrise.0);
             horizon
         };
@@ -1603,9 +1656,9 @@ mod tests {
             seen_in: vec![],
         };
         scan.mapped.extend((0..9).map(|_| row(Status::Direct)));
-        assert_eq!(judge(&scan, &scan.mapped, Target::Horizon).0, Overall::Easy);
+        assert_eq!(judge(&scan, &scan.mapped, &scan.unknown_mixins, Target::Horizon).0, Overall::Easy);
         scan.other_code = found;
-        let (verdict, summary) = judge(&scan, &scan.mapped, Target::Horizon);
+        let (verdict, summary) = judge(&scan, &scan.mapped, &scan.unknown_mixins, Target::Horizon);
         assert_eq!(verdict, Overall::Partial);
         assert!(summary.contains("(net.caffeinemc.mods)"), "{summary}");
     }

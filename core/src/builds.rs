@@ -1,7 +1,7 @@
 //! The game builds a starter project can target, per target game: Horizon's
 //! (`data/builds.toml`, written by `scripts/update_builds.py`) and Sunrise's
 //! (`data/sunrise/builds.toml`, written by `scripts/update_sunrise.py`). A mod API only grows,
-//! so each build is the newest one minus what it `lacks`: the hooks and host functions Hopper
+//! so each build is the newest one minus what it `lacks`: the hooks, functions and types Hopper
 //! writes that came later, or that the target doesn't have.
 
 use serde::{Deserialize, Serialize};

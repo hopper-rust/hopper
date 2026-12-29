@@ -44,6 +44,29 @@ def used(root, horizon=False):
     return hosts, handles
 
 
+def written(root):
+    """What the library's Horizon answers and notes may name besides `used`: every path in them, and its parts."""
+    out = set()
+    for path in (root / "library").rglob("*.toml"):
+        text = SUNRISE.sub("", path.read_text(encoding="utf-8")).partition("[to]")[2]
+        for name in re.findall(r"[A-Za-z_]\w*(?:::\w+)*", text):
+            parts = name.split("::")
+            out.update(parts)
+            out.update(map("::".join, zip(parts, parts[1:])))
+    return out
+
+
+def tops(surface):
+    """The names of an SDK's types, traits, functions and macros, without their modules."""
+    return {i["id"].split(":", 1)[1].rsplit("::", 1)[-1]
+            for kind in ("types", "traits", "functions", "macros") for i in surface[kind]}
+
+
+def pairs(surface):
+    """`Type::method`, as the last two parts of every name of an SDK."""
+    return {"::".join(n.partition(" -> ")[0].split("::")[-2:]) for n in surface_names(surface) if "::" in n}
+
+
 def resolve(candidates, known):
     """The candidates a set of (type, method) has; a `None` type stands for any."""
     out = []

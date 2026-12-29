@@ -9,7 +9,7 @@ Without commits, every build in the folder is read. Name only builds with
 `payload` is base64): `cargo horizon-mod` can't fetch the SDK of another one, so a starter project
 for it can't be compiled. A release on Horizon's GitHub doesn't count. Horizon's API only grows from build to build,
 so each build is written as the newest one minus what it lacks: the hooks (from core/data/hooks.txt),
-and the host functions and handle methods (the ones Hopper's library and converter write) that the
+and the functions, handle methods and types (the ones Hopper's library and converter write) that the
 build's API doesn't have, and with the hooks that had another signature. A name no build has is printed. core/data/hooks.txt itself comes from the
 newest build (scripts/update_hooks.py). Also writes core/data/names.txt, every name the newest
 build's API has, which scripts/check_library.py looks entries up in."""
@@ -60,6 +60,8 @@ for commit in commits:
     functions |= {f["id"].split(":", 1)[1] for f in surface["functions"]}
     builds.append({
         "surface": surface,
+        "tops": sdk_names.tops(surface),
+        "pairs": sdk_names.pairs(surface),
         "horizon": facts["build"]["commit"],
         "date": facts["build"]["date"],
         "game": facts["build"]["game"],
@@ -91,9 +93,18 @@ for written, candidates in handle_uses.items():
             name = f"{kind}::{method}"
         checks.setdefault(name, lambda b, key=(kind, method): key in b["handles"])
 
+# Types, functions and their methods the library's answers and notes name. A single word must look like a
+# name (`parse_snbt`, `ModHook`), as core/src/generate.rs reads it back.
+for name in sdk_names.written(root) - set(checks):
+    kind, _, method = name.partition("::")
+    if not method and name in newest["tops"] and re.search(r"_|.[A-Z]", name):
+        checks[name] = lambda b, n=name: n in b["tops"]
+    elif method and kind in newest["tops"] and name in newest["pairs"] and not kind.endswith(("Ref", "Key", "Ticket")):
+        checks[name] = lambda b, n=name: n in b["pairs"]
+
 lines = [
     "# Horizon builds a starter project can target, oldest first; written by scripts/update_builds.py.",
-    "# `lacks`: hooks, host functions and handle methods Hopper writes that this build doesn't have yet\n"
+    "# `lacks`: hooks, functions, handle methods and types Hopper writes that this build doesn't have yet\n"
     "# (a method whose name a hook has too is listed as `PlayerRef::swap_hands`).",
     "# `was`: the hooks whose signature was another one than core/data/hooks.txt has, with that one.",
     "# The last build is the newest: core/data/hooks.txt and sdk.toml come from it.",
