@@ -212,6 +212,67 @@ fn calls(line: &str) -> impl Iterator<Item = String> + '_ {
         .chain(api.map(str::to_string))
 }
 
+/// Every API a library answer or note names, as a build's `lacks` list has it, and as the text
+/// writes it: what [`calls`] finds, hooks, types, functions (`mod_api::parse_snbt`), methods called
+/// on a handle (`level.is_village(host, ...)`), and those of the registrar `r` and a goal's context
+/// `cx`. A name after another dot is a field or a method of something else, and may only look like one.
+fn apis(text: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == ':';
+    let mut at = 0;
+    while let Some(start) = text[at..].find(word).map(|i| at + i) {
+        let end = text[start..].find(|c| !word(c)).map_or(text.len(), |i| start + i);
+        at = end;
+        let path = text[start..end].trim_matches(':');
+        if let Some(before) = text[..start].strip_suffix('.') {
+            let on = &before[before.rfind(|c| !word(c)).map_or(0, |i| i + 1)..];
+            let method = leading_name(path);
+            if ["host", "draw"].contains(&on) {
+                out.push((method.to_string(), format!("{on}.{method}")));
+            } else if let Some(kind) = [("r", "Registrar"), ("cx", "GoalContext")].iter().find(|(v, _)| *v == on).map(|(_, k)| k)
+            {
+                out.push((format!("{kind}::{method}"), format!("{on}.{method}")));
+            } else if text[end..].starts_with("(host") {
+                // As scripts/sdk_names.py reads them.
+                let kind = match on {
+                    "be" => "BlockEntityRef",
+                    "chunk" => "ChunkRef",
+                    "entity" => "EntityRef",
+                    "item" => "ItemEntityRef",
+                    "level" => "LevelRef",
+                    "living" => "LivingRef",
+                    "menu" => "MenuRef",
+                    "merchant" => "MerchantRef",
+                    "mob" => "MobRef",
+                    "player" => "PlayerRef",
+                    "sound" => "SoundRef",
+                    _ => continue,
+                };
+                out.extend(handle_method(kind, method).into_iter().map(|n| (n, format!("{on}.{method}"))));
+            }
+            continue;
+        }
+        // Minecraft's own class of that name: `CreativeModeTabs.COMBAT`, `vanilla's FullChunkStatus`.
+        let member = text[end..].strip_prefix('.').is_some_and(|t| t.starts_with(|c: char| c.is_ascii_alphanumeric()));
+        if member || text[..start].trim_end_matches('`').ends_with("vanilla's ") {
+            continue;
+        }
+        let parts: Vec<&str> = path.split("::").collect();
+        for i in 0..parts.len() {
+            // A plain word is one only when it looks like a name.
+            if parts[i].contains('_') || parts[i].chars().skip(1).any(|c| c.is_ascii_uppercase()) {
+                out.push((parts[i].to_string(), parts[i].to_string()));
+            }
+            if let Some(method) = parts.get(i + 1) {
+                let shown = format!("{}::{method}", parts[i]);
+                out.extend(handle_method(parts[i], method).into_iter().map(|n| (n, shown.clone())));
+                out.push((shown.clone(), shown));
+            }
+        }
+    }
+    out
+}
+
 /// The identifier `text` starts with.
 fn leading_name(text: &str) -> &str {
     &text[..text.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(text.len())]
@@ -293,6 +354,9 @@ fn needed(scan: &Scan, entries: &BTreeMap<&str, &Entry>, converted: Option<&Conv
         let on = e.on(target);
         names.extend(on.hook.map(str::to_string));
         names.extend(on.host.into_iter().flat_map(calls));
+        if target == Target::Horizon {
+            names.extend(on.host.into_iter().flat_map(apis).map(|(name, _)| name));
+        }
     }
     if let Some(c) = converted {
         names.extend(c.hooks.keys().cloned());
@@ -386,7 +450,11 @@ pub fn generate(library: &Library, source: &Source, jar: &[u8]) -> Result<Projec
         private,
         ..*source
     };
-    let scan = crate::scan(library, jar).map_err(|e| e.0)?;
+    let mut scan = crate::scan(library, jar).map_err(|e| e.0)?;
+    if source.build.target == Target::Sunrise {
+        (scan.mapped, scan.unknown_mixins) = crate::sunrise_mixins(library, &scan);
+    }
+    let scan = scan;
     if scan.obfuscated {
         return Err("This mod is obfuscated, so Hopper doesn't port it.".into());
     }
@@ -588,7 +656,10 @@ fn porting_md(
     // What a mapping needs that the pinned build doesn't give.
     let limit = |id: &str| -> String {
         let Some(on) = entries.get(id).map(|e| e.on(target)) else { return String::new() };
-        let newer = on.hook.is_some_and(|h| !build.has(h)) || on.host.is_some_and(|h| calls(h).any(|n| !build.has(&n)));
+        let newer = on.hook.is_some_and(|h| !build.has(h))
+            || on.host.is_some_and(|h| {
+                calls(h).any(|n| !build.has(&n)) || (target == Target::Horizon && apis(h).iter().any(|(n, _)| !build.has(n)))
+            });
         let client =
             on.hook.and_then(|h| all.get_key_value(h)).is_some_and(|(h, sig)| !side_fits(&scan.environment, target, h, sig));
         match (newer, target) {
@@ -614,7 +685,7 @@ fn porting_md(
         let _ = writeln!(s, "Its mixins patch these parts of Minecraft. This is the heart of the mod: start here.\n");
         for target_name in &scan.mixin_targets {
             let (class, method) = target_name.split_once('#').map_or((target_name.as_str(), None), |(c, m)| (c, Some(m)));
-            let found = library.find_mixin(class, method);
+            let found = library.find_mixin(class, method, target);
             if found.is_empty() {
                 let _ = writeln!(
                     s,
@@ -792,13 +863,34 @@ fn for_target(text: &str, build: &Build) -> String {
     build.target.words(text)
 }
 
+/// An entry's note as it reads for the build: on an older Horizon build, with the APIs it names that
+/// came later. (Sunrise has one build, and its own notes.)
+fn note_for(note: &str, build: &Build) -> String {
+    let mut newer: Vec<String> = Vec::new();
+    if build.target == Target::Horizon && !build.lacks.is_empty() {
+        for (name, shown) in apis(note) {
+            // A type says enough: not each of its functions too.
+            let said = newer.iter().any(|n| *n == shown || shown.starts_with(&format!("{n}::")));
+            if !said && !build.has(&name) {
+                newer.push(shown);
+            }
+        }
+    }
+    let note = for_target(note, build);
+    if newer.is_empty() {
+        return note;
+    }
+    let newer = newer.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ");
+    format!("{} Newer than this Horizon build: {newer}.", note.trim_end())
+}
+
 /// What the library says of a name the mod uses, on the target: what it becomes, the note, and
 /// the status there.
 fn said(m: &Mapped, entries: &BTreeMap<&str, &Entry>, build: &Build) -> (String, String, Status) {
     match entries.get(m.entry.as_str()) {
         Some(e) => {
             let on = e.on(build.target);
-            (for_target(&on.shown, build), for_target(on.notes, build), on.status)
+            (for_target(&on.shown, build), note_for(on.notes, build), on.status)
         }
         None => (for_target(&m.horizon, build), for_target(&m.notes, build), m.status),
     }
@@ -1656,6 +1748,7 @@ mod tests {
         for (class, member, shown) in [
             ("net/minecraft/server/level/ServerLevel", "isVillage", "LevelRef::is_village"),
             ("net/minecraft/server/PlayerAdvancements", "award", "PlayerRef::award_advancement"),
+            ("net/minecraft/nbt/TagParser", "parseCompoundFully", "mod_api::parse_snbt"),
             // Its name is also a hook's, which 7ec3f5b has.
             ("net/minecraft/server/PlayerAdvancements", "getOrStartProgress", "PlayerRef::advancement_progress"),
         ] {
@@ -1667,6 +1760,46 @@ mod tests {
         for build in builds::all(Target::Horizon) {
             assert!(calls("LevelRef::capability").all(|n| build.has(&n)), "{}", build.label());
         }
+    }
+
+    #[test]
+    fn a_note_says_what_an_older_build_lacks() {
+        const TRIGGERS: &str = "`PlayerRef::trigger_placed_block`, `PlayerRef::trigger_filled_bucket`, \
+            `PlayerRef::trigger_summoned_entity`, `PlayerRef::trigger_tame_animal`, `PlayerRef::trigger_used_totem`";
+        let old = builds::find(Target::Horizon, "a397cae").unwrap();
+        let added = |note: &str, build: &Build| note_for(note, build)[note.len()..].to_string();
+        // A hook, a type with its function, a host function, a function, and a handle's method.
+        for (note, newer) in [
+            ("Return Flow::Cancel in client_connect_pre.", "`client_connect_pre`"),
+            ("Use PipelineDepthBias::new(factor, units).", "`PipelineDepthBias`"),
+            ("On the client, host.remesh_sections(min, max) does.", "`host.remesh_sections`"),
+            ("Read it with mod_api::parse_snbt.", "`parse_snbt`"),
+            ("level.no_collision(host, area) says so.", "`level.no_collision`"),
+            ("context.random_pos(RandomPos::Default) and step_on.", "`RandomPos`, `step_on`"),
+        ] {
+            assert_eq!(added(note, old), format!(" Newer than this Horizon build: {newer}."));
+            assert_eq!(added(note, builds::newest(Target::Horizon)), "");
+        }
+        // The library's own notes: a function of the registrar, of a goal's context, and a list of a handle's.
+        let library = crate::library::whole();
+        for (id, newer) in [
+            ("types/writable-registry", "`r.declare_registry`"),
+            ("types/default-random-pos", "`cx.random_pos`"),
+            ("types/criteria-triggers", TRIGGERS),
+            ("types/criteria-triggers-constants", TRIGGERS),
+            ("types/criterion-triggers-fire", "`player.trigger_used_totem`"),
+        ] {
+            let note = library.entry(id).unwrap().on(Target::Horizon).notes;
+            assert!(added(note, old).contains(newer), "{id}: {}", added(note, old));
+            assert_eq!(added(note, builds::newest(Target::Horizon)), "", "{id}");
+        }
+        // A field that is named like a new hook, and what the build has.
+        assert_eq!(added("event.step_on is one, and host.log, LevelRef::is_village and Flow::Cancel aren't new.", old), "");
+        // Minecraft's own classes, though the mod API has a newer type of that name.
+        let oldest = &builds::all(Target::Horizon)[0];
+        assert_eq!(added("CreativeModeTabs.COMBAT is an id, as vanilla's FullChunkStatus.", oldest), "");
+        // Sunrise's notes are about its one build.
+        assert_eq!(added("It isn't step_on.", builds::newest(Target::Sunrise)), "");
     }
 
     #[test]

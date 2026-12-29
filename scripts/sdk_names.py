@@ -9,6 +9,9 @@ import re
 HOST = re.compile(r"\b(?:host|draw)\.([a-z_][a-z0-9_]*)\b")
 PATH = re.compile(r"\b([A-Z]\w*(?:Ref|Key|Ticket))::([a-z_][a-z0-9_]*)")
 ON_VALUE = re.compile(r"\b([a-z_]+)(?:\(\))?\.([a-z_][a-z0-9_]*)\(host\b")
+# The registrar and a goal's context, as the notes call them (core/src/generate.rs reads them the same way).
+VALUES = {"r": "Registrar", "cx": "GoalContext"}
+ON_VALUES = re.compile(r"(?<![\w.])(r|cx)\.([a-z_][a-z0-9_]*)")
 SUNRISE = re.compile(r"^\[sunrise\]$.*?(?=^\[|\Z)", re.M | re.S)
 # The handle types a variable of that name can be in the notes.
 RECEIVERS = {
@@ -42,6 +45,32 @@ def used(root, horizon=False):
                 kinds = RECEIVERS.get(value)
                 handles[f"{value}.{method}"] = [(k, method) for k in kinds] if kinds else [(None, method)]
     return hosts, handles
+
+
+def written(root):
+    """What the library's Horizon answers and notes may name besides `used`: every path in them, and its parts."""
+    out = set()
+    for path in (root / "library").rglob("*.toml"):
+        text = SUNRISE.sub("", path.read_text(encoding="utf-8")).partition("[to]")[2]
+        for name in re.findall(r"[A-Za-z_]\w*(?:::\w+)*", text):
+            parts = name.split("::")
+            out.update(parts)
+            out.update(map("::".join, zip(parts, parts[1:])))
+        out.update(f"{VALUES[value]}::{method}" for value, method in ON_VALUES.findall(text))
+    return out
+
+
+def tops(surface):
+    """The names of an SDK's types, traits, functions and macros, without their modules."""
+    return {i["id"].split(":", 1)[1].rsplit("::", 1)[-1]
+            for kind in ("types", "traits", "functions", "macros") for i in surface[kind]}
+
+
+def pairs(surface):
+    """`Type::method`, as the last two parts of every name of an SDK. The registrar is many traits, called as
+    one: each of their methods is a `Registrar::` too."""
+    out = {"::".join(n.partition(" -> ")[0].split("::")[-2:]) for n in surface_names(surface) if "::" in n}
+    return out | {"Registrar::" + n.partition("::")[2] for n in out if n.partition("::")[0].endswith("Registrar")}
 
 
 def resolve(candidates, known):

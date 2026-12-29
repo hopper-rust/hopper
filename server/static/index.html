@@ -202,10 +202,12 @@ const counted = (n, one, many) => n + " " + (n === 1 ? one : many || one + "s");
 function render(c, picked) {
   const out = $("out");
   out.replaceChildren();
-  const r = c.report, card = el("div", "card");
+  const card = el("div", "card");
+  let r = c.report;
   // What the report says for the game picked: the verdict, its summary and the mappings.
   const game = r.sunrise ? picked || pickedGame() : "horizon";
   const on = game === "sunrise" ? r.sunrise : { verdict: r.verdict, summary: r.summary, mapped: r.scan ? r.scan.mapped : [] };
+  if (on.unknown_mixins) r = { ...r, scan: { ...r.scan, unknown_mixins: on.unknown_mixins } };
   const mod = el("div", "mod"), who = el("div", "who");
   if (c.icon_url) { const i = el("img"); i.src = c.icon_url; i.alt = ""; who.append(i); }
   const name = el("div");

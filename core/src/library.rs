@@ -271,11 +271,11 @@ impl Library {
     /// The entries for a mixin into `class` that changes `method`; `None` when the mixin names no method
     /// (an accessor or an overwrite), which [`Library::find`] answers. An entry for the whole class says
     /// what the class is, not that a mod can change any of its methods, so it only answers when it says
-    /// there is no API at all.
-    pub fn find_mixin(&self, class: &str, method: Option<&str>) -> Vec<&Entry> {
+    /// there is no API at all on `target`.
+    pub fn find_mixin(&self, class: &str, method: Option<&str>, target: Target) -> Vec<&Entry> {
         let mut found = self.find(class, method);
         if let Some(method) = method {
-            found.retain(|e| e.info.status == Status::Missing || e.keys().any(|(c, m)| c == class && m == Some(method)));
+            found.retain(|e| e.on(target).status == Status::Missing || e.keys().any(|(c, m)| c == class && m == Some(method)));
         }
         found
     }
@@ -321,10 +321,10 @@ mod tests {
     #[test]
     fn a_class_entry_is_no_answer_for_a_method_a_mixin_changes() {
         let lib = Library::new(vec![entry("a.Controller", None, &[]), entry("a.Controller", Some("tick"), &[])]);
-        assert_eq!(lib.find_mixin("a.Controller", Some("tick")).len(), 1);
-        assert!(lib.find_mixin("a.Controller", Some("continueDestroyBlock")).is_empty());
+        assert_eq!(lib.find_mixin("a.Controller", Some("tick"), Target::Horizon).len(), 1);
+        assert!(lib.find_mixin("a.Controller", Some("continueDestroyBlock"), Target::Horizon).is_empty());
         // A mixin that names no method, and a call, still have the class's entry.
-        assert_eq!(lib.find_mixin("a.Controller", None).len(), 1);
+        assert_eq!(lib.find_mixin("a.Controller", None, Target::Horizon).len(), 1);
         assert_eq!(lib.find("a.Controller", Some("continueDestroyBlock")).len(), 1);
     }
 

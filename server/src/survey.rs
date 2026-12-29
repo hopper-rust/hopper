@@ -2,6 +2,7 @@
 //! the mods closest to portable, and the names that block the most mods. Names the library maps
 //! by now are left out, so the list only shows what is still to do.
 
+use hopper_core::builds::Target;
 use hopper_core::library::{Library, Status};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -108,7 +109,7 @@ impl Finder {
 /// Whether the library maps `name` (`Class` or `Class#member`) by now, as a call or as a mixin's target.
 fn known(library: &Library, name: &str, mixin: bool) -> bool {
     match name.split_once('#') {
-        Some((class, member)) if mixin => !library.find_mixin(class, Some(member)).is_empty(),
+        Some((class, member)) if mixin => !library.find_mixin(class, Some(member), Target::Horizon).is_empty(),
         Some((class, member)) => !library.find(class, Some(member)).is_empty(),
         None => library.entries.iter().any(|e| e.keys().any(|(c, m)| c == name && m.is_none())),
     }

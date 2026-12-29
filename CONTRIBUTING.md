@@ -134,7 +134,9 @@ When a new Horizon build comes out:
    people can pick on the site, from the `sdk.json` and `surface.json` the Horizon launcher keeps of
    each build (`%APPDATA%/horizon-launcher/native` on Windows). It also writes `core/data/names.txt`,
    every name the newest build's API has. Each build is written as the newest
-   one minus the hooks, host functions and handle methods it doesn't have yet. Read the names it
+   one minus the hooks, functions, handle methods and types it doesn't have yet, of those the library
+   and the converter name: run it again after you change library entries for the new build, or a port
+   for an older build gets no warning about them. Read the names it
    prints: the newest build doesn't have them under that name. Give it the builds to list, and leave
    out those `cargo horizon-mod` can't fetch: the ones without `sdk-<commit>` in Horizon's signed
    list, https://dl.playhorizon.dev/dist/releases.json (its `payload` is base64). A release on
