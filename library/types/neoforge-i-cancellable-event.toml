@@ -7,7 +7,7 @@ rust = "return Flow::Cancel"
 
 [info]
 status = "partial"
-notes = "setCanceled(true) is returning Flow::Cancel from a hook that returns Flow; a hook that returns nothing can't be cancelled. To act after another mod cancelled, mark the method #[listener(receive_cancelled)]: the event's cancel field (cancel, canceled or cancelled) says whether it is (isCanceled), and you may set it back to false. Events a mod declares itself have no bus here: use your own return value."
+notes = "setCanceled(true) is returning Flow::Cancel from a hook that returns Flow; a hook that returns nothing can't be cancelled. To act after another mod cancelled, mark the method #[listener(receive_cancelled)]: the event's cancel field (cancel, canceled or cancelled) says whether it is (isCanceled), and you may set it back to false. For your own event, a ModHook, add .cancellable(|event| event.cancelled) to the key: a listener sets event.cancelled, later ones are skipped unless they listen with receive_cancelled(), and post gives Ok(Flow::Cancel)."
 since_api = "0.2"
 
 [sunrise]

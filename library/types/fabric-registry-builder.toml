@@ -5,11 +5,11 @@ member = "buildAndRegister"
 aliases = ["net.fabricmc.fabric.api.event.registry.FabricRegistryBuilder", "net.fabricmc.fabric.api.event.registry.FabricRegistryBuilder#create", "net.fabricmc.fabric.api.event.registry.FabricRegistryBuilder#createDefaulted"]
 
 [to]
-rust = "a map from id to value in the mod"
+api = "Registrar::declare_registry"
 
 [info]
 status = "partial"
-notes = "No registry of your own in the game: keep a map from id to value in a static. It has no tags and no synced number ids, so send ids in packets. For entries that data packs should add, use r.declare_datapack_registry."
+notes = "Give the registry a static key, ModRegistry::<Gas>::new(\"mymod:gas\"), with Gas deriving Wire. In register, r.declare_registry(&KEY) declares it, once, and gives a reader to keep, and r.register(&KEY, \"mymod:helium\", value) adds an entry, in the namespace of the mod that adds it. Another mod writes the same key and type, and reads it with r.read_registry(&KEY). Server side only: the reader's get, by_name and iter take a server host, and have nothing until every mod has registered. Values are plain data of at most 1 MiB each. Save or send an entry's name. For createDefaulted, use your default when by_name gives None. For entries that data packs should add, use r.declare_datapack_registry."
 since_api = "0.2"
 
 [sunrise]
