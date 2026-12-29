@@ -213,9 +213,9 @@ fn calls(line: &str) -> impl Iterator<Item = String> + '_ {
 }
 
 /// Every API a library answer or note names, as a build's `lacks` list has it, and as the text
-/// writes it: what [`calls`] finds, hooks, types, functions (`mod_api::parse_snbt`) and methods called
-/// on a handle (`level.is_village(host, ...)`). A name after another dot is a field or a method of
-/// something else, and may only look like one.
+/// writes it: what [`calls`] finds, hooks, types, functions (`mod_api::parse_snbt`), methods called
+/// on a handle (`level.is_village(host, ...)`), and those of the registrar `r` and a goal's context
+/// `cx`. A name after another dot is a field or a method of something else, and may only look like one.
 fn apis(text: &str) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == ':';
@@ -229,6 +229,9 @@ fn apis(text: &str) -> Vec<(String, String)> {
             let method = leading_name(path);
             if ["host", "draw"].contains(&on) {
                 out.push((method.to_string(), format!("{on}.{method}")));
+            } else if let Some(kind) = [("r", "Registrar"), ("cx", "GoalContext")].iter().find(|(v, _)| *v == on).map(|(_, k)| k)
+            {
+                out.push((format!("{kind}::{method}"), format!("{on}.{method}")));
             } else if text[end..].starts_with("(host") {
                 // As scripts/sdk_names.py reads them.
                 let kind = match on {
@@ -1761,6 +1764,8 @@ mod tests {
 
     #[test]
     fn a_note_says_what_an_older_build_lacks() {
+        const TRIGGERS: &str = "`PlayerRef::trigger_placed_block`, `PlayerRef::trigger_filled_bucket`, \
+            `PlayerRef::trigger_summoned_entity`, `PlayerRef::trigger_tame_animal`, `PlayerRef::trigger_used_totem`";
         let old = builds::find(Target::Horizon, "a397cae").unwrap();
         let added = |note: &str, build: &Build| note_for(note, build)[note.len()..].to_string();
         // A hook, a type with its function, a host function, a function, and a handle's method.
@@ -1774,6 +1779,19 @@ mod tests {
         ] {
             assert_eq!(added(note, old), format!(" Newer than this Horizon build: {newer}."));
             assert_eq!(added(note, builds::newest(Target::Horizon)), "");
+        }
+        // The library's own notes: a function of the registrar, of a goal's context, and a list of a handle's.
+        let library = crate::library::whole();
+        for (id, newer) in [
+            ("types/writable-registry", "`r.declare_registry`"),
+            ("types/default-random-pos", "`cx.random_pos`"),
+            ("types/criteria-triggers", TRIGGERS),
+            ("types/criteria-triggers-constants", TRIGGERS),
+            ("types/criterion-triggers-fire", "`player.trigger_used_totem`"),
+        ] {
+            let note = library.entry(id).unwrap().on(Target::Horizon).notes;
+            assert!(added(note, old).contains(newer), "{id}: {}", added(note, old));
+            assert_eq!(added(note, builds::newest(Target::Horizon)), "", "{id}");
         }
         // A field that is named like a new hook, and what the build has.
         assert_eq!(added("event.step_on is one, and host.log, LevelRef::is_village and Flow::Cancel aren't new.", old), "");

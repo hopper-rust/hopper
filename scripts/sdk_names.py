@@ -9,6 +9,9 @@ import re
 HOST = re.compile(r"\b(?:host|draw)\.([a-z_][a-z0-9_]*)\b")
 PATH = re.compile(r"\b([A-Z]\w*(?:Ref|Key|Ticket))::([a-z_][a-z0-9_]*)")
 ON_VALUE = re.compile(r"\b([a-z_]+)(?:\(\))?\.([a-z_][a-z0-9_]*)\(host\b")
+# The registrar and a goal's context, as the notes call them (core/src/generate.rs reads them the same way).
+VALUES = {"r": "Registrar", "cx": "GoalContext"}
+ON_VALUES = re.compile(r"(?<![\w.])(r|cx)\.([a-z_][a-z0-9_]*)")
 SUNRISE = re.compile(r"^\[sunrise\]$.*?(?=^\[|\Z)", re.M | re.S)
 # The handle types a variable of that name can be in the notes.
 RECEIVERS = {
@@ -53,6 +56,7 @@ def written(root):
             parts = name.split("::")
             out.update(parts)
             out.update(map("::".join, zip(parts, parts[1:])))
+        out.update(f"{VALUES[value]}::{method}" for value, method in ON_VALUES.findall(text))
     return out
 
 
@@ -63,8 +67,10 @@ def tops(surface):
 
 
 def pairs(surface):
-    """`Type::method`, as the last two parts of every name of an SDK."""
-    return {"::".join(n.partition(" -> ")[0].split("::")[-2:]) for n in surface_names(surface) if "::" in n}
+    """`Type::method`, as the last two parts of every name of an SDK. The registrar is many traits, called as
+    one: each of their methods is a `Registrar::` too."""
+    out = {"::".join(n.partition(" -> ")[0].split("::")[-2:]) for n in surface_names(surface) if "::" in n}
+    return out | {"Registrar::" + n.partition("::")[2] for n in out if n.partition("::")[0].endswith("Registrar")}
 
 
 def resolve(candidates, known):
