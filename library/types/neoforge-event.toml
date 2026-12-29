@@ -3,11 +3,11 @@ loader = "neoforge"
 class = "net.neoforged.bus.api.Event"
 
 [to]
-rust = "a plain struct and function calls"
+api = "mod_api::ModHook"
 
 [info]
 status = "partial"
-notes = "Game events are hooks: implement the hook's method on the mod's Hooks impl. Horizon has no event bus for events a mod declares itself: inside your mod, make the event a plain struct and call the functions that want it. Other mods can't listen to it."
+notes = "Game events are hooks: implement the hook's method on the mod's Hooks impl. A mod's own event is a ModHook in a static, ModHook::<MyEvent>::server(\"mymod:name\") (or client, or both), and MyEvent derives Wire. In register, NAME.declare_hook(r) declares it, once, in the mod that owns the name, and NAME.listen(r, Listen::default(), |host, event| ...) listens. NAME.post(host, &mut event) runs the listeners, and event then has what they changed. Another mod writes the same key and event type in its own code."
 since_api = "0.2"
 
 [sunrise]

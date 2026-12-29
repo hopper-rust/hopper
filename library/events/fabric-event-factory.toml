@@ -3,9 +3,13 @@ loader = "fabric"
 class = "net.fabricmc.fabric.api.event.EventFactory"
 
 [to]
-rust = "a Vec of callbacks"
+api = "mod_api::ModHook"
 
 [info]
 status = "partial"
-notes = "createArrayBacked(...) makes a mod's own event: in Rust, a Vec<Box<dyn Fn(...)>> called in a loop. See the Event entry."
+notes = "createArrayBacked(...) makes a mod's own event: here a static ModHook, such as ModHook::<MyEvent>::server(\"mymod:name\"), declared with declare_hook in register. There's no invoker to write: the listeners run one after another on the same event. For one that a listener can stop, add .cancellable(|event| event.cancelled). See the Event entry."
 since_api = "0.2"
+
+[sunrise]
+api = "mod_api::Event"
+notes = "createArrayBacked(...) makes a mod's own event: here a struct with #[derive(mod_api::Event)] and #[event(id = \"mymod:name\", ...)]. There's no invoker to write: host.post(&mut event) runs the listeners. For one that a listener can stop, make it cancellable, with a cancelled field. See the Event entry."

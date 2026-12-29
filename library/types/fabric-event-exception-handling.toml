@@ -4,9 +4,13 @@ class = "net.fabricmc.fabric.api.event.EventFactory$ExceptionHandling"
 aliases = ["net.fabricmc.fabric.api.event.EventFactory$Behavior"]
 
 [to]
-rust = "a Vec of callbacks"
+api = "mod_api::ModHookError"
 
 [info]
 status = "partial"
-notes = "An event of your own is a list of functions you call in a loop, so what happens when one fails is yours to write."
+notes = "There's no setting for it. When you post your own event, a ModHook, and a listener didn't complete, post gives Err(ModHookError::Unanswered) and your event stays as it was before the post. What happens next is yours to write."
 since_api = "0.2"
+
+[sunrise]
+api = "mod_api::Event"
+notes = "There's no setting for it: when a listener of your own event panics, it is disabled for the rest of the session and the others still hear the event."

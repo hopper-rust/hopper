@@ -1,4 +1,4 @@
-# Hook signatures from Horizon SDK a397caeaceaf33013856fcc42e439022effa5edb, written by scripts/update_hooks.py.
+# Hook signatures from Horizon SDK fbf1ec3bd1fa6b7749fb4e9c66f58f94a2e6c5b6, written by scripts/update_hooks.py.
 add_attribute_tooltips	fn add_attribute_tooltips(&self, host: &dyn ClientHost, event: &mut AddAttributeTooltipsEvent<'_>)
 add_client_reload_listeners	fn add_client_reload_listeners(&self, host: &dyn ClientHost, event: &mut AddClientReloadListenersEvent<'_>)
 add_destroy_effects	fn add_destroy_effects(&self, host: &mut dyn ClientHost, event: &mut AddDestroyEffectsEvent<'_>)	BlockPart
@@ -23,6 +23,7 @@ armor_stand_manipulate	fn armor_stand_manipulate(&self, host: &mut dyn ServerHos
 armor_stand_manipulated	fn armor_stand_manipulated(&self, host: &mut dyn ServerHost, event: &mut ArmorStandManipulatedEvent<'_>)
 arrow_loose	fn arrow_loose(&self, host: &mut dyn ServerHost, event: &mut ArrowLooseEvent<'_>) -> Flow
 arrow_nock	fn arrow_nock(&self, host: &mut dyn ServerHost, event: &mut ArrowNockEvent<'_>) -> Flow
+attachment_changed	fn attachment_changed(&self, host: HostSide, event: &mut AttachmentChangedEvent<'_>)
 attack_entity	fn attack_entity(&self, host: &mut dyn ServerHost, event: &mut AttackEntityEvent<'_>) -> Flow
 baby_entity_spawn	fn baby_entity_spawn(&self, host: &mut dyn ServerHost, event: &mut BabyEntitySpawnEvent<'_>) -> Flow
 bake_model_loader	fn bake_model_loader(&self, context: &RegistrationContext, event: &mut BakeModelLoaderEvent<'_>)
@@ -100,6 +101,7 @@ camera_type_cycle	fn camera_type_cycle(&self, host: &mut dyn ClientHost, event: 
 campfire_start	fn campfire_start(&self, host: &mut dyn ServerHost, event: &mut CampfireStartEvent<'_>)
 can_be_connected_to	fn can_be_connected_to(&self, level: &dyn LevelHost, event: &mut CanBeConnectedToEvent) -> Option<bool>	BlockPart
 can_be_hydrated	fn can_be_hydrated(&self, level: &dyn LevelHost, event: &mut CanBeHydratedEvent) -> Option<bool>	BlockPart
+can_be_replaced	fn can_be_replaced(&self, level: &dyn LevelHost, event: &mut CanBeReplacedEvent<'_>) -> Option<bool>	BlockPart
 can_continue_sleeping	fn can_continue_sleeping(&self, host: &mut dyn ServerHost, event: &mut CanContinueSleepingEvent<'_>) -> Option<bool>
 can_drop_from_explosion	fn can_drop_from_explosion(&self, level: &dyn LevelHost, event: &mut CanDropFromExplosionEvent<'_>) -> Option<bool>	BlockPart
 can_eat	fn can_eat(&self, host: &dyn Host, event: &mut CanEatEvent<'_>) -> Option<bool>
@@ -139,6 +141,7 @@ client_chat_received	fn client_chat_received(&self, host: &mut dyn ClientHost, e
 client_chunk_load	fn client_chunk_load(&self, host: &mut dyn ClientHost, event: &mut ClientChunkLoadEvent<'_>)
 client_chunk_unload	fn client_chunk_unload(&self, host: &mut dyn ClientHost, event: &mut ClientChunkUnloadEvent<'_>)
 client_click_input	fn client_click_input(&self, host: &mut dyn ClientHost, event: &mut ClientClickInputEvent) -> Option<ClickInput>
+client_connect_pre	fn client_connect_pre(&self, host: &dyn ClientHost, event: &mut ClientConnectPreEvent<'_>) -> Flow
 client_connection_init	fn client_connection_init(&self, host: &mut dyn ClientHost, event: &mut ClientConnectionInitEvent)
 client_disconnecting	fn client_disconnecting(&self, host: &dyn ClientHost, event: &mut ClientDisconnectingEvent)
 client_http_response	fn client_http_response(&self, host: &mut dyn ClientHost, event: &mut ClientHttpResponseEvent<'_>)
@@ -215,6 +218,7 @@ creator_mod_id	fn creator_mod_id(&self, host: &dyn Host, event: &mut CreatorModI
 creeper_ignite	fn creeper_ignite(&self, host: &mut dyn ServerHost, event: &mut CreeperIgniteEvent<'_>)
 creeper_power	fn creeper_power(&self, host: &mut dyn ServerHost, event: &mut CreeperPowerEvent)
 critical_hit	fn critical_hit(&self, host: &mut dyn ServerHost, event: &mut CriticalHitEvent<'_>)
+critical_hit_v2	fn critical_hit_v2(&self, host: HostSide, event: &mut CriticalHitV2Event<'_>)
 crop_grow_post	fn crop_grow_post(&self, level: &mut dyn LevelRandomHost, event: &mut CropGrowPostEvent)
 crop_grow_pre	fn crop_grow_pre(&self, level: &mut dyn LevelRandomHost, event: &mut CropGrowPreEvent<'_>)
 custom_click_action	fn custom_click_action(&self, host: &mut dyn ServerHost, event: &mut CustomClickActionEvent<'_>) -> Flow
@@ -398,6 +402,7 @@ item_crafted	fn item_crafted(&self, host: &mut dyn ServerHost, event: &mut ItemC
 item_decorations	fn item_decorations(&self, host: &dyn ClientHost, event: &mut ItemDecorationsEvent<'_>)	ItemPart
 item_despawn	fn item_despawn(&self, host: &mut dyn ServerHost, event: &mut ItemDespawnEvent<'_>)
 item_durability_cancel	fn item_durability_cancel(&self, host: &mut dyn ServerHost, event: &mut ItemDurabilityCancelEvent<'_>) -> Flow
+item_entity_merge	fn item_entity_merge(&self, host: &mut dyn ServerHost, event: &mut ItemEntityMergeEvent<'_>) -> Flow
 item_expire	fn item_expire(&self, host: &mut dyn ServerHost, event: &mut ItemExpireEvent<'_>)
 item_fished	fn item_fished(&self, host: &mut dyn ServerHost, event: &mut ItemFishedEvent<'_>) -> Flow
 item_glide_tick	fn item_glide_tick(&self, host: &mut dyn ServerHost, event: &mut ItemGlideTickEvent<'_>) -> Flow	ItemPart
@@ -491,6 +496,7 @@ menu_closed	fn menu_closed(&self, host: &mut dyn ServerHost, event: &mut MenuClo
 menu_extra_data	fn menu_extra_data(&self, host: &mut dyn ServerHost, event: &mut MenuExtraDataEvent<'_>) -> Option<Vec<u8>>
 menu_links	fn menu_links(&self, host: &mut dyn ServerHost, event: &mut MenuLinksEvent<'_>)
 menu_quick_move	fn menu_quick_move(&self, host: &mut dyn ServerHost, event: &mut MenuQuickMoveEvent<'_>) -> Flow	BlockEntityPart
+menu_quick_move_v2	fn menu_quick_move_v2(&self, host: &mut dyn ServerHost, event: &mut MenuQuickMoveV2Event<'_>) -> Flow	BlockEntityPart
 menu_screen	fn menu_screen(&self, host: &dyn ClientHost, event: &mut MenuScreenEvent<'_>) -> Option<Screen>	MenuPart
 menu_screen_click	fn menu_screen_click(&self, host: &dyn ClientHost, event: &mut MenuScreenClickEvent<'_>) -> Option<i32>	MenuPart
 menu_screen_draw	fn menu_screen_draw(&self, host: &dyn ClientHost, event: &mut MenuScreenDrawEvent<'_>)	MenuPart
@@ -801,6 +807,7 @@ render_stars	fn render_stars(&self, event: &mut RenderStarsEvent) -> Flow
 render_tooltip_gather_components	fn render_tooltip_gather_components(&self, host: &dyn ClientHost, event: &mut RenderTooltipGatherComponentsEvent<'_>) -> Flow
 render_tooltip_pre	fn render_tooltip_pre(&self, host: &dyn ClientHost, event: &mut RenderTooltipPreEvent<'_>) -> Flow
 render_tooltip_texture	fn render_tooltip_texture(&self, host: &dyn ClientHost, event: &mut RenderTooltipTextureEvent<'_>)
+render_tooltip_transform	fn render_tooltip_transform(&self, host: &dyn ClientHost, event: &mut RenderTooltipTransformEvent<'_>)
 render_weather	fn render_weather(&self, host: &mut dyn ClientHost, event: &mut RenderWeatherEvent<'_>) -> Flow
 render_worn_equipment	fn render_worn_equipment(&self, host: &dyn ClientHost, event: &mut RenderWornEquipmentEvent<'_>)
 replace_vanilla_commands	fn replace_vanilla_commands(&self, host: &mut dyn ServerHost, event: &mut ReplaceVanillaCommandsEvent<'_>)
@@ -848,6 +855,7 @@ screen_opening	fn screen_opening(&self, host: &dyn ClientHost, event: &mut Scree
 screen_pointer_motion	fn screen_pointer_motion(&self, host: &dyn ClientHost, event: &mut ScreenPointerMotionEvent<'_>)
 screen_preedit_post	fn screen_preedit_post(&self, host: &dyn ClientHost, event: &mut ScreenPreeditPostEvent<'_>)
 screen_preedit_pre	fn screen_preedit_pre(&self, host: &dyn ClientHost, event: &mut ScreenPreeditPreEvent<'_>) -> Flow
+screen_recipe_book_button_pre	fn screen_recipe_book_button_pre(&self, host: &dyn ClientHost, event: &mut ScreenRecipeBookButtonPreEvent<'_>) -> Flow
 screen_render_background	fn screen_render_background(&self, host: &dyn ClientHost, event: &mut ScreenRenderBackgroundEvent<'_>)
 screen_render_foreground	fn screen_render_foreground(&self, host: &dyn ClientHost, event: &mut ScreenRenderForegroundEvent<'_>)
 screen_render_inventory_mob_effects	fn screen_render_inventory_mob_effects(&self, host: &dyn ClientHost, event: &mut ScreenRenderInventoryMobEffectsEvent<'_>) -> Flow
@@ -909,6 +917,7 @@ state_at_viewpoint	fn state_at_viewpoint(&self, host: &dyn ClientHost, event: &m
 state_for_placement	fn state_for_placement(&self, level: &dyn LevelHost, event: &mut StateForPlacementEvent<'_>) -> Option<Option<BlockState>>	BlockPart
 stateful_block_entity	fn stateful_block_entity(&self, host: &dyn Host, event: &mut StatefulBlockEntityEvent<'_>)	BlockEntityPart
 station_closing	fn station_closing(&self, host: &mut dyn ServerHost, event: &mut StationClosingEvent<'_>)
+step_on	fn step_on(&self, event: &mut StepOnEvent<'_>)	BlockPart
 structure_block_size_limit	fn structure_block_size_limit(&self, host: &mut dyn ServerHost, event: &mut StructureBlockSizeLimitEvent) -> Option<i32>
 structure_grow	fn structure_grow(&self, level: &dyn LevelHost, event: &mut StructureGrowEvent<'_>)
 submit_custom_geometry	fn submit_custom_geometry(&self, host: &dyn ClientHost, event: &mut SubmitCustomGeometryEvent<'_>)

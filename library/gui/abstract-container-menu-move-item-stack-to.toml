@@ -4,12 +4,13 @@ class = "net.minecraft.world.inventory.AbstractContainerMenu"
 member = "moveItemStackTo"
 
 [to]
-hook = "menu_quick_move"
+hook = "menu_quick_move_v2"
 
 [info]
 status = "partial"
-notes = "It is used in quickMoveStack. For a mod block's menu that is menu_quick_move: left unhandled, the game moves the stack as for any container. To route it yourself, move from event.stack into event.entity.items (is_stackable_with tells what can merge) and return Flow::Cancel."
+notes = "It is used in quickMoveStack. For a mod block's menu that is menu_quick_move_v2: left unhandled, the game moves the stack as for any container. To route it yourself, move from event.stack into event.entity.items (is_stackable_with tells what can merge), leave None in event.stack when nothing is left, and return Flow::Cancel. menu_quick_move is the older hook, whose stack can't become empty."
 since_api = "0.2"
 
 [sunrise]
+hook = "menu_quick_move"
 notes = "It is used in quickMoveStack. For a mod block's menu that is menu_quick_move: left unhandled, the game moves the stack as for any container. To route it yourself, move from event.stack into the block's slots through event.subject.with_view (is_stackable_with tells what can merge) and return Flow::Cancel."

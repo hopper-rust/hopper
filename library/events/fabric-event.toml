@@ -3,9 +3,13 @@ loader = "fabric"
 class = "net.fabricmc.fabric.api.event.Event"
 
 [to]
-rust = "a Vec of callbacks"
+api = "mod_api::ModHook"
 
 [info]
 status = "partial"
-notes = "The Fabric events a mod listens to are hooks: see their entries. A mod's own event, for other code to listen to, is plain Rust: keep a Vec<Box<dyn Fn(...)>> and call each one; invoker() is that loop."
+notes = "The Fabric events a mod listens to are hooks: see their entries. A mod's own event is a ModHook in a static, ModHook::<MyEvent>::server(\"mymod:name\") (or client, or both), and MyEvent derives Wire. In register, NAME.declare_hook(r) declares it, once, in the mod that owns the name, and NAME.listen(r, Listen::default(), |host, event| ...) listens. NAME.post(host, &mut event) runs the listeners, and event then has what they changed. Another mod writes the same key and event type in its own code. post is invoker(), listen is register, and Listen::priority(n) stands in for phases: higher runs first."
 since_api = "0.2"
+
+[sunrise]
+api = "mod_api::Event"
+notes = "The Fabric events a mod listens to are hooks: see their entries. A mod's own event: #[derive(mod_api::Event)] with #[event(id = \"mymod:name\", ...)], post it with host.post(&mut event), and listen with r.add_listener(priority, Self::method) in the register hook."

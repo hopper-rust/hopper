@@ -4,9 +4,13 @@ class = "net.minecraft.world.entity.ai.util.DefaultRandomPos"
 aliases = ["net.minecraft.world.entity.ai.util.LandRandomPos", "net.minecraft.world.entity.ai.util.AirRandomPos"]
 
 [to]
-api = "GoalContext::move_to"
+api = "GoalContext::random_pos"
 
 [info]
 status = "partial"
-notes = "No DefaultRandomPos, LandRandomPos or AirRandomPos. In your own Goal, pick a point near the mob with cx.random() and start a path with cx.move_to(at, speed), which is false if none starts; nothing picks a walkable spot for you. For plain wandering, add GoalSpec::Stroll instead."
+notes = "In your own Goal: cx.random_pos(RandomPos::Default, 10, 7) is DefaultRandomPos.getPos, and RandomPos::Land is LandRandomPos.getPos. DefaultTowards, DefaultAway, LandTowards, LandAway and AirTowards are the others. It answers None when no spot fits. Then start a path with cx.move_to(at, speed), which is false if none starts. Outside a Goal there is no call for it. For plain wandering, add GoalSpec::Stroll instead."
 since_api = "0.2"
+
+[sunrise]
+api = "GoalContext::move_to"
+notes = "No DefaultRandomPos, LandRandomPos or AirRandomPos. In your own Goal, pick a point near the mob with cx.random() and start a path with cx.move_to(at, speed), which is false if none starts; nothing picks a walkable spot for you. For plain wandering, add GoalSpec::Stroll instead."

@@ -3,9 +3,13 @@ loader = "fabric"
 class = "net.fabricmc.fabric.api.attachment.v1.AttachmentTarget$OnAttachedSet"
 
 [to]
-rust = "a call after set"
+hook = "attachment_changed"
 
 [info]
 status = "partial"
-notes = "No callback when a value changes: do the work in your own function that sets it."
+notes = "attachment_changed runs when one of your own mod's attachments is set or removed: event.holder, event.namespace and event.name say which one, and TYPE.get_existing(host, holder) reads the new value, or None after a removal. The old value isn't given. On the server it runs at the level's next attachment flush, not inside set, and once for several changes to the same one. On the client it runs for what the server synced, not for your own edits there."
 since_api = "0.2"
+
+[sunrise]
+rust = "a call after set"
+notes = "No callback when a value changes: do the work in your own function that sets it."

@@ -5,9 +5,13 @@ member = "<init>"
 aliases = ["net.minecraft.world.level.storage.loot.LootParams#contextMap", "net.minecraft.world.level.storage.loot.LootParams#getLevel", "net.minecraft.world.level.storage.loot.LootParams#getLuck"]
 
 [to]
-api = "LevelRef::roll_loot"
+api = "LevelRef::roll_loot_with"
 
 [info]
 status = "partial"
-notes = "No LootParams object: level.roll_loot(host, table, origin, tool, entity) takes the place, tool and entity as its arguments, server side. In the loot_drops hook, event.context has them for a real drop. getLuck has no match there."
+notes = "A LootRoll takes its place: level.roll_loot_with(host, table, &roll), server side, with the place, tool, entity, block and luck as the roll's fields. In the loot_drops hook, event.context has them for a real drop, but not the luck."
 since_api = "0.2"
+
+[sunrise]
+api = "LevelRef::roll_loot"
+notes = "No LootParams object: level.roll_loot(host, table, origin, tool, entity) takes the place, tool and entity as its arguments, server side. In the loot_drops hook, event.context has them for a real drop. getLuck has no match there."

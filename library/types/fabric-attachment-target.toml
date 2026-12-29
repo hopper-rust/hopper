@@ -8,7 +8,7 @@ api = "mod_api::AttachmentType"
 
 [info]
 status = "partial"
-notes = "You don't call methods on the object: a static AttachmentType<T> takes a holder, Holder::Entity(id), Player(uuid), BlockEntity(pos), Chunk([x, z]) or Level, all server holders in the dimension the hook's host is in. getAttached is TYPE.get_existing(host, holder), getAttachedOrCreate is TYPE.get(host, holder) (it stores the default), setAttached is TYPE.set, hasAttached is TYPE.has, removeAttached is TYPE.remove. For modifyAttached read, change and set. No hook hears onAttachedSet."
+notes = "You don't call methods on the object: a static AttachmentType<T> takes a holder, Holder::Entity(id), Player(uuid), BlockEntity(pos), Chunk([x, z]) or Level, all server holders in the dimension the hook's host is in. getAttached is TYPE.get_existing(host, holder), getAttachedOrCreate is TYPE.get(host, holder) (it stores the default), setAttached is TYPE.set, hasAttached is TYPE.has, removeAttached is TYPE.remove. For modifyAttached read, change and set. onAttachedSet is the attachment_changed hook, for your own attachments: event.holder, event.namespace and event.name say which one, and get_existing reads the new value; the old one isn't given. On the server it runs at the level's next attachment flush, not inside set. On the client it runs for what the server synced."
 since_api = "0.2"
 
 [sunrise]

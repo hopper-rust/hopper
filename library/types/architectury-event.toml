@@ -8,5 +8,9 @@ api = "Hooks (#[mod_api::horizon_mod])"
 
 [info]
 status = "partial"
-notes = "No listeners to register: implement the hook's method on the mod's Hooks impl. Each event's own entry names its hook. An event of the mod's own, for other code to listen to, is plain Rust: keep a Vec of callbacks and call each one."
+notes = "For the game's events, implement the hook's method on the mod's Hooks impl: each event's own entry names its hook. A mod's own event is a ModHook in a static, ModHook::<MyEvent>::server(\"mymod:name\") (or client, or both), and MyEvent derives Wire. In register, NAME.declare_hook(r) declares it, once, in the mod that owns the name, and NAME.listen(r, Listen::default(), |host, event| ...) listens. NAME.post(host, &mut event) runs the listeners, and event then has what they changed. Another mod writes the same key and event type in its own code."
 since_api = "0.2"
+
+[sunrise]
+api = "Hooks (#[mod_api::horizon_mod])"
+notes = "For the game's events, implement the hook's method on the mod's Hooks impl: each event's own entry names its hook. A mod's own event: #[derive(mod_api::Event)] with #[event(id = \"mymod:name\", ...)], post it with host.post(&mut event), and listen with r.add_listener(priority, Self::method) in the register hook."

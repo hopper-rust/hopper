@@ -5,11 +5,11 @@ member = "<init>"
 aliases = ["net.neoforged.neoforge.registries.RegistryBuilder", "net.neoforged.neoforge.registries.RegistryBuilder#create", "net.neoforged.neoforge.registries.NewRegistryEvent", "net.neoforged.neoforge.registries.NewRegistryEvent#register"]
 
 [to]
-rust = "a map of your own"
+api = "Registrar::declare_registry"
 
 [info]
 status = "partial"
-notes = "No custom registries like this: keep your entries in a map in your mod, filled in register. For entries that data packs add, declare a registry with r.declare_datapack_registry."
+notes = "Give the registry a static key, ModRegistry::<Gas>::new(\"mymod:gas\"), with Gas deriving Wire. In register, r.declare_registry(&KEY) declares it, once, and gives a reader to keep, and r.register(&KEY, \"mymod:helium\", value) adds an entry, in the namespace of the mod that adds it. Another mod writes the same key and type, and reads it with r.read_registry(&KEY). Server side only: the reader's get, by_name and iter take a server host, and have nothing until every mod has registered. Values are plain data of at most 1 MiB each. For entries that data packs add, declare a registry with r.declare_datapack_registry."
 since_api = "0.2"
 
 [sunrise]
