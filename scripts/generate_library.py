@@ -355,7 +355,7 @@ def best(member, calls):
 def known():
     """The names the hand entries map, with the entry of each."""
     keys = {}
-    for p in (root / "library").rglob("*.toml"):
+    for p in sorted((root / "library").rglob("*.toml")):
         if "generated" in p.relative_to(root / "library").parts:
             continue
         hand = tomllib.loads(p.read_text(encoding="utf-8"))
