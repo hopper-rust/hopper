@@ -5,9 +5,13 @@ member = "merge"
 aliases = ["net.minecraft.world.entity.item.ItemEntity#mergeWithNeighbours", "net.minecraft.world.entity.item.ItemEntity#areMergable"]
 
 [to]
-missing = "unrequested"
+hook = "item_entity_merge"
 
 [info]
+status = "partial"
+notes = "item_entity_merge, on the server: asked just before one dropped item takes another into its stack. event.into and event.from are the two entities' ids, event.into_stack and event.from_stack their stacks. Return Flow::Cancel to keep both as they are. It isn't asked about pairs vanilla wouldn't merge, so it can't join those."
+since_api = "0.2"
+
+[sunrise]
 status = "missing"
 notes = "Whether two dropped items join into one can't be changed. item_spawn hears a dropped item appear, and on_entity_item_update runs each tick for an item of your own."
-since_api = "0.2"

@@ -5,9 +5,13 @@ member = "noCollision"
 aliases = ["net.minecraft.server.level.ServerLevel#noCollision", "net.minecraft.world.level.LevelAccessor#noCollision"]
 
 [to]
-api = "LevelRef::has_collisions"
+api = "LevelRef::no_collision"
 
 [info]
 status = "partial"
-notes = "!level.has_collisions(host, [min_x, min_y, min_z, max_x, max_y, max_z]): blocks only, so other entities and the world border aren't checked. None when the level can't be read there."
+notes = "level.no_collision(host, Some(entity), [min_x, min_y, min_z, max_x, max_y, max_z]): blocks as they are for that entity, other entities that can be bumped into (boats, shulkers) and the world border when it is close. With None for the entity, the border isn't checked. The answer is None when the level can't be read there. For blocks alone, !level.has_collisions(host, box)."
 since_api = "0.2"
+
+[sunrise]
+api = "LevelRef::has_collisions"
+notes = "!level.has_collisions(host, [min_x, min_y, min_z, max_x, max_y, max_z]): blocks only, so other entities and the world border aren't checked. None when the level can't be read there."
