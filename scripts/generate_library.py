@@ -11,8 +11,9 @@ after checking each name against the real game: a Minecraft class and member mus
 
 A hand-written entry always wins: names the rest of library/ already maps are skipped. The
 generated entries are plain, with the SDK's own first sentence as their note; rewrite one by hand
-(outside library/generated/) to improve it, and the next run leaves that name alone. Run it again
-after each SDK update: it replaces library/generated/ entirely."""
+(outside library/generated/) to improve it, and the next run leaves that name alone. The types that
+inherit the method then get the hand entry's answer (`Zombie.push` that of `Entity.push`). Run it
+again after each SDK update: it replaces library/generated/ entirely."""
 import argparse
 import collections
 import pathlib
@@ -352,17 +353,30 @@ def best(member, calls):
 
 # The library as it is.
 def known():
-    """The names the hand entries map."""
-    keys = set()
-    for p in (root / "library").rglob("*.toml"):
+    """The names the hand entries map, with the entry of each."""
+    keys = {}
+    for p in sorted((root / "library").rglob("*.toml")):
         if "generated" in p.relative_to(root / "library").parts:
             continue
-        f = tomllib.loads(p.read_text(encoding="utf-8"))["from"]
-        keys.add((f["class"], f.get("member")))
+        hand = tomllib.loads(p.read_text(encoding="utf-8"))
+        f = hand["from"]
+        keys[(f["class"], f.get("member"))] = hand
         for a in f.get("aliases", []):
             c, _, m = a.partition("#")
-            keys.add((c, m or None))
+            keys[(c, m or None)] = hand
     return keys
+
+
+def answer(hand):
+    """What a hand entry says, for `entry`; nothing when Horizon has no API for it."""
+    kind = next((k for k in ("hook", "host", "api", "rust") if k in hand["to"]), None)
+    if not kind:
+        return None
+    s = hand.get("sunrise")
+    if s:
+        s_kind = next((k for k in ("hook", "host", "api", "rust") if k in s), None)
+        s = (s_kind, s.get(s_kind), s.get("status"), s["notes"])
+    return kind, hand["to"][kind], hand["info"]["status"], hand["info"]["notes"], s
 
 
 def is_known(keys, cls, member):
@@ -431,6 +445,11 @@ def hook_entries(h_hooks, s_hooks, s_known, neoforge, keys):
     return out, dropped
 
 
+def path_of(cls, member):
+    simple = cls.rsplit(".", 1)[1].replace("$", "-")
+    return "generated/minecraft/" + f"{snake(simple)}-{snake(member)}".replace("_", "-").replace("--", "-")
+
+
 def function_entries(h_cited, s_cited, s_calls, game, keys):
     # A hand entry for a whole class doesn't keep its methods out: a method's own function says
     # more than the class's note. But most of these functions work on a server only, so a
@@ -438,9 +457,29 @@ def function_entries(h_cited, s_cited, s_calls, game, keys):
     def covered(cls, member):
         return (cls, member) in keys or (cls.endswith(".ClientLevel") and (cls, None) in keys)
 
-    rows = {}
+    # A server-only function answers false or None on a client, so it is no answer for the
+    # client's own player types: LocalPlayer's hand entry is.
+    def inherits(cls, member, doc):
+        server_only = " ".join(doc).strip().startswith("Side: server.")
+        return [r for r in game.receivers(cls, member)
+                if not covered(r, member) and not (server_only and r in CLIENT_PLAYERS)
+                and not (member in NOT_FOR_PLAYERS and r in PLAYERS)
+                and not (member in NOT_FOR_GUESTS and r.endswith(".ServerPlayer"))]
+
+    rows, passed_on = {}, []
     for cls, member in sorted(set(h_cited) | set(s_cited)):
         if covered(cls, member):
+            # The types that inherit the method get the hand entry's answer: of the nearest class that has one.
+            if (cls, member) in keys and h_cited.get((cls, member)):
+                doc = best(member, h_cited[(cls, member)])[1]
+                bases = [c for c, m in keys if m == member and game.extends(c, cls)]
+                for r in inherits(cls, member, doc):
+                    near = [c for c in bases if game.extends(r, c)]
+                    base = next(c for c in near if not any(o != c and game.extends(o, c) for o in near))
+                    # Its note can be for the server only where the function isn't.
+                    if r in CLIENT_PLAYERS and keys[(base, member)]["info"]["notes"].startswith("Server side"):
+                        continue
+                    passed_on.append((base, r, member))
             continue
         h = best(member, h_cited[(cls, member)]) if h_cited.get((cls, member)) else None
         s = best(member, s_cited[(cls, member)]) if s_cited.get((cls, member)) else None
@@ -453,19 +492,12 @@ def function_entries(h_cited, s_cited, s_calls, game, keys):
         def kind(call):
             return "host" if call.startswith("host.") else "api"
 
-        simple = cls.rsplit(".", 1)[1].replace("$", "-")
-        path = "generated/minecraft/" + f"{snake(simple)}-{snake(member)}".replace("_", "-").replace("--", "-")
+        path = path_of(cls, member)
         # Only what a function cites: a description that doesn't mention a method is no proof
         # the API can't do it, so a method only Sunrise cites gets no entry.
         if not h:
             continue
-        # A server-only function answers false or None on a client, so it is no answer for the
-        # client's own player types: LocalPlayer's hand entry is.
-        server_only = " ".join(h[1]).strip().startswith("Side: server.")
-        aliases = [f"{r}#{member}" for r in game.receivers(cls, member)
-                   if not covered(r, member) and not (server_only and r in CLIENT_PLAYERS)
-                   and not (member in NOT_FOR_PLAYERS and r in PLAYERS)
-                   and not (member in NOT_FOR_GUESTS and r.endswith(".ServerPlayer"))]
+        aliases = [f"{r}#{member}" for r in inherits(cls, member, h[1])]
         sunrise = None
         if not s:
             # Sunrise cites nothing for it: the same function, or none if Sunrise lacks it.
@@ -490,10 +522,21 @@ def function_entries(h_cited, s_cited, s_calls, game, keys):
                 owner[a] = cls
     for cls, member, _, _ in rows.values():
         owner[f"{cls}#{member}"] = cls
-    return {
+    out = {
         path: entry("fabric", cls, member, [a for a in aliases if owner[a] == cls], *rest)
         for path, (cls, member, aliases, rest) in rows.items()
     }
+    inherited = collections.defaultdict(list)
+    for cls, r, member in passed_on:
+        if f"{r}#{member}" not in owner and r not in inherited[(cls, member)]:
+            inherited[(cls, member)].append(r)
+    for (cls, member), types in inherited.items():
+        hand = keys[(cls, member)]
+        if types and (says_hand := answer(hand)):
+            first, *others = types
+            loader = hand["from"]["loader"]
+            out[path_of(cls, member)] = entry(loader, first, member, [f"{r}#{member}" for r in others], *says_hand)
+    return out
 
 
 def main():
