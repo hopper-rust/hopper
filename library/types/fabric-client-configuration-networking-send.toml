@@ -9,5 +9,8 @@ api = "PayloadRegistrar::configuration_to_server_typed"
 
 [info]
 status = "partial"
-notes = "Declare the payload in register with r.payload_handlers().registrar(\"1\").configuration_to_server_typed, and answer the server from the handler of its own configuration payload. Nothing can be sent before the server has spoken."
+notes = "In register, keep the token that r.payload_handlers().registrar(\"1\").configuration_to_server_typed returns. To answer the server, call token.reply(context, &value) in the handler of its configuration payload. To send first, call token.send(host, &value) with a &mut ClientHost, as in client_tick_pre, once host.has_channel(&id) (canSend) is true. That is only after the two sides have agreed on their channels: before it, a send is refused. Configuration can also end before your next tick, so a first send may never happen: send what the server must get as a play payload after the join. A Horizon server can't send first, so your handler only runs once you have sent. It only talks to a server running the same mod on the mod API."
 since_api = "0.2"
+
+[sunrise]
+notes = "In register, keep the token that r.payload_handlers().registrar(\"1\").configuration_to_server_typed returns. To answer the server, call token.reply(context, &value) in the handler of its configuration payload. To send first, call token.send(host, &value) with a &mut ClientHost, as in client_tick_pre, once host.has_channel(&id) (canSend) is true. That is only after the two sides have agreed on their channels: before it, a send is refused. Configuration can also end before your next tick, so a first send may never happen: send what the server must get as a play payload after the join. Or let the server ask first, from a task in register_configuration_tasks: the join waits until that task is finished. It only talks to a server running the same mod on the mod API."
