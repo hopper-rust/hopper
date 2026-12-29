@@ -9,7 +9,7 @@ hook = "entity_tick_pre"
 
 [info]
 status = "partial"
-notes = "entity_tick_pre and entity_tick_post: around an entity's whole tick, on the server. There is no hook for living entities only: check event.kind, and set listened in entity_tick_listened. Returning Flow::Cancel from the first skips the tick. Nothing runs partway through it. For players, use player_tick_pre and player_tick_post, on both sides."
+notes = "entity_tick_pre and entity_tick_post: around an entity's whole tick, on the server. There is no hook for living entities only: check event.kind, and set listened in entity_tick_listened. Returning Flow::Cancel from the first skips the tick. Mobs, items, projectiles and players are ticked in groups, so their Posts wait for the whole group: r.entity_tick_each(\"minecraft:zombie\") asks for Pre and Post right around each one's own tick (not for projectiles). Nothing runs partway through a tick. For players, use player_tick_pre and player_tick_post, on both sides."
 since_api = "0.2"
 
 [sunrise]
