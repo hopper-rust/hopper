@@ -1,130 +1,168 @@
 # Contributing to Hopper
 
-Thanks for helping! Hopper gets better one mapping and one rule at a time.
-Questions and ideas: the [Discord](https://discord.gg/kKqTbptz2T) or an issue.
+Hopper helps modders port Fabric and NeoForge client mods to Horizon and Sunrise. If you can explain how one Minecraft feature works in either game, you can help. **You can add a mapping without writing Rust.**
 
-There are three ways to help, from easiest to hardest:
+[Find an issue](https://github.com/hopper-rust/hopper/issues) · [See the most wanted mappings](https://usehopper.dev/survey) · [Ask on Discord](https://discord.gg/kKqTbptz2T)
 
-1. [Add a library entry](#1-library-entries): one small TOML file.
-2. [Add a converter rule](#2-converter-rules): Rust, with a test.
-3. [Other code](#3-other-code): open an issue first.
+## Pick a contribution
 
-**Taking an open issue:** comment `/claim` on it and it's assigned to you, so two people don't do the
-same work. Comment `/unclaim` if you can't finish it.
+| I want to… | Start here | What you need |
+| --- | --- | --- |
+| Report a wrong result | [Describe what happened](#report-a-wrong-result) | A mod link or a small example |
+| Add or correct a mapping | [Walk through one mapping](#your-first-mapping) | Python 3.11+, TOML and the relevant API references |
+| Translate another Java pattern | [Add a converter rule](#add-a-converter-rule) | Rust and Java |
+| Change the checker, generator, CLI or website | [Discuss the change](#work-on-hopper) | An issue describing your approach |
 
-Before you start, read the [rules](#rules-for-every-contribution) at the bottom. PRs that break them
-are closed, however good the rest is.
+To take an open issue, comment `/claim`. If you need to step away, comment `/unclaim` so someone else can pick it up. For a small documentation fix, you can go straight to a pull request.
 
-## Setting up
+Before you start, read the [contribution rules](#contribution-rules). For security reports, use the [private reporting instructions](SECURITY.md).
 
-You need [Rust](https://rustup.rs) (stable) and Python 3.11+.
+## Report a wrong result
+
+[Open an issue](https://github.com/hopper-rust/hopper/issues/new/choose) with the Modrinth link, mod version, loader, target game and build. Say what Hopper reported, what you expected and how you checked. If the project builds but behaves differently in game, describe the steps that show the difference.
+
+A useful report can be as short as “The HUD counter appears twice after I reconnect. I expected one counter. It happens on the second join in the same session.” Include the versions alongside it. Leave out private paths, credentials and mod jars.
+
+## Your first mapping
+
+A mapping tells Hopper which target API a modder can use for a particular event, class, method or field. Start with one name you can verify.
+
+### 1. Find a gap
+
+Pick a name from the [survey](https://usehopper.dev/survey) ([the same list as text](survey/all/README.md)). It covers the Modrinth mods for Minecraft 26.x that run on the client. The names at the top come up in the most mods, so they help the most. Search the [library](https://usehopper.dev/library) for the name and its aliases first. If an entry exists, check whether you can correct it instead of adding a duplicate.
+
+Fork the repository, clone your fork and run these commands from its root.
 
 ```sh
-pip install jsonschema
-python scripts/check_library.py      # checks every library entry
-cargo test                           # the checker, generator and converter tests
-cargo fmt                            # formats the code (CI checks it)
-cargo clippy --workspace --all-targets --all-features   # hints about the code (CI allows none)
-cargo run -q -p hopper-cli -- check https://modrinth.com/mod/commandkeys
-cargo run -q -p hopper-server        # the website on http://127.0.0.1:8080
+git switch -c mapping/my-first-entry
+python -m pip install jsonschema
+python scripts/check_library.py
 ```
 
-CI runs the same checks on every pull request. A PR is only merged when they pass.
+Use Python 3.11 or newer. On Windows, you can replace `python` with `py -3.11` if that is how you launch Python. Running the check once before editing helps you spot setup problems.
 
-## 1. Library entries
+### 2. Trace an existing example
 
-An entry says "this Fabric or NeoForge thing is this Horizon thing". The format and the folders are in
-[library/README.md](library/README.md).
+Open [the library guide](library/README.md) and find the HUD callback example. Follow the three parts of the entry.
 
-1. Find the Fabric or NeoForge thing (event, class, method, mixin target) and what it becomes on Horizon.
-2. Add one TOML file in the right folder of `library/`, named after the Fabric or NeoForge side in kebab case (NeoForge ones start with `neoforge-`).
-3. Run `python scripts/check_library.py`.
-4. Open a pull request and say **how you checked** the mapping (see below).
+| Section | What to check |
+| --- | --- |
+| `[from]` | Fabric exposes the `EVENT` field on `HudRenderCallback`. Check the class and member against the relevant Fabric version. |
+| `[to]` | Look up `render_gui_post` in [Horizon’s hook list](core/data/hooks.txt). Then check when the hook runs and what it passes to the mod. |
+| `[info]` | Decide whether the behavior matches. Record the API version you checked and explain any differences a modder needs to handle. |
 
-Good entries:
+That example already exists. For your own entry, copy the structure of a similar hand-written file and replace the values with names you verified.
 
-- **One mapping per file.** Two events that both map to `client_tick_post` are two files.
-- **Real names only.** Check every name, on both sides:
-  - Fabric API: its source for the Minecraft version (Fabric renames things between versions: keep
-    the old name as an alias).
-  - NeoForge: its source for the Minecraft version (the `26.3.x` branch of neoforged/NeoForge).
-    Events are nested classes, written with `$`: `ClientTickEvent$Post`. Start the file name with `neoforge-`.
-  - Minecraft: the game's jar, with `javap -cp 26.3.jar <class>` (26.x jars aren't obfuscated). Old
-    Yarn or intermediary names go in `aliases`.
-  - Horizon: the hook must be in [core/data/hooks.txt](core/data/hooks.txt) (the check fails
-    otherwise); host functions in the SDK's `src/host/`. Set `since_api` to the API you checked.
-- **Honest status.** `direct` only when it behaves the same. If the Horizon side differs, use
-  `partial` and say how in `notes`. If there's no API, use `missing` and link the Horizon issue
-  asking for it (or `"unrequested"`).
-- **Notes for a modder:** short, plain words, what to write on the Horizon side.
+### 3. Write one entry
 
-### Which entries to write first
+Use the [folder and field reference](library/README.md). Name the file after the source API in kebab case. Prefix NeoForge files with `neoforge-`. Put each source event in its own file, even when two events share a target hook.
 
-[survey/README.md](survey/README.md) lists the names the library doesn't know yet, by how many of the
-most downloaded client mods use them. `scripts/survey.py` makes it: it runs the checker on the top mods
-on Modrinth (build the CLI with `cargo build --release -p hopper-cli` first) and keeps each mod's report
-in `survey/reports/`, so a second run only checks new mods. After adding entries, run it with `--fresh
---compare survey/baseline.json` to see which mods moved from *hard* to *partial* or *easy*.
+- **Fabric and NeoForge** — Check the source for the Minecraft version you support. Keep earlier names as aliases where appropriate. Use `$` for nested classes, as in `ClientTickEvent$Post`.
+- **Minecraft** — Check class and member names with `javap -cp <client jar> <class>`, using the fully qualified class name. Horizon plays Minecraft 26.4.1 and Sunrise plays 26.3, so check both jars. If a name changed between them, put both in the entry. You need a JDK for this step.
+- **Horizon and Sunrise** — Check the SDK signatures and behavior, including names used in notes. Set `since_api` to the API you verified. Follow the library guide for a `[sunrise]` override when Sunrise differs or lacks the API.
 
-The big survey checks every mod instead of the top 100: `--mods all --scope client-only` (about 6,800
-mods) or `--scope client` (about 16,900, mods for both sides too). It's run on Hopper's server, from the
-`server-latest` release, which has the `hopper` command and the script. The first run downloads about 10 GB
-of jars. What Hopper reads of them is kept in `jars/` (or the folder given with `--jars`), so the next runs
-only ask Modrinth which mods have a new file, and take minutes. Those jars stay on that computer: they
-never go into the repository or a release. The results are in
-[survey/all/README.md](survey/all/README.md): the names at the top come up in over a thousand mods each,
-so they're the entries that help the most.
+Choose the status by comparing behavior.
 
-Entries in `library/generated/` are written by `scripts/generate_library.py` from the SDKs (see
-[library/README.md](library/README.md#generated-entries)). Don't edit them: write a hand entry in the right
-folder instead, and the next run leaves that name alone.
+| Status | When to use it |
+| --- | --- |
+| `direct` | The target does the same thing at the same point in the game. |
+| `partial` | A modder needs to adapt the behavior. Explain the difference and what to change in `notes`. |
+| `missing` | The target has no suitable API. For Horizon, link the API request or use `"unrequested"` if there is no issue yet. |
 
-## 2. Converter rules
+For example, if a callback runs after an action, it cannot replace a callback that must cancel the action beforehand. Explain that limitation even if the names look similar.
 
-The converter (`core/src/convert/`) turns Java inside Fabric and NeoForge event listeners into Rust, one
-statement at a time. A statement is only converted when **every** part of it has a rule; anything
-else stays as a `// TODO (Java):` line. Keep it that way: a wrong conversion that compiles is
-worse than a TODO.
+**Leave `library/generated/` alone.** Add a hand-written entry in the appropriate folder to override a generated mapping. The generator skips that name on its next run.
 
-- `mod.rs`: which events it knows (`HookShape`: the hook, its parameters, what `return`
-  becomes), key mappings, HUD elements. Fabric events are in `shape`; NeoForge ones in
-  `neoforge_shape`, with the getters of the event (`getGuiGraphics` is the draw context) and
-  whether `setCanceled(true)` becomes `return Flow::Cancel` (only as the listener's last step).
-- `java.rs`: the statements and expressions (`Translator::call` for method calls, `expr` for the
-  rest).
-- `copies.rs`: which copy of a class counts when a repository has one per Minecraft version or loader.
-- `commands.rs`: Brigadier client commands.
-- `classes.rs` and `classes/writer.rs`: the mod's own classes that need little of the game (numbers,
-  text, lists, enums, records), for the port's `src/classes/`. A method is converted as a whole, with
-  the type of every value known, or stays Java. `classes/game.rs` has the things of the game they may
-  use (positions, directions, ids, chat text), `classes/kept.rs` the static fields that change. A
-  listener calls these classes where `java.rs` has no rule of its own. What draws on the screen
-  (`GuiGraphicsExtractor`) becomes `classes::Graphics`, which a port gets when it draws:
-  `classes/graphics.txt` for both games, and one more file for each.
-- `tests.rs`: one test per rule. Add a test with a small, made-up Java snippet (not copied from a
-  mod) and the exact Rust you expect.
+### 4. Check and submit
 
-A good rule PR also says: which real mods use the pattern, and that a port using it **compiles**
-against the SDK (`cargo-horizon-mod horizon-mod check`, or `cargo check` with the SDK in
-`.horizon/sdk`).
+```sh
+python scripts/check_library.py
+git diff --check
+git status --short
+```
 
-### Starter projects must compile
+The library check catches schema errors and unknown API names. You still need to verify behavior and the names in your notes. Review the new file, stage only the intended changes, commit and push your branch to your fork. Then [open a pull request](#open-a-pull-request). You can skip the Rust setup for a mapping-only change.
 
-GitHub compiles starter projects with each game's own mod tool, against the real SDKs
-(`.github/workflows/starters.yml`). They come from small made-up mods in `core/examples/starters.rs`;
-one uses every name in the library, so every hook an entry can lead to is written. If your change
-gives the generator something new to write, add a mod there. To run it yourself, with
-`cargo horizon-mod` installed:
+## Work on Hopper
+
+For changes to the website (`server/`), CLI (`cli/`), checker or generator (`core/`), open an issue first so we can agree on the approach. Include a small example of what should change.
+
+Install [stable Rust](https://rustup.rs/) and the Python tools from [the mapping setup](#1-find-a-gap). Run the relevant checks from the repository root.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test
+python scripts/check_library.py
+```
+
+Run `cargo fmt --all` to fix formatting. To try the checker or start the local site, run either command below.
+
+```sh
+cargo run -q -p hopper-cli -- check https://modrinth.com/mod/commandkeys
+cargo run -q -p hopper-server
+```
+
+The local site runs at <http://127.0.0.1:8080>.
+
+## Add a converter rule
+
+Start with a small, made-up Java example you wrote yourself, never one copied from a mod. Show the Rust you expect and add a test in [the converter tests](core/src/convert/tests.rs). Include a nearby case the rule should leave alone.
+
+Use [the converter source](core/src/convert/) to find the right place.
+
+| File | Responsibility |
+| --- | --- |
+| `mod.rs` | Event hooks, parameters, return behavior and cancellation |
+| `java.rs` | Statements, expressions and method calls |
+| `classes.rs` and `classes/` | A mod’s own classes, state and supported game types |
+| `commands.rs` | Brigadier client commands |
+| `copies.rs` | Selecting the right source copy across loaders and versions |
+
+Convert a statement only when every part is understood. Preserve unsupported Java as a visible `// TODO (Java):` comment: a wrong conversion that compiles is worse than a TODO. For a class method, leave the whole method in Java if you cannot determine the types and translate it safely.
+
+In the PR, identify mods that use the pattern and show how you checked the generated Rust against the SDK. For Horizon, use `cargo-horizon-mod horizon-mod check` or `cargo check` with the SDK in `.horizon/sdk`.
+
+### Check generated projects
+
+If the generator emits a new construct, add a small synthetic mod to [the starter examples](core/examples/starters.rs). The [starter workflow](.github/workflows/starters.yml) compiles generated projects against both SDKs. With the relevant mod tools installed, run the checks for the targets you changed.
 
 ```sh
 cargo run -p hopper-core --features convert --example starters -- starters
-python scripts/check_starters.py starters horizon   # or sunrise
+python scripts/check_starters.py starters horizon
+python scripts/check_starters.py starters sunrise
 ```
 
-## 3. Other code
+Report compilation and in-game testing separately. If you only compiled the project, say so.
 
-The website (`server/`), the CLI (`cli/`), the checker and generator (`core/`): open an issue first,
-so we agree on the approach before you write it.
+## Open a pull request
+
+Push your branch to your fork and [open a PR against Hopper’s main branch](https://github.com/hopper-rust/hopper/compare). Keep it focused on one change. A reviewer should be able to repeat your checks.
+
+- [ ] Explain what changes for a modder and link the issue, if any.
+- [ ] For mappings, cite the source API and target SDK versions and link the definitions you checked.
+- [ ] For converter changes, include a test and a short example of the generated output.
+- [ ] List the checks you ran, anything you could not test and any remaining limitations.
+- [ ] Review the diff for unrelated changes, generated files and material you cannot redistribute.
+
+After opening the PR, check the CI results. If a check fails and you need help, link the failing step in a comment. All required checks must pass before merge.
+
+## Contribution rules
+
+- Keep Hopper rule-based. Its code must never call an AI model.
+- You may use AI to help prepare a contribution. Verify every claim and API name yourself and explain how you did it. Coding agents should read [AGENTS.md](AGENTS.md). We close PRs with invented classes, hooks or methods.
+- Use your own work, public API references and material whose license permits the intended use. Do not decompile mods or use restricted mod code in mappings, notes, examples or tests. Keep Mojang mapping files out of the repository. Individual class and method names are fine.
+- Make unfinished work visible. Preserve TODOs and explain differences that affect gameplay.
+- Follow the [Code of Conduct](CODE_OF_CONDUCT.md). Ask questions in an issue or on [Discord](https://discord.gg/kKqTbptz2T).
+
+By contributing to Hopper, you agree to release your contribution under the [MIT License](LICENSE).
+
+## Maintainer reference
+
+<details>
+<summary>Refresh SDKs, generated entries and surveys</summary>
+
+### Horizon builds
 
 When a new Horizon build comes out:
 
@@ -148,6 +186,8 @@ When a new Horizon build comes out:
    they link is closed. The new build often has what such an issue asked for: read its SDK and
    rewrite those entries. Also search the new hooks for what the `unrequested` ones need.
 
+### Sunrise builds
+
 When a new Sunrise SDK comes out (a release `sdk-<commit>` of sunrise-org/sunrise): download its
 `sdk.json`, `surface.json` and `api-source.tar.xz`, unpack the archive next to them, and run
 `scripts/update_sunrise.py <that folder>`. It refreshes `core/data/sunrise/hooks.txt` (from the SDK's
@@ -155,6 +195,8 @@ When a new Sunrise SDK comes out (a release `sdk-<commit>` of sunrise-org/sunris
 `core/data/sunrise/builds.toml`, with what Sunrise lacks of what Hopper
 writes for Horizon. Where Sunrise has its own way, the library entry's `[sunrise]` table and the
 generator write it; what Sunrise has no way for is kept as comments in a Sunrise project.
+
+### After either SDK changes
 
 After either one, run `scripts/update_client_hooks.py <Horizon's crates> <Sunrise's crates>` with the
 `crates` folder of each SDK's `api-source.tar.xz`. It refreshes `core/data/client_hooks.txt` and
@@ -165,19 +207,21 @@ After either update, `scripts/check_library.py` lists the entries that name some
 longer has: look each up in the SDK's source and fix it. Then run `scripts/generate_library.py` again with the new SDK sources, the Minecraft
 client jar and a NeoForge checkout (its `--help` says which folders). It rewrites `library/generated/`.
 
-## Rules for every contribution
+### Surveys
 
-- **No AI inside Hopper.** Nothing in Hopper may call an AI model: it is plain rules and files.
-- **Using AI to write a PR is up to you, but you are responsible for it.** Check every name and
-  claim yourself, as above, and say how you checked. Made-up class names, hooks or methods get the
-  PR closed. Keep PRs small and focused: one topic per PR. Coding agents read [AGENTS.md](AGENTS.md),
-  which sums up these rules for them.
-- **Licenses.** Knowledge may come from your own ports, the Horizon mod API and docs, the Fabric API and NeoForge,
-  Minecraft's class and method names, and mods whose license allows reading and reusing them. Never
-  from mods that are all rights reserved or whose license forbids it: don't copy their code into
-  entries, notes, tests or examples, and don't decompile mods.
-- **No Mojang mapping files** in the repo. Class and method names are fine.
-- **Honest output.** Hopper never makes something unfinished look finished.
-- Be kind: see the [code of conduct](CODE_OF_CONDUCT.md).
+[survey/README.md](survey/README.md) lists the names the library doesn't know yet, by how many of the
+most downloaded client mods use them. `scripts/survey.py` makes it: it runs the checker on the top mods
+on Modrinth (build the CLI with `cargo build --release -p hopper-cli` first) and keeps each mod's report
+in `survey/reports/`, so a second run only checks new mods. After adding entries, run it with `--fresh
+--compare survey/baseline.json` to see which mods moved from *hard* to *partial* or *easy*.
 
-By contributing, you agree that your contribution is under the [MIT License](LICENSE).
+The big survey checks every mod instead of the top 100: `--mods all --scope client-only` (about 6,800
+mods) or `--scope client` (about 16,900, mods for both sides too). It's run on Hopper's server, from the
+`server-latest` release, which has the `hopper` command and the script. The first run downloads about 10 GB
+of jars. What Hopper reads of them is kept in `jars/` (or the folder given with `--jars`), so the next runs
+only ask Modrinth which mods have a new file, and take minutes. Those jars stay on that computer: they
+never go into the repository or a release. The results are in
+[survey/all/README.md](survey/all/README.md): the names at the top come up in over a thousand mods each,
+so they're the entries that help the most.
+
+</details>
