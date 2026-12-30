@@ -57,9 +57,9 @@ That example already exists. For your own entry, copy the structure of a similar
 
 Use the [folder and field reference](library/README.md). Name the file after the source API in kebab case. Prefix NeoForge files with `neoforge-`. Put each source event in its own file, even when two events share a target hook.
 
-- **Fabric and NeoForge** — Check the source for the Minecraft version you support. Keep earlier names as aliases where appropriate. Use `$` for nested classes, as in `ClientTickEvent$Post`.
+- **Fabric and NeoForge** — Check the source for the Minecraft version you support. Keep earlier names as aliases where appropriate. Use `$` for nested classes, as in `ClientTickEvent$Post`. NeoForge's source for Minecraft 26.3 is the `26.3.x` branch of [neoforged/NeoForge](https://github.com/neoforged/NeoForge).
 - **Minecraft** — Check class and member names with `javap -cp <client jar> <class>`, using the fully qualified class name. Horizon plays Minecraft 26.4.1 and Sunrise plays 26.3, so check both jars. If a name changed between them, put both in the entry. You need a JDK for this step.
-- **Horizon and Sunrise** — Check the SDK signatures and behavior, including names used in notes. Set `since_api` to the API you verified. Follow the library guide for a `[sunrise]` override when Sunrise differs or lacks the API.
+- **Horizon and Sunrise** — Check the SDK signatures and behavior, including names used in notes. Host functions are in the SDK's `src/host/`. Set `since_api` to the API you verified. Follow the library guide for a `[sunrise]` override when Sunrise differs or lacks the API.
 
 Choose the status by comparing behavior.
 
@@ -70,6 +70,8 @@ Choose the status by comparing behavior.
 | `missing` | The target has no suitable API. For Horizon, link the API request or use `"unrequested"` if there is no issue yet. |
 
 For example, if a callback runs after an action, it cannot replace a callback that must cancel the action beforehand. Explain that limitation even if the names look similar.
+
+Write `notes` for a modder, in short, plain words. Say what to write on the Horizon side.
 
 **Leave `library/generated/` alone.** Add a hand-written entry in the appropriate folder to override a generated mapping. The generator skips that name on its next run.
 
@@ -148,6 +150,8 @@ Push your branch to your fork and [open a PR against Hopper’s main branch](htt
 After opening the PR, check the CI results. If a check fails and you need help, link the failing step in a comment. All required checks must pass before merge.
 
 ## Contribution rules
+
+PRs that break these rules are closed, however good the rest is.
 
 - Keep Hopper rule-based. Its code must never call an AI model.
 - You may use AI to help prepare a contribution. Verify every claim and API name yourself and explain how you did it. Coding agents should read [AGENTS.md](AGENTS.md). We close PRs with invented classes, hooks or methods.
