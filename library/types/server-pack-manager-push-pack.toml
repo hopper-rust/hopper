@@ -1,0 +1,17 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.client.resources.server.ServerPackManager"
+member = "pushPack"
+aliases = ["net.minecraft.client.resources.server.ServerPackManager#popPack", "net.minecraft.client.resources.server.DownloadedPackSource#pushPack", "net.minecraft.client.resources.server.DownloadedPackSource#popPack", "net.minecraft.client.resources.server.DownloadedPackSource#popAll", "net.minecraft.client.resources.server.ServerPackManager#popAll", "net.minecraft.client.resources.server.ServerPackManager#pushNewPack"]
+
+[to]
+hook = "server_resource_pack_push"
+
+[info]
+status = "partial"
+notes = "Client side: server_resource_pack_push runs before the game acts on a pack a server sends, with event.url, hash, required and prompt. Return ServerPackChoice::Skip to leave it out (not one the server requires) or WithoutShaders to load it without its shaders; no choice accepts a pack for the player. When the server takes one back, Flow::Cancel in server_resource_pack_pop keeps it. A mod can't push or pop one itself."
+since_api = "0.2"
+
+[sunrise]
+status = "missing"
+notes = "In the client, a mod can't see or change the resource packs a server sends. A server mod hears the player's answer to one in resource_pack_status."

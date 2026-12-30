@@ -4,9 +4,13 @@ class = "net.minecraft.world.item.enchantment.EnchantmentHelper"
 member = "doPostAttackEffects"
 
 [to]
-api = "MobRef::do_hurt_target"
+api = "LivingRef::post_attack_effects"
 
 [info]
 status = "partial"
-notes = "There is no call that runs only the post-attack enchantment effects. They run with a real attack, which you can start on a server: player.attack(host, target) for a player, mob.do_hurt_target(host, target) for a mob. That attack deals its damage too."
+notes = "Server side: victim.post_attack_effects(host, damage_type, direct, causing, weapon) runs them after damage you dealt yourself, on the LivingRef of the one that was hit. Give it the same damage type and entities as the hit; with None for the weapon it takes what the attacker holds. The victim must be a mob: for a player it does nothing and returns false."
 since_api = "0.2"
+
+[sunrise]
+api = "MobRef::do_hurt_target"
+notes = "There is no call that runs only the post-attack enchantment effects. They run with a real attack, which you can start on a server: player.attack(host, target) for a player, mob.do_hurt_target(host, target) for a mob. That attack deals its damage too."

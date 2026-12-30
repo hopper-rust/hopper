@@ -4,9 +4,13 @@ class = "net.minecraft.client.gui.components.ChatComponent"
 member = "refreshTrimmedMessages"
 
 [to]
-host = "host.chat_line_tagged"
+host = "host.refresh_chat_display"
 
 [info]
 status = "partial"
-notes = "Mods call this after changing the chat's messages. A mod can't edit that list. Add lines you want to change later with host.chat_line_tagged(tag, text): calling it again replaces the line in place and re-wraps the chat. Other lines can only be changed before they show, in client_chat_received."
+notes = "Mods call this after changing how the chat shows. host.refresh_chat_display() does that: it asks client_chat_display about every message again, where a mod can hide one or change its text, its count or its background colour. The stored messages stay as they are. For lines of your own, host.chat_line_tagged(tag, text) replaces the line with that tag in place."
 since_api = "0.2"
+
+[sunrise]
+host = "host.chat_line_tagged"
+notes = "Mods call this after changing the chat's messages. A mod can't edit that list. Add lines you want to change later with host.chat_line_tagged(tag, text): calling it again replaces the line in place and re-wraps the chat. Other lines can only be changed before they show, in client_chat_received."

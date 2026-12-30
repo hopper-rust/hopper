@@ -4,14 +4,14 @@ class = "net.minecraft.client.multiplayer.ServerList"
 aliases = ["net.minecraft.client.multiplayer.ServerStatusPinger", "net.minecraft.client.multiplayer.ServerStatusPinger$1", "net.minecraft.client.multiplayer.ServerData#read", "net.minecraft.client.multiplayer.ServerData#write", "net.minecraft.client.multiplayer.ServerData#copyNameIconFrom", "net.minecraft.client.multiplayer.ServerData#getIconBytes", "net.minecraft.client.multiplayer.ServerData#getResourcePackStatus", "net.minecraft.client.multiplayer.ServerData#isLan", "net.minecraft.client.multiplayer.ServerData#isRealm", "net.minecraft.client.multiplayer.ServerData#motd", "net.minecraft.client.multiplayer.ServerData#ping", "net.minecraft.client.multiplayer.ServerData#playerList", "net.minecraft.client.multiplayer.ServerData#players", "net.minecraft.client.multiplayer.ServerData#protocol", "net.minecraft.client.multiplayer.ServerData#setIconBytes", "net.minecraft.client.multiplayer.ServerData#setResourcePackStatus", "net.minecraft.client.multiplayer.ServerData#setState", "net.minecraft.client.multiplayer.ServerData#state", "net.minecraft.client.multiplayer.ServerData#status", "net.minecraft.client.multiplayer.ServerData#validateIcon", "net.minecraft.client.multiplayer.ServerData#version", "net.minecraft.client.gui.screens.multiplayer.ServerSelectionList$OnlineServerEntry#keyPressed", "net.minecraft.client.gui.screens.multiplayer.ServerSelectionList$OnlineServerEntry#mouseClicked", "net.minecraft.client.gui.screens.multiplayer.ServerSelectionList$OnlineServerEntry#refreshStatus", "net.minecraft.client.gui.screens.multiplayer.ServerSelectionList$OnlineServerEntry#swap", "net.minecraft.client.gui.screens.multiplayer.ServerSelectionList$OnlineServerEntry#updateServerList"]
 
 [to]
-hook = "server_list_row_decorations"
+host = "host.saved_servers"
 
 [info]
 status = "partial"
-notes = "The saved servers can't be listed, changed or pinged by a mod. server_list_row_decorations runs for each one on the screen, with event.name and event.address: draw over its row with event.draw there, and push lines onto event.tooltip."
+notes = "host.saved_servers() lists the player's servers (name and address), and host.add_saved_server(&server) and host.remove_saved_server(&server) change the list. Only a native mod may, with saved_servers = true under [native] in its manifest; the addresses are private, so don't log or send them. host.ping_server(address) asks a server for its status and host.server_ping(address) reads the answer later: description, players, version, protocol and ping_ms, but no icon. It must be one of the player's saved servers or the one they are on, at most once every 5 seconds. To draw over a server's row or add to its tooltip: server_list_row_decorations."
 since_api = "0.2"
 
 [sunrise]
-notes = "The saved servers can't be listed, changed, pinged or drawn over by a mod. The server the player is on is host.client_session().client_server()."
 api = "ClientSession::client_server"
 status = "partial"
+notes = "The saved servers can't be listed, changed, pinged or drawn over by a mod. The server the player is on is host.client_session().client_server()."
