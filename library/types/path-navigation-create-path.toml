@@ -5,9 +5,13 @@ member = "createPath"
 aliases = ["net.minecraft.world.entity.ai.navigation.GroundPathNavigation#createPath"]
 
 [to]
-api = "MobRef::move_to"
+api = "MobRef::find_path"
 
 [info]
 status = "partial"
-notes = "No Path object, and no call that only searches. Server side, mob.move_to(host, [x, y, z], speed) searches and starts walking in one step, true if a path was started: it stands for createPath then moveTo(path, speed). A check of \"could the mob get there?\" that leaves it where it is has no match. A route you work out yourself goes to mob.move_to_path(host, nodes, speed)."
+notes = "Server side: mob.find_path(host, [x, y, z], reach) searches and leaves the mob where it is. It gives a MobPath (nodes, target, can_reach), Ok(None) when there is no path, or an error, as when the tick's 16 searches, shared by all mods, are used up. To walk it, mob.move_to_path(host, path.nodes, speed). To search and walk in one step, mob.move_to(host, [x, y, z], speed)."
 since_api = "0.2"
+
+[sunrise]
+api = "MobRef::move_to"
+notes = "No Path object, and no call that only searches. Server side, mob.move_to(host, [x, y, z], speed) searches and starts walking in one step, true if a path was started: it stands for createPath then moveTo(path, speed). A check of \"could the mob get there?\" that leaves it where it is has no match. A route you work out yourself goes to mob.move_to_path(host, nodes, speed)."

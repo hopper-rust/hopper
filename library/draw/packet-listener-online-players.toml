@@ -5,12 +5,13 @@ member = "getOnlinePlayers"
 aliases = ["net.minecraft.client.multiplayer.ClientPacketListener#getListedOnlinePlayers"]
 
 [to]
-host = "host.client_session().client_tab_list"
+host = "host.client_session().client_player_infos"
 
 [info]
 status = "partial"
-notes = "host.client_session().client_tab_list() gives the player list as the Tab overlay draws it (at most 80): each entry's name, uuid, game_mode, latency and display, with the header and footer. None outside a world."
+notes = "host.client_session().client_player_infos() gives every player the server told this client of: player (name, uuid, game_mode, latency, display), listed, list_order and show_hat. For getListedOnlinePlayers, keep the ones with listed. None outside a world. It is a copy, and the skins aren't in it."
 since_api = "0.2"
 
 [sunrise]
+host = "host.client_session().client_tab_list"
 notes = "host.client_session().client_tab_list() borrows the player list as the Tab overlay draws it (at most 80): visit_entries calls back with each row's name(), uuid(), game_mode(), latency() and copy_display(); copy_header and copy_footer read the rest."

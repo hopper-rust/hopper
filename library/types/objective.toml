@@ -3,11 +3,11 @@ loader = "fabric"
 class = "net.minecraft.world.scores.Objective"
 
 [to]
-hook = "client_packet_body"
+api = "mod_api::ObjectiveRef"
 
 [info]
 status = "partial"
-notes = "No Objective object. Client side: read the minecraft:set_objective and minecraft:set_score packets in client_packet_body (vanilla's wire format) and keep them yourself; a server only sends objectives shown in a display slot. Server side: host.scoreboard_score(holder, objective) reads one score by the objective's name; for the rest, host.commands().run_command_with_output(\"scoreboard objectives list\") and \"scoreboard players list <name>\" answer as text. For a sidebar of your own lines, player.set_sidebar(host, sidebar)."
+notes = "Server side: host.objective(name) gives an ObjectiveRef. objective.settings(host) reads its name, criteria, title and render type; set_display_name, set_render_type and remove change it. Client side, read only: host.client_scoreboard() has each objective the server sent, with name, display_name, render_type, slots and scores. An objective's number format can't be read or set."
 since_api = "0.2"
 
 [sunrise]

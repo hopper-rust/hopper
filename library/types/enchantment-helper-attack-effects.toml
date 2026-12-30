@@ -5,9 +5,13 @@ member = "doPostAttackEffectsWithItemSource"
 aliases = ["net.minecraft.world.item.enchantment.EnchantmentHelper#onHitBlock"]
 
 [to]
-hook = "living_damage_post"
+api = "LivingRef::post_attack_effects"
 
 [info]
 status = "partial"
-notes = "No call runs only an enchantment's effects: they come with a real attack or hit. For an effect of your own on a hit, use living_damage_post, and projectile_impact for a block that is hit."
+notes = "Server side: after damage you dealt yourself, victim.post_attack_effects(host, damage_type, direct, causing, Some(stack)) runs the enchantment effects of that stack and of what the victim wears, on the LivingRef of the one that was hit. The victim must be a mob: for a player it does nothing and returns false. No call runs the effects of a hit on a block (onHitBlock). For an effect of your own, use living_damage_post, and projectile_impact for a block that is hit."
 since_api = "0.2"
+
+[sunrise]
+hook = "living_damage_post"
+notes = "No call runs only an enchantment's effects: they come with a real attack or hit. For an effect of your own on a hit, use living_damage_post, and projectile_impact for a block that is hit."

@@ -9,15 +9,17 @@ import re
 HOST = re.compile(r"\b(?:host|draw)\.([a-z_][a-z0-9_]*)\b")
 PATH = re.compile(r"\b([A-Z]\w*(?:Ref|Key|Ticket))::([a-z_][a-z0-9_]*)")
 ON_VALUE = re.compile(r"\b([a-z_]+)(?:\(\))?\.([a-z_][a-z0-9_]*)\(host\b")
-# The registrar and a goal's context, as the notes call them (core/src/generate.rs reads them the same way).
-VALUES = {"r": "Registrar", "cx": "GoalContext"}
-ON_VALUES = re.compile(r"(?<![\w.])(r|cx)\.([a-z_][a-z0-9_]*)")
+# The registrar, a goal's context and the client's session, as the notes call them (core/src/generate.rs
+# reads them the same way).
+VALUES = {"r": "Registrar", "cx": "GoalContext", "client_session()": "ClientSession"}
+ON_VALUES = re.compile(r"((?<![\w.])(?:r|cx)|\bclient_session\(\))\.([a-z_][a-z0-9_]*)")
 SUNRISE = re.compile(r"^\[sunrise\]$.*?(?=^\[|\Z)", re.M | re.S)
 # The handle types a variable of that name can be in the notes.
 RECEIVERS = {
     "be": ["BlockEntityRef"], "chunk": ["ChunkRef"], "entity": ["EntityRef", "BlockEntityRef"],
     "item": ["ItemEntityRef"], "level": ["LevelRef"], "living": ["LivingRef"], "menu": ["MenuRef"],
     "merchant": ["MerchantRef"], "mob": ["MobRef"], "player": ["PlayerRef"], "sound": ["SoundRef"],
+    "team": ["TeamRef"],
 }
 
 
