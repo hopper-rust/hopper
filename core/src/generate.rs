@@ -214,8 +214,8 @@ fn calls(line: &str) -> impl Iterator<Item = String> + '_ {
 
 /// Every API a library answer or note names, as a build's `lacks` list has it, and as the text
 /// writes it: what [`calls`] finds, hooks, types, functions (`mod_api::parse_snbt`), methods called
-/// on a handle (`level.is_village(host, ...)`), and those of the registrar `r` and a goal's context
-/// `cx`. A name after another dot is a field or a method of something else, and may only look like one.
+/// on a handle (`level.is_village(host, ...)`), and those of the registrar `r`, a goal's context `cx`
+/// and `client_session()`. A name after another dot is a field or a method of something else, and may only look like one.
 fn apis(text: &str) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == ':';
@@ -227,7 +227,9 @@ fn apis(text: &str) -> Vec<(String, String)> {
         if let Some(before) = text[..start].strip_suffix('.') {
             let on = &before[before.rfind(|c| !word(c)).map_or(0, |i| i + 1)..];
             let method = leading_name(path);
-            if ["host", "draw"].contains(&on) {
+            if before.ends_with("client_session()") {
+                out.push((format!("ClientSession::{method}"), format!("client_session().{method}")));
+            } else if ["host", "draw"].contains(&on) {
                 out.push((method.to_string(), format!("{on}.{method}")));
             } else if let Some(kind) = [("r", "Registrar"), ("cx", "GoalContext")].iter().find(|(v, _)| *v == on).map(|(_, k)| k)
             {
@@ -246,6 +248,7 @@ fn apis(text: &str) -> Vec<(String, String)> {
                     "mob" => "MobRef",
                     "player" => "PlayerRef",
                     "sound" => "SoundRef",
+                    "team" => "TeamRef",
                     _ => continue,
                 };
                 out.extend(handle_method(kind, method).into_iter().map(|n| (n, format!("{on}.{method}"))));
@@ -1791,6 +1794,17 @@ mod tests {
         ] {
             let note = library.entry(id).unwrap().on(Target::Horizon).notes;
             assert!(added(note, old).contains(newer), "{id}: {}", added(note, old));
+            assert_eq!(added(note, builds::newest(Target::Horizon)), "", "{id}");
+        }
+        // Build fbf1ec3 is the last one without these.
+        let before = builds::find(Target::Horizon, "fbf1ec3").unwrap();
+        for (id, newer) in [
+            ("draw/packet-listener-player-info", "`client_session().client_player_info`"),
+            ("types/team", "`team.prefix`"),
+            ("mixins/player-tab-overlay-get-name-for-display", "`player.set_list_name_for`"),
+        ] {
+            let note = library.entry(id).unwrap().on(Target::Horizon).notes;
+            assert!(added(note, before).contains(newer), "{id}: {}", added(note, before));
             assert_eq!(added(note, builds::newest(Target::Horizon)), "", "{id}");
         }
         // A field that is named like a new hook, and what the build has.
