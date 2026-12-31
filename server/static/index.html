@@ -642,7 +642,15 @@ function unreadable(res) {
 class Unreachable extends Error {}
 
 let worker = null;
+// Checks and starter projects share the worker (and its loaded library). Wait for the previous
+// request's answer before installing new handlers, even when the previous request failed.
+let pending = Promise.resolve();
 function checkHere(target, game, say, port, priv) {
+  const result = pending.then(() => runCheckHere(target, game, say, port, priv));
+  pending = result.catch(() => {});
+  return result;
+}
+function runCheckHere(target, game, say, port, priv) {
   return new Promise((resolve, reject) => {
     try {
       worker ??= new Worker("/web/check-worker.js", { type: "module" });

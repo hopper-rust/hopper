@@ -96,3 +96,45 @@ test("shows the result of a mod that was read", async () => {
   assert.ok(out.querySelector(".verdict").textContent.startsWith("Easy"));
   assert.ok(out.textContent.includes("mod_api::Thing") && out.textContent.includes("100%"), out.textContent);
 });
+
+test("a starter download and a check do not replace each other's worker handlers", async () => {
+  const byId = {};
+  const sent = [];
+  let instance;
+  const context = {
+    document: { getElementById: (id) => (byId[id] ??= new Element("div")), createElement: (tag) => new Element(tag) },
+    location: { search: "" },
+    localStorage: { getItem: () => null, setItem() {} },
+    URLSearchParams,
+    fetch: () => new Promise(() => {}),
+    Worker: class {
+      constructor() { instance = this; }
+      postMessage(request) { sent.push(request); }
+    },
+  };
+  vm.runInNewContext(script, context);
+
+  const download = context.checkHere("first", "", () => {}, { target: "horizon", build: "" }, false);
+  const check = context.checkHere("second", "", () => {}, undefined, false);
+  await new Promise(setImmediate);
+  assert.deepEqual(sent.map((r) => r.target), ["first"], "one message is in flight");
+  const starter = { name: "first.zip", bytes: new Uint8Array([1, 2, 3]) };
+  instance.onmessage({ data: { done: starter } });
+  assert.strictEqual(await download, starter);
+  await new Promise(setImmediate);
+  assert.deepEqual(sent.map((r) => r.target), ["first", "second"]);
+  const report = { slug: "second", report: {} };
+  instance.onmessage({ data: { done: report } });
+  assert.strictEqual(await check, report);
+
+  // A failed request must also release the next one in the queue.
+  const failed = context.checkHere("broken", "", () => {}, undefined, false);
+  const next = context.checkHere("third", "", () => {}, undefined, false);
+  await new Promise(setImmediate);
+  instance.onmessage({ data: { error: "not found" } });
+  await assert.rejects(failed, /not found/);
+  await new Promise(setImmediate);
+  const last = { slug: "third", report: {} };
+  instance.onmessage({ data: { done: last } });
+  assert.strictEqual(await next, last);
+});
