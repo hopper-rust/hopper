@@ -71,12 +71,26 @@ class A {
 #[test]
 fn compound_assignments_keep_the_local_mutable() {
     let c = run(&in_block(
-        r#"int count = 11; count %= 3; count &= 3; count |= 1; count ^= 2; int fixed = 4;
-        client.player.sendMessage(Text.literal("" + count + fixed), false);"#,
+        r#"int modulo = 11; modulo %= 3;
+        int masked = 11; masked &= 3;
+        int flags = 11; flags |= 1;
+        int toggled = 11; toggled ^= 2;
+        int fixed = 4;
+        client.player.sendMessage(Text.literal("" + modulo + masked + flags + toggled + fixed), false);"#,
     ));
     assert_eq!(
-        lines(&c)[..6],
-        ["let mut count = 11;", "count %= 3;", "count &= 3;", "count |= 1;", "count ^= 2;", "let fixed = 4;"]
+        lines(&c)[..9],
+        [
+            "let mut modulo = 11;",
+            "modulo %= 3;",
+            "let mut masked = 11;",
+            "masked &= 3;",
+            "let mut flags = 11;",
+            "flags |= 1;",
+            "let mut toggled = 11;",
+            "toggled ^= 2;",
+            "let fixed = 4;",
+        ]
     );
     assert_eq!(c.statements, c.converted);
 }
