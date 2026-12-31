@@ -59,7 +59,22 @@ impl Target {
     pub fn words(self, text: &str) -> String {
         match self {
             Target::Horizon => text.to_string(),
-            Target::Sunrise => text.replace("#[mod_api::horizon_mod]", "#[mod_api::sunrise_mod]").replace("Horizon", "Sunrise"),
+            Target::Sunrise => {
+                let text = text.replace("#[mod_api::horizon_mod]", "#[mod_api::sunrise_mod]");
+                // The whole word only: "Horizontal" stays as it is.
+                let in_word = |c: char| c.is_alphanumeric() || c == '_';
+                let mut out = String::with_capacity(text.len());
+                let mut from = 0;
+                for (at, name) in text.match_indices("Horizon") {
+                    let end = at + name.len();
+                    if !text[..at].ends_with(in_word) && !text[end..].starts_with(in_word) {
+                        out.push_str(&text[from..at]);
+                        out.push_str("Sunrise");
+                        from = end;
+                    }
+                }
+                out + &text[from..]
+            }
         }
     }
 
@@ -223,6 +238,16 @@ mod tests {
             }
         }
         assert!(!Target::Horizon.client_hook("server_tick", "fn server_tick(&self, host: &mut dyn ServerHost)"));
+    }
+
+    #[test]
+    fn sunrise_words_change_only_the_name() {
+        let text = "Horizon's #[mod_api::horizon_mod] on Horizon: Horizontal, HORIZONTAL and horizon stay.";
+        assert_eq!(Target::Horizon.words(text), text);
+        assert_eq!(
+            Target::Sunrise.words(text),
+            "Sunrise's #[mod_api::sunrise_mod] on Sunrise: Horizontal, HORIZONTAL and horizon stay."
+        );
     }
 
     #[test]
