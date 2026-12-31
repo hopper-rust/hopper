@@ -532,7 +532,9 @@ impl<'a> Translator<'a> {
             }
             let changed = rest.iter().any(|l| {
                 let t = l.trim_start();
-                ["=", "+=", "-=", "*=", "/="].iter().any(|op| t.starts_with(&format!("{name} {op} ")))
+                ["=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="]
+                    .iter()
+                    .any(|op| t.starts_with(&format!("{name} {op} ")))
             });
             if !changed {
                 lines[at] = lines[at].replacen("let mut ", "let ", 1);

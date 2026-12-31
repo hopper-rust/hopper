@@ -129,6 +129,33 @@ class A {
 }
 
 #[test]
+fn compound_assignments_keep_the_local_mutable() {
+    let c = run(&in_block(
+        r#"int modulo = 11; modulo %= 3;
+        int masked = 11; masked &= 3;
+        int flags = 11; flags |= 1;
+        int toggled = 11; toggled ^= 2;
+        int fixed = 4;
+        client.player.sendMessage(Text.literal("" + modulo + masked + flags + toggled + fixed), false);"#,
+    ));
+    assert_eq!(
+        lines(&c)[..9],
+        [
+            "let mut modulo = 11;",
+            "modulo %= 3;",
+            "let mut masked = 11;",
+            "masked &= 3;",
+            "let mut flags = 11;",
+            "flags |= 1;",
+            "let mut toggled = 11;",
+            "toggled ^= 2;",
+            "let fixed = 4;",
+        ]
+    );
+    assert_eq!(c.statements, c.converted);
+}
+
+#[test]
 fn hud_drawing_and_messages() {
     let c = run(r#"
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
