@@ -2,16 +2,16 @@
 loader = "fabric"
 class = "net.minecraft.world.level.Level"
 member = "hasNearbyAlivePlayer"
-aliases = ["net.minecraft.world.level.LevelAccessor#hasNearbyAlivePlayer"]
+aliases = ["net.minecraft.world.level.LevelAccessor#hasNearbyAlivePlayer", "net.minecraft.server.level.ServerLevel#hasNearbyAlivePlayer"]
 
 [to]
 api = "LevelRef::online_players"
 
 [info]
 status = "partial"
-notes = "Server side: go through level.online_players(host) and compare the distance from each player's position with yours; leave out spectators and the dead."
+notes = "Server side: visit level.online_players(host), and consider only live non-spectators. For a negative radius, any such player qualifies; otherwise test whether the squared distance from the given coordinates is strictly less than radius * radius. Fake players and displaced players whose handles cannot resolve are not listed."
 since_api = "0.2"
 
 [sunrise]
 api = "LevelRef::visit_online_players"
-notes = "Server side: go through level.visit_online_players and compare the distance from each player's position with yours; leave out spectators and the dead."
+notes = "Server side: level.visit_online_players visits the level's online players. Consider only live non-spectators: any qualifies for a negative radius, otherwise the squared distance from the given coordinates must be strictly less than radius * radius. Fake players and displaced players whose handles cannot resolve are skipped."

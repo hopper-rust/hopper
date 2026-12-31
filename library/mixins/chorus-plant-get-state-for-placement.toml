@@ -1,0 +1,15 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.world.level.block.ChorusPlantBlock"
+member = "getStateForPlacement"
+
+[to]
+api = "LevelRef::state_for_placement"
+
+[info]
+status = "partial"
+notes = "On the server's in-play level, level.state_for_placement(host, block, &context) takes a mutable host, the chorus plant's key and a PlacementContext to ask for a candidate without placing it. The state_for_placement hook is for choosing your own blocks' candidates, which must belong to the same block; its docs don't promise an override for vanilla chorus plants."
+since_api = "0.2"
+
+[sunrise]
+notes = "level.state_for_placement(host, block, &context) queries a candidate on the in-play server level or loaded local client level without placing it. The state_for_placement hook is for choosing your own blocks' candidates. Sunrise accepts another registered block's state; normal placement checks still apply, and the mod must check any companion cells. This isn't a documented override of the vanilla chorus plant's rule."

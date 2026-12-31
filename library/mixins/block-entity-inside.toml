@@ -2,12 +2,15 @@
 loader = "fabric"
 class = "net.minecraft.world.level.block.CropBlock"
 member = "entityInside"
-aliases = ["net.minecraft.world.level.block.EndPortalBlock#entityInside", "net.minecraft.world.level.block.FrogspawnBlock#entityInside", "net.minecraft.world.level.block.LilyPadBlock#entityInside"]
+aliases = ["net.minecraft.world.level.block.EndPortalBlock#entityInside", "net.minecraft.world.level.block.FrogspawnBlock#entityInside", "net.minecraft.world.level.block.LilyPadBlock#entityInside", "net.minecraft.world.level.block.NetherPortalBlock#entityInside"]
 
 [to]
 hook = "entity_inside"
 
 [info]
 status = "partial"
-notes = "entity_inside on a part attached to the vanilla block with r.block_part: an entity is touching it. The block's own effect can't be stopped there."
+notes = "Attach an entity_inside part to the vanilla block with r.block_part. It runs during the server entity's block sweep, where vanilla runs entityInside. The local player's client also runs it for movement effects; level writes and damage are server-owned. The part can queue additional effects, not cancel the block's own effect or veto portal contact."
 since_api = "0.2"
+
+[sunrise]
+notes = "Attach an entity_inside part to the vanilla block with r.block_part. It runs during the server entity's block sweep, where vanilla runs entityInside. It can queue additional effects, but not cancel the built-in effect or veto portal contact. This callback is server-only."

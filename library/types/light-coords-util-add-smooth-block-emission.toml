@@ -1,0 +1,12 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.util.LightCoordsUtil"
+member = "addSmoothBlockEmission"
+
+[to]
+rust = "(light & 0x00ff_0000) | ((light & 0xff) + added).min(240)"
+
+[info]
+status = "direct"
+notes = "For vanilla packed smooth light, let added = (emission.clamp(0.0, 1.0) * 240.0) as i32, with emission an f32. Add it to the low block-light byte, cap at 240, and keep the sky-light byte in bits 16 to 23. This is packed-light arithmetic, not a call to a renderer."
+since_api = "0.2"

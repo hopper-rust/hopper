@@ -1,0 +1,17 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.world.level.block.CrafterBlock"
+member = "dispenseFrom"
+aliases = ["net.minecraft.world.level.block.CrafterBlock#getPotentialResults"]
+
+[to]
+hook = "prepare_block_craft"
+
+[info]
+status = "partial"
+notes = "On the server, filter prepare_block_craft to minecraft:crafter during an actual craft. Change the proposed result to another stack or clear it to make the crafter fail without using ingredients. crafter_craft reports a completed craft afterwards. For a recipe lookup use level.recipe_for(host, &recipe_type, &inputs) with minecraft:crafting; this queries rather than intercepts the crafter's recipe cache. The hooks do not run for every recipe lookup."
+since_api = "0.2"
+
+[sunrise]
+hook = "crafter_craft"
+notes = "On the server, crafter_craft reports the position and recipe after a completed craft, not a veto or replacement for its result. level.recipe_for(host, &recipe_type, &inputs) with minecraft:crafting can query a matching recipe without consuming inputs; it does not intercept every lookup or start a craft."

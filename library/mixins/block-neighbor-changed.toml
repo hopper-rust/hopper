@@ -2,12 +2,15 @@
 loader = "fabric"
 class = "net.minecraft.world.level.block.FenceGateBlock"
 member = "neighborChanged"
-aliases = ["net.minecraft.world.level.block.BasePressurePlateBlock#checkPressed", "net.minecraft.world.level.block.ButtonBlock#checkPressed", "net.minecraft.world.level.block.TripWireBlock#checkPressed"]
+aliases = ["net.minecraft.world.level.block.BasePressurePlateBlock#checkPressed", "net.minecraft.world.level.block.ButtonBlock#checkPressed", "net.minecraft.world.level.block.TripWireBlock#checkPressed", "net.minecraft.world.level.block.DoorBlock#neighborChanged", "net.minecraft.world.level.block.TrapDoorBlock#neighborChanged"]
 
 [to]
 hook = "neighbor_changed"
 
 [info]
 status = "partial"
-notes = "neighbor_changed on a part attached to the vanilla block with r.block_part, server side: a block beside it changed. The block's own answer still runs."
+notes = "Attach a part to the block with r.block_part: on the server, neighbor_changed runs before the block's own neighbor handling, with the level and ticks. Use neighbor_changed_v2 instead if you need to write blocks at once; follow-up neighbor updates are queued. Neither call cancels the block's own handling."
 since_api = "0.2"
+
+[sunrise]
+notes = "Attach a part with r.block_part: the server's neighbor_changed gives a writable level and ticks, before the block's own neighbor handling. Follow-up updates from writes run next. The block's own handling still runs."

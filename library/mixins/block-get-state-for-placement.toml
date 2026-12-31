@@ -2,12 +2,15 @@
 loader = "fabric"
 class = "net.minecraft.world.level.block.BambooStalkBlock"
 member = "getStateForPlacement"
-aliases = ["net.minecraft.world.level.block.BaseCoralWallFanBlock#getStateForPlacement", "net.minecraft.world.level.block.CocoaBlock#getStateForPlacement"]
+aliases = ["net.minecraft.world.level.block.BaseCoralWallFanBlock#getStateForPlacement", "net.minecraft.world.level.block.CocoaBlock#getStateForPlacement", "net.minecraft.world.level.block.WallBlock#getStateForPlacement"]
 
 [to]
 hook = "state_for_placement"
 
 [info]
 status = "partial"
-notes = "state_for_placement on a part attached to the vanilla block with r.block_part: answer Some(Some(state)) for another state, or Some(None) to refuse the placement."
+notes = "Use state_for_placement on the part of a block of your own. Return Some(Some(state)) for a state of that same block or Some(None) to refuse placement. A state of another block is ignored; real placement still has survival and obstruction checks. A placement query alone places nothing."
 since_api = "0.2"
+
+[sunrise]
+notes = "Use state_for_placement on the part of your own block. Return Some(Some(state)) for a registered state, including one of another block, or Some(None) to refuse placement. Actual placement still has applicable survival and obstruction checks; selecting a game-master block requires creative operator permission. A placement query alone places nothing."
