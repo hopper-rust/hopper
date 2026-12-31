@@ -93,6 +93,13 @@ pub(crate) fn pick(versions: &[serde_json::Value]) -> Option<&serde_json::Value>
     fabric_beside(versions, newest).or(Some(newest))
 }
 
+/// A requested Minecraft version: newest Fabric upload for that version, else newest NeoForge.
+fn pick_for_game<'v>(versions: &'v [serde_json::Value], game: &str) -> Option<&'v serde_json::Value> {
+    let matches =
+        || versions.iter().filter(|v| v["game_versions"].as_array().is_some_and(|games| games.iter().any(|g| g == game)));
+    matches().find(|v| has_loader(v, "fabric")).or_else(|| matches().find(|v| has_loader(v, "neoforge")))
+}
+
 /// Whether [`pick`] chooses the same from `versions`, the newest uploads of a project (newest first), as from all of
 /// them, so that the older ones needn't be asked for. `p` is the project's own answer, which has the Minecraft versions
 /// and the loaders of all of them together.
@@ -130,8 +137,13 @@ fn for_newest_game(versions: &[serde_json::Value]) -> Option<&serde_json::Value>
     })
 }
 
-/// The first Fabric version for one of the Minecraft versions `newest` is for.
+/// The first Fabric version for the newest Minecraft release. Overlap with an older game
+/// version isn't enough. If no release is available, keep matching by snapshot name.
 fn fabric_beside<'v>(versions: &'v [serde_json::Value], newest: &serde_json::Value) -> Option<&'v serde_json::Value> {
+    let release = newest_release(newest);
+    if !release.is_empty() {
+        return versions.iter().find(|v| has_loader(v, "fabric") && newest_release(v) == release);
+    }
     let games = |v: &serde_json::Value| v["game_versions"].as_array().cloned().unwrap_or_default();
     let newest_games = games(newest);
     versions.iter().find(|v| has_loader(v, "fabric") && games(v).iter().any(|g| newest_games.contains(g)))
@@ -220,10 +232,16 @@ pub fn plan(
     game: Option<&str>,
     max_jar: u64,
 ) -> Result<Resolved, String> {
-    let v = versions.as_array().and_then(|v| pick(v)).ok_or_else(|| {
-        let loaders: Vec<&str> = p["loaders"].as_array().into_iter().flatten().filter_map(|l| l.as_str()).collect();
-        no_version(&project.title, game, &loaders)
-    })?;
+    let v = versions
+        .as_array()
+        .and_then(|v| match game {
+            Some(game) => pick_for_game(v, game),
+            None => pick(v),
+        })
+        .ok_or_else(|| {
+            let loaders: Vec<&str> = p["loaders"].as_array().into_iter().flatten().filter_map(|l| l.as_str()).collect();
+            no_version(&project.title, game, &loaders)
+        })?;
     let files = v["files"].as_array().ok_or("the version has no files")?;
     let file = files.iter().find(|f| f["primary"].as_bool() == Some(true)).or(files.first()).ok_or("the version has no files")?;
     let file_name = file["filename"].as_str().unwrap_or("mod.jar").to_string();
