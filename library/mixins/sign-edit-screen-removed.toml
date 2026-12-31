@@ -2,15 +2,16 @@
 loader = "fabric"
 class = "net.minecraft.client.gui.screens.inventory.AbstractSignEditScreen"
 member = "removed"
+aliases = ["net.minecraft.client.gui.screens.inventory.AbstractSignEditScreen#onDone"]
 
 [to]
 hook = "client_sign_submit"
 
 [info]
 status = "partial"
-notes = "client_sign_submit fires as the sign editor closes, before its text is sent: event.pos, event.front and event.lines, the four lines as typed. Change event.lines to submit other text, or return Flow::Cancel to submit nothing. The editor closes either way."
+notes = "client_sign_submit gives the sign position, side and four lines as the editor closes. Change event.lines to send different text, or cancel to send nothing. The editor still closes. This is a submission hook, not a click on the Done button specifically."
 since_api = "0.2"
 
 [sunrise]
 hook = "screen_closing"
-notes = "screen_closing fires when any screen is replaced: check that event.screen is a sign editing screen. The typed lines aren't given. client_packet_send can stop minecraft:sign_update, so nothing is submitted."
+notes = "When event.screen.id is \"sign_editor\", screen_closing observes the editor being replaced. It does not give the typed lines or tell you whether the player used Done."

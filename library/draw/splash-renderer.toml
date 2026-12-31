@@ -2,12 +2,15 @@
 loader = "fabric"
 class = "net.minecraft.client.gui.components.SplashRenderer"
 member = "<init>"
-aliases = ["net.minecraft.client.gui.Gui#splashManager"]
+aliases = ["net.minecraft.client.gui.Gui#splashManager", "net.minecraft.client.gui.components.SplashRenderer#extractRenderState"]
 
 [to]
 hook = "screen_render_post"
 
 [info]
 status = "partial"
-notes = "No splash object to replace: draw your own line in screen_render_post when event.screen.id is \"title\". Vanilla's splash still shows unless the player hides it."
+notes = "When event.screen.id is \"title\", draw over the finished title screen. host.title_splash() reads the chosen splash text, or None if hidden or absent. Drawing here does not replace the stock splash or change its transform."
 since_api = "0.2"
+
+[sunrise]
+notes = "When event.screen.id is \"title\", draw your own line over the finished title screen. Drawing here does not select the stock splash text or suppress its drawing."

@@ -1,0 +1,15 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.client.gui.screens.inventory.tooltip.ClientBundleTooltip"
+member = "getWidth"
+
+[to]
+hook = "render_tooltip_pre"
+
+[info]
+status = "partial"
+notes = "In render_tooltip_pre, find the image element with TooltipImageSource::Bundle. Its size[0] is the measured grid width in GUI pixels. The elements are read-only here; reading the width does not override vanilla's measurement."
+since_api = "0.2"
+
+[sunrise]
+notes = "In render_tooltip_pre, find the prepared component whose as_bundle() gives a stack. Borrow a font with draw.with_tooltip_font and read component.width(font), which returns an optional width in GUI pixels. This reads the measured component rather than setting its width."

@@ -2,16 +2,17 @@
 loader = "fabric"
 class = "net.minecraft.client.gui.Hud"
 member = "extractHearts"
+aliases = ["net.minecraft.client.gui.Gui#extractHearts"]
 
 [to]
 hook = "health_hud"
 
 [info]
 status = "partial"
-notes = "health_hud: once a frame the HUD draws the health rows. Return Some(draws) to replace all of them (armour, hearts, food, air); to change only which hearts show, use player_heart_type."
+notes = "health_hud is asked when the HUD draws the health rows. Returning Some(draws) replaces all four rows (armour, hearts, food and air), including the bubble_pop_sound choice. To change only the heart sprites, use player_heart_type."
 since_api = "0.2"
 
 [sunrise]
 hook = "gui_layer_pre"
 status = "partial"
-notes = "Cancel layer minecraft:player_health in gui_layer_pre and draw your own hearts there (armour, food and air are their own layers), or wrap or replace that layer in register_gui_layers. To change only which hearts show, use player_heart_type."
+notes = "Cancel minecraft:player_health in gui_layer_pre and draw your own hearts (armour, food and air are separate layers), or wrap or replace it in register_gui_layers. For vanilla hearts, player_heart_type changes the sprites; the original heart-layer body must run for that hook to fire."

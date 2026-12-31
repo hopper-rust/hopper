@@ -2,11 +2,15 @@
 loader = "fabric"
 class = "net.minecraft.client.gui.contextualbar.LocatorBar"
 member = "extractRenderState"
+aliases = ["net.minecraft.client.gui.contextualbar.LocatorBar#extractBackground"]
 
 [to]
 hook = "gui_layer_pre"
 
 [info]
 status = "partial"
-notes = "The locator bar is the minecraft:contextual_info_bar layer, shared with the experience and jump bars: cancel it in gui_layer_pre and draw your own, or draw over it in gui_layer_post. host.client_session().client_waypoints() gives the tracked waypoints."
+notes = "Check the minecraft:contextual_info_bar layer and that host.current_contextual_bar() is ContextualBar::Locator. Cancel the layer to replace the bar, or draw over it in gui_layer_post. Cancelling removes the whole bar, not just its background."
 since_api = "0.2"
+
+[sunrise]
+notes = "The minecraft:contextual_info_bar layer is shared by the jump, locator and experience bars. Its pre hook can fire even when the stock drawing is hidden. Cancelling removes the whole layer, not just the locator background."
