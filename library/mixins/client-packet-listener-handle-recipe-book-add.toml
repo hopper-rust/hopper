@@ -1,0 +1,15 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.client.multiplayer.ClientPacketListener"
+member = "handleRecipeBookAdd"
+
+[to]
+hook = "client_packet"
+
+[info]
+status = "partial"
+notes = "Filter event.packet.id for minecraft:recipe_book_add before the client handles the update. Decode client_packet_body for its entries and replace flag; the packet hooks cannot change it. recipe_book_changed tells when the book changes, including other updates and renumbering. It does not give the list or flag; read host.recipe_book_ids(recipe_id) afterward for a known recipe's matching book IDs."
+since_api = "0.2"
+
+[sunrise]
+notes = "Filter event.packet.id for minecraft:recipe_book_add to hear a recipe book update before the client handles it. This hook gives its type, not the entries and the flag that tells the client whether to replace its list, and cannot change or cancel it."

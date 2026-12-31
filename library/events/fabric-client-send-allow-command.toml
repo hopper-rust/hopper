@@ -1,0 +1,17 @@
+[from]
+loader = "fabric"
+class = "net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents"
+member = "ALLOW_COMMAND"
+aliases = ["net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents$AllowCommand"]
+
+[to]
+hook = "command"
+
+[info]
+status = "partial"
+notes = "For a command typed or clicked in local chat, command gets the text without the slash before the game or server handles it. Mark it handled to stop it here. This is the client's command handler, not Fabric's chain of allow callbacks."
+since_api = "0.2"
+
+[sunrise]
+hook = "client_packet_send"
+notes = "In client_packet_send, filter event.packet.id for minecraft:chat_command and minecraft:chat_command_signed and return Flow::Cancel to block those sends. It exposes packet IDs, not command text or client-only commands, and a later receive_cancelled listener can clear the cancellation. For text-sensitive checks on a server you control, player_command gets the command without its slash and can stop execution, after the send."

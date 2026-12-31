@@ -1,0 +1,16 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.network.PacketEncoder"
+member = "encode"
+
+[to]
+hook = "client_packet_send_body"
+
+[info]
+status = "partial"
+notes = "To inspect an outgoing client play packet, read body for the game's encoded bytes after the packet id. This is read-only, after client_packet_send; packets dropped there or sent by the network thread are not reported. It does not replace the encoder."
+since_api = "0.2"
+
+[sunrise]
+hook = "client_packet_send"
+notes = "Before an outgoing client play packet is sent, read its type. Custom payloads also expose their channel and bytes. This is not an encoder callback: it does not give you the encoded body of an arbitrary packet, and it does not see the network thread's own sends."

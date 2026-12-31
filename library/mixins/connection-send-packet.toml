@@ -2,11 +2,15 @@
 loader = "fabric"
 class = "net.minecraft.network.Connection"
 member = "sendPacket"
+aliases = ["net.minecraft.network.Connection#doSendPacket"]
 
 [to]
 hook = "client_packet_send"
 
 [info]
 status = "partial"
-notes = "client_packet_send: every play packet the client is about to send to the server. Return Flow::Cancel to drop it. Client-side only; packets the network thread sends itself aren't heard."
+notes = "Before the client sends a play packet, return Flow::Cancel to drop it. This hook sees the game's sends, not the network thread's own packets or connection-level replies such as resource pack status. It does not expose the socket write or its completion listener."
 since_api = "0.2"
+
+[sunrise]
+notes = "Before the client sends a play packet, return Flow::Cancel to drop it. A later listener marked #[listener(receive_cancelled)] can clear the cancellation by setting event.cancelled = false and returning Flow::Continue. The hook skips network-thread sends and connection-level replies such as resource pack status, and does not expose the socket write or its completion listener."
