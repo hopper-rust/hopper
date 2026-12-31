@@ -164,7 +164,7 @@ class Runs(unittest.TestCase):
         self.folder = pathlib.Path(folder.name)
         self.modrinth = Fake({"a": [], "b": [], "c": []})
 
-    def run_survey(self, *options, breaks=""):
+    def run_survey(self, *options, breaks="", interrupt_after="", worker_status=0):
         """The mods a run checks, and whether it asked Modrinth for the list. The check of `breaks` leaves no report."""
         checked = []
         self.modrinth.asked.clear()
@@ -174,10 +174,12 @@ class Runs(unittest.TestCase):
                 checked.append(m["slug"])
                 if m["slug"] != breaks:
                     checker.path(m["slug"]).write_text(json.dumps({"verdict": "easy"}))
+                if m["slug"] == interrupt_after:
+                    raise KeyboardInterrupt
 
         argv = ["survey.py", "--mods", "all", "--out", str(self.folder), "--jars", str(self.folder / "jars"), "--hopper", __file__, *options]
         with (mock.patch.object(survey, "Modrinth", lambda: self.modrinth), mock.patch.object(Checker, "run", run),
-              mock.patch.object(survey.subprocess, "run", return_value=mock.Mock(returncode=0)),
+              mock.patch.object(survey.subprocess, "run", return_value=mock.Mock(returncode=worker_status)),
               mock.patch.object(survey, "print", create=True), mock.patch.object(sys, "argv", argv)):
             survey.main()
         return checked, "/search" in [path for path, _ in self.modrinth.asked]
@@ -194,6 +196,42 @@ class Runs(unittest.TestCase):
         self.assertEqual(self.surveyed(), ["c", "b", "a"])
         self.assertEqual(self.run_survey("--fresh"), (["a", "b", "c"], True))
         self.assertEqual(self.run_survey("--scope", "all"), ([], True))
+
+    def test_an_interrupted_fresh_run_does_not_reuse_old_reports(self):
+        self.run_survey()
+        for slug in ("a", "b", "c"):
+            (self.folder / "reports" / f"{slug}.json").write_text(json.dumps({"verdict": "needs_a_person"}))
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_survey("--fresh", interrupt_after="a")
+
+        self.assertEqual(self.run_survey("--summary-only"), ([], False))
+        summary = json.loads((self.folder / "survey.json").read_text())
+        self.assertEqual(summary["verdicts"], {"easy": 1})
+        self.assertEqual(summary["expected_mods"], 3)
+        self.assertIn("1 of 3 listed mods", (self.folder / "README.md").read_text(encoding="utf-8"))
+        # A normal resume checks exactly the two missing fresh reports.
+        checked, listed_again = self.run_survey()
+        self.assertEqual(set(checked), {"b", "c"})
+        self.assertFalse(listed_again)
+        summary = json.loads((self.folder / "survey.json").read_text())
+        self.assertEqual(summary["verdicts"], {"easy": 3})
+        # The previous generation is preserved, not silently merged into this one.
+        self.assertEqual(json.loads((self.folder / "reports" / "b.json").read_text())["verdict"], "needs_a_person")
+
+    def test_failed_worker_startup_leaves_the_previous_survey_active(self):
+        self.run_survey("--fresh")
+        listed = self.folder / "mods.json"
+        before = listed.read_bytes()
+        reports = self.folder / "reports"
+        generations = sorted(reports.iterdir())
+        with self.assertRaisesRegex(SystemExit, "worker.*doesn't start"):
+            self.run_survey("--fresh", worker_status=1)
+
+        # A summary still describes the last successful generation, with no worker needed.
+        self.assertEqual(self.run_survey("--summary-only", worker_status=1), ([], False))
+        self.assertEqual(self.surveyed(), ["c", "b", "a"])
+        self.assertEqual(listed.read_bytes(), before)
+        self.assertEqual(sorted(reports.iterdir()), generations)
 
     def test_a_summary_keeps_the_list_as_it_was(self):
         self.run_survey("--scope", "client")

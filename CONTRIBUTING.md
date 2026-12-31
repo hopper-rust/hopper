@@ -216,8 +216,10 @@ client jar and a NeoForge checkout (its `--help` says which folders). It rewrite
 [survey/README.md](survey/README.md) lists the names the library doesn't know yet, by how many of the
 most downloaded client mods use them. `scripts/survey.py` makes it: it runs the checker on the top mods
 on Modrinth (build the CLI with `cargo build --release -p hopper-cli` first) and keeps each mod's report
-in `survey/reports/`, so a second run only checks new mods. After adding entries, run it with `--fresh
---compare survey/baseline.json` to see which mods moved from *hard* to *partial* or *easy*.
+under `survey/reports/`, so a second run only checks new mods. After adding entries, run it with `--fresh
+--compare survey/baseline.json` to see which mods moved from *hard* to *partial* or *easy*. A fresh
+run keeps its reports in a new folder, recorded in `mods.json`, so resuming it cannot count reports
+from an earlier run. Older report folders can be removed when the new run is complete.
 
 The big survey checks every mod instead of the top 100: `--mods all --scope client-only` (about 6,800
 mods) or `--scope client` (about 16,900, mods for both sides too). It's run on Hopper's server, from the
