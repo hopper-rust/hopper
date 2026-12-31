@@ -580,6 +580,26 @@ class Words {
 }
 
 #[test]
+fn different_java_locals_must_not_share_a_rust_name() {
+    let c = run(&in_block(
+        r#"int maxFPS = 10; int max_f_p_s = 20;
+        client.player.sendMessage(Text.literal("sum=" + (maxFPS + max_f_p_s)), false);
+        int safe = 3; client.player.sendMessage(Text.literal("" + safe), false);"#,
+    ));
+    assert_eq!(
+        lines(&c),
+        [
+            "// TODO (Java): int maxFPS = 10;",
+            "// TODO (Java): int max_f_p_s = 20;",
+            "// TODO (Java): client.player.sendMessage(Text.literal(\"sum=\" + (maxFPS + max_f_p_s)), false);",
+            "let safe = 3;",
+            "let _ = host.chat_line(Text::literal(format!(\"{}{}\", \"\", safe)));",
+        ]
+    );
+    assert_eq!((c.statements, c.converted), (5, 2));
+}
+
+#[test]
 fn variables_named_like_rusts_own_words() {
     let c = run(&in_block(
         "int type = 1; int host = 2; type += host; client.player.sendSystemMessage(Component.literal(\"\" + type));",

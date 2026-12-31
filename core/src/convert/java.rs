@@ -75,7 +75,7 @@ struct Frame<'a> {
     lets: Vec<(String, Option<String>)>,
     /// The locals whose Rust type is known, for code that is written with the types of all its values.
     types: Vars<'a>,
-    /// Locals that code which stays Java changes: what they hold, only that code knows, so they stay Java too.
+    /// Locals that must stay Java: unconverted code changes them, or their Rust name would collide.
     lost: BTreeSet<String>,
     /// The body, for knowing when a statement is the last thing it does.
     body: usize,
@@ -88,6 +88,15 @@ impl<'a> Frame<'a> {
         let src = own.files[code.place.file].text;
         let mut nodes = Vec::new();
         walk(code.body, &mut nodes);
+        // Distinct Java locals can have the same name in Rust (maxFPS and max_f_p_s).
+        // Keep both in Java rather than bind one over the other.
+        let mut names = BTreeMap::new();
+        let mut lost = BTreeSet::new();
+        for &java in code.declared.iter() {
+            if let Some(other) = names.insert(variable(java), java) {
+                lost.extend([other.to_string(), java.to_string()]);
+            }
+        }
         Self {
             place: code.place,
             src,
@@ -105,7 +114,7 @@ impl<'a> Frame<'a> {
             read_again: kinds::read_again(&nodes, src),
             lets: Vec::new(),
             types: Vars::new(),
-            lost: BTreeSet::new(),
+            lost,
             body: code.body.id(),
             most,
         }
@@ -1099,6 +1108,9 @@ impl<'a> Translator<'a> {
         let pad = "    ".repeat(depth);
         let code = Listener::of_method(method, self.of.own)?;
         let mut frame = Frame::new(self.of.own, &code, most);
+        if code.params.iter().any(|name| frame.lost.contains(*name)) {
+            return None;
+        }
         if method.place == self.frame.place {
             frame.shadowed = self.frame.shadowed.clone();
         }
