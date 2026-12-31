@@ -2,11 +2,12 @@
 loader = "fabric"
 class = "net.minecraft.world.entity.LivingEntity"
 member = "completeUsingItem"
+aliases = ["net.minecraft.server.level.ServerPlayer#completeUsingItem"]
 
 [to]
 hook = "living_entity_use_item_finish"
 
 [info]
 status = "partial"
-notes = "living_entity_use_item_finish: after the item's finishUsingItem, on both sides; replace event.result to change what stays in the hand. It can't stop the finish. Change the world only on the server."
+notes = "living_entity_use_item_finish runs on both sides after the item's finishUsingItem; replace event.result to change what stays in the hand. It can't stop the finish. For ServerPlayer's override, filter to server-side players: Java sends the client notification before calling the base completion, while this hook observes the later result. It does not replace that notification. Change the world only on the server."
 since_api = "0.2"

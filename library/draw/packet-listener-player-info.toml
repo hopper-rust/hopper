@@ -2,15 +2,16 @@
 loader = "fabric"
 class = "net.minecraft.client.multiplayer.ClientPacketListener"
 member = "getPlayerInfo"
+aliases = ["net.minecraft.client.player.AbstractClientPlayer#getPlayerInfo"]
 
 [to]
 host = "host.client_session().client_player_info"
 
 [info]
 status = "partial"
-notes = "host.client_session().client_player_info(uuid) gives one player: player (name, uuid, game_mode, latency, display), listed, list_order and show_hat; None for a player the server didn't tell of. To look one up by name, go through client_player_infos()."
+notes = "host.client_session().client_player_info(uuid) reads one entry in the client player-info table, listed in Tab or not; None if the server has not told of that player. For AbstractClientPlayer.getPlayerInfo, use that player's UUID. This reads the table, not the first non-null entry cached by the Java player object, and cannot intercept or replace the getter. Use client_player_infos() for a name lookup."
 since_api = "0.2"
 
 [sunrise]
 host = "host.client_session().client_tab_list"
-notes = "No lookup by name or UUID: visit_entries on host.client_session().client_tab_list() and stop (ControlFlow::Break) at the row whose uuid() or name() matches. Only the players the Tab overlay draws are listed."
+notes = "If host.client_session().client_tab_list() gives a view, use visit_entries and return ControlFlow::Break at the row matching the player's uuid() or name(). This only reads players shown in Tab (at most 80), not the Java cached PlayerInfo, and cannot intercept or replace the getter."

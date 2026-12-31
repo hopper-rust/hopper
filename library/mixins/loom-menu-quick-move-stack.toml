@@ -1,0 +1,16 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.world.inventory.LoomMenu"
+member = "quickMoveStack"
+
+[to]
+hook = "container_mouse_input_pre"
+
+[info]
+status = "partial"
+notes = "For an ordinary shift-click guard on a loom, in container_mouse_input_pre check the live menu is a loom and input is ContainerMouseInput::Button with pressed true and button 0 or 1, with the Shift bit (1) in modifiers. Require a hovered slot from menu.hovered_slot(host) and a nonempty stack from menu.slot(host, slot) before canceling the intended click. This stops client mouse handling, not the loom's server-side stack routing."
+since_api = "0.2"
+
+[sunrise]
+hook = "screen_mouse_button_pressed_pre"
+notes = "For an ordinary shift-click guard, require screen_mouse_button_pressed_pre on a loom screen (event.screen.menu is minecraft:loom), left or right button (0 or 1), and Shift (modifiers bit 1). Use host.screen_hovered_stack() to require a nonempty intended slot under the pointer before canceling. This stops the window mouse press, not the server-side routing or a call that returns the moved stack."

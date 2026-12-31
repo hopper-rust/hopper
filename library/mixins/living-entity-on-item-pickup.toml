@@ -2,14 +2,15 @@
 loader = "fabric"
 class = "net.minecraft.world.entity.LivingEntity"
 member = "onItemPickup"
+aliases = ["net.minecraft.server.level.ServerPlayer#onItemPickup"]
 
 [to]
 hook = "item_picked_up_post"
 
 [info]
 status = "partial"
-notes = "item_picked_up_post hears a player take a whole stack off the ground, and item_picked_up_partial a part of one, on the server. Mobs picking things up are not heard by these. On a client, client_take_item_entity hears any player or mob pick one up."
+notes = "item_picked_up_post hears a player take a whole stack off the ground after it enters inventory; item_picked_up_partial hears a partial pickup. Both are server-side; neither is the mob pickup or ServerPlayer's thrown-item advancement trigger itself. On a client, client_take_item_entity hears a pickup packet only if the collected entity is tracked; the collector may be None if not tracked."
 since_api = "0.2"
 
 [sunrise]
-notes = "item_picked_up_post: a player took all or part of a stack off the ground, on the server. Mobs picking things up are not heard by it. On a client of a server, client_take_item_entity hears any player or mob pick one up."
+notes = "item_picked_up_post hears a player take all or part of a ground stack into inventory, on the server. It isn't a mob pickup or the ServerPlayer thrown-item advancement trigger itself. On a client of a server, client_take_item_entity hears a pickup packet only if the collected entity is tracked; the collector may be None if not tracked."

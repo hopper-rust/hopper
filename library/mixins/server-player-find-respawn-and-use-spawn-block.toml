@@ -1,0 +1,15 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.server.level.ServerPlayer"
+member = "findRespawnAndUseSpawnBlock"
+
+[to]
+hook = "respawn_position"
+
+[info]
+status = "partial"
+notes = "On the server, attach a BlockPart to the respawn block. In respawn_position, event.position holds vanilla's stand-up spot (bed, charged anchor or forced point), or None if none was found; replace it with Some((position, yaw, pitch)) or None to send the player to world spawn. An anchor spends a charge only for an accepted spot, not under a separate charge-control flag here. The level is read-only; this runs during resolution, before player_respawn_position, which can redirect the final destination."
+since_api = "0.2"
+
+[sunrise]
+notes = "On the server, attach a BlockPart to the respawn block. In respawn_position, event.position holds vanilla's stand-up spot (bed, charged anchor or forced point), or None if none was found; replace it with Some((position, yaw, pitch)) or None to send the player to world spawn. An anchor spends a charge only for an accepted spot, not under a separate charge-control flag here. The level is read-only; this runs during resolution, before player_respawn_position, which can redirect the final destination. For a preview instead, player.respawn_target(host) resolves the spawn without moving the player or spending an anchor charge, but may load chunks."

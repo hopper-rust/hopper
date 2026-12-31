@@ -1,0 +1,17 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.world.inventory.AbstractFurnaceMenu"
+member = "quickMoveStack"
+aliases = ["net.minecraft.world.inventory.BrewingStandMenu#quickMoveStack"]
+
+[to]
+hook = "container_click"
+
+[info]
+status = "partial"
+notes = "For a vanilla furnace or brewing stand, container_click sees the server click before it runs. Check the open menu and mode 1 (quick move); cancel to leave the slots unchanged. This is a click guard, not a call that returns the moved stack. Spectator and dead-player clicks are not reported."
+since_api = "0.2"
+
+[sunrise]
+hook = "screen_mouse_button_pressed_pre"
+notes = "For an ordinary client shift-click guard, filter screen_mouse_button_pressed_pre to the open furnace or brewing menu. Require left or right button (0 or 1), Shift (modifiers bit 1), and a nonempty stack from host.screen_hovered_stack() over the intended slot. Cancel only that click. This stops mouse input, not the server's quick-move routing, and supplies no moved stack."

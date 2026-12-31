@@ -2,15 +2,16 @@
 loader = "fabric"
 class = "net.minecraft.world.item.BucketItem"
 member = "getContent"
+aliases = ["net.minecraft.world.item.BucketItem#content"]
 
 [to]
 host = "host.bucket_fluid"
 
 [info]
 status = "partial"
-notes = "Look up the bucket's item key with host.bucket_fluid. It returns the fluid key, not a Fluid object; the empty bucket and unrecognized buckets have no fluid."
+notes = "Look up the bucket's item key with host.bucket_fluid. It returns a fluid key for the water and lava buckets and for generated or uniquely declared mod fluid buckets, not a mutable Fluid field. Empty, mob and ambiguous buckets return None."
 since_api = "0.2"
 
 [sunrise]
 api = "ItemKey::bucket_fluid"
-notes = "Ask the bucket's item key for bucket_fluid using the block states view. None means no known fluid for that item."
+notes = "Use item.bucket_fluid(&states) on the bucket's item key. It returns a fluid key for water, lava or a generated mod world-fluid bucket; other items and unavailable tables give None."
