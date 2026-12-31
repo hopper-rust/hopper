@@ -2,15 +2,16 @@
 loader = "fabric"
 class = "net.minecraft.client.renderer.ScreenEffectRenderer"
 member = "submitFire"
+aliases = ["net.minecraft.client.renderer.ScreenEffectRenderer#renderFire"]
 
 [to]
 hook = "extract_block_screen_effect"
 
 [info]
 status = "partial"
-notes = "extract_block_screen_effect: before each first-person overlay; when the effect is Fire, set canceled to hide the burning overlay, or claim it with custom_draw and draw your own (lower, smaller) in block_screen_effect_draw."
+notes = "extract_block_screen_effect runs before each eligible block, water or fire overlay. For Fire, cancel to hide the burning overlay, or set custom_draw and submit your own flames in block_screen_effect_draw with replace_vanilla set; custom_draw alone draws before the original."
 since_api = "0.2"
 
 [sunrise]
 hook = "extract_block_screen_effect"
-notes = "extract_block_screen_effect: before each first-person overlay; when the effect is Fire, cancel it to hide the burning overlay. Moving or shrinking it means hiding it and drawing your own."
+notes = "For Fire, cancel the overlay to hide it if no custom renderer was selected. To move or shrink the flames, use set_custom_renderer, submit your own quads and return true to suppress vanilla fire. Returning false lets vanilla draw even if the event was canceled."

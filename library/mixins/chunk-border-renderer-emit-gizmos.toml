@@ -1,0 +1,15 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.client.renderer.debug.ChunkBorderRenderer"
+member = "emitGizmos"
+
+[to]
+hook = "register_debug_renderers"
+
+[info]
+status = "partial"
+notes = "For your own border lines, register a renderer debug entry and push a DebugRenderer with the same id at each renderer-list refresh. In debug_renderer_draw, check that id and draw the lines for this view. This adds a renderer; it does not change the built-in border lines."
+since_api = "0.2"
+
+[sunrise]
+notes = "At each register_debug_renderers refresh, check event.is_debug_entry_enabled(\"minecraft:chunk_borders\") and push DebugRenderer::new(draw) when it is on. The callback draws your lines for each world view alongside the built-in borders."
