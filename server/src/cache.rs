@@ -5,8 +5,8 @@
 //!   [`LOOKUP`]: that is the only request a cached result needs.
 //! - Reports are kept on disk under `<dir>/<stamp>/<slug>/<version id>/`, and
 //!   the most recent ones in memory too. `stamp` covers the library and this server's own
-//!   program, so new mappings or a new Hopper give new results; older stamps are deleted at
-//!   start, as are files nobody asked for in [`UNUSED`].
+//!   program, so new mappings or a new Hopper give new results; older Hopper-owned stamps are
+//!   deleted at start, as are files nobody asked for in [`UNUSED`].
 //! - [`Cache::once`] makes requests for the same result wait for the first one's work.
 
 use std::collections::HashMap;
@@ -22,6 +22,9 @@ const UNUSED: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const IN_MEMORY: usize = 500;
 /// Larger results stay on disk only. Real reports are at most 0.3 MB.
 const MAX_IN_MEMORY: usize = 1 << 20;
+/// Written only in a directory created by Hopper, so startup cannot prune unrelated data.
+const OWNER: &str = ".hopper-cache";
+const OWNER_CONTENTS: &[u8] = b"Hopper cache generation\n";
 
 /// A result, and when it was put in memory.
 type Kept = (Instant, Arc<Vec<u8>>);
@@ -70,10 +73,31 @@ pub fn stamp(library: &Path) -> String {
 impl Cache {
     /// A cache for results made with `stamp`, on disk in `dir` when given (memory only without).
     pub fn new(dir: Option<PathBuf>, stamp: String) -> Self {
-        if let Some(dir) = &dir {
-            let _ = std::fs::create_dir_all(dir);
-            prune(dir, &stamp);
-        }
+        Self::new_with_owner(dir, stamp, |marker| std::fs::write(marker, OWNER_CONTENTS))
+    }
+
+    fn new_with_owner(dir: Option<PathBuf>, stamp: String, write_owner: impl FnOnce(&Path) -> std::io::Result<()>) -> Self {
+        let dir = dir.filter(|dir| {
+            let current = dir.join(&stamp);
+            let enabled = if std::fs::create_dir_all(dir).is_ok() {
+                if std::fs::create_dir(&current).is_ok() && write_owner(&current.join(OWNER)).is_err() {
+                    // Only undo our own creation, not an existing directory. Leave no partial
+                    // marker or empty generation, so the next start can try again.
+                    let _ = std::fs::remove_file(current.join(OWNER));
+                    let _ = std::fs::remove_dir(&current);
+                }
+                prune(dir, &stamp);
+                // An existing directory without our marker is not ours, even if its name matches
+                // the stamp. Keep results in memory rather than using or deleting its files.
+                owns(&current)
+            } else {
+                false
+            };
+            if !enabled {
+                eprintln!("Couldn't use Hopper's disk cache at {}; keeping reports in memory.", current.display());
+            }
+            enabled
+        });
         Self { dir, stamp, memory: Mutex::default(), working: Mutex::default() }
     }
 
@@ -134,21 +158,39 @@ impl Cache {
     }
 }
 
-/// Deletes other stamps' results, and files unused for [`UNUSED`].
+/// A directory created by this cache, not a symlink or an unrelated directory.
+fn owns(dir: &Path) -> bool {
+    let marker = dir.join(OWNER);
+    dir.symlink_metadata().is_ok_and(|m| m.is_dir())
+        && marker.symlink_metadata().is_ok_and(|m| m.is_file())
+        && std::fs::read(marker).is_ok_and(|b| b == OWNER_CONTENTS)
+}
+
+/// Deletes other Hopper-owned stamps' results, and files unused for [`UNUSED`].
 fn prune(dir: &Path, stamp: &str) {
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let p = e.path();
-        if p.is_dir() && e.file_name().to_string_lossy() != stamp {
+        if e.file_name().to_string_lossy() != stamp && owns(&p) {
             let _ = std::fs::remove_dir_all(&p);
         }
     }
-    let mut stack = vec![dir.join(stamp)];
+    let current = dir.join(stamp);
+    if !owns(&current) {
+        return;
+    }
+    let mut stack = vec![current.clone()];
     while let Some(d) = stack.pop() {
         for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
             let p = e.path();
-            if p.is_dir() {
+            // Never traverse symlinks or age out the ownership marker.
+            if d == current && e.file_name() == OWNER {
+                continue;
+            }
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
                 stack.push(p);
-            } else if e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|age| age > UNUSED)) {
+            } else if e.file_type().is_ok_and(|t| t.is_file())
+                && e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|age| age > UNUSED))
+            {
                 let _ = std::fs::remove_file(&p);
             }
         }
@@ -173,6 +215,52 @@ mod tests {
         let c = Cache::new(Some(dir.clone()), "bbb".into());
         assert!(c.get("mod/v1/check.json").is_none());
         assert!(!dir.join("aaa").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pruning_preserves_directories_it_does_not_own() {
+        let dir = std::env::temp_dir().join(format!("hopper-foreign-cache-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for name in ["another-app", "1234567890abcdef", "current-stamp"] {
+            let other = dir.join(name);
+            std::fs::create_dir_all(&other).unwrap();
+            std::fs::write(other.join("keep.txt"), b"keep").unwrap();
+        }
+
+        // A previous Hopper generation may be removed, but unrelated data must stay.
+        Cache::new(Some(dir.clone()), "previous-stamp".into()).put("mod/v1/check.json", b"{}".to_vec());
+        let c = Cache::new(Some(dir.clone()), "current-stamp".into());
+        c.put("mod/v1/check.json", b"{}".to_vec());
+        assert_eq!(c.get("mod/v1/check.json").as_deref().map(Vec::as_slice), Some(&b"{}"[..]));
+        assert!(!dir.join("previous-stamp").exists());
+        for name in ["another-app", "1234567890abcdef", "current-stamp"] {
+            assert_eq!(std::fs::read(dir.join(name).join("keep.txt")).unwrap(), b"keep");
+        }
+        assert!(!dir.join("current-stamp/mod").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_interrupted_marker_write_can_be_retried_after_restart() {
+        let dir = std::env::temp_dir().join(format!("hopper-marker-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (stamp, partial) in [("missing-marker", false), ("partial-marker", true)] {
+            let c = Cache::new_with_owner(Some(dir.clone()), stamp.into(), |marker| {
+                if partial {
+                    std::fs::write(marker, b"Hopper cache")?;
+                }
+                Err(std::io::Error::other("simulated failed marker write"))
+            });
+            assert!(c.dir.is_none());
+            assert!(!dir.join(stamp).exists(), "unfinished generation left behind");
+
+            // The next start can create the generation once the write problem is gone.
+            let c = Cache::new(Some(dir.clone()), stamp.into());
+            c.put("mod/v1/check.json", b"{}".to_vec());
+            let c = Cache::new(Some(dir.clone()), stamp.into());
+            assert_eq!(c.get("mod/v1/check.json").as_deref().map(Vec::as_slice), Some(&b"{}"[..]));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
