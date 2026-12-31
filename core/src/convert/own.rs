@@ -674,17 +674,18 @@ class Main {{
         // `other` is what it is given there, not the field.
         assert_eq!(tick("client -> { read(pick()); }", &members), ["// TODO (Java): read(pick());"]);
         assert_eq!(tick("client -> { read(KEY); }", &members)[2], "    if host.is_down(ID, \"go\") {");
-        let local = "client -> { KeyMapping k = Main.KEY; while (k.consumeClick()) { client.player.sendSystemMessage(k); } }";
-        assert_eq!(tick(local, "")[0], "while host.consume_click(ID, \"go\") {");
+        let local = format!("client -> {{ KeyMapping k = Main.KEY; while (k.consumeClick()) {{ {GREET} }} }}");
+        assert_eq!(tick(&local, ""), ["while host.consume_click(ID, \"go\") {".to_string(), format!("    {GREETS}"), "}".into()]);
     }
 
     #[test]
     fn keys_of_the_same_name() {
         let java = |package: &str, key: &str| {
-            let java = ticking("client -> { while (KEY.consumeClick()) { client.stop(); } }", "");
+            let java = ticking(&format!("client -> {{ while (KEY.consumeClick()) {{ {GREET} }} }}"), "");
             java.replacen("package demo;", &format!("package {package};"), 1).replacen("key.demo.go", key, 1)
         };
-        let user = ticking("client -> { while (Main.KEY.consumeClick()) { client.stop(); } }", "").replacen("KEY =", "USED =", 1);
+        let user =
+            ticking(&format!("client -> {{ while (Main.KEY.consumeClick()) {{ {GREET} }} }}"), "").replacen("KEY =", "USED =", 1);
         let user = user.replacen("class Main", "class User", 1);
         let of_a = user.replacen("package demo;", "package demo;\nimport a.Main;", 1);
         let c = run(&[
@@ -700,10 +701,15 @@ class Main {{
                 "while host.consume_click(ID, \"go\") {",
                 "while host.consume_click(ID, \"stop\") {",
                 // Either of them, unless the file says which.
-                "// TODO (Java): while (Main.KEY.consumeClick()) { client.stop(); }",
+                &format!("// TODO (Java): while (Main.KEY.consumeClick()) {{ {GREET} }}"),
                 "while host.consume_click(ID, \"go\") {",
             ]
         );
+        for at in [0, 1, 3] {
+            let lines = &c.hooks["client_tick_post"][at].lines;
+            assert_eq!(&lines[1..], [format!("    {GREETS}"), "}".into()]);
+        }
+        assert_eq!(c.hooks["client_tick_post"][2].lines.len(), 1);
     }
 
     #[test]
