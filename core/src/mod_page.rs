@@ -251,7 +251,7 @@ pub(crate) fn games_of(version: &serde_json::Value) -> Vec<String> {
 
 /// Raise it whenever [`slim`] keeps something else of the same jar: jars saved before ([`crate::jars::Jars`]) aren't
 /// used then.
-pub const SLIM_VERSION: u32 = 3;
+pub const SLIM_VERSION: u32 = 4;
 
 /// Whether Hopper reads this jar entry: classes, the loader's metadata, the license, the English
 /// language file. Textures, sounds, models and the rest are left out: only their folders are kept, empty.
@@ -274,7 +274,7 @@ pub(crate) fn license_file(name: &str) -> bool {
 }
 
 /// A copy of `jar` with only the entries Hopper reads, still compressed as they were (nothing
-/// is unpacked). Bundled jars ([`crate::meta::Loader::bundles`]) are kept by name only, empty:
+/// is unpacked). Bundled jars are kept by name only, empty:
 /// the checker lists them. Those it reads as the mod ([`crate::meta::Parts`]) are kept with what is
 /// in them, slimmed the same way.
 pub fn slim(jar: impl Read + Seek) -> Result<Vec<u8>, String> {
@@ -285,7 +285,7 @@ pub(crate) fn slim_within(jar: impl Read + Seek, limits: &Limits) -> Result<Vec<
     let mut zip = limits.open(jar)?;
     let loader = crate::meta::loader_in(&zip).unwrap_or_default();
     let text = metadata(&mut zip, loader.metadata_file(), limits).unwrap_or_default();
-    let small = copy(zip, loader, limits, Some(&text), 0);
+    let small = copy(zip, loader, limits, &text, true, 0);
     limits.check()?;
     small
 }
@@ -327,18 +327,20 @@ fn metadata<R: Read + Seek>(zip: &mut ZipArchive<R>, name: &str, limits: &Limits
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// What Hopper reads of an open jar, which is in `depth` others. `code` is the metadata of a jar that is
-/// read as the mod. Of any other, only that file is kept: the ids of the bundled mods are read from it.
+/// What Hopper reads of an open jar, which is in `depth` others. When it is not read as the mod
+/// (`code` is false), only its metadata and the metadata of its bundled jars is kept.
 fn copy<R: Read + Seek>(
     mut zip: ZipArchive<R>,
     loader: Loader,
     limits: &Limits,
-    code: Option<&str>,
+    metadata: &str,
+    code: bool,
     depth: usize,
 ) -> Result<Vec<u8>, String> {
-    let parts = (depth == 0).then(|| Parts::of(loader, own_code(&zip), code.unwrap_or_default()));
+    let parts = (depth == 0).then(|| Parts::of(loader, own_code(&zip), metadata));
+    let bundles = crate::meta::BundlePaths::new(loader, metadata);
     // The mixin configs, which name the plugins Mixin starts.
-    let configs = code.filter(|_| loader == Loader::Fabric).map(|text| crate::meta::starts(text).configs).unwrap_or_default();
+    let configs = if code && loader == Loader::Fabric { crate::meta::starts(metadata).configs } else { BTreeSet::new() };
     let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let folders: BTreeSet<String> = zip
         .file_names()
@@ -353,12 +355,13 @@ fn copy<R: Read + Seek>(
     for i in 0..zip.len() {
         // From the jar's list of files, so that what isn't kept isn't read.
         let Some(name) = zip.name_for_index(i).and_then(Result::ok).map(|n| n.into_owned()) else { continue };
-        let config = configs.contains(&name) && !loader.bundles(&name);
-        let keep = if code.is_some() { config || kept(&name) } else { name == loader.metadata_file() };
+        let bundle = bundles.has(&name);
+        let config = configs.contains(&name) && !bundle;
+        let keep = if code { !bundle && (config || kept(&name)) } else { name == loader.metadata_file() };
         if keep {
             let file = zip.by_index_raw(i).map_err(|e| e.to_string())?;
             out.raw_copy_file(file).map_err(|e| format!("{name}: {e}"))?;
-        } else if loader.bundles(&name) {
+        } else if bundle {
             let inner = bundled_mod(&mut zip, i, loader, parts.as_ref(), limits, depth + 1);
             let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
             out.start_file(name, stored).map_err(|e| e.to_string())?;
@@ -386,9 +389,9 @@ fn bundled_mod<R: Read + Seek>(
     let name = entry_name(&file);
     let bytes = limits.unpack(file, u64::MAX).ok()?;
     let mut inner = limits.open(std::io::Cursor::new(&bytes)).ok()?;
-    let part = parts
-        .and_then(|parts| metadata(&mut inner, loader.metadata_file(), limits).filter(|text| parts.read(&name, text).is_some()));
-    copy(inner, loader, limits, part.as_deref(), depth).ok()
+    let text = metadata(&mut inner, loader.metadata_file(), limits);
+    let read_code = text.as_ref().is_some_and(|text| parts.is_some_and(|parts| parts.read(&name, text).is_some()));
+    copy(inner, loader, limits, text.as_deref().unwrap_or_default(), read_code, depth).ok()
 }
 
 /// The report for a downloaded jar.

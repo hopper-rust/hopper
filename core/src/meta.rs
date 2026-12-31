@@ -41,6 +41,32 @@ impl Loader {
     }
 }
 
+/// The bundles a jar declares. For Fabric, paths in `jars` are relative to the jar root;
+/// when the list is absent, also recognize jars in Loom's usual folder.
+pub(crate) struct BundlePaths {
+    loader: Loader,
+    declared: Option<BTreeSet<String>>,
+}
+
+impl BundlePaths {
+    pub fn new(loader: Loader, metadata: &str) -> Self {
+        let declared = if loader == Loader::Fabric {
+            lenient(metadata).ok().and_then(|v| {
+                v.get("jars")?
+                    .as_array()
+                    .map(|jars| jars.iter().filter_map(|j| j.get("file")?.as_str().map(str::to_string)).collect())
+            })
+        } else {
+            None
+        };
+        Self { loader, declared }
+    }
+
+    pub fn has(&self, name: &str) -> bool {
+        self.declared.as_ref().map_or_else(|| self.loader.bundles(name), |paths| paths.contains(name))
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Meta {
     pub loader: Loader,

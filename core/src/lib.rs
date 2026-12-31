@@ -640,13 +640,14 @@ impl Reading {
         // Until it is known to be a part of the mod or Fabric API's.
         let library = std::mem::replace(&mut self.library, true);
         let Ok(mut zip) = limits.open(Cursor::new(jar)) else { return false };
-        self.nested_ids(&mut zip, loader, limits, 2);
-        let mut text = |file: &str| {
+        let text = |zip: &mut zip::ZipArchive<_>, file: &str| {
             let bytes = zip.by_name(file).ok().map(|f| limits.metadata(file, f))?;
             // `?` is neither JSON nor TOML, so a file that isn't text can't pass for one without a license.
             Some(bytes.ok().and_then(|b| String::from_utf8(b).ok()).unwrap_or("?".into()))
         };
-        let Some(main) = text(loader.metadata_file()) else { return false };
+        let main = text(&mut zip, loader.metadata_file());
+        self.nested_ids(&mut zip, loader, main.as_deref().unwrap_or_default(), limits, 2);
+        let Some(main) = main else { return false };
         self.ids.extend(meta::bundled_ids(loader, &main));
         let own = parts.read(name, &main);
         if own.is_some() || meta::fabric_api(&main) {
@@ -657,7 +658,7 @@ impl Reading {
         let mut files = meta::Files::default();
         for file in ["fabric.mod.json", "META-INF/neoforge.mods.toml", "META-INF/mods.toml"] {
             if file != loader.metadata_file()
-                && let Some(text) = text(file)
+                && let Some(text) = text(&mut zip, file)
             {
                 files.add(file, text);
             }
@@ -683,22 +684,29 @@ impl Reading {
     }
 
     /// Reads the ids of the mods in the jars bundled in a bundled jar, which are `depth` deep.
-    fn nested_ids(&mut self, zip: &mut zip::ZipArchive<impl Read + Seek>, loader: meta::Loader, limits: &Limits, depth: usize) {
+    fn nested_ids(
+        &mut self,
+        zip: &mut zip::ZipArchive<impl Read + Seek>,
+        loader: meta::Loader,
+        metadata: &str,
+        limits: &Limits,
+        depth: usize,
+    ) {
         if depth > meta::MAX_BUNDLED {
             return;
         }
+        let bundles = meta::BundlePaths::new(loader, metadata);
         for i in 0..zip.len() {
             let Ok(file) = zip.by_index(i) else { continue };
-            if !loader.bundles(&limits::entry_name(&file)) {
+            if !bundles.has(&limits::entry_name(&file)) {
                 continue;
             }
             let Ok(jar) = limits.unpack(file, u64::MAX) else { continue };
             let Ok(mut inner) = limits.open(Cursor::new(&jar)) else { continue };
-            self.nested_ids(&mut inner, loader, limits, depth + 1);
             let text = inner.by_name(loader.metadata_file()).ok().and_then(|f| limits.metadata(loader.metadata_file(), f).ok());
-            if let Some(text) = text {
-                self.ids.extend(meta::bundled_ids(loader, &String::from_utf8_lossy(&text)));
-            }
+            let text = text.as_deref().map(String::from_utf8_lossy).unwrap_or_default();
+            self.nested_ids(&mut inner, loader, &text, limits, depth + 1);
+            self.ids.extend(meta::bundled_ids(loader, &text));
         }
     }
 }
@@ -716,18 +724,28 @@ fn scan_within(library: &Library, jar: &[u8], limits: &Limits) -> Result<Scan, C
     let mut scan = Scan::default();
     let mut read = Reading::default();
     let mut files = meta::Files::default();
-    let mut inner: Vec<(String, usize)> = Vec::new();
     let loader = meta::loader_in(&zip).unwrap_or_default();
     let own_code = mod_page::own_code(&zip);
     read.owns(zip.file_names().flatten());
+    // The Fabric metadata tells which paths hold bundled jars.
+    let metadata_name = loader.metadata_file();
+    if let Ok(file) = zip.by_name(metadata_name) {
+        let bytes = limits.metadata(metadata_name, file).map_err(|e| unreadable(metadata_name, e))?;
+        files.add(metadata_name, String::from_utf8_lossy(&bytes).into_owned());
+    }
+    let bundles = meta::BundlePaths::new(loader, files.of(loader).unwrap_or_default());
+    let mut inner: Vec<(String, usize)> = Vec::new();
 
     for i in 0..zip.len() {
         let file = zip.by_index(i).map_err(|e| CheckError(limits.check().err().unwrap_or(e.to_string())))?;
         let name = limits::entry_name(&file);
+        if name == metadata_name && files.of(loader).is_some() {
+            continue;
+        }
         if meta::Files::wants(&name) {
             let bytes = limits.metadata(&name, file).map_err(|e| unreadable(&name, e))?;
             files.add(&name, String::from_utf8_lossy(&bytes).into_owned());
-        } else if loader.bundles(&name) {
+        } else if bundles.has(&name) {
             let short = meta::one_line(name.rsplit('/').next().unwrap_or(&name));
             if file.size() > 0 {
                 inner.push((short.clone(), i));
@@ -2033,6 +2051,47 @@ mod tests {
 
     fn members(scan: &Scan) -> Vec<String> {
         scan.unknown.iter().flat_map(|u| u.members.clone()).collect()
+    }
+
+    #[test]
+    fn reads_declared_fabric_jars_outside_the_default_folder() {
+        let core = small_mod("demo-core", vec![]);
+        let bundle = jar(&[
+            ("fabric.mod.json", br#"{"id":"demo","version":"1.0","jars":[{"file":"nested/vendor/core.jar"}]}"#.to_vec()),
+            ("nested/vendor/core.jar", core.clone()),
+            // A jar in Loom's folder that the metadata doesn't list should not count.
+            ("META-INF/jars/not-loaded.jar", core),
+            ("assets/demo/lang/en_us.json", b"{}".to_vec()),
+        ]);
+        let slim = mod_page::slim(Cursor::new(&bundle)).unwrap();
+        for jar in [&bundle, &slim] {
+            let s = scan(&Library::default(), jar).unwrap();
+            assert_eq!(s.classes, 1);
+            assert_eq!(s.bundled_read, ["core.jar"]);
+            assert_eq!(s.bundled, ["core.jar"]);
+            assert!(!s.only_files);
+        }
+    }
+
+    #[test]
+    fn reads_ids_from_declared_fabric_jars_at_each_depth() {
+        let deep = jar(&[("fabric.mod.json", mod_json("deep", None))]);
+        let inner = jar(&[
+            ("fabric.mod.json", br#"{"id":"inner","version":"1.0","jars":[{"file":"libs/deep.jar"}]}"#.to_vec()),
+            ("libs/deep.jar", deep),
+        ]);
+        let bundle = jar(&[
+            (
+                "fabric.mod.json",
+                br#"{"id":"demo","version":"1.0","depends":{"deep":"*"},"jars":[{"file":"nested/inner.jar"}]}"#.to_vec(),
+            ),
+            ("nested/inner.jar", inner),
+        ]);
+        let slim = mod_page::slim(Cursor::new(&bundle)).unwrap();
+        for jar in [&bundle, &slim] {
+            let s = scan(&Library::default(), jar).unwrap();
+            assert!(s.requires.is_empty());
+        }
     }
 
     #[test]
