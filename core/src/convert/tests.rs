@@ -69,6 +69,19 @@ class A {
 }
 
 #[test]
+fn compound_assignments_keep_the_local_mutable() {
+    let c = run(&in_block(
+        r#"int count = 11; count %= 3; count &= 3; count |= 1; count ^= 2; int fixed = 4;
+        client.player.sendMessage(Text.literal("" + count + fixed), false);"#,
+    ));
+    assert_eq!(
+        lines(&c)[..6],
+        ["let mut count = 11;", "count %= 3;", "count &= 3;", "count |= 1;", "count ^= 2;", "let fixed = 4;"]
+    );
+    assert_eq!(c.statements, c.converted);
+}
+
+#[test]
 fn hud_drawing_and_messages() {
     let c = run(r#"
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
