@@ -164,7 +164,7 @@ class Runs(unittest.TestCase):
         self.folder = pathlib.Path(folder.name)
         self.modrinth = Fake({"a": [], "b": [], "c": []})
 
-    def run_survey(self, *options, breaks=""):
+    def run_survey(self, *options, breaks="", interrupt_after=""):
         """The mods a run checks, and whether it asked Modrinth for the list. The check of `breaks` leaves no report."""
         checked = []
         self.modrinth.asked.clear()
@@ -174,6 +174,8 @@ class Runs(unittest.TestCase):
                 checked.append(m["slug"])
                 if m["slug"] != breaks:
                     checker.path(m["slug"]).write_text(json.dumps({"verdict": "easy"}))
+                if m["slug"] == interrupt_after:
+                    raise KeyboardInterrupt
 
         argv = ["survey.py", "--mods", "all", "--out", str(self.folder), "--jars", str(self.folder / "jars"), "--hopper", __file__, *options]
         with (mock.patch.object(survey, "Modrinth", lambda: self.modrinth), mock.patch.object(Checker, "run", run),
@@ -194,6 +196,27 @@ class Runs(unittest.TestCase):
         self.assertEqual(self.surveyed(), ["c", "b", "a"])
         self.assertEqual(self.run_survey("--fresh"), (["a", "b", "c"], True))
         self.assertEqual(self.run_survey("--scope", "all"), ([], True))
+
+    def test_an_interrupted_fresh_run_does_not_reuse_old_reports(self):
+        self.run_survey()
+        for slug in ("a", "b", "c"):
+            (self.folder / "reports" / f"{slug}.json").write_text(json.dumps({"verdict": "needs_a_person"}))
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_survey("--fresh", interrupt_after="a")
+
+        self.assertEqual(self.run_survey("--summary-only"), ([], False))
+        summary = json.loads((self.folder / "survey.json").read_text())
+        self.assertEqual(summary["verdicts"], {"easy": 1})
+        self.assertEqual(summary["expected_mods"], 3)
+        self.assertIn("1 of 3 listed mods", (self.folder / "README.md").read_text(encoding="utf-8"))
+        # A normal resume checks exactly the two missing fresh reports.
+        checked, listed_again = self.run_survey()
+        self.assertEqual(set(checked), {"b", "c"})
+        self.assertFalse(listed_again)
+        summary = json.loads((self.folder / "survey.json").read_text())
+        self.assertEqual(summary["verdicts"], {"easy": 3})
+        # The previous generation is preserved, not silently merged into this one.
+        self.assertEqual(json.loads((self.folder / "reports" / "b.json").read_text())["verdict"], "needs_a_person")
 
     def test_a_summary_keeps_the_list_as_it_was(self):
         self.run_survey("--scope", "client")

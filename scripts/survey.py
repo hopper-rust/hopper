@@ -10,10 +10,12 @@ targets come up in the most mods. Those are the library entries worth writing fi
 --mods all checks every one of them: thousands, in minutes, best on a server. The first time it
 also downloads about 10 GB of jars.
 
-Each mod's report is kept in <out>/reports/<slug>.json, so a second run only checks new mods
-(--fresh checks them all again), and the list of mods in <out>/mods.json, so a stopped run
-resumes where it was. --summary-only writes the summary from the reports so far, without
-checking anything. The summary goes to <out>/README.md and <out>/survey.json.
+Each mod's report is kept under <out>/reports/, so a second run only checks new mods. --fresh
+starts a new report folder, and the list of mods and current report folder are kept together in
+<out>/mods.json, so a stopped run resumes where it was without reusing older reports. Older
+report folders can be removed after a run completes. --summary-only writes the summary from
+the current reports so far, without checking anything. The summary goes to <out>/README.md
+and <out>/survey.json.
 
 What Hopper reads of each jar is kept in --jars, so checking a mod again only asks Modrinth
 for its license and its newest file, and downloads that when it is a new one. These jars are
@@ -34,6 +36,7 @@ import queue
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -407,38 +410,43 @@ def main():
     modrinth = Modrinth()
     listed = out / "mods.json"
     saved = saved_list(listed)
+    fresh = a.fresh and not a.summary_only
     same = saved and (saved.get("scope"), saved.get("asked")) == (a.scope, a.mods) and all("id" in m for m in saved["mods"])
-    if saved and (a.summary_only or same and not a.fresh):
+    if saved and (a.summary_only or same and not fresh):
         versions, listing = saved["game_versions"], saved["mods"]
         # A summary is of the mods that were checked, whatever the options say now.
         a.scope, a.mods = saved["scope"], saved["asked"]
     else:
         versions = minecraft_versions(modrinth)
         listing = top_mods(modrinth, count, a.scope, versions)
-    found = {}
+    # Save the whole list and the report generation before checking anything. If a fresh run
+    # stops during listing, the older run is untouched. If it stops during checking, the saved
+    # generation has only the reports actually completed for that run.
+    found = {m["slug"]: m for m in listing}
+    mods = sorted(found.values(), key=lambda m: -m["downloads"])
+    generation = saved.get("report_generation") if saved else None
+    if fresh:
+        generation = pathlib.Path(tempfile.mkdtemp(prefix="run-", dir=reports)).name
+    if generation is not None:
+        if not isinstance(generation, str) or not re.fullmatch(r"run-[A-Za-z0-9_]+", generation):
+            sys.exit("mods.json has an invalid report generation")
+        reports = reports / generation
+        reports.mkdir(exist_ok=True)
+    saved = {"scope": a.scope, "asked": a.mods, "game_versions": versions, "mods": mods}
+    if generation is not None:
+        saved["report_generation"] = generation
+    write_whole(listed, json.dumps(saved))
+    print(f"{len(mods)} mods ({a.scope}) for Minecraft {', '.join(versions)}", flush=True)
 
-    def todo():
-        """The mods without a report."""
-        for m in listing:
-            found[m["slug"]] = m
-            if a.fresh or not (reports / f"{m['slug']}.json").exists():
-                yield m
-        # The list is kept, so a stopped run resumes on the same one.
-        mods = sorted(found.values(), key=lambda m: -m["downloads"])
-        write_whole(listed, json.dumps({"scope": a.scope, "asked": a.mods, "game_versions": versions, "mods": mods}))
-        print(f"{len(mods)} mods ({a.scope}) for Minecraft {', '.join(versions)}", flush=True)
-
-    if a.summary_only:
-        list(todo())
-    else:
+    if not a.summary_only:
         if hasattr(os, "nice"):
             os.nice(10)
         command = [str(exe), "worker", a.jars] + ([a.library] if a.library else [])
         if subprocess.run(command, stdin=subprocess.DEVNULL).returncode:
             sys.exit("`hopper worker` doesn't start")
-        Checker(command, a.jobs, modrinth, reports).run(todo())
+        todo = (m for m in found.values() if not (reports / f"{m['slug']}.json").exists())
+        Checker(command, a.jobs, modrinth, reports).run(todo)
         trim(pathlib.Path(a.jars), a.jars_limit * 1e9)
-    mods = sorted(found.values(), key=lambda m: -m["downloads"])
     # With --summary-only, only the mods checked so far.
     asked, mods = len(mods), [m for m in mods if (reports / f"{m['slug']}.json").exists()]
     if len(mods) < asked:
@@ -484,6 +492,7 @@ def main():
         "scope": a.scope,
         "game_versions": versions,
         "mods": rows,
+        "expected_mods": asked,
         "verdicts": dict(verdicts),
         # The top of each list: the long tail of names one mod uses stays in reports/.
         "unknown_classes": ranked(classes)[:300],
@@ -508,6 +517,8 @@ def main():
         *[f"| {names.get(k, k)} | {v} |" for k, v in sorted(verdicts.items(), key=lambda kv: -kv[1])],
         "",
     ]
+    if len(mods) < asked:
+        lines[4:4] = [f"Incomplete survey: {len(mods)} of {asked} listed mods have reports. The rest are not included yet.", ""]
     if a.compare:
         before = json.loads(pathlib.Path(a.compare).read_text(encoding="utf-8"))
         was = {m["slug"]: m for m in before["mods"]}
