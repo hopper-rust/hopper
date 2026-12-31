@@ -608,6 +608,25 @@ class Main {{
     }
 
     #[test]
+    fn colliding_method_parameters_stay_java() {
+        let members = r#"
+            void collide(int maxFPS, int max_f_p_s, Minecraft client) {
+                client.player.sendSystemMessage(Component.literal("" + (maxFPS + max_f_p_s)));
+            }
+            void separate(int low, int high, Minecraft client) {
+                client.player.sendSystemMessage(Component.literal("" + (low + high)));
+            }"#;
+        let lines = tick(
+            "client -> { int first = 10; int second = 20; collide(first, second, client); separate(first, second, client); }",
+            members,
+        );
+        assert!(lines.iter().any(|l| l == "// TODO (Java): collide(first, second, client);"), "{lines:?}");
+        assert!(lines.iter().any(|l| l.trim() == "let low = first;"), "{lines:?}");
+        assert!(lines.iter().any(|l| l.trim() == "let high = second;"), "{lines:?}");
+        assert!(lines.iter().any(|l| l.contains("low + high")), "{lines:?}");
+    }
+
+    #[test]
     fn methods_of_other_classes() {
         let helper = format!(
             "public static final Helper INSTANCE = new Helper();
