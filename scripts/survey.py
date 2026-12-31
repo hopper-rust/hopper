@@ -392,7 +392,7 @@ def main():
     ap.add_argument("--jars", default=str(root / "jars"), help="the folder for the jars it keeps")
     ap.add_argument("--jars-limit", type=float, default=20, help="the most gigabytes of jars to keep; files in that folder that aren't Hopper's don't count and stay")
     ap.add_argument("--library", help="the library folder (default: the one next to hopper, or ./library)")
-    ap.add_argument("--compare", help="an earlier survey.json: the report shows the verdicts before and after")
+    ap.add_argument("--compare", help="an earlier survey.json, saved separately from the output: the report shows the verdicts before and after")
     ap.add_argument("--hopper", default=str(root / "target" / "release" / ("hopper.exe" if sys.platform == "win32" else "hopper")))
     a = ap.parse_args()
     # Absolute: a bare `./hopper` would be looked up on PATH when it's run.
@@ -401,6 +401,8 @@ def main():
         sys.exit(f"{exe} not found: run `cargo build --release -p hopper-cli` first")
     count = sys.maxsize if a.mods == "all" else int(a.mods)
     out = pathlib.Path(a.out)
+    if a.compare and pathlib.Path(a.compare).resolve() == (out / "survey.json").resolve():
+        sys.exit("--compare must use a separate file: copy the earlier survey.json before writing a new survey")
     reports = out / "reports"
     reports.mkdir(parents=True, exist_ok=True)
 

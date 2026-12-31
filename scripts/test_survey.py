@@ -224,6 +224,29 @@ class Runs(unittest.TestCase):
         (self.folder / "mods.json").write_text(json.dumps(old))
         self.assertEqual(self.run_survey(), (["a", "b", "c"], True))
 
+    def test_compare_does_not_overwrite_its_baseline(self):
+        self.run_survey()
+        output = self.folder / "survey.json"
+        before = output.read_bytes()
+        readme = self.folder / "README.md"
+        before_readme = readme.read_bytes()
+        # The new summary will disagree with the earlier one.
+        (self.folder / "reports" / "a.json").write_text(json.dumps({"verdict": "needs_a_person"}))
+        for path in (output, self.folder / "reports" / ".." / "survey.json"):
+            with self.subTest(path=path):
+                with self.assertRaisesRegex(SystemExit, "--compare.*copy"):
+                    self.run_survey("--summary-only", "--compare", str(path))
+                self.assertEqual(output.read_bytes(), before)
+                self.assertEqual(readme.read_bytes(), before_readme)
+
+        # The same comparison works after saving the baseline in another file.
+        earlier = self.folder / "earlier.json"
+        earlier.write_bytes(before)
+        self.run_survey("--summary-only", "--compare", str(earlier))
+        self.assertIn("| easy | 3 | 2 |", readme.read_text(encoding="utf-8"))
+        self.assertIn("| hard | 0 | 1 |", readme.read_text(encoding="utf-8"))
+        self.assertEqual(earlier.read_bytes(), before)
+
 
 class Asking(unittest.TestCase):
     def test_lists_every_mod_once(self):
