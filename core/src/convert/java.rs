@@ -2037,7 +2037,7 @@ impl<'a> Translator<'a> {
             "string_literal" => kinds::is_same(t).then(|| t.to_string()),
             "decimal_integer_literal" => {
                 let n = t.trim_end_matches(['L', 'l']).replace('_', "");
-                Some(if n.parse::<i32>().is_ok() { n } else { format!("{n}i64") })
+                Some(if !t.ends_with(['L', 'l']) && n.parse::<i32>().is_ok() { n } else { format!("{n}i64") })
             }
             // Java's int wraps `0xFFFFFFFF` round to -1, and so does the port's.
             "hex_integer_literal" => Some(match hex(t) {
@@ -2047,7 +2047,7 @@ impl<'a> Translator<'a> {
                     let inside = e.parent().is_some_and(|p| matches!(p.kind(), "binary_expression" | "unary_expression"));
                     if inside { format!("({cast})") } else { cast }
                 }
-                (n, true, true) => format!("{n}i64"),
+                (n, _, true) => format!("{n}i64"),
                 (n, false, _) => n,
             }),
             "decimal_floating_point_literal" => {
@@ -2127,7 +2127,11 @@ impl<'a> Translator<'a> {
             },
             "parenthesized_expression" => self.wide(*named(e).first()?),
             // The `2147483648` behind a `-` makes no `long` of it.
-            "unary_expression" if state::whole(e, self.frame.src, 8).is_some_and(|n| n.value == i64::from(i32::MIN)) => None,
+            "unary_expression"
+                if state::whole(e, self.frame.src, 8).is_some_and(|n| !n.long && n.value == i64::from(i32::MIN)) =>
+            {
+                None
+            }
             "unary_expression" => child("operand"),
             "ternary_expression" => both(child("consequence"), child("alternative")),
             "binary_expression" => match self.t(e.child_by_field_name("operator")?) {

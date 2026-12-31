@@ -1150,6 +1150,17 @@ fn an_else_if_that_never_holds_closes_the_if() {
 }
 
 #[test]
+fn a_small_long_literal_stays_long() {
+    let c = run(&in_block(
+        r#"long n = 2147483647L; long hex = 0x7fffffffl; int ordinary = 3;
+        if (n + 1 > 0 && hex + 1 > ordinary) client.player.sendMessage(Text.literal("ok"), false);"#,
+    ));
+    assert_eq!(lines(&c)[..3], ["let n = 2147483647i64;", "let hex = 0x7fffffffi64;", "let ordinary = 3;"]);
+    assert!(lines(&c)[3].contains("n + 1 > 0 && hex + 1 > (ordinary as i64)"), "{:?}", lines(&c));
+    assert_eq!(c.statements, c.converted);
+}
+
+#[test]
 fn whole_numbers_as_fractions() {
     let c = run(r#"
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -1177,7 +1188,7 @@ class A {
             "    x += 1.0;",
             "    x += 0.5;",
             "    let big = 5000000000i64;",
-            "    while 7.0 / 2.0 > x - 1.0 && ((3 / 2) as f64) < half && big > 10 {",
+            "    while 7.0 / 2.0 > x - 1.0 && ((3 / 2) as f64) < half && big > 10i64 {",
             "        break 'in_tick;",
             "    }",
             "}",
@@ -1954,6 +1965,14 @@ fn the_smallest_int_is_written_as_one_number() {
     assert_eq!(lines.matches("COLOR.store(-2147483648, Relaxed);").count(), 2, "{lines}");
     assert!(lines.contains("BIG.store(-2147483648, Relaxed);"), "{lines}");
     assert!(lines.contains("if COLOR.load(Relaxed) == -2147483648 {"), "{lines}");
+}
+
+#[test]
+fn only_the_long_literal_widens_an_int_compared_with_the_smallest_int() {
+    let (_, lines, _) =
+        tick_of("", "    static int ticks;", "if (ticks == -2147483648L) ticks = 0;\nif (ticks == -2147483648) ticks = 0;", &[]);
+    assert!(lines.contains("if (TICKS.load(Relaxed) as i64) == -2147483648i64 {"), "{lines}");
+    assert!(lines.contains("if TICKS.load(Relaxed) == -2147483648 {"), "{lines}");
 }
 
 #[test]
