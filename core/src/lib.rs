@@ -447,7 +447,8 @@ struct Reading {
     mixin_uses: BTreeSet<(String, String)>,
     /// The classes with a name of one or two letters.
     short_names: usize,
-    neoforge_dist: Option<Vec<String>>,
+    /// The environment each NeoForge mod's entrypoints together say it runs on.
+    neoforge_dist: BTreeMap<String, &'static str>,
     /// The mods the bundled copies that were read require.
     requires: BTreeSet<String>,
     /// The ids of every bundled mod: needing one isn't needing another mod.
@@ -527,8 +528,16 @@ impl Reading {
         self.works |= class.mixin.is_some() || !class.refs.iter().all(|r| self.own.contains(&r.class) || idle(r));
         self.short_names += usize::from(short(&class.name));
         self.forge_starts |= class.started;
-        if let Some(dist) = &class.neoforge_mod {
-            self.neoforge_dist.get_or_insert_with(|| dist.clone());
+        if let Some((id, dist)) = &class.neoforge_mod {
+            let side = neoforge_environment(dist);
+            self.neoforge_dist
+                .entry(id.clone())
+                .and_modify(|old| {
+                    if *old != side {
+                        *old = "*";
+                    }
+                })
+                .or_insert(side);
         }
         if let Some(m) = &class.mixin {
             self.mixins += 1;
@@ -802,7 +811,7 @@ fn scan_within(library: &Library, jar: &[u8], limits: &Limits) -> Result<Scan, C
     scan.stated_licenses = files.licenses();
     scan.stated_licenses.extend(licenses);
     if meta.loader == meta::Loader::NeoForge {
-        meta.environment = neoforge_environment(neoforge_dist.as_deref().unwrap_or_default()).into();
+        meta.environment = neoforge_dist.get(&meta.id).copied().unwrap_or("*").into();
     }
     scan.loader = meta.loader;
     scan.mod_id = meta.id;
@@ -1879,6 +1888,59 @@ mod tests {
         c.extend([0, 1]);
         c.extend(annotation);
         c
+    }
+
+    /// A class with NeoForge's mod id and optionally a single named physical side.
+    fn neoforge_entrypoint(name: &str, id: &str, dist: Option<&str>) -> Vec<u8> {
+        let utf8 = |s: &str| [&[1u8][..], &(s.len() as u16).to_be_bytes(), s.as_bytes()].concat();
+        let mut c = vec![0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 65, 0, if dist.is_some() { 10 } else { 7 }];
+        c.extend(utf8(name));
+        c.extend([7, 0, 1]);
+        for s in ["RuntimeVisibleAnnotations", "Lnet/neoforged/fml/common/Mod;", "value", id] {
+            c.extend(utf8(s));
+        }
+        if let Some(dist) = dist {
+            for s in ["dist", "Lnet/neoforged/api/distmarker/Dist;", dist] {
+                c.extend(utf8(s));
+            }
+        }
+        let mut annotation = vec![0, 1, 0, 4, 0, if dist.is_some() { 2 } else { 1 }, 0, 5, b's', 0, 6];
+        if dist.is_some() {
+            annotation.extend([0, 7, b'[', 0, 1, b'e', 0, 8, 0, 9]);
+        }
+        c.extend([0, 33, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 3]);
+        c.extend((annotation.len() as u32).to_be_bytes());
+        c.extend(annotation);
+        c
+    }
+
+    #[test]
+    fn combines_neoforge_entrypoint_sides_for_the_mod() {
+        let side = |entries: &[(&str, Vec<u8>)]| {
+            let metadata = (
+                "META-INF/neoforge.mods.toml",
+                neoforge_toml(
+                    "demo",
+                    r#"[[mods]]
+modId = "other"
+version = "1.0"
+"#,
+                ),
+            );
+            let jar = jar(&[&[metadata], entries].concat());
+            scan(&Library::default(), &jar).unwrap().environment
+        };
+        let common = ("demo/Common.class", neoforge_entrypoint("demo/Common", "demo", None));
+        let client = ("demo/Client.class", neoforge_entrypoint("demo/Client", "demo", Some("CLIENT")));
+        let server = ("demo/Server.class", neoforge_entrypoint("demo/Server", "demo", Some("DEDICATED_SERVER")));
+        let other = ("other/Other.class", neoforge_entrypoint("other/Other", "other", Some("DEDICATED_SERVER")));
+        assert_eq!(side(std::slice::from_ref(&client)), "client");
+        assert_eq!(side(std::slice::from_ref(&server)), "server");
+        assert_eq!(side(&[client.clone(), common.clone()]), "*");
+        assert_eq!(side(&[common, client.clone()]), "*");
+        assert_eq!(side(&[client.clone(), server.clone()]), "*");
+        assert_eq!(side(&[server, client.clone()]), "*");
+        assert_eq!(side(&[other, client]), "client");
     }
 
     #[test]
