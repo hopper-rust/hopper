@@ -124,18 +124,32 @@ pub(crate) fn assign_key_ids(
     base: &dyn Fn(&str) -> String,
 ) {
     let mut used: BTreeSet<String> = assigned.values().cloned().collect();
+    let mut collisions = Vec::new();
+    // Give every base id that's still free to its own key before using numbered ids.
+    // Already assigned ids are kept, including those used in converted code.
     for key in keys.into_iter().collect::<BTreeSet<_>>() {
         if assigned.contains_key(&key) {
             continue;
         }
         let first = base(&key);
-        let mut id = first.clone();
-        let mut n = 1;
-        while !used.insert(id.clone()) {
-            n += 1;
-            id = format!("{first}_{n}");
+        if used.insert(first.clone()) {
+            assigned.insert(key, first);
+        } else {
+            collisions.push((key, first));
         }
-        assigned.insert(key, id);
+    }
+    // IDs are never freed, so each base's next suffix can only move forward.
+    let mut next = BTreeMap::new();
+    for (key, first) in collisions {
+        let n = next.entry(first.clone()).or_insert(2);
+        loop {
+            let id = format!("{first}_{n}");
+            *n += 1;
+            if used.insert(id.clone()) {
+                assigned.insert(key, id);
+                break;
+            }
+        }
     }
 }
 
@@ -1719,7 +1733,34 @@ mod tests {
             let ids: Vec<_> = lib.lines().filter_map(|l| l.split_once("KeyRegistration::new(\"")?.1.split('"').next()).collect();
             assert_eq!(ids.len(), 3, "{lib}");
             assert_eq!(ids.into_iter().collect::<BTreeSet<_>>().len(), 3, "{lib}");
+            assert!(
+                lib.contains(
+                    "KeyRegistration::new(\"open_screen_2\", \"key.keyboard.unknown\").label(\"key.keys.open_screen_2\")"
+                ),
+                "{lib}"
+            );
         }
+    }
+
+    #[test]
+    fn audit_h11_many_colliding_keys_keep_their_own_base_ids() {
+        let mut assigned = BTreeMap::from([
+            ("key.old.open".to_string(), "open".to_string()),
+            ("key.old.open_2".to_string(), "open_2".to_string()),
+        ]);
+        let keys = (0..10_000).map(|i| format!("key.m{i}.open")).chain([
+            "key.z.open_3".to_string(),
+            "key.old.open".to_string(),
+            "key.old.open_2".to_string(),
+        ]);
+        assign_key_ids(keys, &mut assigned, &key_id);
+        assert_eq!(assigned["key.old.open"], "open");
+        assert_eq!(assigned["key.old.open_2"], "open_2");
+        assert_eq!(assigned["key.z.open_3"], "open_3");
+        let ids: BTreeSet<_> = assigned.values().map(String::as_str).collect();
+        assert_eq!(assigned.len(), 10_003);
+        assert_eq!(ids.len(), assigned.len());
+        assert!(ids.contains("open_10003"));
     }
 
     #[test]
