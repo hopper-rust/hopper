@@ -33,7 +33,7 @@ Hopper will eventually turn a link into a finished mod by itself, for small, sim
 ## All the time
 
 - **Grow the library.** Every *hard* report lists names Hopper doesn't know yet: each one is a small library entry anyone can add.
-- **Missing Horizon APIs.** Some things mods do have no Horizon API yet (placing a rider on its vehicle, changing how far away an entity is drawn or how long a lead stretches). We ask Horizon for them and update the library when they land.
+- **Missing Horizon APIs.** Some things mods do have no Horizon API yet (placing a rider on its vehicle, changing how far away an entity is drawn or how a lead pulls). We ask Horizon for them and update the library when they land.
 
 ## Maybe later
 
