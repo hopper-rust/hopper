@@ -1303,6 +1303,46 @@ mod tests {
     }
 
     #[test]
+    fn a_mod_with_only_sound_definitions_keeps_its_original_jar() {
+        // An alias to a vanilla sound event doesn't need any other files or code in this jar.
+        let sounds = (
+            "assets/demo/sounds.json",
+            br#"{"ping":{"sounds":[{"name":"minecraft:block.note_block.pling","type":"event"}]}}"#.to_vec(),
+        );
+        let input = jar(&[("fabric.mod.json", mod_json("demo", None)), sounds]);
+        let slim = mod_page::slim(Cursor::new(&input)).unwrap();
+        let hash = "0a".repeat(64);
+        for jar in [&input, &slim] {
+            let library = Library::default();
+            let report = check(&library, "MIT", Some(jar)).unwrap();
+            assert_eq!(report.verdict, Overall::FullyPortable);
+            assert_eq!(report.sunrise.unwrap().verdict, Overall::FullyPortable);
+            assert!(report.scan.unwrap().other_files.is_empty());
+            for target in Target::ALL {
+                let source = generate::Source {
+                    title: "Demo",
+                    url: "",
+                    license: "MIT",
+                    converted: None,
+                    unconverted: None,
+                    source_code: None,
+                    build: builds::newest(target),
+                    sha512: Some(&hash),
+                    private: false,
+                };
+                let project = generate::generate(&library, &source, jar).unwrap();
+                let file = format!("{}-mod.toml", target.id());
+                let bytes = &project.files.iter().find(|(name, _)| *name == file).unwrap().1;
+                let manifest: toml::Value = toml::from_str(std::str::from_utf8(bytes).unwrap()).unwrap();
+                let original = &manifest["jar"][0];
+                assert_eq!(original["id"].as_str(), Some("demo"));
+                assert_eq!(original["sha512"].as_str(), Some(hash.as_str()));
+                assert!(!project.files.iter().any(|(name, _)| name == "assets/demo/sounds.json"));
+            }
+        }
+    }
+
+    #[test]
     fn names_from_before_26_1_are_left_out_or_stop_the_check() {
         let calling = |owners: &[&str]| {
             let names: Vec<String> = (0..owners.len()).map(|i| format!("demo/A{i}")).collect();
