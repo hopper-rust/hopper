@@ -8,7 +8,7 @@ Hopper's checker run on the 100 most downloaded Fabric and NeoForge client mods 
 | --- | --- |
 | partial | 38 |
 | hard | 29 |
-| can't port (license) | 26 |
+| can't port | 26 |
 | easy | 7 |
 
 ## Before and after (since 2026-11-29)
@@ -18,7 +18,7 @@ Hopper's checker run on the 100 most downloaded Fabric and NeoForge client mods 
 | easy | 0 | 7 |
 | partial | 5 | 38 |
 | hard | 69 | 29 |
-| can't port (license) | 26 | 26 |
+| can't port | 26 | 26 |
 
 Mods whose verdict changed:
 
@@ -248,41 +248,41 @@ Mods the library doesn't map yet, by their id and how many mods can't run withou
 
 | Mod | Downloads | Loader | Verdict | Unknown names |
 | --- | --- | --- | --- | --- |
-| [Sodium](https://modrinth.com/mod/sodium) | 268,886,243 |  | can't port (license) | 0 |
+| [Sodium](https://modrinth.com/mod/sodium) | 268,886,243 |  | can't port | 0 |
 | [Iris Shaders](https://modrinth.com/mod/iris) | 205,187,359 | fabric | hard | 366 |
-| [Entity Culling](https://modrinth.com/mod/entityculling) | 202,906,016 |  | can't port (license) | 0 |
+| [Entity Culling](https://modrinth.com/mod/entityculling) | 202,906,016 |  | can't port | 0 |
 | [Mod Menu](https://modrinth.com/mod/modmenu) | 171,773,327 | fabric | hard | 94 |
 | [ImmediatelyFast](https://modrinth.com/mod/immediatelyfast) | 147,459,526 | fabric | hard | 73 |
-| [Xaero's Minimap](https://modrinth.com/mod/xaeros-minimap) | 126,162,051 |  | can't port (license) | 0 |
+| [Xaero's Minimap](https://modrinth.com/mod/xaeros-minimap) | 126,162,051 |  | can't port | 0 |
 | [[ETF] Entity Texture Features](https://modrinth.com/mod/entitytexturefeatures) | 118,073,252 | fabric | hard | 113 |
 | [Sodium Extra](https://modrinth.com/mod/sodium-extra) | 114,178,582 | fabric | hard | 77 |
 | [[EMF] Entity Model Features](https://modrinth.com/mod/entity-model-features) | 111,883,400 | fabric | hard | 95 |
-| [Xaero's World Map](https://modrinth.com/mod/xaeros-world-map) | 110,943,806 |  | can't port (license) | 0 |
-| [Not Enough Animations](https://modrinth.com/mod/not-enough-animations) | 99,208,795 |  | can't port (license) | 0 |
+| [Xaero's World Map](https://modrinth.com/mod/xaeros-world-map) | 110,943,806 |  | can't port | 0 |
+| [Not Enough Animations](https://modrinth.com/mod/not-enough-animations) | 99,208,795 |  | can't port | 0 |
 | [Reese's Sodium Options](https://modrinth.com/mod/reeses-sodium-options) | 93,510,310 | fabric | hard | 8 |
-| [3D Skin Layers](https://modrinth.com/mod/3dskinlayers) | 89,257,574 |  | can't port (license) | 0 |
+| [3D Skin Layers](https://modrinth.com/mod/3dskinlayers) | 89,257,574 |  | can't port | 0 |
 | [VeinMiner Hotkey](https://modrinth.com/mod/veinminer-client) | 87,655,684 | fabric | partial | 10 |
 | [Continuity](https://modrinth.com/mod/continuity) | 83,986,353 | fabric | partial | 48 |
 | [Geckolib](https://modrinth.com/mod/geckolib) | 82,684,543 | fabric | hard | 65 |
 | [More Culling](https://modrinth.com/mod/moreculling) | 80,777,060 | fabric | partial | 78 |
 | [Zoomify (Zoom)](https://modrinth.com/mod/zoomify) | 77,030,206 | fabric | partial | 26 |
 | [Dynamic FPS](https://modrinth.com/mod/dynamic-fps) | 76,538,141 | fabric | hard | 14 |
-| [FancyMenu](https://modrinth.com/mod/fancymenu) | 72,995,618 |  | can't port (license) | 0 |
+| [FancyMenu](https://modrinth.com/mod/fancymenu) | 72,995,618 |  | can't port | 0 |
 | [Mouse Tweaks](https://modrinth.com/mod/mouse-tweaks) | 68,491,560 | fabric | easy | 4 |
-| [LambDynamicLights - Dynamic Lights](https://modrinth.com/mod/lambdynamiclights) | 67,733,972 |  | can't port (license) | 0 |
+| [LambDynamicLights - Dynamic Lights](https://modrinth.com/mod/lambdynamiclights) | 67,733,972 |  | can't port | 0 |
 | [Sound Physics Remastered](https://modrinth.com/mod/sound-physics-remastered) | 59,802,416 | fabric | partial | 20 |
 | [CreativeCore](https://modrinth.com/mod/creativecore) | 58,508,695 | fabric | hard | 70 |
 | [Chat Heads](https://modrinth.com/mod/chat-heads) | 55,733,847 | fabric | hard | 29 |
 | [Melody](https://modrinth.com/mod/melody) | 55,712,073 | fabric | partial | 5 |
 | [BadOptimizations](https://modrinth.com/mod/badoptimizations) | 51,727,395 | fabric | partial | 21 |
-| [Essential Mod](https://modrinth.com/mod/essential) | 51,542,482 |  | can't port (license) | 0 |
+| [Essential Mod](https://modrinth.com/mod/essential) | 51,542,482 |  | can't port | 0 |
 | [Language Reload](https://modrinth.com/mod/language-reload) | 46,526,847 | fabric | partial | 29 |
 | [Searchables](https://modrinth.com/mod/searchables) | 45,336,678 | fabric | easy | 0 |
 | [Controlling](https://modrinth.com/mod/controlling) | 45,212,623 | fabric | partial | 8 |
 | [Shulker Box Tooltip](https://modrinth.com/mod/shulkerboxtooltip) | 43,873,287 | fabric | partial | 54 |
 | [Inventory Profiles Next](https://modrinth.com/mod/inventory-profiles-next) | 43,871,996 | fabric | partial | 41 |
 | [AmbientSounds](https://modrinth.com/mod/ambientsounds) | 42,998,632 | fabric | partial | 12 |
-| [Presence Footsteps](https://modrinth.com/mod/presence-footsteps) | 42,909,947 |  | can't port (license) | 0 |
+| [Presence Footsteps](https://modrinth.com/mod/presence-footsteps) | 42,909,947 |  | can't port | 0 |
 | [Enchantment Descriptions](https://modrinth.com/mod/enchantment-descriptions) | 41,796,724 | fabric | partial | 0 |
 | [MaLiLib](https://modrinth.com/mod/malilib) | 41,484,891 | fabric | hard | 190 |
 | [libIPN](https://modrinth.com/mod/libipn) | 38,338,869 | fabric | partial | 48 |
@@ -296,7 +296,7 @@ Mods the library doesn't map yet, by their id and how many mods can't run withou
 | [Litematica](https://modrinth.com/mod/litematica) | 29,851,741 | fabric | hard | 195 |
 | [OptiGUI](https://modrinth.com/mod/optigui) | 29,211,059 | fabric | partial | 23 |
 | [Falling Leaves](https://modrinth.com/mod/fallingleaves) | 29,152,818 | fabric | partial | 25 |
-| [Better Advancements](https://modrinth.com/mod/better-advancements) | 28,948,847 |  | can't port (license) | 0 |
+| [Better Advancements](https://modrinth.com/mod/better-advancements) | 28,948,847 |  | can't port | 0 |
 | [Puzzle](https://modrinth.com/mod/puzzle) | 28,641,961 | fabric | partial | 13 |
 | [Fast IP Ping](https://modrinth.com/mod/fast-ip-ping) | 27,789,481 | fabric | partial | 1 |
 | [Sodium Shadowy Path Blocks (SSPB)](https://modrinth.com/mod/sodium-shadowy-path-blocks) | 27,280,379 | fabric | partial | 3 |
@@ -308,43 +308,43 @@ Mods the library doesn't map yet, by their id and how many mods can't run withou
 | [Chat Animation [Smooth Chat]](https://modrinth.com/mod/chatanimation) | 25,833,115 | fabric | partial | 0 |
 | [Capes](https://modrinth.com/mod/capes) | 25,679,595 | fabric | hard | 14 |
 | [Your Options Shall Be Respected (YOSBR)](https://modrinth.com/mod/yosbr) | 25,507,048 | fabric | hard | 0 |
-| [Physics Mod](https://modrinth.com/mod/physicsmod) | 25,237,342 |  | can't port (license) | 0 |
+| [Physics Mod](https://modrinth.com/mod/physicsmod) | 25,237,342 |  | can't port | 0 |
 | [Freecam](https://modrinth.com/mod/freecam) | 24,604,160 | fabric | partial | 20 |
-| [Drippy Loading Screen](https://modrinth.com/mod/drippy-loading-screen) | 24,564,573 |  | can't port (license) | 0 |
+| [Drippy Loading Screen](https://modrinth.com/mod/drippy-loading-screen) | 24,564,573 |  | can't port | 0 |
 | [Particle Rain](https://modrinth.com/mod/particle-rain) | 24,403,581 | fabric | partial | 40 |
 | [Modern UI](https://modrinth.com/mod/modern-ui) | 23,668,822 | fabric | hard | 100 |
-| [Crash Assistant](https://modrinth.com/mod/crash-assistant) | 23,441,222 |  | can't port (license) | 0 |
+| [Crash Assistant](https://modrinth.com/mod/crash-assistant) | 23,441,222 |  | can't port | 0 |
 | [Dynamic Crosshair](https://modrinth.com/mod/dynamiccrosshair) | 23,028,762 | fabric | hard | 125 |
 | [Bobby](https://modrinth.com/mod/bobby) | 22,782,731 | fabric | partial | 39 |
 | [Sodium Options API](https://modrinth.com/mod/sodium-options-api) | 22,266,645 | fabric | partial | 0 |
-| [Better Statistics Screen](https://modrinth.com/mod/better-stats) | 21,581,947 |  | can't port (license) | 0 |
+| [Better Statistics Screen](https://modrinth.com/mod/better-stats) | 21,581,947 |  | can't port | 0 |
 | [Sodium Dynamic Lights](https://modrinth.com/mod/sodium-dynamic-lights) | 21,212,000 | fabric | partial | 16 |
-| [Yeetus Experimentus](https://modrinth.com/mod/yeetus-experimentus) | 21,107,982 |  | can't port (license) | 0 |
+| [Yeetus Experimentus](https://modrinth.com/mod/yeetus-experimentus) | 21,107,982 |  | can't port | 0 |
 | [Polytone](https://modrinth.com/mod/polytone) | 20,972,500 | fabric | hard | 241 |
-| [Sounds](https://modrinth.com/mod/sound) | 20,857,771 |  | can't port (license) | 0 |
+| [Sounds](https://modrinth.com/mod/sound) | 20,857,771 |  | can't port | 0 |
 | [Particle Core](https://modrinth.com/mod/particle-core) | 20,708,168 | fabric | partial | 16 |
 | [Ixeris](https://modrinth.com/mod/ixeris) | 20,464,329 | fabric | hard | 300 |
 | [Fabrishot](https://modrinth.com/mod/fabrishot) | 20,449,777 | fabric | hard | 1 |
-| [(Sodium) Chloride](https://modrinth.com/mod/chloride) | 20,217,832 |  | can't port (license) | 0 |
-| [Default Options](https://modrinth.com/mod/default-options) | 20,193,114 |  | can't port (license) | 0 |
-| [Wavey Capes](https://modrinth.com/mod/wavey-capes) | 20,186,111 |  | can't port (license) | 0 |
+| [(Sodium) Chloride](https://modrinth.com/mod/chloride) | 20,217,832 |  | can't port | 0 |
+| [Default Options](https://modrinth.com/mod/default-options) | 20,193,114 |  | can't port | 0 |
+| [Wavey Capes](https://modrinth.com/mod/wavey-capes) | 20,186,111 |  | can't port | 0 |
 | [ReplayMod](https://modrinth.com/mod/replaymod) | 19,990,923 | fabric | hard | 158 |
 | [Cut Through](https://modrinth.com/mod/cut-through) | 19,974,893 | fabric | partial | 0 |
 | [BetterGrassify](https://modrinth.com/mod/bettergrassify) | 19,911,618 | fabric | partial | 19 |
 | [Paginated Advancements & Custom Frames](https://modrinth.com/mod/paginatedadvancements) | 19,784,615 | neoforge | partial | 15 |
-| [Prism](https://modrinth.com/mod/prism-lib) | 19,598,025 |  | can't port (license) | 0 |
+| [Prism](https://modrinth.com/mod/prism-lib) | 19,598,025 |  | can't port | 0 |
 | [Main Menu Credits](https://modrinth.com/mod/main-menu-credits) | 19,325,557 | fabric | easy | 1 |
-| [Advancement Plaques](https://modrinth.com/mod/advancement-plaques) | 19,217,913 |  | can't port (license) | 0 |
+| [Advancement Plaques](https://modrinth.com/mod/advancement-plaques) | 19,217,913 |  | can't port | 0 |
 | [I18nUpdateMod](https://modrinth.com/mod/i18nupdatemod) | 18,761,624 | fabric | hard | 1 |
-| [Item Highlighter](https://modrinth.com/mod/item-highlighter) | 18,510,701 |  | can't port (license) | 0 |
+| [Item Highlighter](https://modrinth.com/mod/item-highlighter) | 18,510,701 |  | can't port | 0 |
 | [InvMove](https://modrinth.com/mod/invmove) | 18,356,405 | fabric | partial | 30 |
 | [Pick Up Notifier](https://modrinth.com/mod/pick-up-notifier) | 17,324,454 | fabric | partial | 10 |
-| [Fusion (Connected Textures)](https://modrinth.com/mod/fusion-connected-textures) | 17,318,440 |  | can't port (license) | 0 |
+| [Fusion (Connected Textures)](https://modrinth.com/mod/fusion-connected-textures) | 17,318,440 |  | can't port | 0 |
 | [Skyboxify](https://modrinth.com/mod/skyboxify) | 17,181,590 | fabric | hard | 8 |
 | [JustEnoughCharacters](https://modrinth.com/mod/justenoughcharacters) | 16,932,488 | fabric | partial | 1 |
-| [BisectHosting Server Integration Menu](https://modrinth.com/mod/bisect-mod) | 16,361,450 |  | can't port (license) | 0 |
+| [BisectHosting Server Integration Menu](https://modrinth.com/mod/bisect-mod) | 16,361,450 |  | can't port | 0 |
 | [ukulib](https://modrinth.com/mod/ukulib) | 16,347,935 | fabric | partial | 10 |
-| [Durability Tooltip](https://modrinth.com/mod/durability-tooltip) | 15,908,117 |  | can't port (license) | 0 |
+| [Durability Tooltip](https://modrinth.com/mod/durability-tooltip) | 15,908,117 |  | can't port | 0 |
 | [Gamma Utils (Fullbright)](https://modrinth.com/mod/gamma-utils) | 15,571,482 | fabric | easy | 6 |
 | [First-person Model](https://modrinth.com/mod/first-person-model) | 15,528,089 | fabric | partial | 9 |
 | [IMBlocker](https://modrinth.com/mod/imblocker-original) | 15,520,460 | fabric | partial | 21 |

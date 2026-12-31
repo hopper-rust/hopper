@@ -495,7 +495,7 @@ def main():
     }
     write_whole(out / "survey.json", json.dumps(summary, indent=1))
 
-    names = {"fully_portable": "fully portable with Hopper", "easy": "easy", "partial": "partial", "needs_a_person": "hard", "cant_port": "can't port (license)", "error": "error"}
+    names = {"fully_portable": "fully portable with Hopper", "easy": "easy", "partial": "partial", "needs_a_person": "hard", "cant_port": "can't port", "error": "error"}
     lines = [
         "# Library survey",
         "",
