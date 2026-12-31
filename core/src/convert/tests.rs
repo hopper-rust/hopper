@@ -231,6 +231,34 @@ class E {
 }
 
 #[test]
+fn a_quoted_command_argument_is_not_a_word() {
+    let c = run(r#"
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
+import com.mojang.brigadier.arguments.StringArgumentType;
+class E {
+    void init() {
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
+            dispatcher.register(ClientCommands.literal("say").then(ClientCommands.argument("message", StringArgumentType.string())
+                .executes(ctx -> { ctx.getSource().sendFeedback(Component.literal(StringArgumentType.getString(ctx, "message"))); return 1; })));
+            dispatcher.register(ClientCommands.literal("word").then(ClientCommands.argument("message", StringArgumentType.word())
+                .executes(ctx -> { ctx.getSource().sendFeedback(Component.literal(StringArgumentType.getString(ctx, "message"))); return 1; })));
+        });
+    }
+}"#);
+    let registration = &c.hooks["register_client_commands"][0].lines;
+    assert!(registration.iter().any(|l| l.starts_with("// TODO (Java):") && l.contains("StringArgumentType.string()")));
+    assert!(registration.iter().all(|l| l.starts_with("//") || !l.contains("say")));
+    assert!(registration.iter().any(|l| l == "event.commands.push(Command::new(\"word <message:word>\"));"));
+    let run = c.hooks["command"][0].lines.join("\n");
+    assert!(!run.contains("say") && run.contains(r#"if let ["word", message]"#), "{run}");
+    let sunrise = &c.sunrise["register_client_commands"][0].lines;
+    assert!(sunrise.iter().all(|l| l.starts_with("//") || !l.contains("say")));
+    assert!(sunrise.iter().any(|l| l.contains("Command::new(\"word <message:word>\")")));
+    assert!(c.statements > c.converted);
+}
+
+#[test]
 fn join_and_leave() {
     let c = run(r#"
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;

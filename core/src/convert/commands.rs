@@ -56,7 +56,10 @@ fn kind(arg_type: &str) -> Option<&'static str> {
     let call = arg_type.rsplit('.').next()?.split('(').next()?;
     Some(match call {
         "integer" | "longArg" => "integer",
-        "word" | "string" => "word",
+        "word" => "word",
+        // Brigadier's string() accepts quoted strings, unlike word(). There is no
+        // matching argument rule here, so this value is only used to keep it Java.
+        "string" => "quoted",
         "greedyString" => "text",
         "bool" => "boolean",
         "doubleArg" | "floatArg" => "number",
@@ -233,6 +236,14 @@ pub(super) fn commands<'a>(of: Mod<'a>, body: Node<'a>, finder: &Finder<'a>, roo
         if *room == 0 || parts.len() > MAX_PARTS {
             out.run.push(LEFT_OUT.into());
             out.sunrise.push(LEFT_OUT.into());
+            continue;
+        }
+        if parts.iter().any(|p| matches!(p, Part::Arg { kind: "quoted", .. })) {
+            let lines: Vec<_> = text(executes, src).lines().map(|line| format!("// TODO (Java): {}", line.trim())).collect();
+            *room = room.saturating_sub(code_size(&lines));
+            out.register.extend(lines.iter().cloned());
+            out.sunrise.extend(lines);
+            out.written.kept.push((finder.file, executes.byte_range()));
             continue;
         }
         let order = tried.order(&parts);
