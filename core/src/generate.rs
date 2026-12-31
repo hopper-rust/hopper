@@ -383,18 +383,6 @@ fn horizon_id(fabric_id: &str) -> String {
     if id.is_empty() { "ported_mod".into() } else { id }
 }
 
-fn pascal(id: &str) -> String {
-    let s: String = id
-        .split('_')
-        .filter(|p| !p.is_empty())
-        .map(|p| {
-            let mut c = p.chars();
-            c.next().map(|f| f.to_ascii_uppercase().to_string() + c.as_str()).unwrap_or_default()
-        })
-        .collect();
-    if s.starts_with(|c: char| c.is_ascii_digit()) { format!("Mod{s}") } else { s }
-}
-
 /// A TOML basic string.
 pub(crate) fn toml_str(s: &str) -> String {
     let mut out = String::from("\"");
@@ -1063,7 +1051,8 @@ fn lib_rs(
     let _ = writeln!(s, "pub const ID: &str = {};", toml_str(id));
     let after_id = s.len();
     s.push('\n');
-    let ty = pascal(id);
+    // A mod id can be a Rust keyword or the name of an imported API type.
+    let ty = "HopperPort";
     let _ = writeln!(s, "#[derive(Default)]\nstruct {ty};\n");
     let _ = writeln!(s, "#[mod_api::{}_mod]\nimpl Hooks for {ty} {{", build.target.id());
 
@@ -1537,8 +1526,6 @@ mod tests {
         assert_eq!(horizon_id("command-keys"), "command_keys");
         assert_eq!(horizon_id("MyMod"), "mymod");
         assert_eq!(horizon_id("--"), "ported_mod");
-        assert_eq!(pascal("command_keys"), "CommandKeys");
-        assert_eq!(pascal("3d_skin"), "Mod3dSkin");
     }
 
     #[test]
@@ -1563,6 +1550,34 @@ mod tests {
         z.start_file("fabric.mod.json", o).unwrap();
         write!(z, r#"{{"id":"keys","name":"{name}","environment":"client"}}"#).unwrap();
         z.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn audit_h10_mod_ids_do_not_name_rust_types() {
+        use std::io::Write;
+        for id in ["self", "hooks", "registrar"] {
+            let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            z.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default()).unwrap();
+            write!(z, r#"{{"id":"{id}","name":"Demo","environment":"client"}}"#).unwrap();
+            let jar = z.finish().unwrap().into_inner();
+            for target in Target::ALL {
+                let source = Source {
+                    title: "Demo",
+                    url: "",
+                    license: "MIT",
+                    converted: None,
+                    unconverted: None,
+                    source_code: None,
+                    build: builds::newest(target),
+                    sha512: None,
+                    private: false,
+                };
+                let project = generate(&Library::default(), &source, &jar).unwrap();
+                let lib = String::from_utf8_lossy(&project.files.iter().find(|(path, _)| path == "src/lib.rs").unwrap().1);
+                assert_eq!(project.id, id);
+                assert!(lib.contains("struct HopperPort;") && lib.contains("impl Hooks for HopperPort"), "{lib}");
+            }
+        }
     }
 
     #[test]
@@ -2007,8 +2022,8 @@ mod tests {
             ];
             assert_eq!(methods, expected, "{lib}");
             // The SDK wants a block's part of a block entity's too.
-            assert!(lib.contains(&format!("#[mod_api::{id}_part]\nimpl BlockPart for KeysBlockEntityPart {{}}")), "{lib}");
-            assert!(lib.contains("attach `KeysBlockPart` (below) to each block it is for: r.block_part(...)"), "{lib}");
+            assert!(lib.contains(&format!("#[mod_api::{id}_part]\nimpl BlockPart for HopperPortBlockEntityPart {{}}")), "{lib}");
+            assert!(lib.contains("attach `HopperPortBlockPart` (below) to each block it is for: r.block_part(...)"), "{lib}");
             // They return an answer, unlike most hooks: none, so the game does what it did.
             assert!(lib.contains(") -> Option<InteractionResult> {\n        None\n    }"), "{lib}");
             assert!(!lib.contains("Option, ") && !lib.contains("mod_api ::"), "{lib}");
