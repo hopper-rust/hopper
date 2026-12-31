@@ -1690,6 +1690,14 @@ fn the_smallest_int_is_written_as_one_number() {
 }
 
 #[test]
+fn only_the_long_literal_widens_an_int_compared_with_the_smallest_int() {
+    let (_, lines, _) =
+        tick_of("", "    static int ticks;", "if (ticks == -2147483648L) ticks = 0;\nif (ticks == -2147483648) ticks = 0;", &[]);
+    assert!(lines.contains("if (TICKS.load(Relaxed) as i64) == -2147483648i64 {"), "{lines}");
+    assert!(lines.contains("if TICKS.load(Relaxed) == -2147483648 {"), "{lines}");
+}
+
+#[test]
 fn a_hex_that_is_the_smallest_int_is_worked_out() {
     let members = "    static final int LOW = -0x80000000;\n    static int color;";
     let code = "color = -0x80000000;\ncolor = LOW;\ncolor = -(-0x80000000);";
