@@ -28,9 +28,9 @@ pub struct ClassInfo {
     pub annotated: Vec<String>,
     /// Set when the class carries `@Mixin`.
     pub mixin: Option<MixinInfo>,
-    /// Set when the class carries NeoForge's `@Mod`: the sides its `dist` names (`CLIENT`,
-    /// `DEDICATED_SERVER`), empty for both.
-    pub neoforge_mod: Option<Vec<String>>,
+    /// Set when the class carries NeoForge's `@Mod`: its mod id and the sides its `dist` names
+    /// (`CLIENT`, `DEDICATED_SERVER`), empty sides for both.
+    pub neoforge_mod: Option<(String, Vec<String>)>,
     /// Whether NeoForge or Forge itself starts the class, because of an annotation (see [`STARTED`]).
     pub started: bool,
     /// Whether another mod starts the class, when it is there, because of an annotation (see [`PLUGINS`]).
@@ -327,8 +327,10 @@ pub(crate) fn parse(data: &[u8], limits: &Limits) -> Result<ClassInfo, ParseErro
             targets.sort();
             targets.dedup();
             info.mixin = Some(MixinInfo { targets, methods: Vec::new() });
-        } else if a.ty == NEOFORGE_MOD {
-            info.neoforge_mod = Some(a.strings("dist"));
+        } else if a.ty == NEOFORGE_MOD
+            && let Some(id) = a.strings("value").into_iter().next()
+        {
+            info.neoforge_mod = Some((id, a.strings("dist")));
         }
     }
     if let Some(m) = &mut info.mixin {
