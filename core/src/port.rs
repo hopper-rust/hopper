@@ -452,6 +452,21 @@ mod tests {
     }
 
     #[test]
+    fn audit_h12_private_manifest_does_not_copy_description() {
+        let description = "Original prose that the private port must not copy.";
+        let jar = jar(("fabric.mod.json", &format!(r#"{{"id":"demo","name":"Demo","description":"{description}"}}"#)), &[]);
+        for target in Target::ALL {
+            let build = builds::newest(target);
+            let private = made_for(typed("LicenseRef-Custom"), &jar, build, true).unwrap();
+            let public = made_for(typed("MIT"), &jar, build, false).unwrap();
+            let manifest = format!("{}-mod.toml", target.id());
+            assert!(!file(&private, &manifest).unwrap().contains(description));
+            assert!(!file(&private, "PORTING.md").unwrap().contains(description));
+            assert!(file(&public, &manifest).unwrap().contains(description));
+        }
+    }
+
+    #[test]
     fn a_jar_that_says_it_is_closed_is_refused_whatever_was_typed() {
         let neoforge = "license=\"All Rights Reserved\"\n[[mods]]\nmodId=\"demo\"\ndisplayName=\"Demo\"\n";
         let closed = [
