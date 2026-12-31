@@ -5,9 +5,9 @@ member = "addValidBlock"
 aliases = ["net.minecraft.world.level.block.entity.BlockEntityType#getValidBlocks"]
 
 [to]
-api = "Registrar::block_entity_type"
+hook = "block_entity_type_add_blocks"
 
 [info]
 status = "partial"
-notes = "Name every block in the type's own list, in r.block_entity_type. A block can't be added to a vanilla type."
+notes = "For a type of your own, name every block in its list, in r.block_entity_type. For a vanilla type or another mod's, call event.modify(kind, &[block]) in block_entity_type_add_blocks, which runs once before a world loads. It lets a block entity of that type stay on your block, but doesn't make one: copy the vanilla block (Block::new(id, \"minecraft:barrel\")) for that. The block has to be of the same kind as the type's own blocks, or the start fails. For getValidBlocks: a type's blocks aren't listed."
 since_api = "0.2"
