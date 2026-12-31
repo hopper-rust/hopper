@@ -2,13 +2,14 @@
 loader = "fabric"
 class = "net.minecraft.world.level.levelgen.structure.pools.JigsawPlacement"
 member = "addPieces"
+aliases = ["net.minecraft.world.level.levelgen.structure.pools.JigsawPlacement"]
 
 [to]
-api = "mod_api::StructurePlacementType"
+api = "GenerationContext::assemble_jigsaw"
 
 [info]
 status = "partial"
-notes = "Let the game do it: write your structure as a data file with \"type\": \"minecraft:jigsaw\", with start_pool, size, start_height and max_distance_from_center. A mod can't call it with values of its own, or change how the pieces are joined. For a check of your own on where it starts, use a placement type (r.register_structure_placement_type)."
+notes = "In a structure type of your own, call context.assemble_jigsaw(&settings) in find_generation_point: JigsawSettings::new(start_pool, position, max_depth), then set start_jigsaw, project_to, max_distance, aliases, padding and the rest. It adds the pieces to your start and returns its position, or None. If you need no code, write a structure file with \"type\": \"minecraft:jigsaw\". How the pieces are joined can't be changed."
 since_api = "0.2"
 
 [sunrise]
