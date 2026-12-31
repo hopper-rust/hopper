@@ -6,11 +6,18 @@ use crate::generate::toml_str;
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
-/// The folder of such a file in a jar: `assets/demo/textures`, `data/demo/recipe`. None for other files.
+/// The resource folder of such a file in a jar: `assets/demo/textures`, `data/demo/recipe`.
+/// `assets/demo/sounds.json` counts with the `sounds` folder, though it sits next to it.
+/// None for other files.
 pub(crate) fn folder(name: &str) -> Option<String> {
     let mut parts = name.split('/');
-    let (top, namespace, kind) = (parts.next()?, parts.next()?, parts.next()?);
-    parts.next()?;
+    let (top, namespace, mut kind) = (parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_none() {
+        if (top, kind) != ("assets", "sounds.json") {
+            return None;
+        }
+        kind = "sounds";
+    }
     let plain = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.-".contains(&b));
     let content = matches!(top, "assets" | "data") && plain(namespace) && plain(kind);
     content.then(|| format!("{top}/{namespace}/{kind}"))
@@ -267,6 +274,14 @@ mod tests {
         assert!(for_others(read.into_iter().chain(both)).is_empty());
         assert_eq!(for_others(["data/demo/recipes/a.json"].into_iter()), ["data/demo/recipes"]);
         assert_eq!(original(["assets/a\"b/textures/a.png", "assets/demo/", "data/demo"].into_iter(), true, newest), None);
+
+        // Sound definitions sit next to the folders, not inside them. Other namespace-root files, such as
+        // mod icons, are not game data just because of their location.
+        let sounds = ["assets/demo/sounds.json"];
+        assert!(for_others(sounds.into_iter()).is_empty());
+        assert_eq!(original(sounds.into_iter(), true, newest).unwrap().take.unwrap(), ["assets/demo"]);
+        let other = ["assets/demo/icon.png", "data/demo/sounds.json", "assets/bad\"id/sounds.json"];
+        assert_eq!(original(other.into_iter(), false, newest), None);
 
         let hash = "0a".repeat(64);
         let manifest = some.manifest("demo", "1.0", &hash).unwrap();
