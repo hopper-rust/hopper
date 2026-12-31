@@ -286,6 +286,20 @@ fn portable(stated: &str) -> bool {
     version.iter().all(|v| v.bytes().all(|b| b.is_ascii_digit()))
 }
 
+fn permissive(id: &str) -> bool {
+    PERMISSIVE.iter().any(|p| p.eq_ignore_ascii_case(id))
+}
+
+/// The ids in a plain AND list of known permissive licenses. Accept spaces, not control
+/// characters that would be changed when writing the license into the starter project.
+fn permissive_and(id: &str) -> Option<Vec<&str>> {
+    let terms: Vec<_> = id.trim().split(' ').filter(|t| !t.is_empty()).collect();
+    let all_open = terms.len() > 1
+        && terms.len() % 2 == 1
+        && terms.iter().enumerate().all(|(i, term)| if i % 2 == 0 { permissive(term) } else { *term == "AND" });
+    all_open.then(|| terms.into_iter().step_by(2).collect())
+}
+
 /// Why a jar that states the license `stated` can't be ported as `typed`, the license someone gave
 /// for it; None when they agree, or the jar states none. Only for being stricter: what a jar states
 /// never allows anything `typed` doesn't.
@@ -300,7 +314,8 @@ pub fn conflict(stated: &str, typed: &str) -> Option<String> {
     }
     let short = without_pointer(stated);
     // A private port of a license Hopper doesn't know: the person read it, and nothing is copied.
-    if check(typed).private || same(short, typed) {
+    let and = permissive_and(typed);
+    if check(typed).private || (and.is_none() && same(short, typed)) {
         return None;
     }
     let parts = parts(short);
@@ -308,10 +323,19 @@ pub fn conflict(stated: &str, typed: &str) -> Option<String> {
     if all.is_empty() || (!portable(short) && !parts.iter().all(|p| portable(p))) {
         return refused();
     }
-    // Of several licenses, `typed` is one, and the others ask for no more than credit.
-    let one = parts.iter().any(|p| same(p, typed));
-    if one && parts.iter().all(|p| same(p, typed) || PERMISSIVE.iter().any(|known| same(p, known))) {
-        return None;
+    if let Some(terms) = and {
+        // For an accepted AND list, the same licenses must be stated, in any order.
+        let all_stated = parts.iter().all(|p| terms.iter().any(|t| same(p, t)));
+        let all_typed = terms.iter().all(|t| parts.iter().any(|p| same(p, t)));
+        if all_stated && all_typed {
+            return None;
+        }
+    } else {
+        // Of several licenses, `typed` is one, and the others ask for no more than credit.
+        let one = parts.iter().any(|p| same(p, typed));
+        if one && parts.iter().all(|p| same(p, typed) || PERMISSIVE.iter().any(|known| same(p, known))) {
+            return None;
+        }
     }
     Some(format!("its license is \"{stated}\", not {typed}: give the license the jar states"))
 }
@@ -329,12 +353,7 @@ pub fn check(spdx: &str) -> LicenseCheck {
         .any(|w| ["AND", "OR", "WITH"].iter().any(|op| w.eq_ignore_ascii_case(op)));
     // A plain AND list of known permissive ids is understood: all of the licenses apply.
     // Leave the full expression in the report and starter, rather than picking an id.
-    let permissive = |id: &str| PERMISSIVE.iter().any(|p| p.eq_ignore_ascii_case(id));
-    let terms: Vec<_> = id.split_whitespace().collect();
-    let open_and = terms.len() > 1
-        && terms.len() % 2 == 1
-        && terms.iter().enumerate().all(|(i, term)| if i % 2 == 0 { permissive(term) } else { *term == "AND" });
-    let (verdict, reason) = if open_and {
+    let (verdict, reason) = if permissive_and(&id).is_some() {
         (Verdict::Ok, "These open licenses allow copying and changing the mod: keep all their terms and credits.".to_string())
     } else if compound {
         (
@@ -402,6 +421,10 @@ mod tests {
             "GPL-3.0-only AND CC-BY-NC-4.0",
             "GPL-3.0-only AND LicenseRef-Custom",
             "MIT and Apache-2.0",
+            "MIT\tAND\tApache-2.0",
+            "MIT\nAND Apache-2.0",
+            "MIT AND\rApache-2.0",
+            "MIT\u{00a0}AND Apache-2.0",
             "MIT AND",
             "MIT AND (Apache-2.0)",
             "MIT OR Unlicense",
@@ -414,7 +437,7 @@ mod tests {
             assert!(!c.private, "{expression}");
             assert!(c.reason.contains("license expression"), "{expression}: {}", c.reason);
         }
-        for expression in ["MIT AND Apache-2.0", "MIT AND Apache-2.0 AND BSD-3-Clause"] {
+        for expression in ["MIT AND Apache-2.0", "MIT  AND Apache-2.0", "MIT AND Apache-2.0 AND BSD-3-Clause"] {
             let c = check(expression);
             assert_eq!(c.verdict, Verdict::Ok, "{expression}");
             assert_eq!(c.id, expression);

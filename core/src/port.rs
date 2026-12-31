@@ -389,6 +389,32 @@ mod tests {
     }
 
     #[test]
+    fn a_local_port_compares_all_permissive_licenses() {
+        let license = "MIT AND Apache-2.0";
+        for metadata in [
+            r#"{"id":"demo","license":["MIT","Apache-2.0"]}"#,
+            r#"{"id":"demo","license":["Apache-2.0","MIT"]}"#,
+            r#"{"id":"demo","license":"Apache-2.0 AND MIT"}"#,
+        ] {
+            let jar = jar(("fabric.mod.json", metadata), &[]);
+            let ported = made(typed(license), &jar, false).unwrap();
+            assert_eq!(ported.checked.report.license.id, license);
+            for name in ["Cargo.toml", "horizon-mod.toml"] {
+                assert!(file(&ported, name).unwrap().contains(&format!("license = \"{license}\"")), "{name}");
+            }
+        }
+        for metadata in [
+            r#"{"id":"demo","license":"MIT"}"#,
+            r#"{"id":"demo","license":["MIT","Apache-2.0","BSD-3-Clause"]}"#,
+            r#"{"id":"demo","license":["MIT","GPL-3.0-only"]}"#,
+            r#"{"id":"demo","license":["MIT","LicenseRef-All-Rights-Reserved"]}"#,
+        ] {
+            let jar = jar(("fabric.mod.json", metadata), &[]);
+            assert!(made(typed(license), &jar, false).is_err(), "{metadata}");
+        }
+    }
+
+    #[test]
     fn a_port_names_the_originals_jar_for_its_files() {
         let texture = ("assets/demo/textures/a.png", "not really");
         let of = |p, extra: &[_], private| {
