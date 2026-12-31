@@ -96,3 +96,33 @@ test("shows the result of a mod that was read", async () => {
   assert.ok(out.querySelector(".verdict").textContent.startsWith("Easy"));
   assert.ok(out.textContent.includes("mod_api::Thing") && out.textContent.includes("100%"), out.textContent);
 });
+
+test("worker initialization failures request server fallback, but bad mod input does not", async () => {
+  // The worker imports generated WASM glue which isn't built for this harness. Supply a stand-in
+  // for that module; everything else here is the actual worker script.
+  const workerScript = fs.readFileSync(path.join(__dirname, "../server/static/check-worker.js"), "utf8")
+    .replace(/^import init, \* as hopper from .*;$/m, "");
+  const run = async (init, Checker) => {
+    const messages = [];
+    const context = {
+      init,
+      hopper: { Checker, slug: () => undefined },
+      postMessage: (message) => messages.push(message),
+      // Give the checker an empty library, as a streamed HTTP response.
+      fetch: async () => ({
+        ok: true,
+        body: { getReader: () => ({ read: async () => ({ done: true }) }) },
+      }),
+      AbortController, TextDecoder, setTimeout, clearTimeout,
+    };
+    vm.runInNewContext(workerScript, context);
+    await context.onmessage({ data: { target: "bad input", game: "" } });
+    return messages[0];
+  };
+  const unavailable = await run(async () => { throw new WebAssembly.CompileError("module unavailable"); }, class {});
+  assert.strictEqual(unavailable.unreachable, true);
+  const badLibrary = await run(async () => {}, class { constructor() { throw new Error("bad library"); } });
+  assert.strictEqual(badLibrary.unreachable, true);
+  const badInput = await run(async () => {}, class {});
+  assert.strictEqual(badInput.error, "That isn't a Modrinth link or project name.");
+});
