@@ -424,6 +424,13 @@ def main():
     # generation has only the reports actually completed for that run.
     found = {m["slug"]: m for m in listing}
     mods = sorted(found.values(), key=lambda m: -m["downloads"])
+    # A failed worker startup must not replace the active report generation.
+    if not a.summary_only:
+        if hasattr(os, "nice"):
+            os.nice(10)
+        command = [str(exe), "worker", a.jars] + ([a.library] if a.library else [])
+        if subprocess.run(command, stdin=subprocess.DEVNULL).returncode:
+            sys.exit("`hopper worker` doesn't start")
     generation = saved.get("report_generation") if saved else None
     if fresh:
         generation = pathlib.Path(tempfile.mkdtemp(prefix="run-", dir=reports)).name
@@ -439,11 +446,6 @@ def main():
     print(f"{len(mods)} mods ({a.scope}) for Minecraft {', '.join(versions)}", flush=True)
 
     if not a.summary_only:
-        if hasattr(os, "nice"):
-            os.nice(10)
-        command = [str(exe), "worker", a.jars] + ([a.library] if a.library else [])
-        if subprocess.run(command, stdin=subprocess.DEVNULL).returncode:
-            sys.exit("`hopper worker` doesn't start")
         todo = (m for m in found.values() if not (reports / f"{m['slug']}.json").exists())
         Checker(command, a.jobs, modrinth, reports).run(todo)
         trim(pathlib.Path(a.jars), a.jars_limit * 1e9)

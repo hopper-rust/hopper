@@ -164,7 +164,7 @@ class Runs(unittest.TestCase):
         self.folder = pathlib.Path(folder.name)
         self.modrinth = Fake({"a": [], "b": [], "c": []})
 
-    def run_survey(self, *options, breaks="", interrupt_after=""):
+    def run_survey(self, *options, breaks="", interrupt_after="", worker_status=0):
         """The mods a run checks, and whether it asked Modrinth for the list. The check of `breaks` leaves no report."""
         checked = []
         self.modrinth.asked.clear()
@@ -179,7 +179,7 @@ class Runs(unittest.TestCase):
 
         argv = ["survey.py", "--mods", "all", "--out", str(self.folder), "--jars", str(self.folder / "jars"), "--hopper", __file__, *options]
         with (mock.patch.object(survey, "Modrinth", lambda: self.modrinth), mock.patch.object(Checker, "run", run),
-              mock.patch.object(survey.subprocess, "run", return_value=mock.Mock(returncode=0)),
+              mock.patch.object(survey.subprocess, "run", return_value=mock.Mock(returncode=worker_status)),
               mock.patch.object(survey, "print", create=True), mock.patch.object(sys, "argv", argv)):
             survey.main()
         return checked, "/search" in [path for path, _ in self.modrinth.asked]
@@ -217,6 +217,21 @@ class Runs(unittest.TestCase):
         self.assertEqual(summary["verdicts"], {"easy": 3})
         # The previous generation is preserved, not silently merged into this one.
         self.assertEqual(json.loads((self.folder / "reports" / "b.json").read_text())["verdict"], "needs_a_person")
+
+    def test_failed_worker_startup_leaves_the_previous_survey_active(self):
+        self.run_survey("--fresh")
+        listed = self.folder / "mods.json"
+        before = listed.read_bytes()
+        reports = self.folder / "reports"
+        generations = sorted(reports.iterdir())
+        with self.assertRaisesRegex(SystemExit, "worker.*doesn't start"):
+            self.run_survey("--fresh", worker_status=1)
+
+        # A summary still describes the last successful generation, with no worker needed.
+        self.assertEqual(self.run_survey("--summary-only", worker_status=1), ([], False))
+        self.assertEqual(self.surveyed(), ["c", "b", "a"])
+        self.assertEqual(listed.read_bytes(), before)
+        self.assertEqual(sorted(reports.iterdir()), generations)
 
     def test_a_summary_keeps_the_list_as_it_was(self):
         self.run_survey("--scope", "client")
