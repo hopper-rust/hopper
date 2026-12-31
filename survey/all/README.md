@@ -588,7 +588,7 @@ Mods whose verdict changed:
 - [Better Day Counters](https://modrinth.com/mod/better-day-counters): hard → easy
 - [Premium Eggs](https://modrinth.com/mod/premium-eggs): partial → easy
 
-Unknown classes across all mods: 35838 before, 35661 after (855 fewer).
+Unknown classes across all mods: 35838 before, 35661 after (177 fewer).
 
 ## Unknown Minecraft, Fabric and NeoForge classes
 

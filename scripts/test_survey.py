@@ -202,6 +202,19 @@ class Runs(unittest.TestCase):
         self.assertEqual((self.folder / "mods.json").read_text(), before)
         self.assertEqual(json.loads((self.folder / "survey.json").read_text())["scope"], "client")
 
+    def test_the_change_in_unknown_classes_is_between_the_two_totals(self):
+        earlier = self.folder / "earlier.json"
+        self.run_survey()
+        for a, b, change in ((2, 1, "3 before, 2 after (1 fewer)"), (1, 0, "1 before, 2 after (1 more)"), (0, 2, "2 before, 2 after (the same)")):
+            # `gone` is only in the earlier survey, `b` and `c` only in the new one.
+            mods = [{"slug": "a", "verdict": "easy", "unknown": a}, {"slug": "gone", "verdict": "easy", "unknown": b}]
+            earlier.write_text(json.dumps({"date": "2026-12-01", "verdicts": {"easy": 2}, "mods": mods}))
+            for slug, unknown in (("a", 0), ("b", 1), ("c", 1)):
+                scan = {"unknown": [{"class": f"net.minecraft.{n}", "members": []} for n in range(unknown)]}
+                (self.folder / "reports" / f"{slug}.json").write_text(json.dumps({"verdict": "easy", "scan": scan}))
+            self.run_survey("--summary-only", "--compare", str(earlier))
+            self.assertIn(f"Unknown classes across all mods: {change}.", (self.folder / "README.md").read_text(encoding="utf-8"))
+
     def test_lists_again_when_the_kept_list_is_half_written(self):
         (self.folder / "mods.json").write_text('{"scope": "client-on')
         self.assertEqual(self.run_survey(), (["a", "b", "c"], True))

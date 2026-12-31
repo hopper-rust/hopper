@@ -65,7 +65,7 @@ Mods whose verdict changed:
 - [First-person Model](https://modrinth.com/mod/first-person-model): hard → partial
 - [IMBlocker](https://modrinth.com/mod/imblocker-original): hard → partial
 
-Unknown classes across all mods: 6653 before, 2285 after (4273 fewer).
+Unknown classes across all mods: 6653 before, 2285 after (4368 fewer).
 
 ## Unknown Minecraft, Fabric and NeoForge classes
 
