@@ -30,10 +30,10 @@ public class Keys {
     assert_eq!(c.key_defaults["key.showfps.open_config"], "key.keyboard.n");
     assert!(c.keys.contains("key.showfps.open_config"));
     let lines = &c.hooks["client_tick_post"][0].lines;
-    assert_eq!(lines[0], "while host.consume_click(ID, \"open_config\") {");
-    assert_eq!(lines[1], "    // TODO (Java): client.gui.setScreen(new ConfigScreen(null));");
-    assert_eq!(lines[2], "}");
-    assert_eq!((c.statements, c.converted), (2, 1));
+    assert_eq!(lines[0], "// TODO (Java): while (OPEN_CONFIG.consumeClick()) {");
+    assert_eq!(lines[1], "// TODO (Java): client.gui.setScreen(new ConfigScreen(null));");
+    assert_eq!(lines[2], "// TODO (Java): }");
+    assert_eq!((c.statements, c.converted), (2, 0));
 }
 
 #[test]
@@ -1193,6 +1193,20 @@ fn a_variable_means_nothing_after_its_block() {
 fn a_loop_that_only_its_body_ends_stays_java() {
     let c = run(&in_block("while (true) { if (KEY.consumeClick()) { break; } }"));
     assert!(lines(&c).iter().all(|l| l.starts_with("// TODO")), "{:?}", lines(&c));
+}
+
+#[test]
+fn an_incomplete_while_loop_stays_java() {
+    let c = run(&in_block("while (client.player != null) { ThirdParty.update(); break; }"));
+    assert_eq!(lines(&c), ["// TODO (Java): while (client.player != null) { ThirdParty.update(); break; }"]);
+    assert_eq!(c.converted, 0);
+
+    let c = run(&in_block("int n = 2; while (n > 0) { n = unknown(); }"));
+    assert!(lines(&c).iter().all(|l| l.starts_with("// TODO")), "{:?}", lines(&c));
+
+    let c = run(&in_block("int n = 2; while (n > 0) { n--; }"));
+    assert_eq!(lines(&c), ["let mut n = 2;", "while n > 0 {", "    n -= 1;", "}"]);
+    assert_eq!(c.statements, c.converted);
 }
 
 #[test]

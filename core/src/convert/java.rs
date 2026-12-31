@@ -618,6 +618,12 @@ impl<'a> Translator<'a> {
         if let Some(lines) = self.typed_statement(s, depth) {
             return lines;
         }
+        // A loop whose body only partly became Rust could run forever: its Java might
+        // change the condition or leave the loop. Keep the whole loop in Java instead.
+        if s.kind() == "while_statement" {
+            self.seen = seen;
+            return self.keep_java(s, depth);
+        }
         (self.frame, (self.leaves, self.skip), self.seen, self.done) = (after, kept, seen, done);
         self.written.add(rest);
         lines
