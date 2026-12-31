@@ -618,15 +618,50 @@ impl<'a> Translator<'a> {
         if let Some(lines) = self.typed_statement(s, depth) {
             return lines;
         }
-        // A loop whose body only partly became Rust could run forever: its Java might
-        // change the condition or leave the loop. Keep the whole loop in Java instead.
-        if s.kind() == "while_statement" {
+        // A partly converted loop can run forever when its Java changes the condition.
+        // Taking queued key clicks ends on its own, but losing an exit still changes
+        // when it stops. Keep other incomplete loops, or ones that lost exits, as Java.
+        if s.kind() == "while_statement"
+            && (!self.click_loop(s, &lines)
+                || rest.kept.iter().any(|(file, range)| {
+                    self.of.own.files[*file]
+                        .tree
+                        .root_node()
+                        .named_descendant_for_byte_range(range.start, range.end)
+                        .is_none_or(can_leave)
+                }))
+        {
             self.seen = seen;
             return self.keep_java(s, depth);
         }
         (self.frame, (self.leaves, self.skip), self.seen, self.done) = (after, kept, seen, done);
         self.written.add(rest);
         lines
+    }
+
+    /// A loop whose condition only consumes a queued key click, rather than relying on
+    /// the body to end it. Check both the Java call and the actual condition written.
+    fn click_loop(&self, s: Node, lines: &[String]) -> bool {
+        let Some(mut condition) = s.child_by_field_name("condition") else { return false };
+        while condition.kind() == "parenthesized_expression" {
+            let Some(inner) = named(condition).into_iter().next() else { return false };
+            condition = inner;
+        }
+        if condition.kind() != "method_invocation"
+            || !condition.child_by_field_name("name").is_some_and(|n| matches!(self.t(n), "consumeClick" | "wasPressed"))
+            || !self.arg_nodes(condition).is_empty()
+        {
+            return false;
+        }
+        let Some(id) = condition.child_by_field_name("object").and_then(|o| self.key_var(o)) else { return false };
+        let Some(mut rust) = lines.first().and_then(|l| l.trim_start().strip_prefix("while ")).and_then(|l| l.strip_suffix(" {"))
+        else {
+            return false;
+        };
+        while let Some(inner) = rust.strip_prefix('(').and_then(|l| l.strip_suffix(')')) {
+            rust = inner;
+        }
+        rust == format!("host.consume_click(ID, {id:?})")
     }
 
     /// Lets `write` write code with the types of all its values known, and the mod's classes to call.
