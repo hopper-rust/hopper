@@ -237,13 +237,13 @@ async fn library_stats(State(app): State<Arc<App>>) -> Response {
 /// is left out when it reads the same as Horizon.
 fn library_list(library: &Library) -> Vec<u8> {
     use hopper_core::builds::Target;
-    let side = |on: hopper_core::library::On<'_>| serde_json::json!({ "to": on.shown, "status": on.status, "notes": on.notes });
+    let side = |on: hopper_core::library::On<'_>, target: Target| serde_json::json!({ "to": target.words(&on.shown), "status": on.status, "notes": target.words(on.notes) });
     let list: Vec<_> = library
         .entries
         .iter()
         .map(|e| {
-            let horizon = side(e.on(Target::Horizon));
-            let sunrise = side(e.on(Target::Sunrise));
+            let horizon = side(e.on(Target::Horizon), Target::Horizon);
+            let sunrise = side(e.on(Target::Sunrise), Target::Sunrise);
             let names: Vec<String> = e.keys().map(|(c, m)| m.map_or_else(|| c.to_string(), |m| format!("{c}#{m}"))).collect();
             let mut out = serde_json::json!({ "id": e.id, "loader": e.from.loader, "names": names, "horizon": horizon });
             if sunrise != horizon {
@@ -720,6 +720,22 @@ mod tests {
         let shown: Vec<_> = list.iter().filter(|e| e.get("seen_in").is_some()).collect();
         assert!(linked > 0 && shown.len() == linked);
         assert!(shown.iter().all(|e| e["seen_in"][0].as_str().unwrap().contains("#L")));
+    }
+
+    #[test]
+    fn library_page_uses_the_targets_macro_and_names() {
+        let library = Library::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../library")).unwrap();
+        let list: Vec<serde_json::Value> = serde_json::from_slice(&library_list(&library)).unwrap();
+        let entry = list.iter().find(|e| e["id"] == "events/fabric-event-register").unwrap();
+        assert_eq!(entry["horizon"]["to"], "Hooks (#[mod_api::horizon_mod])");
+        assert_eq!(entry["sunrise"]["to"], "Hooks (#[mod_api::sunrise_mod])");
+
+        // The library page should show the same target-specific notes as check reports.
+        for (source, item) in library.entries.iter().zip(list.iter()) {
+            let sunrise = source.on(hopper_core::builds::Target::Sunrise);
+            let shown = item.get("sunrise").unwrap_or(&item["horizon"]);
+            assert_eq!(shown["notes"], hopper_core::builds::Target::Sunrise.words(sunrise.notes), "{}", source.id);
+        }
     }
 
     #[test]
