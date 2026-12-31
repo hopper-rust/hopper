@@ -46,8 +46,14 @@ pub fn port(
         license: f.license.clone(),
         source_url: f.source_url.clone(),
     };
-    let (project, source_note) =
-        generate_for(library, &project, (jar, f.sha512.as_deref()), build(&f.checked.games), f.checked.report.private)?;
+    let (project, source_note) = generate_for(
+        library,
+        &project,
+        (jar, f.sha512.as_deref()),
+        build(&f.checked.games),
+        &f.checked.games,
+        f.checked.report.private,
+    )?;
     Ok(Ported { checked: f.checked, project, source_note, unverified: false, same_id: None })
 }
 
@@ -202,8 +208,14 @@ pub fn port_jar(library: &Library, local: Local, build: impl FnOnce(&[String]) -
     if checked.report.verdict == crate::Overall::CantPort {
         return Err(checked.report.summary);
     }
-    let (project, source_note) =
-        generate_for(library, &project, (&jar, sha512.as_deref()), build(&checked.games), checked.report.private)?;
+    let (project, source_note) = generate_for(
+        library,
+        &project,
+        (&jar, sha512.as_deref()),
+        build(&checked.games),
+        &checked.games,
+        checked.report.private,
+    )?;
     Ok(Ported { checked, project, source_note, unverified, same_id })
 }
 
@@ -215,9 +227,27 @@ fn in_jar(classes: &BTreeSet<String>, path: &str) -> bool {
     std::iter::once(path).chain(folders).any(|class| classes.contains(class))
 }
 
+/// The Minecraft version used to choose the original source.
+fn source_game<'a>(games: &'a [String], build: &'a Build) -> &'a str {
+    if let Some(game) = games.iter().find(|game| game.as_str() == build.game) {
+        return game;
+    }
+    // For a file that works on several versions, prefer a release matching the target's
+    // Minecraft series; otherwise use the newest release of the original file.
+    let release = |game: &str| game.split('.').map(|n| n.parse::<u32>().ok()).collect::<Option<Vec<_>>>();
+    games
+        .iter()
+        .filter_map(|game| Some((game, release(game)?)))
+        .max_by_key(|(game, version)| (build.fits(std::slice::from_ref(*game)), version.clone()))
+        .map(|(game, _)| game.as_str())
+        .or_else(|| games.first().map(String::as_str))
+        .unwrap_or(&build.game)
+}
+
 /// The Java files of the mod's classes, and the address they were read from: the branch or tag for the
 /// jar's version, or else the default branch.
-fn read_source(src: &str, jar: &[u8], build: &Build) -> Result<(Vec<JavaFile>, String), String> {
+fn read_source(src: &str, jar: &[u8], build: &Build, games: &[String]) -> Result<(Vec<JavaFile>, String), String> {
+    let game = source_game(games, build);
     let loader = crate::meta::loader_of(jar).unwrap_or_default();
     let classes = crate::mod_page::classes(jar)?;
     if classes.is_empty() {
@@ -226,11 +256,11 @@ fn read_source(src: &str, jar: &[u8], build: &Build) -> Result<(Vec<JavaFile>, S
     let read = |at: Option<&modrinth::Ref>| -> Result<Vec<JavaFile>, String> {
         let files = modrinth::java_sources(src, at, loader, MAX_SOURCE)?.into_iter();
         let files = files.filter(|(path, _)| in_jar(&classes, path)).map(|(path, text)| JavaFile { path, text }).collect();
-        Ok(convert::one_of_each(files, &build.game, loader))
+        Ok(convert::one_of_each(files, game, loader))
     };
     let refs = modrinth::refs(src).unwrap_or_default();
     let version = generate::metadata(jar)?.version;
-    let at = crate::branches::fitting(&refs, &version, &build.game, loader);
+    let at = crate::branches::fitting(&refs, &version, game, loader);
     let fitting = at.zip(modrinth::github_repo(src)).and_then(|(at, (owner, repo))| {
         let files = read(Some(at)).ok().filter(|files| !files.is_empty())?;
         Some((files, format!("https://github.com/{owner}/{repo}/tree/{}", at.name)))
@@ -259,6 +289,7 @@ pub fn generate_for(
     p: &modrinth::Project,
     (jar, sha512): (&[u8], Option<&str>),
     build: &Build,
+    games: &[String],
     private: bool,
 ) -> Result<(Project, Option<String>), String> {
     let url = if p.slug.is_empty() { String::new() } else { format!("https://modrinth.com/mod/{}", p.slug) };
@@ -266,7 +297,7 @@ pub fn generate_for(
         _ if private => (None, Some("A private port: Hopper didn't read the mod's source code.".to_string())),
         None if p.slug.is_empty() => (None, Some("Hopper had only the mod's jar, so nothing was converted.".to_string())),
         None => (None, Some("The mod links no source code on Modrinth, so nothing was converted.".to_string())),
-        Some(src) => match read_source(src, jar, build) {
+        Some(src) => match read_source(src, jar, build, games) {
             Ok((files, from)) => (Some((convert::convert(library, &files, &generate::key_id), from)), None),
             Err(why) => (None, Some(format!("Nothing was converted: {why}."))),
         },
@@ -307,6 +338,32 @@ mod tests {
     fn fabric(license: Option<&str>) -> Vec<u8> {
         let license = license.map(|l| format!(r#","license":"{l}""#)).unwrap_or_default();
         jar(("fabric.mod.json", &format!(r#"{{"id":"demo","name":"Demo","authors":["Ana"]{license}}}"#)), &[])
+    }
+
+    #[test]
+    fn audit_h13_source_version_selects_original_branch_and_files() {
+        use crate::meta::Loader;
+        let build = builds::newest(Target::Sunrise);
+        let games = vec!["26.4.1".to_string()];
+        let game = source_game(&games, build);
+        let refs = modrinth::Refs {
+            default: "main".into(),
+            all: ["main", "26.3", "26.4.1"].into_iter().map(|name| modrinth::Ref { name: name.into(), tag: false }).collect(),
+        };
+        assert_eq!(crate::branches::fitting(&refs, "1.0.0", game, Loader::Fabric).unwrap().name, "26.4.1");
+        let files = ["26.3", "26.4.1"]
+            .into_iter()
+            .map(|version| JavaFile {
+                path: format!("versions/{version}/src/main/java/demo/Main.java"),
+                text: "package demo;\nclass Main {}".into(),
+            })
+            .collect();
+        let files = convert::one_of_each(files, game, Loader::Fabric);
+        assert_eq!(files.len(), 1);
+        assert!(files[0].path.contains("26.4.1"));
+        assert_eq!(source_game(&["26.4.1".into(), "26.3".into()], build), "26.3");
+        assert_eq!(source_game(&["26.4.1-rc-1".into()], build), "26.4.1-rc-1");
+        assert_eq!(source_game(&[], build), build.game);
     }
 
     #[test]
@@ -366,6 +423,7 @@ mod tests {
             &known("MIT"),
             (&slim, Some(&modrinth::sha512(&jar))),
             builds::newest(Target::Horizon),
+            &[],
             false,
         )
         .unwrap();
