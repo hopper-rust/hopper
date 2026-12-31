@@ -37,6 +37,66 @@ public class Keys {
 }
 
 #[test]
+fn audit_h11_colliding_source_keys_get_distinct_ids() {
+    let c = run(r#"
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.minecraft.client.KeyMapping;
+import org.lwjgl.glfw.GLFW;
+public class Keys {
+    public static final KeyMapping FIRST = new KeyMapping("key.keys.open.screen", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_N, KeyMapping.Category.MISC);
+    public static final KeyMapping SECOND = new KeyMapping("key.keys.open_screen", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_K, KeyMapping.Category.MISC);
+    public static void register() {
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            while (FIRST.consumeClick()) { }
+            while (SECOND.consumeClick()) { }
+        });
+    }
+}"#);
+    let lines: Vec<_> =
+        c.hooks["client_tick_post"].iter().flat_map(|b| &b.lines).filter(|l| l.contains("host.consume_click")).collect();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_ne!(lines[0], lines[1]);
+
+    // The ids chosen by the converter must still be the ones registered after adding
+    // lang-file-only keys that would otherwise claim the same id.
+    use std::io::Write;
+    let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    z.start_file("fabric.mod.json", options).unwrap();
+    z.write_all(br#"{"id":"keys","name":"Keys","environment":"client"}"#).unwrap();
+    z.start_file("assets/keys/lang/en_us.json", options).unwrap();
+    z.write_all(br#"{"key.keys.open_screen_2":"Third"}"#).unwrap();
+    let jar = z.finish().unwrap().into_inner();
+    let id = |line: &str| line.split('"').nth(1).unwrap().to_string();
+    let ids = [id(lines[0]), id(lines[1])];
+    for target in Target::ALL {
+        let source = crate::generate::Source {
+            title: "Keys",
+            url: "",
+            license: "MIT",
+            converted: Some((&c, "Made-up fixture")),
+            unconverted: None,
+            source_code: None,
+            build: crate::builds::newest(target),
+            sha512: None,
+            private: false,
+        };
+        let project = crate::generate::generate(&Library::default(), &source, &jar).unwrap();
+        let lib = String::from_utf8_lossy(&project.files.iter().find(|(path, _)| path == "src/lib.rs").unwrap().1);
+        assert!(
+            lib.contains(&format!("KeyRegistration::new(\"{}\", \"key.keyboard.n\").label(\"key.keys.open.screen\")", ids[0])),
+            "{lib}"
+        );
+        assert!(
+            lib.contains(&format!("KeyRegistration::new(\"{}\", \"key.keyboard.k\").label(\"key.keys.open_screen\")", ids[1])),
+            "{lib}"
+        );
+        let ids: BTreeSet<_> = lib.lines().filter_map(|l| l.split_once("KeyRegistration::new(\"")?.1.split('"').next()).collect();
+        assert_eq!(ids.len(), 3, "{lib}");
+    }
+}
+
+#[test]
 fn chat_and_null_checks() {
     let c = run(r#"
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;

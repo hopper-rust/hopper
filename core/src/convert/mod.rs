@@ -629,6 +629,9 @@ pub fn convert(library: &Library, files: &[JavaFile], key_id: &dyn Fn(&str) -> S
     let files: Vec<Source> =
         files.iter().filter_map(|f| Some(Source { path: &f.path, text: &f.text, tree: parser.parse(&f.text, None)? })).collect();
     let Overview { keys, key_defaults, extended } = overview(&files);
+    let mut key_ids = BTreeMap::new();
+    crate::generate::assign_key_ids(keys.values().flat_map(|kept| kept.values().cloned()), &mut key_ids, key_id);
+    let mapped_key = |lang: &str| key_ids.get(lang).cloned().unwrap_or_else(|| key_id(lang));
     let own = Own::new(&files, files.iter().map(|f| imports(f.tree.root_node(), f.text)).collect(), &extended);
     let nodes = state::nodes(&own);
     let mut state = State::new(&own, &nodes);
@@ -644,11 +647,12 @@ pub fn convert(library: &Library, files: &[JavaFile], key_id: &dyn Fn(&str) -> S
         });
         // At last without the classes: then nothing depends on what else is converted.
         let known = (rounds < MAX_ROUNDS).then_some((&classes, &stale));
-        let of = Mod { own: &own, keys: &keys, key_id, state: &state, config: &config, classes: known };
+        let of = Mod { own: &own, keys: &keys, key_id: &mapped_key, state: &state, config: &config, classes: known };
         let (mut out, written) = listeners(library, of, &nodes);
         let more: Vec<_> = State::stale(&own, &nodes, &written, &classes).into_iter().filter(|f| !stale.contains(f)).collect();
         if !state.check(&own, &nodes, &written) && more.is_empty() {
             out.keys = keys.values().flat_map(|kept| kept.values().cloned()).collect();
+            out.key_ids = key_ids;
             out.key_defaults = key_defaults;
             out.variables = state.declarations().collect();
             out.settings = config.settings().collect();

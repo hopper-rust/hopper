@@ -77,6 +77,8 @@ pub struct Converted {
     pub key_defaults: BTreeMap<String, String>,
     /// The lang keys of the key mappings the source makes, whatever they start with.
     pub keys: BTreeSet<String>,
+    /// The ids assigned to these keys by the converter (so its calls and the registrations agree).
+    pub key_ids: BTreeMap<String, String>,
     /// The mod's own variables that the code uses: their names, and their declarations.
     pub variables: Vec<(String, String)>,
     /// The options of the mod's config that Horizon has settings for.
@@ -108,12 +110,47 @@ pub enum SettingKind {
     Choice { options: Vec<String>, default: usize },
 }
 
-/// The id a key mapping is registered under: `key.<mod>.main.edit` becomes `main_edit`, unique
-/// and a plain id.
+/// The base id of a key mapping: `key.<mod>.main.edit` becomes `main_edit`, a plain id.
 pub fn key_id(lang_key: &str) -> String {
     let rest = lang_key.strip_prefix("key.").unwrap_or(lang_key);
     let rest = rest.split_once('.').map_or(rest, |(_, r)| r);
     rest.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).collect()
+}
+
+/// Give each distinct lang key its own id, keeping any ids already used in converted code.
+pub(crate) fn assign_key_ids(
+    keys: impl IntoIterator<Item = String>,
+    assigned: &mut BTreeMap<String, String>,
+    base: &dyn Fn(&str) -> String,
+) {
+    let mut used: BTreeSet<String> = assigned.values().cloned().collect();
+    let mut collisions = Vec::new();
+    // Give every base id that's still free to its own key before using numbered ids.
+    // Already assigned ids are kept, including those used in converted code.
+    for key in keys.into_iter().collect::<BTreeSet<_>>() {
+        if assigned.contains_key(&key) {
+            continue;
+        }
+        let first = base(&key);
+        if used.insert(first.clone()) {
+            assigned.insert(key, first);
+        } else {
+            collisions.push((key, first));
+        }
+    }
+    // IDs are never freed, so each base's next suffix can only move forward.
+    let mut next = BTreeMap::new();
+    for (key, first) in collisions {
+        let n = next.entry(first.clone()).or_insert(2);
+        loop {
+            let id = format!("{first}_{n}");
+            *n += 1;
+            if used.insert(id.clone()) {
+                assigned.insert(key, id);
+                break;
+            }
+        }
+    }
 }
 
 /// A lang file as plain JSON, which the games' mod tools want: without its comments, and with the line breaks,
@@ -495,17 +532,15 @@ pub fn generate(library: &Library, source: &Source, jar: &[u8]) -> Result<Projec
     // Lang keys of key mappings: `key.<mod>.<action>`, not the categories.
     let named = lang.as_deref().and_then(|l| serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(l).ok());
     let named = named.unwrap_or_default();
-    let mut keys: Vec<String> = named
+    let mut keys: BTreeSet<String> = named
         .keys()
         .filter(|k| k.starts_with("key.") && !k.starts_with("key.categories") && !k.starts_with("key.category"))
         .cloned()
         .collect();
     // Not every mod starts them with `key.`: the converted code reads these too, so they must exist.
-    for k in source.converted.iter().flat_map(|(c, _)| &c.keys) {
-        if keys.iter().all(|known| key_id(known) != key_id(k)) {
-            keys.push(k.clone());
-        }
-    }
+    keys.extend(source.converted.iter().flat_map(|(c, _)| &c.keys).cloned());
+    let mut key_ids = source.converted.map_or_else(BTreeMap::new, |(c, _)| c.key_ids.clone());
+    assign_key_ids(keys, &mut key_ids, &key_id);
 
     let entries: BTreeMap<&str, &Entry> = library.entries.iter().map(|e| (e.id.as_str(), e)).collect();
     let mut files = Vec::new();
@@ -513,7 +548,7 @@ pub fn generate(library: &Library, source: &Source, jar: &[u8]) -> Result<Projec
     // Settings are the client's.
     let settings = source.converted.filter(|_| scan.environment != "server").map_or(&[][..], |(c, _)| &c.settings);
     let settings: Vec<String> = settings.iter().map(|s| setting(s, &named)).collect();
-    let code = lib_rs(&id, &name, source, &scan, &entries, (&keys, &settings));
+    let code = lib_rs(&id, &name, source, &scan, &entries, (&key_ids, &settings));
     let logs = code.lines().any(|l| !l.trim_start().starts_with("//") && l.contains("log::"));
     files.push(("Cargo.toml".to_string(), cargo_toml(&id, &name, &license.id, target, logs).into_bytes()));
     files.push((
@@ -969,7 +1004,7 @@ fn lib_rs(
     source: &Source,
     scan: &Scan,
     entries: &BTreeMap<&str, &Entry>,
-    own: (&[String], &[String]),
+    own: (&BTreeMap<String, String>, &[String]),
 ) -> String {
     let (keys, settings) = own;
     let build = source.build;
@@ -1061,8 +1096,7 @@ fn lib_rs(
     let reg = if keys.is_empty() && settings.is_empty() { register.replace("r:", "_r:") } else { register.to_string() }
         .replace("cx:", "_cx:");
     let _ = writeln!(s, "    {reg} {{");
-    for k in keys {
-        let action = key_id(k);
+    for (k, action) in keys {
         let action = action.as_str();
         let default = converted.and_then(|c| c.key_defaults.get(k));
         if default.is_none() {
@@ -1684,6 +1718,64 @@ mod tests {
         let new = "KeyRegistration::new(\"demo_keys_togglemod\", \"key.keyboard.k\").label(\"com.demo.keys.toggleMod\")";
         assert!(lib.contains(new), "{lib}");
         assert_eq!(lib.matches("KeyRegistration::new(\"open\"").count(), 1, "one of each key: {lib}");
+    }
+
+    #[test]
+    fn audit_h11_colliding_lang_keys_get_distinct_registrations() {
+        use std::io::Write;
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        z.start_file("fabric.mod.json", options).unwrap();
+        z.write_all(br#"{"id":"keys","name":"Keys","environment":"client"}"#).unwrap();
+        z.start_file("assets/keys/lang/en_us.json", options).unwrap();
+        z.write_all(br#"{"key.keys.open.screen":"First","key.keys.open_screen":"Second","key.keys.open_screen_2":"Third"}"#)
+            .unwrap();
+        let jar = z.finish().unwrap().into_inner();
+        for target in Target::ALL {
+            let source = Source {
+                title: "Keys",
+                url: "",
+                license: "MIT",
+                converted: None,
+                unconverted: None,
+                source_code: None,
+                build: builds::newest(target),
+                sha512: None,
+                private: false,
+            };
+            let p = generate(&Library::default(), &source, &jar).unwrap();
+            let lib = String::from_utf8_lossy(&p.files.iter().find(|(path, _)| path == "src/lib.rs").unwrap().1);
+            let ids: Vec<_> = lib.lines().filter_map(|l| l.split_once("KeyRegistration::new(\"")?.1.split('"').next()).collect();
+            assert_eq!(ids.len(), 3, "{lib}");
+            assert_eq!(ids.into_iter().collect::<BTreeSet<_>>().len(), 3, "{lib}");
+            assert!(
+                lib.contains(
+                    "KeyRegistration::new(\"open_screen_2\", \"key.keyboard.unknown\").label(\"key.keys.open_screen_2\")"
+                ),
+                "{lib}"
+            );
+        }
+    }
+
+    #[test]
+    fn audit_h11_many_colliding_keys_keep_their_own_base_ids() {
+        let mut assigned = BTreeMap::from([
+            ("key.old.open".to_string(), "open".to_string()),
+            ("key.old.open_2".to_string(), "open_2".to_string()),
+        ]);
+        let keys = (0..10_000).map(|i| format!("key.m{i}.open")).chain([
+            "key.z.open_3".to_string(),
+            "key.old.open".to_string(),
+            "key.old.open_2".to_string(),
+        ]);
+        assign_key_ids(keys, &mut assigned, &key_id);
+        assert_eq!(assigned["key.old.open"], "open");
+        assert_eq!(assigned["key.old.open_2"], "open_2");
+        assert_eq!(assigned["key.z.open_3"], "open_3");
+        let ids: BTreeSet<_> = assigned.values().map(String::as_str).collect();
+        assert_eq!(assigned.len(), 10_003);
+        assert_eq!(ids.len(), assigned.len());
+        assert!(ids.contains("open_10003"));
     }
 
     #[test]
