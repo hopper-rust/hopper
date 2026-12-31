@@ -528,9 +528,10 @@ pub fn generate(library: &Library, source: &Source, jar: &[u8]) -> Result<Projec
     let code = lib_rs(&id, &name, source, &scan, &entries, (&keys, &settings));
     let logs = code.lines().any(|l| !l.trim_start().starts_with("//") && l.contains("log::"));
     files.push(("Cargo.toml".to_string(), cargo_toml(&id, &name, &license.id, target, logs).into_bytes()));
+    let description = if private { "" } else { meta.description.as_str() };
     files.push((
         format!("{}-mod.toml", target.id()),
-        (manifest(&id, &name, &meta.description, &license.id, &credits, side, source.build)
+        (manifest(&id, &name, description, &license.id, &credits, side, source.build)
             + original.as_ref().map_or("", |(manifest, _)| manifest))
         .into_bytes(),
     ));
@@ -577,7 +578,6 @@ pub fn generate(library: &Library, source: &Source, jar: &[u8]) -> Result<Projec
         )
         .into_bytes(),
     ));
-    let description = if private { "" } else { meta.description.as_str() };
     files.push(("PORTING.md".to_string(), porting_md(library, &name, description, source, &scan, &entries).into_bytes()));
     files.push(("AGENTS.md".to_string(), agents_md(&id, &name, source, &license.id).into_bytes()));
     files.push(("CLAUDE.md".to_string(), "# Claude Code\n\nRead and follow [AGENTS.md](AGENTS.md).\n\n@AGENTS.md\n".into()));
