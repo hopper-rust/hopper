@@ -1474,6 +1474,29 @@ mod tests {
     }
 
     #[test]
+    fn a_mixin_method_descriptor_does_not_hide_its_name() {
+        let replace_utf8 = |code: &mut Vec<u8>, old: &str, new: &str| {
+            let constant = |s: &str| [&[1u8][..], &(s.len() as u16).to_be_bytes(), s.as_bytes()].concat();
+            let old = constant(old);
+            let at = code.windows(old.len()).position(|w| w == old).unwrap();
+            code.splice(at..at + old.len(), constant(new));
+        };
+        for selector in [
+            "setScreen",
+            "setScreen(Lnet/minecraft/client/gui/screens/Screen;)V",
+            "Lnet/minecraft/client/Minecraft;setScreen",
+            "Lnet/minecraft/client/Minecraft;setScreen(Lnet/minecraft/client/gui/screens/Screen;)V",
+        ] {
+            let mut code = mixin(1, 1, 0);
+            replace_utf8(&mut code, "La/B0;", "Lnet/minecraft/client/Minecraft;");
+            replace_utf8(&mut code, "m0", selector);
+            let whole = small_mod("demo", vec![("demo/Mixin.class", code)]);
+            let s = scan(&Library::default(), &whole).unwrap();
+            assert_eq!(s.unknown_mixins, ["net.minecraft.client.Minecraft#setScreen"], "{selector}");
+        }
+    }
+
+    #[test]
     fn a_mixin_named_twice_is_listed_once() {
         let demo = |classes: &[(&str, Vec<u8>)]| jar(&[&[("fabric.mod.json", mod_json("demo", None))], classes].concat());
         // Room in the report for the one use of the mixin, not for two.

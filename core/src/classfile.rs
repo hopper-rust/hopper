@@ -338,8 +338,9 @@ pub(crate) fn parse(data: &[u8], limits: &Limits) -> Result<ClassInfo, ParseErro
         m.methods = injected
             .iter()
             .map(|s| {
-                let s = s.rsplit_once(';').filter(|(owner, _)| owner.starts_with('L')).map_or(s.as_str(), |(_, rest)| rest);
-                s.split(['(', ':']).next().unwrap_or(s).to_string()
+                // First leave out the descriptor, which may also contain semicolons.
+                let s = s.split(['(', ':']).next().unwrap_or(s);
+                s.split_once(';').filter(|(owner, _)| owner.starts_with('L')).map_or(s, |(_, rest)| rest).to_string()
             })
             .filter(|s| !s.is_empty())
             .collect();
