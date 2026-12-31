@@ -42,8 +42,66 @@ const PERMISSIVE: &[&str] = &[
     "WTFPL",
 ];
 
-/// Copyleft families, matched by prefix (`GPL-3.0-only`, `LGPL-2.1-or-later`...).
-const COPYLEFT: &[&str] = &["GPL-", "LGPL-", "AGPL-", "MPL-", "EUPL-", "OSL-", "CC-BY-SA-", "EPL-"];
+/// Recognized single copyleft license ids, including older SPDX names commonly used for mods.
+/// A prefix alone isn't enough to identify a license or a compound SPDX expression.
+const COPYLEFT: &[&str] = &[
+    "GPL-1.0-only",
+    "GPL-1.0-or-later",
+    "GPL-2.0-only",
+    "GPL-2.0-or-later",
+    "GPL-3.0-only",
+    "GPL-3.0-or-later",
+    "GPL-1.0",
+    "GPL-2.0",
+    "GPL-3.0",
+    "GPL-1.0+",
+    "GPL-2.0+",
+    "GPL-3.0+",
+    "LGPL-2.0-only",
+    "LGPL-2.0-or-later",
+    "LGPL-2.1-only",
+    "LGPL-2.1-or-later",
+    "LGPL-3.0-only",
+    "LGPL-3.0-or-later",
+    "LGPL-2.0",
+    "LGPL-2.1",
+    "LGPL-3.0",
+    "LGPL-2.0+",
+    "LGPL-2.1+",
+    "LGPL-3.0+",
+    "AGPL-1.0-only",
+    "AGPL-1.0-or-later",
+    "AGPL-3.0-only",
+    "AGPL-3.0-or-later",
+    "AGPL-1.0",
+    "AGPL-3.0",
+    "AGPL-1.0+",
+    "AGPL-3.0+",
+    "MPL-1.0",
+    "MPL-1.1",
+    "MPL-2.0",
+    "MPL-2.0-no-copyleft-exception",
+    "EUPL-1.0",
+    "EUPL-1.1",
+    "EUPL-1.2",
+    "OSL-1.0",
+    "OSL-1.1",
+    "OSL-2.0",
+    "OSL-2.1",
+    "OSL-3.0",
+    "CC-BY-SA-1.0",
+    "CC-BY-SA-2.0",
+    "CC-BY-SA-2.0-UK",
+    "CC-BY-SA-2.1-JP",
+    "CC-BY-SA-2.5",
+    "CC-BY-SA-3.0",
+    "CC-BY-SA-3.0-AT",
+    "CC-BY-SA-3.0-DE",
+    "CC-BY-SA-3.0-IGO",
+    "CC-BY-SA-4.0",
+    "EPL-1.0",
+    "EPL-2.0",
+];
 
 /// A license's words in lower case, however someone wrote it: `cc-by-nc-4.0` is cc, by, nc, 4, 0.
 /// Words of any alphabet: one Hopper can't read has to stay a word it doesn't know.
@@ -263,14 +321,34 @@ pub fn check(spdx: &str) -> LicenseCheck {
     // For a local jar someone types it, so it isn't always written the SPDX way.
     let words = words(&id);
     let mut private = false;
-    let (verdict, reason) = if PERMISSIVE.iter().any(|p| p.eq_ignore_ascii_case(&id)) {
+    // Hopper doesn't choose a branch of a license expression or interpret exceptions.
+    // Split operators only at whitespace or parentheses, not at the hyphens of an id
+    // (like GPL-3.0-or-later or a custom LicenseRef-Free-and-Open).
+    let compound = id
+        .split(|c: char| c.is_whitespace() || matches!(c, '(' | ')'))
+        .any(|w| ["AND", "OR", "WITH"].iter().any(|op| w.eq_ignore_ascii_case(op)));
+    // A plain AND list of known permissive ids is understood: all of the licenses apply.
+    // Leave the full expression in the report and starter, rather than picking an id.
+    let permissive = |id: &str| PERMISSIVE.iter().any(|p| p.eq_ignore_ascii_case(id));
+    let terms: Vec<_> = id.split_whitespace().collect();
+    let open_and = terms.len() > 1
+        && terms.len() % 2 == 1
+        && terms.iter().enumerate().all(|(i, term)| if i % 2 == 0 { permissive(term) } else { *term == "AND" });
+    let (verdict, reason) = if open_and {
+        (Verdict::Ok, "These open licenses allow copying and changing the mod: keep all their terms and credits.".to_string())
+    } else if compound {
+        (
+            Verdict::Stop,
+            "Hopper doesn't read this license expression, so it can't decide whether a port is allowed. Read the licenses yourself.".to_string(),
+        )
+    } else if permissive(&id) {
         (Verdict::Ok, "An open license: a port may copy and change the mod, crediting it.".to_string())
-    } else if COPYLEFT.iter().any(|p| id.to_ascii_uppercase().starts_with(&p.to_ascii_uppercase())) {
+    } else if COPYLEFT.iter().any(|p| p.eq_ignore_ascii_case(&id)) {
         (
             Verdict::Careful,
             "A copyleft license: a port that reuses the mod's code must keep this license and credit the mod.".to_string(),
         )
-    } else if id.contains("NC") || id.contains("ND") || restricted(&words) {
+    } else if restricted(&words) {
         (
             Verdict::Stop,
             "This license forbids commercial use or changes, so a port isn't allowed without asking the author.".to_string(),
@@ -316,6 +394,50 @@ mod tests {
         assert!(!check("MIT").private);
         assert_eq!(check("CC-BY-NC-SA-4.0").verdict, Verdict::Stop);
         assert_eq!(check("").verdict, Verdict::Stop);
+    }
+
+    #[test]
+    fn compound_licenses_are_not_decided_from_one_name() {
+        for expression in [
+            "GPL-3.0-only AND CC-BY-NC-4.0",
+            "GPL-3.0-only AND LicenseRef-Custom",
+            "MIT and Apache-2.0",
+            "MIT AND",
+            "MIT AND (Apache-2.0)",
+            "MIT OR Unlicense",
+            "(GPL-2.0-only OR MIT) AND CC-BY-ND-4.0",
+            "GPL-2.0-only WITH Classpath-exception-2.0",
+            "GPL-3.0-only and MIT",
+        ] {
+            let c = check(expression);
+            assert_eq!(c.verdict, Verdict::Stop, "{expression}");
+            assert!(!c.private, "{expression}");
+            assert!(c.reason.contains("license expression"), "{expression}: {}", c.reason);
+        }
+        for expression in ["MIT AND Apache-2.0", "MIT AND Apache-2.0 AND BSD-3-Clause"] {
+            let c = check(expression);
+            assert_eq!(c.verdict, Verdict::Ok, "{expression}");
+            assert_eq!(c.id, expression);
+            assert!(!c.private);
+        }
+        // Whole names only, including common deprecated SPDX spellings.
+        for id in [
+            "gpl-3.0-only",
+            "GPL-2.0+",
+            "LGPL-2.1-or-later",
+            "AGPL-3.0-only",
+            "MPL-2.0",
+            "EUPL-1.2",
+            "OSL-3.0",
+            "CC-BY-SA-4.0",
+            "EPL-2.0",
+        ] {
+            assert_eq!(check(id).verdict, Verdict::Careful, "{id}");
+        }
+        assert_eq!(check("GPL-made-up").verdict, Verdict::Stop);
+        assert_eq!(check("LicenseRef-SECOND").verdict, Verdict::Stop);
+        assert!(check("LicenseRef-SECOND").private);
+        assert!(!check("CC-BY-ND-4.0").private);
     }
 
     #[test]

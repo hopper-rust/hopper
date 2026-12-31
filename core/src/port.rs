@@ -378,6 +378,17 @@ mod tests {
     }
 
     #[test]
+    fn a_port_keeps_all_its_permissive_licenses() {
+        let license = "MIT AND Apache-2.0";
+        let ported = made(known(license), &fabric(Some(license)), false).unwrap();
+        assert_eq!(ported.checked.report.license.id, license);
+        for name in ["Cargo.toml", "horizon-mod.toml"] {
+            assert!(file(&ported, name).unwrap().contains(&format!("license = \"{license}\"")), "{name}");
+        }
+        assert!(file(&ported, "README.md").unwrap().contains(license));
+    }
+
+    #[test]
     fn a_port_names_the_originals_jar_for_its_files() {
         let texture = ("assets/demo/textures/a.png", "not really");
         let of = |p, extra: &[_], private| {
