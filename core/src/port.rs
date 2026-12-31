@@ -234,14 +234,15 @@ fn source_game<'a>(games: &'a [String], build: &'a Build) -> &'a str {
     }
     // For a file that works on several versions, prefer a release matching the target's
     // Minecraft series; otherwise use the newest release of the original file.
-    let release = |game: &str| game.split('.').map(|n| n.parse::<u32>().ok()).collect::<Option<Vec<_>>>();
+    // The branch and source-folder selectors need a version they can parse.
+    // A prerelease such as 26.4.1-rc-1 still names the 26.4.1 release's source.
+    // Snapshots without a recognizable release fall back to the target build's game.
     games
         .iter()
-        .filter_map(|game| Some((game, release(game)?)))
-        .max_by_key(|(game, version)| (build.fits(std::slice::from_ref(*game)), version.clone()))
-        .map(|(game, _)| game.as_str())
-        .or_else(|| games.first().map(String::as_str))
-        .unwrap_or(&build.game)
+        .map(|game| game.split_once('-').map_or(game.as_str(), |(release, _)| release))
+        .filter_map(|game| Some((game, convert::copies::version(game)?)))
+        .max_by_key(|(game, version)| (build.fits(&[game.to_string()]), version.clone()))
+        .map_or(&build.game, |(game, _)| game)
 }
 
 /// The Java files of the mod's classes, and the address they were read from: the branch or tag for the
@@ -344,25 +345,27 @@ mod tests {
     fn audit_h13_source_version_selects_original_branch_and_files() {
         use crate::meta::Loader;
         let build = builds::newest(Target::Sunrise);
-        let games = vec!["26.4.1".to_string()];
-        let game = source_game(&games, build);
         let refs = modrinth::Refs {
             default: "main".into(),
             all: ["main", "26.3", "26.4.1"].into_iter().map(|name| modrinth::Ref { name: name.into(), tag: false }).collect(),
         };
-        assert_eq!(crate::branches::fitting(&refs, "1.0.0", game, Loader::Fabric).unwrap().name, "26.4.1");
-        let files = ["26.3", "26.4.1"]
-            .into_iter()
-            .map(|version| JavaFile {
-                path: format!("versions/{version}/src/main/java/demo/Main.java"),
-                text: "package demo;\nclass Main {}".into(),
-            })
-            .collect();
-        let files = convert::one_of_each(files, game, Loader::Fabric);
-        assert_eq!(files.len(), 1);
-        assert!(files[0].path.contains("26.4.1"));
+        for (listed, expected) in [("26.4.1", "26.4.1"), ("26.4.1-rc-1", "26.4.1"), ("26.3-pre-2", "26.3"), ("26w20a", "26.3")] {
+            let games = vec![listed.to_string()];
+            let game = source_game(&games, build);
+            assert_eq!(game, expected, "{listed}");
+            assert_eq!(crate::branches::fitting(&refs, "1.0.0", game, Loader::Fabric).unwrap().name, expected);
+            let files = ["26.3", "26.4.1"]
+                .into_iter()
+                .map(|version| JavaFile {
+                    path: format!("versions/{version}/src/main/java/demo/Main.java"),
+                    text: "package demo;\nclass Main {}".into(),
+                })
+                .collect();
+            let files = convert::one_of_each(files, game, Loader::Fabric);
+            assert_eq!(files.len(), 1, "{listed}");
+            assert!(files[0].path.contains(expected), "{listed}: {}", files[0].path);
+        }
         assert_eq!(source_game(&["26.4.1".into(), "26.3".into()], build), "26.3");
-        assert_eq!(source_game(&["26.4.1-rc-1".into()], build), "26.4.1-rc-1");
         assert_eq!(source_game(&[], build), build.game);
     }
 
