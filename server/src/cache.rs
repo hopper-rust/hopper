@@ -73,18 +73,30 @@ pub fn stamp(library: &Path) -> String {
 impl Cache {
     /// A cache for results made with `stamp`, on disk in `dir` when given (memory only without).
     pub fn new(dir: Option<PathBuf>, stamp: String) -> Self {
+        Self::new_with_owner(dir, stamp, |marker| std::fs::write(marker, OWNER_CONTENTS))
+    }
+
+    fn new_with_owner(dir: Option<PathBuf>, stamp: String, write_owner: impl FnOnce(&Path) -> std::io::Result<()>) -> Self {
         let dir = dir.filter(|dir| {
-            if std::fs::create_dir_all(dir).is_err() {
-                return false;
-            }
             let current = dir.join(&stamp);
-            if std::fs::create_dir(&current).is_ok() {
-                let _ = std::fs::write(current.join(OWNER), OWNER_CONTENTS);
+            let enabled = if std::fs::create_dir_all(dir).is_ok() {
+                if std::fs::create_dir(&current).is_ok() && write_owner(&current.join(OWNER)).is_err() {
+                    // Only undo our own creation, not an existing directory. Leave no partial
+                    // marker or empty generation, so the next start can try again.
+                    let _ = std::fs::remove_file(current.join(OWNER));
+                    let _ = std::fs::remove_dir(&current);
+                }
+                prune(dir, &stamp);
+                // An existing directory without our marker is not ours, even if its name matches
+                // the stamp. Keep results in memory rather than using or deleting its files.
+                owns(&current)
+            } else {
+                false
+            };
+            if !enabled {
+                eprintln!("Couldn't use Hopper's disk cache at {}; keeping reports in memory.", current.display());
             }
-            prune(dir, &stamp);
-            // An existing directory without our marker is not ours, even if its name matches
-            // the stamp. Keep results in memory rather than using or deleting its files.
-            owns(&current)
+            enabled
         });
         Self { dir, stamp, memory: Mutex::default(), working: Mutex::default() }
     }
@@ -226,6 +238,29 @@ mod tests {
             assert_eq!(std::fs::read(dir.join(name).join("keep.txt")).unwrap(), b"keep");
         }
         assert!(!dir.join("current-stamp/mod").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_interrupted_marker_write_can_be_retried_after_restart() {
+        let dir = std::env::temp_dir().join(format!("hopper-marker-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (stamp, partial) in [("missing-marker", false), ("partial-marker", true)] {
+            let c = Cache::new_with_owner(Some(dir.clone()), stamp.into(), |marker| {
+                if partial {
+                    std::fs::write(marker, b"Hopper cache")?;
+                }
+                Err(std::io::Error::other("simulated failed marker write"))
+            });
+            assert!(c.dir.is_none());
+            assert!(!dir.join(stamp).exists(), "unfinished generation left behind");
+
+            // The next start can create the generation once the write problem is gone.
+            let c = Cache::new(Some(dir.clone()), stamp.into());
+            c.put("mod/v1/check.json", b"{}".to_vec());
+            let c = Cache::new(Some(dir.clone()), stamp.into());
+            assert_eq!(c.get("mod/v1/check.json").as_deref().map(Vec::as_slice), Some(&b"{}"[..]));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
