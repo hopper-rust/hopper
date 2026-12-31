@@ -2074,6 +2074,33 @@ mod tests {
     }
 
     #[test]
+    fn declared_fabric_non_jar_class_stays_code() {
+        let bundle = jar(&[
+            ("fabric.mod.json", br#"{"id":"demo","version":"1.0","jars":[{"file":"demo/Main.class"}]}"#.to_vec()),
+            ("demo/Main.class", class("demo/Main", "getInstance")),
+        ]);
+        let slim = mod_page::slim(Cursor::new(&bundle)).unwrap();
+        for jar in [&bundle, &slim] {
+            let s = scan(&Library::default(), jar).unwrap();
+            assert_eq!(s.classes, 1);
+            assert_eq!(members(&s), ["getInstance"]);
+            assert!(s.bundled.is_empty());
+        }
+    }
+
+    #[test]
+    fn declared_fabric_non_jar_metadata_stays_metadata() {
+        let bundle =
+            jar(&[("fabric.mod.json", br#"{"id":"demo","version":"1.0","jars":[{"file":"fabric.mod.json"}]}"#.to_vec())]);
+        let slim = mod_page::slim(Cursor::new(&bundle)).unwrap();
+        for jar in [&bundle, &slim] {
+            let s = scan(&Library::default(), jar).unwrap();
+            assert_eq!(s.mod_id, "demo");
+            assert!(s.bundled.is_empty());
+        }
+    }
+
+    #[test]
     fn reads_ids_from_declared_fabric_jars_at_each_depth() {
         let deep = jar(&[("fabric.mod.json", mod_json("deep", None))]);
         let inner = jar(&[

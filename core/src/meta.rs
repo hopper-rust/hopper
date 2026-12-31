@@ -63,7 +63,8 @@ impl BundlePaths {
     }
 
     pub fn has(&self, name: &str) -> bool {
-        self.declared.as_ref().map_or_else(|| self.loader.bundles(name), |paths| paths.contains(name))
+        // Fabric ignores declared entries that do not end in .jar.
+        self.declared.as_ref().map_or_else(|| self.loader.bundles(name), |paths| name.ends_with(".jar") && paths.contains(name))
     }
 }
 
