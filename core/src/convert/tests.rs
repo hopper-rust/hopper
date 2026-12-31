@@ -259,6 +259,91 @@ class E {
 }
 
 #[test]
+fn removing_quoted_command_arguments_does_not_expose_siblings() {
+    let java = r#"
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+class E {
+    void init() {
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
+            dispatcher.register(ClientCommands.literal("pick")
+                .then(ClientCommands.argument("message", StringArgumentType.string())
+                    .executes(ctx -> { ctx.getSource().sendFeedback(Component.literal("quoted")); return 1; }))
+                .then(ClientCommands.argument("number", IntegerArgumentType.integer())
+                    .executes(ctx -> { ctx.getSource().sendFeedback(Component.literal("integer")); return 1; }))
+                .then(ClientCommands.literal("help")
+                    .executes(ctx -> { ctx.getSource().sendFeedback(Component.literal("help")); return 1; })));
+            dispatcher.register(ClientCommands.literal("pick").then(ClientCommands.argument("other", StringArgumentType.word())
+                .executes(ctx -> { ctx.getSource().sendFeedback(Component.literal("other")); return 1; })));
+            dispatcher.register(ClientCommands.literal("word").then(ClientCommands.argument("message", StringArgumentType.word())
+                .executes(ctx -> { ctx.getSource().sendFeedback(Component.literal("word")); return 1; })));
+            dispatcher.register(ClientCommands.literal("group")
+                .then(ClientCommands.literal("left").then(ClientCommands.argument("message", StringArgumentType.string())
+                    .executes(ctx -> { ctx.getSource().sendFeedback(Component.literal("left")); return 1; })))
+                .then(ClientCommands.literal("right").then(ClientCommands.argument("message", StringArgumentType.word())
+                    .executes(ctx -> { ctx.getSource().sendFeedback(Component.literal("right")); return 1; }))));
+            dispatcher.register(ClientCommands.literal("group").then(ClientCommands.argument("fallback", StringArgumentType.word())
+                .executes(ctx -> { ctx.getSource().sendFeedback(Component.literal("fallback")); return 1; })));
+            dispatcher.register(ClientCommands.literal("tree")
+                .then(ClientCommands.argument("first", StringArgumentType.word())
+                    .then(ClientCommands.argument("label", StringArgumentType.word())
+                        .then(ClientCommands.argument("value", StringArgumentType.word())
+                            .executes(ctx -> { ctx.getSource().sendFeedback(Component.literal("first")); return 1; }))))
+                .then(ClientCommands.argument("second", StringArgumentType.word())
+                    .then(ClientCommands.literal("quoted").then(ClientCommands.argument("value", StringArgumentType.string())
+                        .executes(ctx -> { ctx.getSource().sendFeedback(Component.literal("quoted")); return 1; })))
+                    .then(ClientCommands.literal("normal").then(ClientCommands.argument("value", StringArgumentType.word())
+                        .executes(ctx -> { ctx.getSource().sendFeedback(Component.literal("normal")); return 1; })))));
+        });
+    }
+}"#;
+    assert!(!parser().parse(java, None).unwrap().root_node().has_error());
+    let c = run(java);
+    let registration = &c.hooks["register_client_commands"][0].lines;
+    let active: Vec<_> = registration.iter().filter(|l| !l.starts_with("//")).collect();
+    assert_eq!(
+        active,
+        [
+            "event.commands.push(Command::new(\"pick help\"));",
+            "event.commands.push(Command::new(\"word <message:word>\"));",
+            "event.commands.push(Command::new(\"group right <message:word>\"));",
+        ]
+    );
+    let todos =
+        registration.iter().filter(|l| l.starts_with("// TODO (Java):")).map(String::as_str).collect::<Vec<_>>().join("\n");
+    for skipped in [
+        "IntegerArgumentType.integer()",
+        "Component.literal(\"left\")",
+        "Component.literal(\"other\")",
+        "Component.literal(\"fallback\")",
+        "Component.literal(\"normal\")",
+    ] {
+        assert!(todos.contains(skipped), "{todos}");
+    }
+    let run = c.hooks["command"][0].lines.join("\n");
+    assert!(
+        !run.contains("<number:integer>")
+            && !run.contains("other:word")
+            && !run.contains("fallback:word")
+            && !run.contains("/tree"),
+        "{run}"
+    );
+    assert!(run.contains("/pick help") && run.contains("/group right"), "{run}");
+    let sunrise = &c.sunrise["register_client_commands"][0].lines;
+    let sunrise_commands: Vec<_> = sunrise.iter().filter(|l| l.starts_with("event.commands.push(")).collect();
+    assert_eq!(sunrise_commands.len(), 3, "{sunrise:?}");
+    assert!(
+        sunrise_commands
+            .iter()
+            .all(|l| l.contains("pick help") || l.contains("word <message:word>") || l.contains("group right")),
+        "{sunrise:?}"
+    );
+    assert!(c.statements > c.converted);
+}
+
+#[test]
 fn join_and_leave() {
     let c = run(r#"
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
