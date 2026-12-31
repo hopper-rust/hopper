@@ -674,6 +674,7 @@ const MAX_ROUNDS: usize = 8;
 /// A registration inside control flow may not run at all, or may run more than once.
 fn conditional_registration(call: Node) -> Option<Node> {
     let mut parent = call.parent();
+    let mut guard = None;
     while let Some(node) = parent {
         match node.kind() {
             "if_statement"
@@ -683,14 +684,43 @@ fn conditional_registration(call: Node) -> Option<Node> {
             | "do_statement"
             | "for_statement"
             | "enhanced_for_statement"
-            | "ternary_expression" => return Some(node),
-            "method_declaration" | "constructor_declaration" | "lambda_expression" | "static_initializer" | "class_body" => {
-                return None;
-            }
-            _ => parent = node.parent(),
+            | "ternary_expression"
+            // A catch depends on the try body throwing; preserve the entire try.
+            | "try_statement"
+            | "try_with_resources_statement" => guard = Some(node),
+            "method_declaration" | "constructor_declaration" | "lambda_expression" | "static_initializer" | "class_body" => break,
+            _ => {}
         }
+        parent = node.parent();
     }
-    None
+    guard
+}
+
+/// A preserved statement, by hook, file and its start and end in that file.
+type RegistrationGuard = (&'static str, usize, usize, usize);
+
+/// The same guard may enclose several registrations. Write it only once per hook and count
+/// it as one statement; if any of those listeners has rules, count it with those listeners.
+fn new_registration_guard(
+    guards: &mut BTreeMap<RegistrationGuard, bool>,
+    out: &mut Converted,
+    hook: &'static str,
+    file: usize,
+    guard: Node,
+    kept: bool,
+) -> bool {
+    let key = (hook, file, guard.start_byte(), guard.end_byte());
+    if let Some(was_kept) = guards.get_mut(&key) {
+        if *was_kept && !kept {
+            *was_kept = false;
+            out.kept -= 1;
+            out.statements += 1;
+        }
+        return false;
+    }
+    guards.insert(key, kept);
+    *(if kept { &mut out.kept } else { &mut out.statements }) += 1;
+    true
 }
 
 /// The registration and its condition must be ported together, not as an unconditional hook.
@@ -717,6 +747,7 @@ fn listeners<'t>(library: &Library, of: Mod<'t>, nodes: &[Vec<Node<'t>>]) -> (Co
     let mut room = MAX_CODE;
     // A method both subscribed and given to addListener is converted once.
     let mut done_bodies = BTreeSet::new();
+    let mut guards = BTreeMap::new();
 
     for (i, (Source { text: src, .. }, nodes)) in files.iter().zip(nodes).enumerate() {
         let (finder, imported) = (Finder::new(own, i, nodes), &own.imports[i]);
@@ -739,10 +770,12 @@ fn listeners<'t>(library: &Library, of: Mod<'t>, nodes: &[Vec<Node<'t>>]) -> (Co
                 if COMMANDS.contains(&full) && text(field, src) == "EVENT" {
                     // `ClientCommandRegistrationCallback.EVENT.register((dispatcher, context) -> ...)`
                     if let Some(guard) = conditional_registration(*call) {
-                        let block = kept_registration(guard, src, files[i].path, i, &mut room, &mut written);
-                        out.statements += 1;
-                        out.hooks.entry("register_client_commands".into()).or_default().push(block.clone());
-                        out.sunrise.entry("register_client_commands".into()).or_default().push(block);
+                        let hook = "register_client_commands";
+                        if new_registration_guard(&mut guards, &mut out, hook, i, guard, false) {
+                            let block = kept_registration(guard, src, files[i].path, i, &mut room, &mut written);
+                            out.hooks.entry(hook.into()).or_default().push(block.clone());
+                            out.sunrise.entry(hook.into()).or_default().push(block);
+                        }
                         continue;
                     }
                     let Some(args) = call.child_by_field_name("arguments") else { continue };
@@ -821,10 +854,11 @@ fn listeners<'t>(library: &Library, of: Mod<'t>, nodes: &[Vec<Node<'t>>]) -> (Co
                 .filter(|call| call.kind() == "method_invocation")
                 .and_then(conditional_registration);
             if let Some(guard) = conditional {
-                let block = kept_registration(guard, src, files[i].path, i, &mut room, &mut written);
-                out.statements += 1;
-                sunrise_hooks.entry(shape.hook.into()).or_default().push(block.clone());
-                out.hooks.entry(shape.hook.into()).or_default().push(block);
+                if new_registration_guard(&mut guards, &mut out, shape.hook, i, guard, shape.kept) {
+                    let block = kept_registration(guard, src, files[i].path, i, &mut room, &mut written);
+                    sunrise_hooks.entry(shape.hook.into()).or_default().push(block.clone());
+                    out.hooks.entry(shape.hook.into()).or_default().push(block);
+                }
                 continue;
             }
             let takes = (!shape.kept && mixin.is_none()).then_some(shape.params.len());

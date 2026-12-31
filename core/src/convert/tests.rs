@@ -436,6 +436,37 @@ class W {
 }
 
 #[test]
+fn guarded_library_only_listeners_are_counted_as_kept() {
+    let library = library(&[
+        ("net.fabricmc.demo.WorldEvents", "STARTED", "server_started"),
+        ("net.fabricmc.demo.WorldEvents", "TICKED", "client_tick_post"),
+    ]);
+    let java = r#"
+import net.fabricmc.demo.WorldEvents;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+class W {
+    void init(boolean enabled, boolean other) {
+        if (enabled) WorldEvents.STARTED.register(server -> load(server));
+        if (other) {
+            WorldEvents.TICKED.register(server -> load(server));
+            ClientTickEvents.END_CLIENT_TICK.register(client -> client.player.sendMessage(Text.literal("tick"), false));
+        }
+    }
+}"#;
+    let files = [JavaFile { path: "W.java".into(), text: java.into() }];
+    let c = convert(&library, &files, &key_id);
+    assert_eq!(
+        c.hooks["server_started"][0].lines,
+        ["// TODO (Java): if (enabled) WorldEvents.STARTED.register(server -> load(server));"]
+    );
+    let tick = &c.hooks["client_tick_post"];
+    assert_eq!(tick.len(), 1);
+    assert!(tick[0].lines.iter().all(|l| l.starts_with("// TODO (Java):")));
+    // The second guard is shared by a library-only event and an event with a rule.
+    assert_eq!((c.statements, c.converted, c.kept), (1, 0, 1));
+}
+
+#[test]
 fn drawing_only_reads_the_game() {
     // `render_gui_post` has a host that changes nothing: no clicks taken, no chat lines.
     let c = run(r#"
@@ -633,6 +664,90 @@ class A {
     assert!(lines.iter().all(|l| l.starts_with("// TODO (Java):")));
     assert_eq!(lines, &c.sunrise["register_client_commands"][0].lines);
     assert_eq!((c.statements, c.converted), (1, 0));
+}
+
+#[test]
+fn a_registration_keeps_its_outer_conditions() {
+    let c = run(r#"
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+class A {
+    void init(boolean outer, boolean inner, boolean fallback) {
+        if (outer) {
+            if (inner) {
+                load();
+            } else if (fallback) {
+                ClientTickEvents.END_CLIENT_TICK.register(client -> client.player.sendMessage(Text.literal("fallback"), false));
+            }
+        }
+    }
+}"#);
+    let lines = lines(&c);
+    assert_eq!(lines[0], "// TODO (Java): if (outer) {");
+    assert!(lines.iter().any(|l| l == "// TODO (Java): if (inner) {"));
+    assert!(lines.iter().any(|l| l == "// TODO (Java): } else if (fallback) {"));
+    assert!(lines.iter().all(|l| l.starts_with("// TODO (Java):")));
+    assert_eq!((c.statements, c.converted), (1, 0));
+}
+
+#[test]
+fn a_registration_in_a_catch_keeps_the_try() {
+    let c = run(r#"
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+class A {
+    void init() {
+        try {
+            load();
+        } catch (IllegalStateException e) {
+            ClientTickEvents.END_CLIENT_TICK.register(client -> client.player.sendMessage(Text.literal("catch"), false));
+        }
+        try (AutoCloseable resource = open()) {
+            load(resource);
+        } catch (Exception e) {
+            ClientTickEvents.END_CLIENT_TICK.register(client -> client.player.sendMessage(Text.literal("resource catch"), false));
+        }
+    }
+}"#);
+    let blocks = &c.hooks["client_tick_post"];
+    assert_eq!(blocks.len(), 2);
+    assert_eq!(blocks[0].lines[0], "// TODO (Java): try {");
+    assert_eq!(blocks[1].lines[0], "// TODO (Java): try (AutoCloseable resource = open()) {");
+    assert!(blocks.iter().all(|b| b.lines.iter().all(|l| l.starts_with("// TODO (Java):"))));
+    assert!(blocks[0].lines.iter().any(|l| l.contains("catch (IllegalStateException e)")));
+    assert!(blocks[1].lines.iter().any(|l| l.contains("catch (Exception e)")));
+    assert_eq!((c.statements, c.converted), (2, 0));
+}
+
+#[test]
+fn a_shared_registration_guard_is_written_once_per_hook() {
+    let c = run(r#"
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+class A {
+    void init(boolean enabled) {
+        if (enabled) {
+            ClientTickEvents.END_CLIENT_TICK.register(client -> client.player.sendMessage(Text.literal("one"), false));
+            ClientTickEvents.END_CLIENT_TICK.register(client -> client.player.sendMessage(Text.literal("two"), false));
+            ClientTickEvents.START_CLIENT_TICK.register(client -> client.player.sendMessage(Text.literal("start"), false));
+            ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
+                dispatcher.register(ClientCommands.literal("one").executes(ctx -> 1)));
+            ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
+                dispatcher.register(ClientCommands.literal("two").executes(ctx -> 1)));
+        }
+    }
+}"#);
+    for hook in ["client_tick_post", "client_tick_pre", "register_client_commands"] {
+        let blocks = &c.hooks[hook];
+        assert_eq!(blocks.len(), 1, "{hook}");
+        assert_eq!(blocks[0].lines[0], "// TODO (Java): if (enabled) {");
+        assert!(blocks[0].lines.iter().all(|l| l.starts_with("// TODO (Java):")));
+        assert_eq!(blocks[0].lines.iter().filter(|l| l.contains("END_CLIENT_TICK.register")).count(), 2);
+        assert_eq!(blocks[0].lines.iter().filter(|l| l.contains("ClientCommandRegistrationCallback.EVENT.register")).count(), 2);
+    }
+    assert_eq!(c.sunrise["register_client_commands"].len(), 1);
+    assert_eq!(c.sunrise["register_client_commands"][0].lines, c.hooks["register_client_commands"][0].lines);
+    assert!(!c.hooks.contains_key("command"));
+    assert_eq!((c.statements, c.converted), (3, 0));
 }
 
 #[test]
