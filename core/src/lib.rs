@@ -35,8 +35,8 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Read, Seek};
 
-/// Packages whose names the library maps. Anything else (the mod's own code, Java, Kotlin,
-/// other libraries) is left out of the report.
+/// Packages checked even when the library has no entry for a class. Other packages are checked only
+/// for classes the library knows (see [`mapped`]).
 const MAPPED_PACKAGES: &[&str] = &[
     "net.minecraft.",
     "com.mojang.",
@@ -326,8 +326,8 @@ fn sort_rows(rows: &mut [Mapped]) {
     rows.sort_by(|a, b| a.status.cmp(&b.status).then(a.entry.cmp(&b.entry)));
 }
 
-fn mapped(class: &str) -> bool {
-    MAPPED_PACKAGES.iter().any(|p| class.starts_with(p))
+fn mapped(class: &str, known: &BTreeSet<String>) -> bool {
+    known.contains(class) || MAPPED_PACKAGES.iter().any(|p| class.starts_with(p))
 }
 
 /// The ids of the library mods in [`MAPPED_PACKAGES`], as mods write them in their metadata.
@@ -407,7 +407,7 @@ const SHIPPED_PACKAGES: &[&str] = &[
 /// it itself.
 const NEOFORGE_SHIPPED: &[&str] = &["org.apache.maven.artifact."];
 
-/// Whether a class that isn't in [`MAPPED_PACKAGES`] is another mod's or a library's, unless the mod has it.
+/// Whether a class that Hopper does not map is another mod's or a library's, unless the mod has it.
 fn other_code(class: &str) -> bool {
     let named = class.contains('.') && !class.starts_with('[');
     named && compat_target(class) && !SHIPPED_PACKAGES.iter().any(|p| class.starts_with(p))
@@ -436,7 +436,7 @@ struct Reading {
     refs: BTreeSet<Ref>,
     /// The classes in the jars read, by their files' names.
     own: BTreeSet<String>,
-    /// The classes used that are neither in [`MAPPED_PACKAGES`] nor in `own` so far (see [`other_code`]).
+    /// The classes used that are neither mapped nor in `own` so far (see [`other_code`]).
     others: BTreeSet<String>,
     links: reach::Links,
     /// Whether the jar says it is for NeoForge or Forge, and whether a class was found that they start.
@@ -511,7 +511,7 @@ impl Reading {
     }
 
     /// Reads one class file of the mod.
-    fn class(&mut self, data: &[u8], limits: &Limits) {
+    fn class(&mut self, data: &[u8], known: &BTreeSet<String>, limits: &Limits) {
         let class = match classfile::parse(data, limits) {
             Ok(class) => class,
             Err(e) => {
@@ -551,9 +551,9 @@ impl Reading {
         }
         // A mixin into another mod is only there for when that mod is too, and so is what it uses of it.
         let patch = class.mixin.as_ref().is_some_and(|m| !m.targets.is_empty() && m.targets.iter().all(|t| compat_target(t)));
-        self.follow(&class, patch, limits);
+        self.follow(&class, patch, known, limits);
         for r in class.refs {
-            if !mapped(&r.class) {
+            if !mapped(&r.class, known) {
                 continue;
             }
             let length = r.class.len() + r.member.as_ref().map_or(0, String::len);
@@ -565,12 +565,12 @@ impl Reading {
 
     /// Notes the names a class uses that are the mod's own or other mods'. A bundled part can still turn
     /// out to have a class, so the rest are kept as names that may be the mod's.
-    fn follow(&mut self, class: &classfile::ClassInfo, patch: bool, limits: &Limits) {
+    fn follow(&mut self, class: &classfile::ClassInfo, patch: bool, known: &BTreeSet<String>, limits: &Limits) {
         let (mut uses, mut maybe) = (BTreeSet::new(), BTreeSet::new());
         for r in &class.refs {
             let name = r.class.as_str();
             if !self.own.contains(name) {
-                if patch || mapped(name) || !other_code(name) {
+                if patch || mapped(name, known) || !other_code(name) {
                     if !["java.", "net.minecraft.", "com.mojang."].iter().any(|p| name.starts_with(p)) {
                         maybe.insert(name);
                     }
@@ -636,7 +636,15 @@ impl Reading {
 
     /// Reads a bundled jar's classes when `parts` says it is read as the mod. False when it isn't: a
     /// library, another mod, or a copy for another Minecraft.
-    fn bundled(&mut self, name: &str, jar: &[u8], loader: meta::Loader, parts: &meta::Parts, limits: &Limits) -> bool {
+    fn bundled(
+        &mut self,
+        name: &str,
+        jar: &[u8],
+        loader: meta::Loader,
+        parts: &meta::Parts,
+        known: &BTreeSet<String>,
+        limits: &Limits,
+    ) -> bool {
         // Until it is known to be a part of the mod or Fabric API's.
         let library = std::mem::replace(&mut self.library, true);
         let Ok(mut zip) = limits.open(Cursor::new(jar)) else { return false };
@@ -677,7 +685,7 @@ impl Reading {
                 && !name.starts_with("META-INF/")
                 && let Ok(data) = limits.unpack(file, MAX_FILE)
             {
-                self.class(&data, limits);
+                self.class(&data, known, limits);
             }
         }
         true
@@ -723,6 +731,7 @@ fn scan_within(library: &Library, jar: &[u8], limits: &Limits) -> Result<Scan, C
     let mut zip = limits.open(Cursor::new(jar)).map_err(CheckError)?;
     let mut scan = Scan::default();
     let mut read = Reading::default();
+    let known = library.known_classes();
     let mut files = meta::Files::default();
     let loader = meta::loader_in(&zip).unwrap_or_default();
     let own_code = mod_page::own_code(&zip);
@@ -758,7 +767,7 @@ fn scan_within(library: &Library, jar: &[u8], limits: &Limits) -> Result<Scan, C
         } else if name.starts_with(mod_page::SERVICES) {
             read.service(&name, file, limits);
         } else if name.ends_with(".class") && !name.starts_with("META-INF/") {
-            read.class(&limits.unpack(file, MAX_FILE).map_err(|e| unreadable(&name, e))?, limits);
+            read.class(&limits.unpack(file, MAX_FILE).map_err(|e| unreadable(&name, e))?, known, limits);
         }
     }
     // The mod's code can be in the jars it bundles, all of it or a part.
@@ -766,7 +775,7 @@ fn scan_within(library: &Library, jar: &[u8], limits: &Limits) -> Result<Scan, C
     for (name, i) in inner {
         let file = zip.by_index(i).map_err(|e| CheckError(limits.check().err().unwrap_or(e.to_string())))?;
         let jar = limits.unpack(file, u64::MAX).map_err(|e| unreadable(&name, e))?;
-        if read.bundled(&name, &jar, loader, &parts, limits) {
+        if read.bundled(&name, &jar, loader, &parts, known, limits) {
             scan.bundled_read.push(name);
             scan.bundled_at.push(i);
         }
@@ -882,7 +891,6 @@ fn scan_within(library: &Library, jar: &[u8], limits: &Limits) -> Result<Scan, C
     // A class named alone (only as a type) is unknown only when the library knows nothing about it:
     // no entry for the class, one of its members or a class nested in it. The modder ports the calls
     // made on it, and those are reported by member.
-    let known = library.known_classes();
     unknown.retain(|class, members| !(members.is_empty() && known.contains(class.as_str())));
 
     for (class, method) in &mixin_uses {
@@ -1582,6 +1590,33 @@ mod tests {
             ["config/forgeconfigapiport-config-registry"]
         );
         assert!(found.unknown.is_empty());
+    }
+
+    #[test]
+    fn names_in_the_library_outside_mapped_packages_are_not_skipped() {
+        let library = library::whole();
+        // LWJGL is not in MAPPED_PACKAGES, but there are entries for these names.
+        let input = small_mod("demo", vec![("demo/Keys.class", class_calling("demo/Keys", "org/lwjgl/glfw/GLFW", "glfwGetKey"))]);
+        let report = check(library, "MIT", Some(&input)).unwrap();
+        assert_eq!(report.verdict, Overall::Easy);
+        let scan = report.scan.unwrap();
+        assert!(scan.mapped.iter().any(|m| m.entry == "keys/window-key-state" && m.status == Status::Partial));
+        assert!(scan.unknown.is_empty());
+
+        // Both aliases for a missing API must count, even when one names a different class.
+        for (owner, member) in [("org/lwjgl/glfw/GLFW", "glfwDefaultWindowHints"), ("org/lwjgl/sdl/SDLVideo", "SDL_HideWindow")] {
+            let input = small_mod("demo", vec![("demo/Window.class", class_calling("demo/Window", owner, member))]);
+            let slim = mod_page::slim(Cursor::new(&input)).unwrap();
+            for bytes in [&input, &slim] {
+                let report = check(library, "MIT", Some(bytes)).unwrap();
+                assert_eq!(report.verdict, Overall::NeedsAPerson);
+                assert_eq!(report.sunrise.unwrap().verdict, Overall::NeedsAPerson);
+                let scan = report.scan.unwrap();
+                assert!(scan.mapped.iter().any(|m| m.entry == "missing/window-system" && m.status == Status::Missing));
+                assert!(scan.unknown.is_empty());
+                assert!(scan.other_code.is_empty());
+            }
+        }
     }
 
     #[test]
