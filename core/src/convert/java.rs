@@ -2231,6 +2231,10 @@ impl<'a> Translator<'a> {
         {
             return Some(if op == "==" { is } else { is.replacen("==", "!=", 1) });
         }
+        // Java compares references, while Rust's `==` and `!=` would compare their contents.
+        if matches!(op, "==" | "!=") && [l, r].iter().any(|side| matches!(self.kind(*side), Some(Kind::String | Kind::Text))) {
+            return None;
+        }
         // String joining: `"FPS: " + fps`.
         if self.kind(e) == Some(Kind::String) {
             return self.text_of(e);

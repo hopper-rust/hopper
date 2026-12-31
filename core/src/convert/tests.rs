@@ -1518,6 +1518,28 @@ class A { void init() { ClientReceiveMessageEvents.ALLOW_GAME.register(LISTENER)
 }
 
 #[test]
+fn string_reference_equality_stays_java() {
+    let c = run(&in_block(
+        r#"String a = "HELLO".toLowerCase();
+        if (a == "hello") client.player.sendMessage(Text.literal("same object"), false);
+        if (a != "hello") client.player.sendMessage(Text.literal("different object"), false);
+        if (a.equals("hello")) client.player.sendMessage(Text.literal("same contents"), false);"#,
+    ));
+    assert_eq!(
+        lines(&c),
+        [
+            "let a = \"HELLO\".to_lowercase();",
+            "// TODO (Java): if (a == \"hello\") client.player.sendMessage(Text.literal(\"same object\"), false);",
+            "// TODO (Java): if (a != \"hello\") client.player.sendMessage(Text.literal(\"different object\"), false);",
+            "if (a == \"hello\") {",
+            "    let _ = host.chat_line(Text::literal(\"same contents\"));",
+            "}",
+        ]
+    );
+    assert_eq!((c.statements, c.converted), (5, 3));
+}
+
+#[test]
 fn comparisons_in_other_expressions() {
     let c = run(&in_block("int n = 1; boolean same = !Objects.equals(n, 2); if (same == Objects.equals(n, 3)) { return; }"));
     assert_eq!(lines(&c)[1..3], ["let same = !(n == 2);", "if same == (n == 3) {"]);
