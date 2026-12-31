@@ -671,6 +671,40 @@ pub fn convert(library: &Library, files: &[JavaFile], key_id: &dyn Fn(&str) -> S
 /// How many times a mod's listeners are converted to find out which of its variables the port can have.
 const MAX_ROUNDS: usize = 8;
 
+/// A registration inside control flow may not run at all, or may run more than once.
+fn conditional_registration(call: Node) -> Option<Node> {
+    let mut parent = call.parent();
+    while let Some(node) = parent {
+        match node.kind() {
+            "if_statement"
+            | "switch_expression"
+            | "switch_statement"
+            | "while_statement"
+            | "do_statement"
+            | "for_statement"
+            | "enhanced_for_statement"
+            | "ternary_expression" => return Some(node),
+            "method_declaration" | "constructor_declaration" | "lambda_expression" | "static_initializer" | "class_body" => {
+                return None;
+            }
+            _ => parent = node.parent(),
+        }
+    }
+    None
+}
+
+/// The registration and its condition must be ported together, not as an unconditional hook.
+fn kept_registration(guard: Node, src: &str, path: &str, file: usize, room: &mut usize, written: &mut Written) -> Block {
+    written.kept.push((file, guard.byte_range()));
+    let lines = if *room == 0 {
+        vec![LEFT_OUT.to_string()]
+    } else {
+        text(guard, src).lines().map(str::trim).filter(|l| !l.is_empty()).map(|l| format!("// TODO (Java): {l}")).collect()
+    };
+    *room = room.saturating_sub(code_size(&lines));
+    Block { file: path.into(), lines }
+}
+
 /// Converts all listeners once, and what became of their code.
 fn listeners<'t>(library: &Library, of: Mod<'t>, nodes: &[Vec<Node<'t>>]) -> (Converted, Written) {
     let own = of.own;
@@ -704,6 +738,13 @@ fn listeners<'t>(library: &Library, of: Mod<'t>, nodes: &[Vec<Node<'t>>]) -> (Co
                 let full = imported.get(class).map(String::as_str).unwrap_or(class);
                 if COMMANDS.contains(&full) && text(field, src) == "EVENT" {
                     // `ClientCommandRegistrationCallback.EVENT.register((dispatcher, context) -> ...)`
+                    if let Some(guard) = conditional_registration(*call) {
+                        let block = kept_registration(guard, src, files[i].path, i, &mut room, &mut written);
+                        out.statements += 1;
+                        out.hooks.entry("register_client_commands".into()).or_default().push(block.clone());
+                        out.sunrise.entry("register_client_commands".into()).or_default().push(block);
+                        continue;
+                    }
                     let Some(args) = call.child_by_field_name("arguments") else { continue };
                     let mut c = args.walk();
                     let Some(listener) = args.named_children(&mut c).next() else { continue };
@@ -771,6 +812,21 @@ fn listeners<'t>(library: &Library, of: Mod<'t>, nodes: &[Vec<Node<'t>>]) -> (Co
         }
         for (at, (shape, guard, sunrise_guard, listener)) in found.into_iter().enumerate() {
             let mixin = at.checked_sub(events).map(|at| &mixins[at]);
+            // Event registrations pass their listener as an argument. Subscribed and mixin
+            // methods are declarations, not registrations under Java control flow.
+            let conditional = listener
+                .parent()
+                .filter(|node| node.kind() == "argument_list")
+                .and_then(|args| args.parent())
+                .filter(|call| call.kind() == "method_invocation")
+                .and_then(conditional_registration);
+            if let Some(guard) = conditional {
+                let block = kept_registration(guard, src, files[i].path, i, &mut room, &mut written);
+                out.statements += 1;
+                sunrise_hooks.entry(shape.hook.into()).or_default().push(block.clone());
+                out.hooks.entry(shape.hook.into()).or_default().push(block);
+                continue;
+            }
             let takes = (!shape.kept && mixin.is_none()).then_some(shape.params.len());
             let given = (i, listener.start_byte());
             let Some(listener) = finder.listener(listener, takes) else { continue };

@@ -590,6 +590,52 @@ fn variables_named_like_rusts_own_words() {
 // NeoForge listeners: `@SubscribeEvent` methods and `addListener(...)`.
 
 #[test]
+fn an_event_registration_under_a_condition_stays_java() {
+    let c = run(r#"
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+class A {
+    void init(boolean enabled) {
+        if (enabled) {
+            ClientTickEvents.END_CLIENT_TICK.register(client -> client.player.sendMessage(Text.literal("enabled"), false));
+        }
+        if (enabled) {
+            NeoForge.EVENT_BUS.addListener(ClientTickEvent.Post.class, e -> Minecraft.getInstance().player.sendSystemMessage(Component.literal("also enabled")));
+        }
+        ClientTickEvents.END_CLIENT_TICK.register(client -> client.player.sendMessage(Text.literal("always"), false));
+    }
+}"#);
+    let blocks = &c.hooks["client_tick_post"];
+    assert_eq!(blocks.len(), 3);
+    let lines: Vec<_> = blocks.iter().flat_map(|b| &b.lines).collect();
+    assert_eq!(lines.iter().filter(|l| l.starts_with("// TODO (Java): if (enabled)")).count(), 2);
+    let rust: Vec<_> = lines.into_iter().filter(|l| !l.starts_with("//")).collect();
+    assert_eq!(rust, ["let _ = host.chat_line(Text::literal(\"always\"));"]);
+    assert_eq!((c.statements, c.converted), (3, 1));
+}
+
+#[test]
+fn a_command_registration_callback_under_a_condition_stays_java() {
+    let c = run(r#"
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
+class A {
+    void init(boolean enabled) {
+        if (enabled) {
+            ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
+                dispatcher.register(ClientCommands.literal("say").executes(ctx -> 1)));
+        }
+    }
+}"#);
+    assert!(!c.hooks.contains_key("command"));
+    let lines = &c.hooks["register_client_commands"][0].lines;
+    assert!(lines.iter().all(|l| l.starts_with("// TODO (Java):")));
+    assert_eq!(lines, &c.sunrise["register_client_commands"][0].lines);
+    assert_eq!((c.statements, c.converted), (1, 0));
+}
+
+#[test]
 fn neoforge_subscribed_tick() {
     let c = run(r#"
 import net.neoforged.bus.api.SubscribeEvent;
