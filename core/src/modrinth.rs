@@ -591,6 +591,52 @@ mod tests {
     }
 
     #[test]
+    fn version_choice_uses_the_selected_or_newest_minecraft_release() {
+        use serde_json::json;
+        let p = json!({"project_type": "mod", "slug": "demo", "loaders": ["fabric", "neoforge"],
+                       "game_versions": ["26.2", "26.3"]});
+        let version = |id: &str, loader: &str, games: &[&str]| {
+            json!({
+                "id": id, "version_number": id, "loaders": [loader], "game_versions": games,
+                "files": [{"primary": true, "filename": format!("{id}.jar"), "size": 100,
+                           "url": format!("https://cdn.modrinth.com/{id}.jar")}]
+            })
+        };
+        let choose = |versions: &[serde_json::Value], game: Option<&str>| {
+            let project = super::read_project(&p, "demo").unwrap();
+            match super::plan(&p, project, &json!(versions), game, 1000) {
+                Ok(super::Resolved::Ready(_, v)) => Some(v.id),
+                _ => None,
+            }
+        };
+        let new_neo = version("newNeo", "neoforge", &["26.2", "26.3"]);
+        let old_fabric = version("oldFab", "fabric", &["26.2"]);
+        let new_fabric = version("newFab", "fabric", &["26.3"]);
+
+        // An overlapping older release should not cause the newest one to be skipped.
+        let v = [new_neo.clone(), old_fabric.clone(), new_fabric.clone()];
+        assert_eq!(choose(&v[..2], None).as_deref(), Some("newNeo"));
+        assert!(!settled(&p, &v[..2]));
+        assert_eq!(choose(&v, None).as_deref(), Some("newFab"));
+        assert!(settled(&p, &v));
+        assert_eq!(choose(&v, Some("26.2")).as_deref(), Some("oldFab"));
+        assert_eq!(choose(&v, Some("26.3")).as_deref(), Some("newFab"));
+        assert!(choose(&v, Some("26.1")).is_none());
+
+        // When the person asks for a particular game version, prefer its latest upload,
+        // even if an older upload also supports a newer Minecraft.
+        let latest_262 = version("latest262", "neoforge", &["26.2"]);
+        let v = [latest_262, new_neo];
+        assert_eq!(choose(&v, Some("26.2")).as_deref(), Some("latest262"));
+
+        // Keep the same preference when the newest available game version is a snapshot.
+        let snapshot = ["26.4-rc-1"];
+        let v = [version("neoSnap", "neoforge", &snapshot), version("fabSnap", "fabric", &snapshot)];
+        assert_eq!(choose(&v, None).as_deref(), Some("fabSnap"));
+        assert_eq!(choose(&v, Some(snapshot[0])).as_deref(), Some("fabSnap"));
+    }
+
+    #[test]
     fn picks_the_newest_minecraft_not_the_newest_upload() {
         let v: Vec<serde_json::Value> = serde_json::from_str(
             r#"[{"id":"back","loaders":["fabric"],"game_versions":["1.21.1"]},
