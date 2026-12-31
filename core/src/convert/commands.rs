@@ -56,7 +56,10 @@ fn kind(arg_type: &str) -> Option<&'static str> {
     let call = arg_type.rsplit('.').next()?.split('(').next()?;
     Some(match call {
         "integer" | "longArg" => "integer",
-        "word" | "string" => "word",
+        "word" => "word",
+        // Brigadier's string() accepts quoted strings, unlike word(). There is no
+        // matching argument rule here, so this value is only used to keep it Java.
+        "string" => "quoted",
         "greedyString" => "text",
         "bool" => "boolean",
         "doubleArg" | "floatArg" => "number",
@@ -115,10 +118,12 @@ fn part(base: Node, src: &str) -> Option<Part> {
     Some(Part::Arg { name: word, kind: kind(text(ty, src))?, only })
 }
 
+type Usage<'t> = (Vec<Part>, Vec<&'t str>);
+
 /// The usage an `executes(...)` call runs for: its words and arguments from the root down, and the
 /// conditions on them. None when the tree isn't built straight into `dispatcher.register(...)`, or a part
 /// has no rule.
-fn usage<'t>(executes: Node<'t>, src: &'t str) -> Option<(Vec<Part>, Vec<&'t str>)> {
+fn usage<'t>(executes: Node<'t>, src: &'t str) -> Option<Usage<'t>> {
     let mut asked = Vec::new();
     let mut parts = vec![part(base(executes.child_by_field_name("object")?, src, &mut asked)?, src)?];
     let mut node = executes;
@@ -151,6 +156,58 @@ fn usage<'t>(executes: Node<'t>, src: &'t str) -> Option<(Vec<Part>, Vec<&'t str
         return None;
     }
     Some((parts, asked))
+}
+
+fn has_quoted(parts: &[Part]) -> bool {
+    parts.iter().any(|p| matches!(p, Part::Arg { kind: "quoted", .. }))
+}
+
+/// Could removing `omitted` expose `parts`? Brigadier chooses a matching literal before any
+/// argument, while different argument nodes may parse the same input. Only keep a sibling
+/// when the choice is clear; do not guess whether two argument types overlap.
+fn exposed(parts: &[Part], omitted: &[Part]) -> bool {
+    for (part, other) in parts.iter().zip(omitted) {
+        match (part, other) {
+            (Part::Word(a), Part::Word(b)) if a == b => {}
+            (Part::Word(_), Part::Word(_)) => return false,
+            (Part::Word(word), Part::Arg { name, .. }) => return word == name,
+            (Part::Arg { name: a, kind: ak, only: ao }, Part::Arg { name: b, kind: bk, only: bo })
+                if a == b && ak == bk && ao == bo => {}
+            _ => return true,
+        }
+    }
+    // A shorter command ending at the common parent has its own handler, but duplicate
+    // usages may override each other.
+    parts.len() == omitted.len()
+}
+
+/// Keep all usages whose dispatch could change when a quoted argument (and then any of
+/// its overlapping siblings) is left in Java. Other command roots cannot overlap.
+fn needs_java(usages: &[Option<Usage<'_>>]) -> Vec<bool> {
+    let mut blocked = vec![false; usages.len()];
+    let mut by_root = BTreeMap::<&str, Vec<usize>>::new();
+    let mut queue = Vec::new();
+    for (i, usage) in usages.iter().enumerate() {
+        let Some((parts, _)) = usage else { continue };
+        if let Some(Part::Word(root)) = parts.first() {
+            by_root.entry(root).or_default().push(i);
+        }
+        if has_quoted(parts) {
+            blocked[i] = true;
+            queue.push(i);
+        }
+    }
+    while let Some(i) = queue.pop() {
+        let Some((parts, _)) = &usages[i] else { continue };
+        let Some(Part::Word(root)) = parts.first() else { continue };
+        for &other in &by_root[root.as_str()] {
+            if !blocked[other] && usages[other].as_ref().is_some_and(|(other, _)| exposed(other, parts)) {
+                blocked[other] = true;
+                queue.push(other);
+            }
+        }
+    }
+    blocked
 }
 
 fn usage_text(parts: &[Part]) -> String {
@@ -227,12 +284,23 @@ pub(super) fn commands<'a>(of: Mod<'a>, body: Node<'a>, finder: &Finder<'a>, roo
     let mut found = Vec::new();
     walk(body, &mut found);
     found.retain(|n| n.kind() == "method_invocation" && n.child_by_field_name("name").map(|x| text(x, src)) == Some("executes"));
-    for executes in found {
+    let usages: Vec<_> = found.iter().map(|&executes| usage(executes, src)).collect();
+    let blocked = needs_java(&usages);
+    for ((executes, usage), blocked) in found.into_iter().zip(usages).zip(blocked) {
         out.seen += 1;
-        let Some((parts, asked)) = usage(executes, src) else { continue };
+        let Some((parts, asked)) = usage else { continue };
         if *room == 0 || parts.len() > MAX_PARTS {
             out.run.push(LEFT_OUT.into());
             out.sunrise.push(LEFT_OUT.into());
+            continue;
+        }
+        if blocked {
+            let mut lines = vec![format!("// TODO: port /{} with its original Brigadier parsing.", usage_text(&parts))];
+            lines.extend(text(executes, src).lines().map(|line| format!("// TODO (Java): {}", line.trim())));
+            *room = room.saturating_sub(code_size(&lines));
+            out.register.extend(lines.iter().cloned());
+            out.sunrise.extend(lines);
+            out.written.kept.push((finder.file, executes.byte_range()));
             continue;
         }
         let order = tried.order(&parts);
