@@ -14,10 +14,10 @@ Hopper's website: the page, and a small JSON API.
 
 ## Caching
 
-Each mod version is downloaded and checked once, not once per visitor:
+Each unchanged mod version is downloaded and checked once, not once per visitor:
 
 - What Modrinth says a link is (the project and its newest version) is kept for 10 minutes. A new version of a mod shows within that time.
-- Reports are kept on disk per mod version, in `--cache <dir>` (default `./cache`), and the most recent 500 in memory too. A restart keeps them.
+- Reports are kept on disk per mod version and its metadata, in `--cache <dir>` (default `./cache`), and the most recent 500 in memory too. A restart keeps them. Changes to the license, selected file or details like the title or game versions get a fresh report after the next lookup.
 - Results are tied to the library and to this server's program: new mappings or a new Hopper give fresh results, and the old ones are deleted at start. Files nobody asked for in 30 days are deleted at start too.
 - When many people ask for the same new result at once, one request does the work and the others wait for it.
 - Every answer says `X-Hopper-Cache: hit` (kept) or `miss` (made now).

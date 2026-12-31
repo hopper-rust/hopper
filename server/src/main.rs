@@ -1,7 +1,7 @@
 //! Hopper's website: the page, `GET /api/check?mod=<link or slug>&game=<version>`, which
 //! answers the checker's report as JSON (the page checks in the browser first, and makes starter
-//! projects there too). Reports are kept per mod version (see `cache.rs`), so each version is
-//! downloaded and checked once. Meant to run behind a reverse
+//! projects there too). Reports are kept per mod version and its metadata (see `cache.rs`), so
+//! unchanged versions are downloaded and checked once. Meant to run behind a reverse
 //! proxy that adds HTTPS (see `server/README.md`).
 
 mod cache;
@@ -133,6 +133,27 @@ async fn lookup(app: &Arc<App>, client: &str, slug: &str, game: Option<String>) 
     }
 }
 
+/// A version id stays the same when its project or version metadata changes on Modrinth. The
+/// report includes that metadata and depends on the license and selected file, so those changes
+/// must not return the old report after a fresh lookup.
+fn report_key(project: &modrinth::Project, version: &modrinth::Version) -> String {
+    let metadata = (
+        &project.title,
+        &project.icon_url,
+        &project.license,
+        &version.number,
+        &version.file_name,
+        &version.file_url,
+        version.size,
+        &version.sha512,
+        &version.games,
+    );
+    let encoded = serde_json::to_vec(&metadata).expect("strings and integers are serializable");
+    let hash = ring::digest::digest(&ring::digest::SHA256, &encoded);
+    let stamp: String = hash.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+    format!("{}/{}/{stamp}/check.json", project.slug, version.id)
+}
+
 /// `/api/check`: the kept report for the mod's newest version, or made now.
 async fn result(app: Arc<App>, client: String, q: CheckQuery) -> Response {
     let Some(slug) = modrinth::slug(&q.target) else {
@@ -147,7 +168,7 @@ async fn result(app: Arc<App>, client: String, q: CheckQuery) -> Response {
         Resolved::Stopped(checked, _) => return answer(&serde_json::to_vec(checked).unwrap_or_default(), true),
         Resolved::Ready(project, version) => (project.clone(), version.clone()),
     };
-    let key = format!("{}/{}/check.json", project.slug, version.id);
+    let key = report_key(&project, &version);
     if let Some(body) = app.cache.get(&key) {
         return answer(&body, true);
     }
@@ -594,6 +615,54 @@ async fn main() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refreshed_modrinth_metadata_does_not_reuse_an_old_report() {
+        let project = modrinth::Project {
+            slug: "toy".into(),
+            title: "Toy mod".into(),
+            icon_url: None,
+            license: "MIT".into(),
+            source_url: None,
+        };
+        let version = modrinth::Version {
+            id: "abcdefgh".into(),
+            number: "1.0".into(),
+            file_name: "toy.jar".into(),
+            file_url: "https://cdn.modrinth.com/toy.jar".into(),
+            size: 100,
+            sha512: Some("a".repeat(128)),
+            games: vec!["26.3".into()],
+        };
+        let cache = Cache::new(None, "test".into());
+        let original = report_key(&project, &version);
+        cache.put(&original, b"old report".to_vec());
+        assert!(cache.get(&report_key(&project.clone(), &version.clone())).is_some());
+
+        // A refreshed lookup can change the report without changing the version id.
+        let mut updated = project.clone();
+        updated.license = "LGPL-3.0-only".into();
+        assert!(cache.get(&report_key(&updated, &version)).is_none(), "license changed");
+        updated = project.clone();
+        updated.title = "New title".into();
+        assert!(cache.get(&report_key(&updated, &version)).is_none(), "title changed");
+        updated = project.clone();
+        updated.icon_url = Some("https://cdn.modrinth.com/icon.png".into());
+        assert!(cache.get(&report_key(&updated, &version)).is_none(), "icon changed");
+
+        let mut changed = version.clone();
+        changed.games.push("26.4".into());
+        assert!(cache.get(&report_key(&project, &changed)).is_none(), "games changed");
+        changed = version.clone();
+        changed.number = "1.0.1".into();
+        assert!(cache.get(&report_key(&project, &changed)).is_none(), "version name changed");
+        changed = version.clone();
+        changed.file_name = "new.jar".into();
+        assert!(cache.get(&report_key(&project, &changed)).is_none(), "file name changed");
+        changed = version.clone();
+        changed.sha512 = Some("b".repeat(128));
+        assert!(cache.get(&report_key(&project, &changed)).is_none(), "file changed");
+    }
 
     #[test]
     fn every_page_has_a_link_preview() {
