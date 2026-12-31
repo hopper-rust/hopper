@@ -525,8 +525,9 @@ def main():
             lines += ["Mods whose verdict changed:", ""]
             lines += [f"- [{r['title']}](https://modrinth.com/mod/{r['slug']}): {names.get(w['verdict'], w['verdict'])} → {names.get(r['verdict'], r['verdict'])}" for r, w in moved]
             lines.append("")
-        fewer = sum(max(0, was[r["slug"]]["unknown"] - r["unknown"]) for r in rows if r["slug"] in was)
-        lines += [f"Unknown classes across all mods: {sum(m['unknown'] for m in before['mods'])} before, {sum(r['unknown'] for r in rows)} after ({fewer} fewer).", ""]
+        old, new = (sum(m["unknown"] for m in some) for some in (before["mods"], rows))
+        change = "the same" if old == new else f"{abs(old - new)} {'fewer' if new < old else 'more'}"
+        lines += [f"Unknown classes across all mods: {old} before, {new} after ({change}).", ""]
     lines += [
         "## Unknown Minecraft, Fabric and NeoForge classes",
         "",
