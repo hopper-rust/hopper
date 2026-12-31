@@ -3,18 +3,25 @@
 // {target, game} for a check, and adds {port: {target, build}} for a starter project, and
 // {private: true} for a private port of a mod with a custom license; this
 // answers {say} while it works, then {done: report} or {done: {name, bytes}} (the project's zip),
-// {error} for an answer to show, or {unreachable} when Modrinth or the library can't be reached.
+// {error} for an answer to show, or {unreachable} when the browser checker can't run or can't
+// reach Modrinth or the library.
 import init, * as hopper from "/web/hopper_web.js";
 
 let checker;
 
 async function ready() {
   if (checker) return checker;
-  await init({ module_or_path: "/web/hopper_web_bg.wasm" });
-  const lib = await get("/api/library/full");
-  if (!lib.ok) throw new Unreachable();
-  checker = new hopper.Checker(await text(lib));
-  return checker;
+  try {
+    await init({ module_or_path: "/web/hopper_web_bg.wasm" });
+    const lib = await get("/api/library/full");
+    if (!lib.ok) { lib.quiet.done(); throw new Unreachable(); }
+    checker = new hopper.Checker(await text(lib));
+    return checker;
+  } catch (e) {
+    // A missing or incompatible WASM module, or an unreadable library, means the browser
+    // checker can't start. Let the page use its server fallback for a public check.
+    throw new Unreachable();
+  }
 }
 
 class Unreachable extends Error {}
