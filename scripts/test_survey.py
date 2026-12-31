@@ -215,6 +215,17 @@ class Runs(unittest.TestCase):
             self.run_survey("--summary-only", "--compare", str(earlier))
             self.assertIn(f"Unknown classes across all mods: {change}.", (self.folder / "README.md").read_text(encoding="utf-8"))
 
+    def test_cant_port_is_not_only_a_license_verdict(self):
+        self.run_survey()
+        for slug, scan in (("a", None), ("b", {"classes": 20, "obfuscated": True})):
+            (self.folder / "reports" / f"{slug}.json").write_text(json.dumps({"verdict": "cant_port", "scan": scan}))
+        self.run_survey("--summary-only")
+        summary = json.loads((self.folder / "survey.json").read_text())
+        self.assertEqual(summary["verdicts"]["cant_port"], 2)
+        readme = (self.folder / "README.md").read_text(encoding="utf-8")
+        self.assertIn("| can't port | 2 |", readme)
+        self.assertNotIn("can't port (license)", readme)
+
     def test_lists_again_when_the_kept_list_is_half_written(self):
         (self.folder / "mods.json").write_text('{"scope": "client-on')
         self.assertEqual(self.run_survey(), (["a", "b", "c"], True))
