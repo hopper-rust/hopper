@@ -1256,6 +1256,64 @@ fn a_loop_that_only_its_body_ends_stays_java() {
 }
 
 #[test]
+fn an_incomplete_while_loop_stays_java() {
+    let c = run(&in_block("while (client.player != null) { ThirdParty.update(); break; }"));
+    assert_eq!(lines(&c), ["// TODO (Java): while (client.player != null) { ThirdParty.update(); break; }"]);
+    assert_eq!(c.converted, 0);
+
+    let c = run(&in_block("int n = 2; while (n > 0) { n = unknown(); }"));
+    assert!(lines(&c).iter().all(|l| l.starts_with("// TODO")), "{:?}", lines(&c));
+
+    let c = run(&in_block("int n = 2; while (n > 0) { n--; }"));
+    assert_eq!(lines(&c), ["let mut n = 2;", "while n > 0 {", "    n -= 1;", "}"]);
+    assert_eq!(c.statements, c.converted);
+}
+
+#[test]
+fn a_key_click_loop_can_have_an_unconverted_body() {
+    for method in ["consumeClick", "wasPressed"] {
+        let java = in_block(&format!("while (KEY.{method}()) {{ client.setScreen(new MyScreen()); }}"));
+        let java = if method == "wasPressed" { java.replace("KeyMapping", "KeyBinding") } else { java };
+        let c = run(&java);
+        assert_eq!(
+            lines(&c),
+            ["while host.consume_click(ID, \"key\") {", "    // TODO (Java): client.setScreen(new MyScreen());", "}"]
+        );
+        assert_eq!((c.statements, c.converted), (2, 1));
+    }
+
+    // A translated exit is still an exit, even if another line in the body stays Java.
+    let c = run(&in_block("while (KEY.consumeClick()) { client.setScreen(new MyScreen()); return; }"));
+    assert_eq!(
+        lines(&c),
+        ["while host.consume_click(ID, \"key\") {", "    // TODO (Java): client.setScreen(new MyScreen());", "    return;", "}"]
+    );
+    assert_eq!((c.statements, c.converted), (3, 2));
+}
+
+#[test]
+fn a_key_loop_with_an_unconverted_exit_stays_java() {
+    for method in ["consumeClick", "wasPressed"] {
+        for body in ["client.setScreen(new MyScreen()); break;", "if (unknown()) return;", "if (unknown()) { break; }"] {
+            let statement = format!("while (KEY.{method}()) {{ {body} }}");
+            let java = in_block(&statement);
+            let java = if method == "wasPressed" { java.replace("KeyMapping", "KeyBinding") } else { java };
+            let c = run(&java);
+            assert_eq!(lines(&c), [format!("// TODO (Java): {statement}")], "{statement}");
+            assert_eq!(c.converted, 0);
+        }
+    }
+
+    // A held key or an alternative condition need not end when queued clicks run out.
+    for cond in ["KEY.isDown()", "KEY.consumeClick() || client.player != null"] {
+        let statement = format!("while ({cond}) {{ client.setScreen(new MyScreen()); }}");
+        let c = run(&in_block(&statement));
+        assert_eq!(lines(&c), [format!("// TODO (Java): {statement}")]);
+        assert_eq!(c.converted, 0);
+    }
+}
+
+#[test]
 fn java_that_can_leave_says_so_when_code_follows() {
     let note = "// TODO: the code below must only run when the Java above doesn't leave first.";
     let say = r#"client.player.sendMessage(Text.literal("a"), false);"#;
