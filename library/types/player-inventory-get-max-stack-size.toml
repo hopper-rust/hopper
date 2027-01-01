@@ -1,0 +1,15 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.world.entity.player.Inventory"
+member = "getMaxStackSize"
+
+[to]
+rust = "99 or min(99, the stack limit)"
+
+[info]
+status = "partial"
+notes = "Inventory inherits Container's two overloads: 99 without a stack, or min(99, the stack's effective maximum). For vanilla's stack maximum, read minecraft:max_stack_size from the stack patch before the item default; an absent or removed component means 1. On an open client menu, menu.stack_limit(host, &stack) can also read the limit including overrides and stack hooks. menu.slot_holds asks a different question: whether a specific slot accepts the stack and its total capacity, not its remaining space."
+since_api = "0.2"
+
+[sunrise]
+notes = "Inventory's inherited limit is 99 without a stack, or min(99, the stack's effective maximum). Read minecraft:max_stack_size from the stack patch before the item default; an absent or removed component means 1. host.max_stack_size(item) reads only the item's default. menu.slot_holds reads an individual slot's total capacity including placement restrictions, not remaining space or this inventory limit."
