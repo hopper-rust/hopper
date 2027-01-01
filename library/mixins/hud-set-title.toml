@@ -2,17 +2,17 @@
 loader = "fabric"
 class = "net.minecraft.client.gui.Hud"
 member = "setTitle"
-aliases = ["net.minecraft.client.gui.Hud#setSubtitle"]
+aliases = ["net.minecraft.client.gui.Hud#setSubtitle", "net.minecraft.client.gui.Gui#setTitle", "net.minecraft.client.gui.Gui#setSubtitle"]
 
 [to]
 host = "host.set_title"
 
 [info]
 status = "partial"
-notes = "client_packet hears a title arrive (event.packet.id minecraft:set_title_text or minecraft:set_subtitle_text), just before the game handles it; it is read-only and can't stop or change it (client_packet_body gives its bytes). host.client_session().client_titles() gives the title and subtitle on screen now (read the text in client_tick_post); cancel the minecraft:title layer in gui_layer_pre to hide them. To change the server's title as it is drawn, drawn_text with event.kind DrawnTextKind::Title or Subtitle: change event.text. To show a title of your own: host.set_title(text), host.set_subtitle(text) (it shows only under a title) and host.set_title_times(fade_in, stay, fade_out). The server's titles use the same place, so the last one wins."
+notes = "host.set_title(text) restarts the local title timer; host.set_subtitle(text) changes the subtitle without restarting it. The subtitle shows only under a title. A server title and a local one use the same slot. To change only what is drawn, use drawn_text for Title or Subtitle."
 since_api = "0.2"
 
 [sunrise]
 host = "host.client_session"
 
-notes = "client_packet hears a title arrive (event.packet.id minecraft:set_title_text or minecraft:set_subtitle_text), just before the game handles it; it is read-only, doesn't give the text and can't stop or change it. host.client_session().client_titles() gives the title and subtitle on screen now (read the text in client_tick_post); cancel the minecraft:title layer in gui_layer_pre to hide them. A title of the mod's own has to be drawn in a HUD hook."
+notes = "host.client_session().client_titles() reads the current title and subtitle; it does not set them. To show your own, draw in a HUD hook. Cancel the minecraft:title layer in gui_layer_pre if you need to hide the stock text."

@@ -2,16 +2,16 @@
 loader = "fabric"
 class = "net.minecraft.client.gui.components.AbstractWidget"
 member = "isHovered"
-aliases = ["net.minecraft.client.gui.components.AbstractWidget#isHighlighted", "net.minecraft.client.gui.components.AbstractWidget#onStopHovering", "net.minecraft.client.gui.components.AbstractSliderButton#isHovered", "net.minecraft.client.gui.components.AbstractButton#isHovered", "net.minecraft.client.gui.components.ImageButton#isHighlighted", "net.minecraft.client.gui.components.MultiLineTextWidget#isHovered", "net.minecraft.client.gui.screens.recipebook.RecipeBookTabButton#isHovered"]
+aliases = ["net.minecraft.client.gui.components.AbstractWidget#isHighlighted", "net.minecraft.client.gui.components.AbstractWidget#onStopHovering", "net.minecraft.client.gui.components.AbstractSliderButton#isHovered", "net.minecraft.client.gui.components.AbstractButton#isHovered", "net.minecraft.client.gui.components.ImageButton#isHighlighted", "net.minecraft.client.gui.components.MultiLineTextWidget#isHovered", "net.minecraft.client.gui.screens.recipebook.RecipeBookTabButton#isHovered", "net.minecraft.client.gui.components.AbstractWidget#isHoveredOrFocused"]
 
 [to]
-api = "ScreenView::mouse"
+hook = "screen_controls"
 
 [info]
 status = "partial"
-notes = "No hovered flag: compare event.screen.mouse with the widget's rect, x <= mouse[0] && mouse[0] < x + width, and the same for y. isHighlighted is hovered or focused: also check widgets.focused(). Widgets::draw highlights your buttons by itself."
+notes = "For a registered control, screen_controls reports hovered and focused after the frame draws. In 26.3 isHoveredOrFocused means hovered || focused. In 26.4.1 isHighlighted means hovered after mouse input, focused after keyboard input, otherwise false; the two flags alone do not identify the last input type. For a hover-exit transition, compare hovered across frames."
 since_api = "0.2"
 
 [sunrise]
 api = "ScreenChild::hovered"
-notes = "host.screen_widgets()?.child(id) gives a listed widget with hovered. For your own ScreenWidget, compare the mouse render gets with your bounds, and keep the value set_focused gives: isHighlighted is hovered or focused."
+notes = "A listed child exposes hovered from the last drawn frame. For your own ScreenWidget, keep the focus state from set_focused. In 26.3 isHoveredOrFocused means hovered || focused. To implement 26.4.1 isHighlighted when both flags are known, use host.last_input_type(): is_mouse() selects hovered, is_keyboard() selects focused, and otherwise return false. For hover exit, compare successive hovered values."

@@ -2,12 +2,15 @@
 loader = "fabric"
 class = "net.minecraft.client.gui.Hud"
 member = "extractPlayerHealth"
-aliases = ["net.minecraft.client.gui.Gui#renderPlayerHealth", "net.minecraft.client.gui.hud.InGameHud#renderStatusBars"]
+aliases = ["net.minecraft.client.gui.Gui#renderPlayerHealth", "net.minecraft.client.gui.hud.InGameHud#renderStatusBars", "net.minecraft.client.gui.Gui#extractPlayerHealth"]
 
 [to]
 hook = "gui_layer_pre"
 
 [info]
 status = "partial"
-notes = "No mixin needed to hide or replace the hearts, armour, food and air: cancel gui_layer_pre when event.layer ends with player_health, and draw your own in render_gui_post. The rows go together."
+notes = "To hide or replace the hearts, armour, food and air together, cancel gui_layer_pre when event.layer == \"minecraft:player_health\" and draw your replacement in render_gui_post. Horizon draws the four rows in one layer."
 since_api = "0.2"
+
+[sunrise]
+notes = "minecraft:player_health draws only the hearts. Armour, hunger and air have separate layers: minecraft:armor_level, minecraft:food_level and minecraft:air_level. Cancel just the rows you want to replace in gui_layer_pre."

@@ -1,0 +1,15 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.client.server.IntegratedServer"
+member = "stopServer"
+
+[to]
+hook = "server_stopping"
+
+[info]
+status = "partial"
+notes = "In server_stopping, check that event.dedicated is false to run cleanup on the integrated server. Its worlds are still loaded, before player disconnects and the final save attempt. This also runs when startup or the tick loop failed."
+since_api = "0.2"
+
+[sunrise]
+notes = "For an orderly integrated-server stop, use server_stopping when event.dedicated is false. The worlds are still loaded. A failed startup or tick loop skips this hook; server_stopped still runs after teardown."

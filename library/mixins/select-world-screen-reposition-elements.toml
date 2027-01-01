@@ -1,0 +1,16 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.client.gui.screens.worldselection.SelectWorldScreen"
+member = "repositionElements"
+
+[to]
+hook = "screen_init_post"
+
+[info]
+status = "partial"
+notes = "In screen_init_post, when event.screen.id is \"world_select\", record layout bounds from event.screen.rect on opening or rectangle change. This is the whole window; the hook does not give a drawing context. Draw your overlay in screen_render_post. Neither changes how the stock world list or its buttons are laid out."
+since_api = "0.2"
+
+[sunrise]
+hook = "screen_render_post"
+notes = "A resize that only repositions vanilla's widgets doesn't fire screen_init_post. For an overlay on the world list, draw in screen_render_post when event.screen.id is \"world_select\"; its rectangle is the current whole window. This doesn't move the stock list or its buttons."

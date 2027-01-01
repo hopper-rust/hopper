@@ -2,14 +2,15 @@
 loader = "fabric"
 class = "net.minecraft.client.gui.Hud"
 member = "extractSlot"
+aliases = ["net.minecraft.client.gui.Gui#extractSlot"]
 
 [to]
 hook = "gui_layer_post"
 
 [info]
 status = "partial"
-notes = "item_icon_draw is asked for every item icon, the hotbar's too (event.slot is -1 there, so tell the places apart by event.at): draw with it, or return Flow::Cancel to replace the icon. Empty hotbar slots aren't asked: draw marks for them in gui_layer_post for minecraft:hotbar, working out each place from draw.size()."
+notes = "item_icon_draw can replace the icon of a nonempty hotbar stack. event.slot is -1 there, but also for carried stacks and other icons; the count, bar and cooldown shade still draw. To mark empty slots too, draw over the minecraft:hotbar layer in gui_layer_post."
 since_api = "0.2"
 
 [sunrise]
-notes = "One hotbar slot's drawing can't be hooked. Draw your marks over the hotbar in gui_layer_post for minecraft:hotbar, working out each slot's place from draw.size(); to draw the slots another way, cancel that layer in gui_layer_pre and draw them all yourself."
+notes = "item_decorations on an attached ItemPart can add paint after a nonempty hotbar stack's own bar, count and cooldown. It is not a per-slot replacement or empty-slot callback. For empty slots, draw over minecraft:hotbar in gui_layer_post; to replace the whole hotbar, cancel its slot in gui_layer_pre and draw your own."

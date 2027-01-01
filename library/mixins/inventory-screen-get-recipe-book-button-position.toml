@@ -1,0 +1,16 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.client.gui.screens.inventory.InventoryScreen"
+member = "getRecipeBookButtonPosition"
+
+[to]
+hook = "screen_recipe_book_button_pre"
+
+[info]
+status = "partial"
+notes = "Before the stock recipe-book toggle draws, filter to event.screen.id == \"inventory\" and event.screen.menu.is_none() for the player's own inventory. Crafting tables and furnaces use this hook too. event.rect is the button's current x, y, width and height in GUI pixels. Reading it does not move the button; the hook is skipped on a mod screen's own toggle."
+since_api = "0.2"
+
+[sunrise]
+api = "MenuScreenLayout::recipe_book_toggle"
+notes = "On a menu screen of your own, set recipe_book_toggle to place its toggle relative to the menu's left and either its top or the window's centre. This is a layout setting, not a read of the stock inventory button's position."
