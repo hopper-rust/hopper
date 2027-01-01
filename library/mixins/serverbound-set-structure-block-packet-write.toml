@@ -1,0 +1,17 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.network.protocol.game.ServerboundSetStructureBlockPacket"
+member = "write"
+aliases = ["net.minecraft.network.protocol.game.ServerboundSetStructureBlockPacket#<init>"]
+
+[to]
+hook = "client_packet_send_body"
+
+[info]
+status = "partial"
+notes = "On the client, filter client_packet_send_body for minecraft:set_structure_block to read its encoded body after the packet id. This is after encoding, not at construction; the bytes are read-only and a packet cancelled before this hook does not reach it."
+since_api = "0.2"
+
+[sunrise]
+hook = "client_packet_send"
+notes = "Filter client_packet_send for minecraft:set_structure_block to hear or cancel the outgoing update. For this vanilla packet the hook identifies the type, not the structure fields or encoded bytes; it is not a callback while the packet is being written."

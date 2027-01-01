@@ -1,0 +1,17 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.network.Connection"
+member = "connectToServer"
+aliases = ["net.minecraft.network.Connection#connect"]
+
+[to]
+hook = "client_connect_pre"
+
+[info]
+status = "partial"
+notes = "Listen before a client attempts to join a remote server. The hook can cancel the join, including an attempt that would fail, but it does not create a connection or expose a socket. Server-list pings and the local integrated connection skip it."
+since_api = "0.2"
+
+[sunrise]
+hook = "client_player_logging_in"
+notes = "For a successful join, client_player_logging_in hears the accepted play login after the level and local player are initialized. This is later than opening a connection: it does not see failed attempts or let you cancel them before connecting."

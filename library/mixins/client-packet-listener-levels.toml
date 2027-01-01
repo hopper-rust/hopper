@@ -1,0 +1,16 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.client.multiplayer.ClientPacketListener"
+member = "levels"
+
+[to]
+hook = "client_packet_body"
+
+[info]
+status = "partial"
+notes = "To keep the set of dimensions advertised by the server, listen for minecraft:login in client_packet_body and decode the level keys using the game's login packet format. Save that set for the connection; this is not an accessor you can call later."
+since_api = "0.2"
+
+[sunrise]
+hook = "client_level_load"
+notes = "If you need the dimensions this player actually visits, record event.dimension in client_level_load on join and dimension changes. That gives a visit history, not the full set of level keys advertised at login; client_packet does not expose the login fields."
