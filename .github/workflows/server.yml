@@ -1,6 +1,6 @@
 name: server
 
-# Builds the web server for 64-bit ARM Linux (Raspberry Pi, ARM VPS) and puts it, with the
+# Builds the web server for 64-bit Linux, x86 and ARM (Raspberry Pi), and puts it, with the
 # library, in the `server-latest` release: the server downloads that instead of building.
 # The `hopper` command and scripts/survey.py come along, so the server can run the survey.
 on:
@@ -18,8 +18,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  arm64:
-    runs-on: ubuntu-24.04-arm
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: x86_64
+          - os: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       # The browser checker, which the server embeds (server/build.rs).
@@ -32,9 +40,9 @@ jobs:
           cp target/release/hopper-server target/release/hopper hopper-server/
           cp -r library hopper-server/
           cp scripts/survey.py hopper-server/scripts/
-          tar czf hopper-server-aarch64-linux.tar.gz hopper-server
+          tar czf hopper-server-${{ matrix.arch }}-linux.tar.gz hopper-server
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view server-latest >/dev/null 2>&1 || gh release create server-latest --title "Server (latest main)" --notes "Built from main for 64-bit ARM Linux. Not a versioned release." --prerelease
-          gh release upload server-latest hopper-server-aarch64-linux.tar.gz --clobber
+          gh release view server-latest >/dev/null 2>&1 || gh release create server-latest --title "Server (latest main)" --notes "Built from main for 64-bit Linux, x86 and ARM. Not a versioned release." --prerelease || gh release view server-latest >/dev/null
+          gh release upload server-latest hopper-server-${{ matrix.arch }}-linux.tar.gz --clobber
