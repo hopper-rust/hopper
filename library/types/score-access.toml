@@ -1,16 +1,16 @@
 [from]
 loader = "fabric"
 class = "net.minecraft.world.scores.ScoreAccess"
-aliases = ["net.minecraft.world.scores.Scoreboard#getOrCreatePlayerScore", "net.minecraft.world.scores.Scoreboard#getPlayerScoreInfo", "net.minecraft.world.scores.Scoreboard#resetSinglePlayerScore", "net.minecraft.world.scores.ReadOnlyScoreInfo", "net.minecraft.world.scores.Score"]
+aliases = ["net.minecraft.world.scores.Scoreboard#getOrCreatePlayerScore", "net.minecraft.world.scores.Scoreboard#getPlayerScoreInfo", "net.minecraft.world.scores.Scoreboard#resetSinglePlayerScore", "net.minecraft.world.scores.ReadOnlyScoreInfo", "net.minecraft.world.scores.Score", "net.minecraft.server.ServerScoreboard#getOrCreatePlayerScore"]
 
 [to]
 host = "host.set_score"
 
 [info]
 status = "partial"
-notes = "Server side: a score is a ScoreEntry { objective, holder }. host.score_value(&entry) reads it, None without one, and set_score, change_score and reset_score change it; reading never makes one. A score's lock, format and display name can't be set. Client side, read only: host.client_scoreboard(), then an objective's scores."
+notes = "Server side: construct the score's address with ScoreEntry::new(objective, holder). host.score_value(&entry) reads without creating a score and returns Ok(None) when it has none; host.set_score(&entry, value) creates it if needed. change_score and reset_score change or remove it. Client side, read only: use host.client_scoreboard() for the received snapshot."
 since_api = "0.2"
 
 [sunrise]
 api = "mod_api::ObjectiveRef"
-notes = "Server side: host.objective(name), then objective.score(host, holder), ObjectiveRef::set_score, add_score and reset_score. Client side, read only: host.client_scoreboard(), then visit_objectives and each objective's visit_scores."
+notes = "Server side: host.objective(name), then objective.score(host, holder) reads without creating a score. ObjectiveRef::set_score creates or updates it; add_score and reset_score change or remove it, and set_score_locked changes an existing score's lock. Client side, host.client_scoreboard() returns a Result with an optional read-only view; when present, visit_objectives and each objective's visit_scores read the received board."

@@ -2,17 +2,17 @@
 loader = "fabric"
 class = "net.minecraft.world.attribute.EnvironmentAttributeSystem"
 member = "getValue"
-aliases = ["net.minecraft.world.attribute.EnvironmentAttributeSystem$Builder", "net.minecraft.world.attribute.EnvironmentAttributeSystem#addDynamicLayers", "net.minecraft.world.attribute.EnvironmentAttributeSystem#addStaticLayers", "net.minecraft.world.attribute.EnvironmentAttributeSystem#builder", "net.minecraft.world.attribute.EnvironmentAttributeSystem#getDimensionValue", "net.minecraft.world.attribute.EnvironmentAttributeSystem#invalidateTickCache"]
+aliases = ["net.minecraft.world.attribute.EnvironmentAttributeSystem$Builder", "net.minecraft.world.attribute.EnvironmentAttributeSystem#addDynamicLayers", "net.minecraft.world.attribute.EnvironmentAttributeSystem#addStaticLayers", "net.minecraft.world.attribute.EnvironmentAttributeSystem#builder", "net.minecraft.world.attribute.EnvironmentAttributeSystem#getDimensionValue", "net.minecraft.world.attribute.EnvironmentAttributeSystem#invalidateTickCache", "net.minecraft.world.attribute.EnvironmentAttributeReader", "net.minecraft.world.attribute.EnvironmentAttributeReader#getValue"]
 
 [to]
 api = "LevelRef::environment_value"
 
 [info]
 status = "partial"
-notes = "level.environment_value(host, \"visual/sky_color\", pos) reads an attribute at a position, on both sides: booleans, tri-states, numbers, colours and the moon phase, as an EnvironmentValue. LevelRef::environment_float is the same for a float alone. A client gets None for gameplay/ attributes its server doesn't send. Music, ambient sounds and particles, bed rules and villager activities can't be read (None)."
+notes = "level.environment_value(host, \"visual/sky_color\", pos) reads an attribute at a position on both sides: booleans, tri-states, numbers, colours and the moon phase as an EnvironmentValue. LevelRef::environment_float is the same for a float alone. This uses the one biome at pos without spatial interpolation; it does not reproduce the interpolator or LootContext overloads. It loads nothing and skips the biome layer of an unloaded column. Unsynced gameplay/ attributes on a client and unsupported kinds (music, ambient sounds and particles, bed rules, villager activities) return None."
 since_api = "0.2"
 
 [sunrise]
 api = "LevelRef::dimension_type"
 status = "partial"
-notes = "No getValue at a position. Some attributes can be read as declared: level.dimension_type(host) has the gameplay switches, sky light level and skybox, and level.biome_effects(host, biome) a biome's sky and fog colours."
+notes = "There is no general getValue at a position. On either side, level.dimension_type(host) reads the level's declared dimension type and gameplay switches; level.biome_effects(host, biome) reads the named biome's own sky, fog and water colours. These are declared fields, not the result of sampling or interpolating a positional attribute."

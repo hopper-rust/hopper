@@ -2,16 +2,16 @@
 loader = "fabric"
 class = "net.minecraft.world.level.block.BambooSaplingBlock"
 member = "getShape"
-aliases = ["net.minecraft.world.level.block.BambooStalkBlock#getShape", "net.minecraft.world.level.block.BubbleColumnBlock#getShape", "net.minecraft.world.level.block.ConduitBlock#getShape", "net.minecraft.world.level.block.GrowingPlantBlock#getShape", "net.minecraft.world.level.block.LightBlock#getShape", "net.minecraft.world.level.block.piston.PistonMovingBlockEntity#getCollisionShape", "net.minecraft.world.level.block.WallBlock#makeShapes"]
+aliases = ["net.minecraft.world.level.block.BambooStalkBlock#getShape", "net.minecraft.world.level.block.BubbleColumnBlock#getShape", "net.minecraft.world.level.block.ConduitBlock#getShape", "net.minecraft.world.level.block.GrowingPlantBlock#getShape", "net.minecraft.world.level.block.LightBlock#getShape", "net.minecraft.world.level.block.piston.PistonMovingBlockEntity#getCollisionShape", "net.minecraft.world.level.block.WallBlock#makeShapes", "net.minecraft.world.level.block.StructureVoidBlock#getShape"]
 
 [to]
 hook = "vanilla_block_shapes"
 
 [info]
 status = "partial"
-notes = "vanilla_block_shapes gives a vanilla block other shapes, for everyone or by the kind of entity: push a VanillaBlockShapes for the group of blocks. They are fixed at the start."
+notes = "At startup, vanilla_block_shapes lets a mod declare outline or collision shapes for groups of vanilla blocks with VanillaBlockShapes. Overrides apply to actual entity queries by entity class (players, items, other living or non-living entities); omitted kinds keep vanilla's shape. Clip the vanilla shape or supply a table by state. This is a load-time declaration, not an override called for every shape query."
 since_api = "0.2"
 
 [sunrise]
 hook = "collision_shape"
-notes = "collision_shape changes what a block's collision is for one query, by state, place and entity. The outline a player sees can't be changed for a vanilla block."
+notes = "collision_shape on a block part can override collision geometry for that query, using the state, pos and captured entity context. It does not answer getShape or change the selection geometry that determines what a player targets. block_highlight can suppress the default rendered selection outline, but does not replace the targeting geometry."

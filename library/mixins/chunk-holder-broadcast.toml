@@ -1,0 +1,16 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.server.level.ChunkHolder"
+member = "broadcast"
+
+[to]
+host = "host.player_send_packet"
+
+[info]
+status = "partial"
+notes = "For a list of recipients on the server, send a ClientboundPlayPacket to each with host.player_send_packet(player, packet). Check each result: an offline or fake player cannot receive it. This sends to the chosen players; it does not intercept ChunkHolder's broadcasts."
+since_api = "0.2"
+
+[sunrise]
+host = "host.players_send_payload"
+notes = "For a registered mod payload, host.players_send_payload(&players, &id, bytes) sends to the chosen players on the server and counts accepted sends. This takes your channel's payload bytes, not an arbitrary vanilla Packet, and is not a hook into ChunkHolder."

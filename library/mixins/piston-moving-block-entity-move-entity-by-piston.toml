@@ -1,0 +1,15 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.world.level.block.piston.PistonMovingBlockEntity"
+member = "moveEntityByPiston"
+
+[to]
+hook = "entity_move"
+
+[info]
+status = "partial"
+notes = "Filter entity_move to event.cause == MoveCause::Piston. The server can change event.delta or cancel the movement; each replacement component must be finite and within 64 blocks of zero. The event describes the entity and its proposed displacement, not the piston block or whether it extends or retracts."
+since_api = "0.2"
+
+[sunrise]
+notes = "Filter entity_move to MoveCause::Piston. It can change the delta or cancel the move on either side applying the push, even for bodies the client only observes. A server-only mod is skipped for client-controlled bodies. Replacement components must be finite; the event does not identify the piston block."
