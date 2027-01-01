@@ -1,0 +1,65 @@
+namespace hopper.network
+
+priv fn auth_fixture()->Vec<u8>{
+    let data:Vec<u8>=Vec.with_capacity<u8>(2u64*AUTH_BLOCK_BYTES+17u64)
+    for i in 0u64..2u64*AUTH_BLOCK_BYTES+17u64{data.push((i%251u64).to_u8())}
+    move data
+}
+test "authenticated blocks use full SHA512 and verified bounded cross-block reads" {
+    provide {std.sys.Host}{
+        let d=std.test.TempDir.with_prefix("hopper-auth-blocks")?
+        defer std.test.TempDir.close_quiet(move d)
+        let p=d.join("exact.jar")?
+        let data=auth_fixture()
+        let digest=std.enc.hex_str(std.crypto.sha512(data))
+        std.sys.Fs.write(p,data)?
+        let .Some(file)=AuthenticatedBlocks.open(p,data.len(),MAX_FILE,digest) else{assert false;return}
+        defer AuthenticatedBlocks.close(move file)
+        assert file.len()==data.len()
+        assert file.read(AUTH_BLOCK_BYTES-3u64,8u64)?==data[AUTH_BLOCK_BYTES-3u64..AUTH_BLOCK_BYTES+5u64]
+        assert file.read(data.len()-17u64,17u64)?==data[data.len()-17u64..]
+        assert file.read(data.len(),0u64)?.len()==0u64
+        assert (try file.read(data.len(),1u64)) is .Err(.Bounds)
+        assert (try file.read(0u64,AUTH_READ_MAX+1u64)) is .Err(.Bounds)
+    }
+}
+test "authenticated blocks refuse same-inode mutation and never follow a replacement path" {
+    provide {std.sys.Host}{
+        let d=std.test.TempDir.with_prefix("hopper-auth-blocks-race")?
+        defer std.test.TempDir.close_quiet(move d)
+        let p=d.join("exact.jar")?
+        let moved=d.join("moved.jar")?
+        let data=auth_fixture();let digest=std.enc.hex_str(std.crypto.sha512(data))
+        std.sys.Fs.write(p,data)?
+        let .Some(file)=AuthenticatedBlocks.open(p,data.len(),MAX_FILE,digest) else{assert false;return}
+        defer AuthenticatedBlocks.close(move file)
+        let exact=file.read(0u64,8u64)?
+        std.sys.Fs.rename(p,moved)?
+        std.sys.Fs.write(p,b"replacement")?
+        assert file.read(0u64,8u64)?==exact
+        let fd=std.sys.Fs.open(moved,.ReadWriteNoFollow)?
+        let wrote=try std.sys.Fs.write_at(fd,AUTH_BLOCK_BYTES+5u64,b"mutated")
+        std.sys.Fs.close_quiet(move fd)
+        assert wrote is .Ok(7u64)
+        assert (try file.read(AUTH_BLOCK_BYTES+5u64,1u64)) is .Err(.Changed)
+        // An unaffected block still returns its exact authenticated bytes.
+        assert file.read(0u64,8u64)?==exact
+    }
+}
+test "authenticated blocks refuse wrong digest truncated oversized and symlinked input" {
+    provide {std.sys.Host}{
+        let d=std.test.TempDir.with_prefix("hopper-auth-blocks-refuse")?
+        defer std.test.TempDir.close_quiet(move d)
+        let p=d.join("exact.jar")?;let link=d.join("linked.jar")?
+        let data=auth_fixture();let digest=std.enc.hex_str(std.crypto.sha512(data))
+        std.sys.Fs.write(p,data)?
+        let bad=std.enc.hex_str(std.crypto.sha512(b"wrong"))
+        if move AuthenticatedBlocks.open(p,data.len(),MAX_FILE,bad) is .Some(file){AuthenticatedBlocks.close(move file);assert false}
+        if move AuthenticatedBlocks.open(p,data.len()-1u64,MAX_FILE,digest) is .Some(file){AuthenticatedBlocks.close(move file);assert false}
+        if move AuthenticatedBlocks.open(p,data.len()+1u64,MAX_FILE,digest) is .Some(file){AuthenticatedBlocks.close(move file);assert false}
+        if move AuthenticatedBlocks.open(p,data.len(),data.len()-1u64,digest) is .Some(file){AuthenticatedBlocks.close(move file);assert false}
+        std.sys.Fs.symlink(p,link)?
+        if move AuthenticatedBlocks.open(link,data.len(),MAX_FILE,digest) is .Some(file){AuthenticatedBlocks.close(move file);assert false}
+        assert std.sys.Fs.read(p)?==data
+    }
+}

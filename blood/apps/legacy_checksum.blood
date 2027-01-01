@@ -1,0 +1,27 @@
+namespace hopper.apps.legacy_checksum
+@derive(std.Json)
+struct LegacyProbe {valid:bool,cache_leaf:Option<str>,payload_bytes:u64,payload_sha256:Option<str>,authenticated_original:bool}
+
+pub fn main()->u8 needs {std.sys.Stdio,std.sys.Env} {
+    try{
+        let input=std.sys.Stdio.read_all_bytes(16777216)?
+        let data=input.view_of()
+        let mode=std.sys.Env.arg(0)??""
+        if mode=="" {
+            std.sys.Stdio.write_out(std.enc.hex_str(hopper.source.legacy_slim.checksum(data)))?
+        }else if mode=="--pack" {
+            // Explicit local legacy analysis format, not a verified original.
+            std.sys.Stdio.write_out(std.enc.hex_str(hopper.source.legacy_slim.pack_trailer(data)))?
+        }else if mode=="--inspect" {
+            let sha=std.sys.Env.arg(1)??""
+            let leaf=hopper.source.legacy_slim.cache_leaf(sha)
+            if leaf is .None {std.sys.Stdio.eprintln("Pass an exact original SHA-512 name; legacy checksum cannot authenticate it");return 1u8}
+            let payload=hopper.source.legacy_slim.unpack_trailer(data)
+            let result=if payload is .Some(bytes) {LegacyProbe{valid:true,cache_leaf:leaf,payload_bytes:bytes.len(),payload_sha256:.Some(std.enc.hex_str(std.crypto.sha256(bytes))),authenticated_original:false}}
+            else{LegacyProbe{valid:false,cache_leaf:leaf,payload_bytes:0,payload_sha256:.None,authenticated_original:false}}
+            std.sys.Stdio.write_out(std.json.encode(result))?
+        }else{std.sys.Stdio.eprintln("Usage: hopper-legacy-checksum [--pack | --inspect SHA512] < local-analysis-blob");return 1u8}
+        std.sys.Stdio.write_out("\n")?
+        0u8
+    }catch{_=>{std.sys.Stdio.eprintln("legacy checksum input too large or I/O failed");1u8}}
+}

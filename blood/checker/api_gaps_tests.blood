@@ -1,0 +1,17 @@
+namespace hopper.checker
+test "api gaps: deduplicated sorted converted hook and host symbols" {
+    let l=Library.new([])
+    let h=ConvertedHookInput{hook:"event",lines:["host.close_screen();","draw.fill_rect(); host.close_screen();"]}
+    let keys=generation_needed(l,[],[h.clone(),h.clone()],.Horizon)
+    assert keys==["close_screen","event","fill_rect"]
+    let b=CatalogBuild{commit:"abcdef0",target:"horizon",date:"",game:"",mixins:"",lacks:["close_screen"]}
+    assert !b.has(keys[0]) && b.has(keys[1])
+}
+test "api gaps: unknown mapping uses its explicit source note with target rename" {
+    let l=Library.new([])
+    let m=Mapped{entry:"x",fabric:"A",horizon:"on Horizon",status:.Partial,minor:false,notes:"Horizon host.close_screen()",via:"ref",seen_in:[]}
+    let b=CatalogBuild{commit:"abcdef0",target:"sunrise",date:"",game:"",mixins:"",lacks:["close_screen"]}
+    let r=generation_said(l,m,.Sunrise,b)
+    assert r.shown=="on Sunrise" && r.notes=="Sunrise host.close_screen()" && r.status=="partial"
+    assert generation_needed(l,[m],[],.Sunrise).is_empty()
+}

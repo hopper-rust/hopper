@@ -1,0 +1,79 @@
+namespace converter
+
+priv fn helper_fixture(call:str,decl:str,head:str="")->Converted{
+    let src="import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback; import net.fabricmc.fabric.api.client.command.v2.ClientCommands; import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource; import com.mojang.brigadier.context.CommandContext; import net.minecraft.network.chat.Component; $head class Calls { void init(){ClientCommandRegistrationCallback.EVENT.register((d,a)->d.register(ClientCommands.literal(\"a\").executes($call)));} $decl }"
+    convert([JavaFile{path:"Test.java",text:src}])
+}
+test "audit same-class command helper expression and explicit return exact source"{
+    let decl="private int hello(CommandContext<FabricClientCommandSource> ctx){ctx.getSource().sendFeedback(Component.literal(\"Hi\"));return 1;}"
+    let expected:Vec<str>=["// /a","if let [\"a\"] = event.command.split_whitespace().collect::<Vec<_>>()[..] {","    // hello(context):","    {","        let _ = host.chat_line(Text::literal(\"Hi\"));","    }","    return Flow::Cancel;","}"]
+    for call in ["context -> hello(context)","context -> { return hello(context); }"]{
+        let c=helper_fixture(call,decl)
+        assert c.converted==4u64&&c.statements==4u64
+        assert (c.hooks.get_cloned("command")??[])[0].lines==expected
+        assert (c.hooks.get_cloned("register_client_commands")??[])[0].lines==["event.commands.push(Command::new(\"a\"));"]
+        let sun=std.text.join((c.sunrise.get_cloned("register_client_commands")??[])[0].lines,"\n")
+        assert sun.contains("host.chat_line(Text::literal(\"Hi\"))")&&sun.contains("Some(1)")
+    }
+}
+test "audit same-class command helper closed owner and typed getter forwarding"{
+    let decl="int hello(CommandContext<FabricClientCommandSource> ctx){ctx.getSource().sendFeedback(Component.literal(\"Hi\"));return 1;}"
+    let final_owner=helper_fixture("context -> hello(context)",decl,"final")
+    assert final_owner.converted==4u64
+    let static_helper=helper_fixture("context -> Calls.hello(context)","static $decl")
+    assert static_helper.converted==4u64
+    let src=r#"import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
+import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
+import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+import net.minecraft.network.chat.Component;
+class Calls {
+void init(){ClientCommandRegistrationCallback.EVENT.register((d,a)->d.register(ClientCommands.literal("a").then(ClientCommands.argument("n",IntegerArgumentType.integer()).executes(ctx->this.say(ctx)))));}
+private int say(CommandContext<FabricClientCommandSource> context){final int n=IntegerArgumentType.getInteger(context,"n");context.getSource().sendFeedback(Component.literal("n="+n));return 1;}
+}"#
+    let c=convert([JavaFile{path:"Test.java",text:src}])
+    assert c.converted==5u64&&c.statements==5u64
+    let run=std.text.join((c.hooks.get_cloned("command")??[])[0].lines,"\n")
+    assert run.contains("parse::<i32>()")&&run.contains("Text::literal(format!(\"{}{}\", \"n=\", n))")
+}
+test "audit same-class command helper unknown overload and unsafe returns stay inert"{
+    let ok="private int hello(CommandContext<FabricClientCommandSource> ctx){return 1;}"
+    for (call,decl) in [
+        ("context -> open(context)",ok.clone()),
+        ("context -> other.hello(context)",ok.clone()),
+        ("context -> hello(other)",ok.clone()),
+        ("context -> {hello(context);}",ok.clone()),
+        ("context -> hello(context)","private int hello(CommandContext<FabricClientCommandSource> ctx){1}"),
+        ("context -> hello(context)","int hello(CommandContext<FabricClientCommandSource> ctx){return 1;}"),
+        ("context -> hello(context)","private int hello(CommandContext ctx){return 1;}"),
+        ("context -> hello(context)","private int hello(CommandContext<FabricClientCommandSource> ctx){return hello(ctx);}"),
+        ("context -> hello(context)","private int hello(CommandContext<FabricClientCommandSource> ctx){unknown();return 1;}"),
+        ("context -> hello(context)","private int hello(CommandContext<FabricClientCommandSource> ctx){return 0;}"),
+        ("context -> hello(context)","private synchronized int hello(CommandContext<FabricClientCommandSource> ctx){return 1;}"),
+        ("context -> hello(context)","$ok private int hello(int n){return 1;}")
+    ]{
+        let c=helper_fixture(call,decl)
+        assert c.converted==0&&!c.hooks.contains("command")
+    }
+    let raw=r#"import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+class Calls {void init(){ClientCommandRegistrationCallback.EVENT.register((d,a)->d.register(ClientCommands.literal("a").executes(ctx->hello(ctx))));}
+int hello(CommandContext ctx){ctx.getSource().sendFeedback(Text.literal("Hi"));return 1;}}"#
+    let c=convert([JavaFile{path:"Raw.java",text:raw}])
+    assert c.converted==0&&!c.hooks.contains("command")
+}
+test "audit disjoint literal sibling survives omitted quoted and fallback commands"{
+    let c=cmd_test(r#"ClientCommands.literal("group").then(ClientCommands.literal("left").then(ClientCommands.argument("message", StringArgumentType.string()).executes(c->{return 1;}))).then(ClientCommands.literal("right").then(ClientCommands.argument("message",StringArgumentType.word()).executes(c->{return 1;}))).then(ClientCommands.argument("fallback",StringArgumentType.word()).executes(c->{return 1;}))"#,"import com.mojang.brigadier.arguments.StringArgumentType;")
+    // Both actual pinned SDKs now accept quoted strings; the complete
+    // trusted root uses resolved invocation signatures and literal priority.
+    assert c.converted==6u64
+    let run=std.text.join((c.hooks.get_cloned("command")??[])[0].lines,"\n")
+    assert run.contains("/group right <message:word>")&&run.contains("/group left <message:string>")&&run.contains("/group <fallback:word>")
+    assert run.contains("client_command_invocation(event.command)")
+    // On a genuinely unsupported quoted handler, the old omitted-sibling
+    // closure still retains only the disjoint right branch.
+    let bad=cmd_test(r#"ClientCommands.literal("group").then(ClientCommands.literal("left").then(ClientCommands.argument("message", StringArgumentType.string()).executes(c->{unknown(c);return 1;}))).then(ClientCommands.literal("right").then(ClientCommands.argument("message",StringArgumentType.word()).executes(c->{return 1;}))).then(ClientCommands.argument("fallback",StringArgumentType.word()).executes(c->{return 1;}))"#,"import com.mojang.brigadier.arguments.StringArgumentType;")
+    assert bad.converted==2u64
+    let old=std.text.join((bad.hooks.get_cloned("command")??[])[0].lines,"\n")
+    assert old.contains("/group right <message:word>")&&!old.contains("/group left")&&!old.contains("/group <fallback")
+}

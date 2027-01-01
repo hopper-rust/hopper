@@ -1,0 +1,22 @@
+namespace java_ast
+
+test "Config persistence AST predicate requires paired identity not holder spelling" {
+    provide {ParserC}{
+        let .Ok(file)=parse_java("Main.java","class Main {void tick(){Config.get().enabled=true; Fake.getConfigHolder(Config.class).save();}}") else{assert false;return}
+        let write:Option<u64>=.None;let save:Option<u64>=.None
+        for n in 0u64..file.nodes.len(){
+            if file.nodes[n].kind=="assignment_expression"{write=.Some(n)}
+            if file.nodes[n].kind=="method_invocation"&&jrf_text(file,n,"name")=="save"{save=.Some(n)}
+        }
+        let .Some(a)=write else{assert false;return};let .Some(b)=save else{assert false;return}
+        let facts=JavaConfigFacts{}
+        assert !java_hook_saves_config(file,b,false,facts)
+        facts.write_owners.insert(a,1u64);facts.save_owners.insert(b,2u64)
+        assert !java_hook_saves_config(file,b,false,facts)
+        facts.save_owners.insert(b,1u64)
+        assert java_hook_saves_config(file,b,false,facts)&&!java_hook_saves_config(file,b,true,facts)
+        // The production proof builder, unlike manually populated facts, has
+        // no source-owned config here and never supplies either fact.
+        assert java_config_persistence_pairs(AstProject{files:[file.clone()]}).len()==0u64
+    }
+}

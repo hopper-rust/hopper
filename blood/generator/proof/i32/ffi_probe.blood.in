@@ -1,0 +1,15 @@
+namespace generator
+
+@export("hopper_i32_eval")
+pub fn eval(x:i32,y:i32)->i32 {
+    let sum:i32=x+y
+    if sum<0i32 {-sum}else{sum}
+}
+
+@export("hopper_i32_emit")
+pub fn emit_fixture(mut out:[u8])->u64 {
+    let source="namespace t pub fn offset(x:i32,y:i32)->i32 { let sum:i32=x+y if sum<0i32 {-sum}else{sum} }"
+    let emitted=generator.typed_codegen.emit(source) ?? ""
+    let _=std.slice.copy_bytes(mut out,emitted)
+    emitted.len()
+}

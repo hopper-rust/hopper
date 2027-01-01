@@ -1,0 +1,768 @@
+namespace converter
+
+priv fn class_fixture(code:str)->Classes{
+    convert([JavaFile{path:"Demo.java",text:code.clone()}]).classes
+}
+priv fn class_code(c:Classes)->str {
+    if c.files.len()==0{return ""}
+    let (_,s)=c.files[0]; s.clone()
+}
+test "typed primitive class arithmetic and counters"{
+    let c=class_fixture("class Demo { static int f(int a) { return a*2+1; } }")
+    assert c.methods==1&&c.statements==1&&c.left==0
+    assert c.files.len()==1
+    assert class_code(c).contains("i32::wrapping_add(i32::wrapping_mul(a, 2), 1)")
+}
+test "Java comparisons bind more tightly than bit operations"{
+    let c=class_fixture("class Demo { static boolean f(int a, int b, boolean yes) { return a==b & yes; } }")
+    assert c.methods==1
+    assert class_code(c).contains("(a == b) & yes")
+}
+test "Java unsigned shift and promoted primitive"{
+    let c=class_fixture("class Demo { static int f(byte a, long b) { return a >>> b; } }")
+    assert c.methods==1
+    assert class_code(c).contains("wrapping_shr")
+    assert class_code(c).contains("as i32")
+}
+test "Float literals have typed Java intermediates"{
+    let c=class_fixture("class Demo { static double f(float a) { return a + 0.1f * 0.2f; } }")
+    assert c.methods==1
+    assert class_code(c).contains("0.1_f32 * 0.2_f32")
+}
+test "String length counts UTF16 not bytes"{
+    let c=class_fixture("class Demo { static int f(String name) { return name.length(); } }")
+    assert c.methods==1
+    assert class_code(c).contains("name.encode_utf16().count() as i32")
+}
+test "Kept state initialized and read or written"{
+    let c=class_fixture("class Demo { private static int ticks; static void tick(int n) {ticks++; ticks += n;} static int size() {return ticks+1;} }")
+    assert c.methods==2&&c.keeps
+    assert class_code(c).contains("super::Kept<i32>")
+    assert class_code(c).contains(".get()")
+    assert class_code(c).contains(".set(")
+}
+test "Field dependency across unsupported method refuses Kept"{
+    let c=class_fixture("class Demo { private static int ticks; static void tick(int n) {ticks+=n;unknown();} static int size() {return ticks+1;} static int ok(int a){return a+1;} }")
+    assert !c.keeps&&c.methods==1&&c.left>=2
+    assert class_code(c).contains("unsupported field")
+    assert !class_code(c).contains("pub fn tick")
+}
+test "External reference refuses Kept"{
+    let c=convert([JavaFile{path:"Demo.java",text:"class Demo { private static int ticks; static int size() {return ticks+1;} static int f(int a){return a+1;} }"}, JavaFile{path:"Other.java",text:"class Other { static void run(){ Demo.size(); } }"}]).classes
+    assert !c.keeps&&c.methods==1
+    assert class_code(c).contains("externally referenced mutable static field")
+}
+test "Only whole supported methods are emitted"{
+    let c=class_fixture("class Demo { static int f(int n) { int x=1; unknown(); return x+n; } static int g(int n){return n*2;} }")
+    assert c.methods==1&&c.left==1
+    let s=class_code(c);assert !s.contains("pub fn f")
+    assert s.contains("TODO (Java): f")
+    assert s.contains("pub fn g")
+}
+test "Deterministic nonrecursive static method calls"{
+    let c=class_fixture("class Demo { static int f(int n) { return g(n)+1; } static int g(int n){return n*2;} }")
+    assert c.methods==2&&c.left==0
+    assert class_code(c).contains("Self::g(n)")
+}
+test "Recursive calls are not compiled as stubs"{
+    let c=class_fixture("class Demo { static int f(int n) { return f(n)+1; } static int g(int n){return n+2;} }")
+    assert c.methods==1&&c.left==1
+    assert !class_code(c).contains("pub fn f")
+}
+test "Simple for while and continue are kept whole"{
+    let c=class_fixture("class Demo { static int f(int n) {int s=0; for(int i=0;i<n;i++){if(i==3) continue; s+=i;} while(s>9) s/=2; return s;} }")
+    assert c.methods==1&&c.left==0&&c.statements>=6
+    let s=class_code(c);assert s.contains("for i in 0..n")
+    assert s.contains("continue;")&&s.contains("while")
+}
+test "typed switch expressions preserve literal alternatives and explicit default"{
+    let c=class_fixture("class Demo { static int f(int n) { return switch(n){ default -> 9; case 1, -2 -> n+3; case 4 -> 8; }; } static String g(String s) { String label = switch(s){ case \"a\", \"é\" -> s; case \"\" -> \"empty\"; default -> \"other\"; }; return label; } }")
+    assert c.methods==2&&c.left==0
+    let s=class_code(c)
+    assert s.contains("match n {")&&s.contains("1 | -2 => i32::wrapping_add(n, 3),")&&s.contains("_ => 9_i32,")
+    assert s.contains("match &(s)[..] {")&&s.contains("\"a\" | \"é\" => s.to_string(),")
+    assert s.contains("let label: String = match")
+}
+test "nested switch value and narrowed selector retain explicit Rust types"{
+    let c=class_fixture("class Demo { static float f(byte n) { return switch(n){case -128, 127 -> 0.1f; default -> 0.2f;}; } static int g(int n) {return 1+switch(n){ case 0 -> switch(n){case 0 -> 3;default -> 4;}; default -> 5;};} }")
+    assert c.methods==2&&c.left==0
+    let s=class_code(c)
+    assert s.contains("-128 | 127 => 0.1_f32,")&&s.contains("i32::wrapping_add(1, match n {")
+}
+test "switch value unsupported fallthrough yield patterns and mixed arms reject whole methods"{
+    let c=class_fixture("class Demo { static int a(int n){return switch(n){case 0: yield 1; default: yield 2;};} static int b(int n){return switch(n){case 0 -> {yield 1;} default -> 2;};} static int c(int n){return switch(n){case 0 -> 1;case -0 -> 2;default -> 3;};} static int d(int n){return switch(n){case 0 -> 1;};} static double e(int n){return switch(n){case 0 -> 1;default -> 2.0;};} static int f(String n){return switch(n){case null -> 1;default -> 2;};} static int g(int n){return n+1;} }")
+    assert c.methods==1&&c.left==6
+    let s=class_code(c)
+    assert s.contains("pub fn g")&&!s.contains("pub fn a(")&&!s.contains("pub fn b(")&&!s.contains("pub fn c(")&&!s.contains("pub fn d(")&&!s.contains("pub fn e(")&&!s.contains("pub fn f(")
+}
+test "class switch statement arrow arms mutate locals and preserve block scope"{
+    let c=class_fixture("class Demo { static int f(int n){int s=0; switch(n){case 1,-2 -> s+=3; case 0 -> {int x=2;s+=x;} default -> s=5;} return s;} static int g(int n){int s=1;if(n>0) switch(n){case 1 -> s=9;} else s=7; return s;} }")
+    assert c.methods==2&&c.left==0
+    let s=class_code(c)
+    assert s.contains("match n {")&&s.contains("1 | -2 => {")&&s.contains("s = i32::wrapping_add(s, 3);")
+    assert s.contains("let x: i32 = 2;")&&s.contains("_ => {},")
+}
+test "class switch statement propagates returns and instance mutation"{
+    let c=class_fixture("class Demo { private int score=0; int f(short n){switch(n){case 0 -> score++;default -> {score=2;}} return score;} static int g(String s){switch(s){case \"x\" -> {return 1;} default -> {return 2;}}} }")
+    assert c.methods==2&&c.left==0
+    let s=class_code(c)
+    assert s.contains("pub fn f(&mut self")&&s.contains("self.score = i32::wrapping_add(self.score, 1);")
+    assert s.contains("match &(s)[..] {")&&s.contains("return 1;")&&s.contains("return 2;")
+}
+test "class switch statement rejects fallthrough jumps guarded labels and non-effects"{
+    let c=class_fixture("class Demo { static int a(int n){switch(n){case 0: n++;default:n--;}return n;} static int b(int n){while(n<2){switch(n){case 0 -> {break;}default -> n++;}}return n;} static int c(int n){switch(n){case 0 -> 1;default -> n=3;}return n;} static int d(int n){switch(n){case 0 -> int x=1;default -> n=2;}return n;} static int e(int n){switch(n){case 0 -> {n++;}case -0 -> n--;default -> n+=2;}return n;} static int f(String n){switch(n){case null -> n=\"x\";default -> n=\"y\";}return n.length();} static int g(int n){return n+1;} }")
+    assert c.methods==1&&c.left==6
+    let s=class_code(c)
+    assert s.contains("pub fn g")&&!s.contains("pub fn a(")&&!s.contains("pub fn b(")&&!s.contains("pub fn c(")&&!s.contains("pub fn d(")&&!s.contains("pub fn e(")&&!s.contains("pub fn f(")
+}
+test "class switch colon groups coalesce empty labels and consume terminal break"{
+    let c=class_fixture("class Demo { static int f(int n){int x=1;switch(n){case 0:case 2:x+=3;break;case 1:x++;break;default:x=7;}return x;} static int g(int n){int x=1;switch(n){default:case 0:x++;break;case 1:x=3;}return x;} }")
+    assert c.methods==2&&c.left==0
+    let s=class_code(c);assert s.contains("0 | 2 => {")&&s.contains("_ => {")&&!s.contains("break;")
+}
+test "class switch colon groups admit explicit block locals and all-return arms"{
+    let c=class_fixture("class Demo { static int f(int n){int x=1;switch(n){case 0:{int y=3;x+=y;break;}default:{x=7;}}return x;} static int g(String s){switch(s){case \"a\":return 1;case \"b\":return 2;default:return 3;}} }")
+    assert c.methods==2&&c.left==0
+    let s=class_code(c);assert s.contains("let y: i32 = 3;")&&s.contains("return 1;")&&s.contains("return 3;")&&!s.contains("break;")
+}
+test "class switch colon refuses shared declarations nested jumps and mixed styles"{
+    let c=class_fixture("class Demo {private static int x; static int a(int n){switch(n){case 0:int x=1;break;default:x++;}return x;} static int b(int n){switch(n){case 0:if(n==0)break;default:n++;}return n;} static int c(int n){switch(n){case 0:while(n<2){break;}break;default:n++;}return n;} static int d(int n){switch(n){case 0:n++;break;default -> n--;}return n;} static int e(int n){switch(n){case 0:break outer;default:n++;}return n;} static int f(int n){switch(n){case 0:n++;break;case -0:n--;break;default:n+=2;}return n;} static int g(int n){return n+1;}}")
+    assert c.methods==1&&c.left==6
+    let s=class_code(c);assert s.contains("pub fn g(")&&!s.contains("pub fn a(")&&!s.contains("pub fn b(")&&!s.contains("pub fn c(")&&!s.contains("pub fn d(")&&!s.contains("pub fn e(")&&!s.contains("pub fn f(")
+}
+test "Horizon BlockPos offset chain matches original rule"{
+    let c=class_fixture("import net.minecraft.core.BlockPos; class Demo { static BlockPos f(BlockPos p) { return p.above(2).north(); } }")
+    assert c.methods==1
+    assert class_code(c).contains("p.offset(0, 2, 0).offset(0, 0, -1)")
+}
+test "Horizon Vec3 array map matches original rule"{
+    let c=class_fixture("import net.minecraft.world.phys.Vec3; class Demo { static Vec3 f(Vec3 v) { return v.scale(2); } }")
+    assert c.methods==1
+    assert class_code(c).contains("std::array::from_fn::<f64, 3, _>")
+}
+test "Unknown imports refuse guessed game mapping"{
+    let c=class_fixture("import x.BlockPos; class Demo { static BlockPos f(BlockPos p) { return p.above(2); } static int g(int i){return i+1;} }")
+    assert c.methods==1
+    assert !class_code(c).contains("mod_api::BlockPos")
+}
+test "Java UTF16 and long concat explicit Rust type"{
+    let c=class_fixture("class Demo { static String f(String s) { return s+9223372036854775807L; } }")
+    assert c.methods==1
+    assert class_code(c).contains("9223372036854775807_i64")
+}
+test "Instance field defaults and constructor"{
+    let c=class_fixture("class Demo { private int score=7; static int f(int a){return a+1;} int run(int delta){ score+=delta; return score;} }")
+    assert c.methods==2&&c.left==0
+    let s=class_code(c)
+    assert s.contains("pub fn new() -> Self")&&s.contains("Self { score: 7 }")&&s.contains("&mut self")
+}
+
+test "Explicit constructor takes shadowing parameter and real field initialization"{
+    let c=class_fixture("class Demo { private int score=7; Demo(int score){this.score=score;} int add(int delta){score+=delta;return score;} }")
+    let s=class_code(c)
+    assert c.methods==2&&c.left==0
+    assert s.contains("pub fn new(score: i32) -> Self")&&s.contains("Self { score: 7 }")
+    assert s.contains("hopper_this.score = score;")
+    assert !s.contains("let mut score = score;")
+    assert !s.contains("pub fn new()")
+}
+test "Immutable instance dispatch is proven final"{
+    let c=class_fixture("final class Demo {private int v=7; Demo(int v){this.v=v;} int base(){return v;} int add(int a){return this.base()+a;} }")
+    assert c.methods==3&&c.left==0
+    assert class_code(c).contains("self.base()")
+}
+test "Private immutable instance dispatch in nonfinal class"{
+    let c=class_fixture("class Demo {private int v=7; Demo(int v){this.v=v;} private int base(){return v;} int add(int a){return base()+a;} }")
+    assert c.methods==3&&c.left==0
+    assert class_code(c).contains("self.base()")
+}
+test "Potential virtual dispatch remains Java"{
+    let c=class_fixture("class Demo {int base(){return 7;} int add(int a){return base()+a;} static int safe(int a){return a+1;} }")
+    assert c.methods==2&&c.left==1
+    assert !class_code(c).contains("pub fn add")
+}
+test "Static void call retains earlier supported writes"{
+    let c=class_fixture("class Demo {private static int total; static void add(int a){total+=a;} static int run(int a){Demo.add(a);return total;} }")
+    assert c.methods==2&&c.keeps&&c.left==0
+    assert class_code(c).contains("Self::add(a);")
+}
+test "Constructor overloads do not fabricate a default constructor"{
+    let c=class_fixture("class Demo {private int score; Demo(int score){this.score=score;} Demo(){score=1;} static int safe(int a){return a+1;} }")
+    assert c.methods==1&&c.left==2
+    assert !class_code(c).contains("pub fn new(")
+}
+test "Unsupported overload is not silently replaced by supported sibling"{
+    let c=class_fixture("class Demo {static int run(int a){return a+1;} static int run(Unknown a){return 2;} static int f(int a){return run(a)+1;} static int safe(int a){return a+1;} }")
+    assert c.methods==1&&c.left>=2
+    let s=class_code(c);assert !s.contains("pub fn f")&&!s.contains("pub fn run")
+}
+test "Explicit constructor with return or delegation refuses whole constructor"{
+    let c=class_fixture("class Demo {private int score; Demo(int n){if(n==3)return;score=n;} static int safe(int a){return a+1;} }")
+    assert c.methods==1&&c.left>=1
+    assert !class_code(c).contains("pub fn new(")
+}
+test "Static function and field Rust name conflict cannot duplicate definitions"{
+    let c=class_fixture("class Demo {private static int state; static int state(){return 1+2;} static int f(int a){return state+a;} static int safe(int a){return a+1;} }")
+    assert !c.keeps&&c.left>=1
+    let s=class_code(c);assert s.contains("pub fn state(")&&!s.contains("pub fn f(")
+}
+test "Nonconstant Rust math not emitted as a constant initializer"{
+    let c=class_fixture("class Demo {static final int A=Math.max(2,3); static int f(int a){return A+a;} static int safe(int a){return a+1;} }")
+    assert c.methods==1&&c.left>=1
+    assert !class_code(c).contains("pub const A")
+}
+
+test "Retained typed integer list with explicit Java imports"{
+    let c=class_fixture("import java.util.List; import java.util.ArrayList; class Demo {private static final List<Integer> SEEN=new ArrayList<>(); static void f(int n){SEEN.add(n);SEEN.add(SEEN.size());} static int size(){return SEEN.size()+SEEN.get(1);} }")
+    assert c.methods==2&&c.keeps&&c.left==0
+    let s=class_code(c)
+    assert s.contains("super::Kept<Vec<i32>>")
+    assert s.contains("let hopper_value = Self::seen().read().len() as i32; Self::seen().change")
+    assert s.contains("Self::seen().read()[hopper_at as usize]")
+}
+test "Retained String list explicit generic constructor and qualified field"{
+    let c=class_fixture(r#"import java.util.*; class Demo {private static final List<String> SEEN=new ArrayList<String>(); static void f(String s){Demo.SEEN.add(s);SEEN.set(0,s+"!");} static boolean match(String s){return SEEN.contains(s)||SEEN.isEmpty();} static String first(){return SEEN.get(0);} }"#)
+    assert c.methods==3&&c.keeps&&c.left==0
+    let s=class_code(c)
+    assert s.contains("super::Kept<Vec<String>>")&&s.contains("s.to_string()")
+    assert s.contains("all[hopper_at as usize] = hopper_value")
+    assert s.contains(".contains(&hopper_needle)")&&s.contains("[hopper_at as usize].clone()")
+}
+test "Retained positional add remove clear preserve list mutation"{
+    let c=class_fixture("import java.util.*; class Demo {private static final List<Integer> SEEN=new ArrayList<>(); static void f(int n){SEEN.add(n);SEEN.add(0,n+1);SEEN.remove(0);SEEN.clear();} static int safe(int a){return a+1;} }")
+    assert c.methods==2&&c.keeps&&c.left==0
+    let s=class_code(c)
+    assert s.contains("all.insert(hopper_at as usize, hopper_value)")
+    assert s.contains("all.remove(hopper_at as usize)")&&s.contains("all.clear()")
+}
+test "Retained nonnull String field with owned value semantics"{
+    let c=class_fixture(r#"class Demo {private static String last=""; static void put(String s){last=s;} static String show(){return last+"!";} }"#)
+    assert c.methods==2&&c.keeps&&c.left==0
+    assert class_code(c).contains("super::Kept<String>")
+    assert class_code(c).contains("Self::last().set(s.to_string())")
+}
+test "Unknown list alias blocks retained state across siblings"{
+    let c=class_fixture("import java.util.*; class Demo {private static final List<Integer> SEEN=new ArrayList<>(); static void f(int n){SEEN.add(n);unknown(SEEN);} static int read(){return SEEN.size()+1;} static int safe(int a){return a+1;} }")
+    assert c.methods==1&&!c.keeps&&c.left==2
+    assert !class_code(c).contains("pub fn read")&&!class_code(c).contains("pub fn f")
+}
+test "List type import is never guessed"{
+    let c=class_fixture("import x.List; import java.util.ArrayList; class Demo {private static final List<Integer> SEEN=new ArrayList<>(); static int read(){return SEEN.size()+1;} static int safe(int a){return a+1;} }")
+    assert c.methods==1&&!c.keeps&&c.left>=1
+    assert !class_code(c).contains("Vec<i32>")
+}
+test "Public mutable collection is not retained"{
+    let c=class_fixture("import java.util.*; class Demo {public static final List<Integer> SEEN=new ArrayList<>(); static void f(int n){SEEN.add(n);} static int safe(int a){return a+1;} }")
+    assert c.methods==1&&!c.keeps&&c.left==1
+}
+test "Null or unsupported mutation loses all retained String methods"{
+    let c=class_fixture(r#"class Demo {private static String last=""; static void reset(){last=null;} static String read(){return last+"!";} static int safe(int a){return a+1;} }"#)
+    assert !c.keeps&&c.methods==1&&c.left==2
+}
+test "Negative BlockPos movement uses typed signed wrapping negation"{
+    let c=class_fixture("import net.minecraft.core.BlockPos; class Demo {static BlockPos f(BlockPos p){return p.below(-2);}}")
+    assert c.methods==1
+    assert class_code(c).contains("i32::wrapping_neg(-2)")
+}
+test "Vector operations compose from actual SDK value array rule"{
+    let c=class_fixture("import net.minecraft.world.phys.Vec3; class Demo { static double f(Vec3 a,Vec3 b){ return a.add(b).subtract(a).distanceTo(b); }}")
+    assert c.methods==1&&c.left==0
+    let s=class_code(c)
+    assert s.contains("v[i] + w[i]")&&s.contains("v[i] - w[i]")&&s.contains("sum::<f64>().sqrt()")
+}
+test "BlockPos and vector center round trip"{
+    let c=class_fixture("import net.minecraft.world.phys.Vec3; import net.minecraft.core.BlockPos; class Demo {static BlockPos f(BlockPos p){return BlockPos.containing(Vec3.atCenterOf(p));}}")
+    assert c.methods==1
+    assert class_code(c).contains("p.x as f64 + 0.5")&&class_code(c).contains("v[0].floor() as i32")
+}
+test "BlockPos relative and atY preserve typed argument evaluation"{
+    let c=class_fixture("import net.minecraft.core.BlockPos; import net.minecraft.core.Direction; class Demo {static BlockPos f(BlockPos p,Direction d,int n){return p.relative(d,n).atY(5);}}")
+    assert c.methods==1
+    assert class_code(c).contains("x.wrapping_mul(n)")&&class_code(c).contains("mod_api::BlockPos::new(p.x, y, p.z)")
+}
+test "Fresh text style append uses actual text builder"{
+    let c=class_fixture(r#"import net.minecraft.network.chat.Component; import net.minecraft.ChatFormatting; class Demo {static Component f(int n){return Component.literal("a").withStyle(ChatFormatting.RED,ChatFormatting.BOLD).append("b");}}"#)
+    assert c.methods==1
+    let s=class_code(c)
+    assert s.contains("t.style.color = Some(\"red\".into())")&&s.contains("t.style.bold = Some(true)")&&s.contains(".append(mod_api::Text::literal(\"b\"))")
+}
+test "Mutation of shared text stays Java"{
+    let c=class_fixture(r#"import net.minecraft.network.chat.Component; class Demo {static Component f(Component a){return a.append("b");} static int safe(int a){return a+1;} }"#)
+    assert c.methods==1&&c.left==1
+    assert !class_code(c).contains("pub fn f")
+}
+test "Unverified ChatFormatting name stays Java"{
+    let c=class_fixture(r#"import net.minecraft.network.chat.Component; import x.ChatFormatting; class Demo {static Component f(int a){return Component.literal("!").withStyle(ChatFormatting.RED);} static int safe(int a){return a+1;} }"#)
+    assert c.methods==1&&c.left==1
+    assert !class_code(c).contains("pub fn f")
+}
+
+priv fn class_named(c:Classes,n:str)->str{
+    for (name,code) in c.files{if name==n{return code.clone()}}
+    ""
+}
+test "Actual upstream cross-class helper fixed point retains compatible sibling"{
+    let c=convert([
+        JavaFile{path:"demo/Demo.java",text:"package demo; class Demo {static int f(int a){return Helper.twice(a)+Helper.lost(a);} static int g(int a){return Helper.twice(a)+1;}}"},
+        JavaFile{path:"demo/Helper.java",text:"package demo; class Helper {static int twice(int a){return a*2;} static int lost(int a){return Thing.of(a);}}"}
+    ]).classes
+    assert c.files.len()==2&&c.methods==2&&c.left==2
+    let demo=class_named(c,"demo")
+    assert demo.contains("super::helper::Helper::twice(a)")&&!demo.contains("pub fn f")
+}
+test "Cross-class fixed-point chain emits referenced simple helper"{
+    let c=convert([
+        JavaFile{path:"Demo.java",text:"class Demo {static int f(int a){return Middle.go(a)+2;}}"},
+        JavaFile{path:"Middle.java",text:"class Middle {static int go(int a){return Leaf.seed()+a;}}"},
+        JavaFile{path:"Leaf.java",text:"class Leaf {static int seed(){return 7;}}"}
+    ]).classes
+    assert c.files.len()==3&&c.methods==3&&c.left==0
+    assert class_named(c,"middle").contains("super::leaf::Leaf::seed()")
+}
+test "Public cross-package helper explicitly imported"{
+    let c=convert([
+        JavaFile{path:"demo/Demo.java",text:"package demo; import other.Helper; class Demo {static int f(int a){return Helper.twice(a)+1;}}"},
+        JavaFile{path:"other/Helper.java",text:"package other; public class Helper {public static int twice(int a){return a*2;}}"}
+    ]).classes
+    assert c.methods==2&&c.files.len()==2
+    assert class_named(c,"demo").contains("super::helper::Helper::twice(a)")
+}
+test "Private cross-class target is refused"{
+    let c=convert([
+        JavaFile{path:"Demo.java",text:"class Demo {static int f(int a){return Helper.twice(a)+1;} static int safe(int a){return a+1;}}"},
+        JavaFile{path:"Helper.java",text:"class Helper {private static int twice(int a){return a*2;}}"}
+    ]).classes
+    assert !class_named(c,"demo").contains("pub fn f")
+}
+test "Cross-class recursive cycle is not seeded with stubs"{
+    let c=convert([
+        JavaFile{path:"Demo.java",text:"class Demo {static int f(int a){return Helper.g(a)+1;} static int safe(int a){return a+1;}}"},
+        JavaFile{path:"Helper.java",text:"class Helper {static int g(int a){return Demo.f(a)+1;}}"}
+    ]).classes
+    assert c.methods==1&&c.files.len()==1
+    assert !class_named(c,"demo").contains("pub fn f")
+}
+test "Source qualification with whitespace still refuses private held state"{
+    let c=convert([
+        JavaFile{path:"Demo.java",text:"class Demo {private static int n; static int f(int a){return n+a;} static int safe(int a){return a+1;}}"},
+        JavaFile{path:"Other.java",text:"class Other {static int go(int a){return Demo /* separator */ . f(a);} }"}
+    ]).classes
+    assert !c.keeps
+    assert !class_named(c,"demo").contains("pub fn f")
+}
+test "Duplicate class modules have no guessed first candidate"{
+    let c=convert([
+        JavaFile{path:"one/Demo.java",text:"package one; class Demo {static int f(int a){return a+1;}}"},
+        JavaFile{path:"two/Demo.java",text:"package two; class Demo {static int f(int a){return a+2;}}"}
+    ]).classes
+    assert c.files.len()==0
+}
+test "Known owned local list and borrowed read-only list supports upstream foreach dedup"{
+    let c=class_fixture("import java.util.List; import java.util.ArrayList; class Demo {static List<String> f(List<String> in){List<String> out=new ArrayList<>(); for(String s:in){if(!out.contains(s))out.add(s);} return out;} }")
+    assert c.methods==1&&c.left==0
+    let s=class_code(c);assert s.contains("in_: &[String]) -> Vec<String>")&&s.contains("let mut out: Vec<String> = Vec::new();")
+    assert s.contains("for s in in_.iter().cloned()")&&s.contains("out.push(hopper_value)")
+}
+test "Owned integer list with borrowed foreach supports primitive promotion"{
+    let c=class_fixture("import java.util.*; class Demo {static List<Integer> f(List<Integer> in){List<Integer> out=new ArrayList<>(); for(int n:in){out.add(n*2);} return out;} }")
+    assert c.methods==1&&c.left==0
+    assert class_code(c).contains("for n in in_.iter().copied()")
+}
+test "Owned list may pass to a proved read-only static helper"{
+    let c=class_fixture("import java.util.*; class Demo {static int f(List<Integer> a){return a.size()+a.get(0);} static int g(int n){List<Integer> out=new ArrayList<>();out.add(n);return f(out);} }")
+    assert c.methods==2&&c.left==0
+    assert class_code(c).contains("Self::f(&out)")
+}
+test "Borrowed list mutation and return alias are refused"{
+    let c=class_fixture("import java.util.*; class Demo {static void f(List<Integer> a){a.add(1);} static List<Integer> g(List<Integer> a){return a;} static int safe(int a){return a+1;}}")
+    assert c.methods==1&&c.left==2
+    let s=class_code(c);assert !s.contains("pub fn f")&&!s.contains("pub fn g")
+}
+test "List alias and concurrent foreach modification stay Java"{
+    let c=class_fixture("import java.util.*; class Demo {static List<Integer> f(List<Integer> a){List<Integer> y=a;return y;} static int g(int n){List<Integer> a=new ArrayList<>();a.add(n);for(int v:a){a.add(v);}return a.size();} static int safe(int a){return a+1;}}")
+    assert c.methods==1&&c.left==2
+    let s=class_code(c);assert !s.contains("pub fn f")&&!s.contains("pub fn g")
+}
+test "String reuse after list addition preserves immutable value"{
+    let c=class_fixture(r#"import java.util.*; class Demo {static List<String> f(List<String> in){List<String> out=new ArrayList<>();for(String s:in){out.add(s);out.add(s+"!");}return out;}}"#)
+    assert c.methods==1
+    assert class_code(c).contains("let hopper_value = s.clone();")
+}
+test "Position radius and chunk fields follow actual SDK values"{
+    let c=class_fixture("import net.minecraft.core.BlockPos; import net.minecraft.world.level.ChunkPos; class Demo {static boolean f(BlockPos p,BlockPos q,double d){return p.closerThan(q,d);} static int g(ChunkPos p){return p.x+p.z;} }")
+    assert c.methods==2
+    assert class_code(c).contains("< far * far")&&class_code(c).contains("i32::wrapping_add(p.x, p.z)")
+}
+test "Identifier path replacement and equality use SDK borrowed values"{
+    let c=class_fixture("import net.minecraft.resources.Identifier; class Demo {static boolean f(Identifier id,String path,Identifier other){return id.withPath(path).equals(other);} }")
+    assert c.methods==1
+    let s=class_code(c);assert s.contains("mod_api::Identifier::from_parts(id.namespace(), path).unwrap()")&&s.contains("== other")
+}
+test "Vector equality preserves signed zero and canonical NaN"{
+    let c=class_fixture("import net.minecraft.world.phys.Vec3; class Demo {static boolean f(Vec3 a,Vec3 b){return a.equals(b);} }")
+    assert c.methods==1
+    assert class_code(c).contains("0x7ff8000000000000_u64")
+}
+
+test "Top-level Java record canonical constructor and own value methods"{
+    let c=convert([JavaFile{path:"Point.java",text:"record Point(int x,int y){Point plus(Point o){return new Point(x+o.x,y+o.y());} int sum(){return x()+y;} static int f(int a){Point p=new Point(a,2);return p.plus(new Point(1,3)).sum();}}"}]).classes
+    assert c.methods==3&&c.left==0
+    let s=class_code(c)
+    assert s.contains("pub struct Point")&&s.contains("pub fn new(x: i32, y: i32) -> Self")
+    assert s.contains("pub fn plus(&self, o: &Self) -> Self")&&s.contains("p.plus(&Self::new(1, 3)).sum()")
+}
+test "Record String value field and canonical constructor safely own data"{
+    let c=class_fixture(r#"record Demo(String name,int value){String show(){return name()+"!"+value;} Demo withValue(int n){return new Demo(name,n);} static String f(String s){return new Demo(s,1).withValue(4).show();}}"#)
+    assert c.methods==3&&c.left==0
+    let s=class_code(c);assert s.contains("pub name: String")&&s.contains("name: name.to_string()")&&s.contains("Self::new(&self.name, n)")
+}
+test "Final immutable class blank reference fields assigned in original constructor order"{
+    let c=class_fixture("final class Demo {private final String name; private final int count; Demo(String name,int count){this.count=count;this.name=name;} String show(){return name+count;} static String f(String s){return new Demo(s,7).show();}}")
+    assert c.methods==3&&c.left==0
+    let s=class_code(c)
+    assert s.contains("let mut hopper_init_name: String;")
+    assert s.contains("hopper_init_count = count;\n        hopper_init_name = name.to_string();")
+    assert s.contains("Self::new(s, 7).show()")
+}
+test "Final immutable Identifier field initialized from official SDK constructors"{
+    let c=class_fixture(r#"import net.minecraft.resources.Identifier; final class Demo {private final Identifier id; Demo(String path){this.id=Identifier.fromNamespaceAndPath("demo",path);} String show(){return id.toString();} static String f(String s){return new Demo(s).show();}}"#)
+    assert c.methods==3&&c.left==0
+    let s=class_code(c)
+    assert s.contains("let mut hopper_init_id: mod_api::Identifier;")
+    assert s.contains("hopper_init_id = mod_api::Identifier::from_parts(\"demo\", path).unwrap()")
+}
+test "Final immutable class with own typed receiver and value return"{
+    let c=class_fixture("final class Demo {private final int n; Demo(int n){this.n=n;} Demo plus(Demo p){return new Demo(n+p.n);} int read(){return n;} static int f(int a){return new Demo(a).plus(new Demo(4)).read();}}")
+    assert c.methods==4&&c.left==0
+    let s=class_code(c);assert s.contains("pub fn plus(&self, p: &Self) -> Self")&&s.contains("Self::new(a).plus(&Self::new(4)).read()")
+}
+test "Explicit record accessor overrides implicit field getter"{
+    let c=class_fixture("record Demo(int x){public int x(){return x+1;} int field(){return x;} static int f(int a){return new Demo(a).x()+new Demo(a).field();}}")
+    assert c.methods==3&&c.left==0
+    let s=class_code(c);assert s.contains("pub fn x(&self) -> i32")&&s.contains("Self::new(a).x()")&&s.contains("i32::wrapping_add(self.x, 1)")
+}
+test "Unconverted record accessor never substituted by raw field"{
+    let c=class_fixture("record Demo(int x){public int x(){return unknown(x);} static int f(int a){return new Demo(a).x();} static int safe(int a){return a+1;}}")
+    assert c.methods==1&&c.left==2
+    let s=class_code(c);assert !s.contains("pub fn x(")&&!s.contains("pub fn f(")
+}
+test "Compact record constructor does not get fabricated canonical implementation"{
+    let c=class_fixture(r#"record Demo(int x){Demo { if(x<0)throw new RuntimeException("x"); } static int safe(int n){return n+1;}}"#)
+    assert c.files.len()==0
+}
+test "Returning borrowed user object or aliasing existing owned object is refused"{
+    let c=class_fixture("record Demo(int x){static Demo alias(Demo a){return a;} static int f(int n){Demo p=new Demo(n);Demo q=p;return q.x();} static int safe(int a){return a+1;}}")
+    assert c.methods==1&&c.left==2
+    let s=class_code(c);assert !s.contains("pub fn alias(")&&!s.contains("pub fn f(")
+}
+test "Blank reference not definitely initialized stays as refused constructor"{
+    let c=class_fixture(r#"final class Demo {private final String name; Demo(String n){if(n.isEmpty()) name="x";else name=n;} String show(){return name+"!";} static int safe(int a){return a+1;} }"#)
+    assert c.methods==2&&c.left==1
+    assert !class_code(c).contains("pub fn new(")
+}
+test "Mutable final class is not accepted as immutable user value"{
+    let c=class_fixture("final class Demo {private int n; Demo(int n){this.n=n;} Demo next(){return new Demo(n+1);} static int safe(int a){return a+1;}}")
+    assert c.methods==2&&c.left==1
+    assert !class_code(c).contains("pub fn next(")
+}
+test "Record SDK BlockPos value and immutable receiver chaining"{
+    let c=class_fixture("import net.minecraft.core.BlockPos; record Demo(BlockPos at) {Demo up(){return new Demo(at.above());} int f(){return at.getY();} static int run(int x){return new Demo(new BlockPos(0,x,0)).up().f();}}")
+    assert c.methods==3&&c.left==0
+    let s=class_code(c);assert s.contains("pub at: mod_api::BlockPos")&&s.contains("Self::new(self.at.offset(0, 1, 0))")
+}
+
+test "Foreign same-package record constructor and immutable receiver chain"{
+    let c=convert([
+        JavaFile{path:"Point.java",text:"record Point(int x,int y){Point plus(Point q){return new Point(x+q.x,y+q.y());} int sum(){return x+y;}}"},
+        JavaFile{path:"Demo.java",text:"class Demo {static int f(int a){Point p=new Point(a,2);return p.plus(new Point(3,4)).sum();}}"}
+    ]).classes
+    assert c.methods==3&&c.left==0
+    let out=class_named(c,"demo")
+    assert out.contains("use super::point::Point as HopperForeign0Value;")
+    assert out.contains("p.plus(&HopperForeign0Value::new(3, 4)).sum()")
+}
+test "Explicitly imported public foreign record and accessor"{
+    let c=convert([
+        JavaFile{path:"p/Point.java",text:"package p; public record Point(int x,int y){public int sum(){return x+y;}}"},
+        JavaFile{path:"demo/Demo.java",text:"package demo; import p.Point; class Demo {static int f(int a){return new Point(a,2).sum()+new Point(1,3).x();}}"}
+    ]).classes
+    assert c.methods==2&&c.left==0
+    assert class_named(c,"demo").contains("HopperForeign0Value::new(1, 3).x()")
+}
+test "Distinct foreign type slots retain exact type identity"{
+    let c=convert([
+        JavaFile{path:"Point.java",text:"record Point(int x,int y){int sum(){return x+y;}}"},
+        JavaFile{path:"Size.java",text:"record Size(int width,int height){int sum(){return width+height;}}"},
+        JavaFile{path:"Demo.java",text:"class Demo {static int f(Point p,Size s){return p.sum()+s.sum();} static int g(int a){return f(new Point(a,2),new Size(3,4));}}"}
+    ]).classes
+    assert c.methods==4&&c.left==0
+    let s=class_named(c,"demo")
+    assert s.contains("p: &HopperForeign0Value, s: &HopperForeign1Value")
+    assert s.contains("Self::f(&HopperForeign0Value::new(a, 2), &HopperForeign1Value::new(3, 4))")
+}
+test "Same-shape distinct Java record cannot impersonate another type"{
+    let c=convert([
+        JavaFile{path:"Point.java",text:"record Point(int x,int y){}"},
+        JavaFile{path:"Size.java",text:"record Size(int x,int y){}"},
+        JavaFile{path:"Demo.java",text:"class Demo {static int f(Point p){return p.x();} static int g(int a){return f(new Size(a,2));} static int safe(int a){return a+1;}}"}
+    ]).classes
+    let s=class_named(c,"demo")
+    assert s.contains("pub fn f(")&&!s.contains("pub fn g(")&&s.contains("pub fn safe(")
+}
+test "Final class immutable foreign field initialized by proved constructor prefix"{
+    let c=convert([
+        JavaFile{path:"Point.java",text:"record Point(int x,int y){int sum(){return x+y;}}"},
+        JavaFile{path:"Box.java",text:"final class Box {private final Point p; Box(Point p){this.p=p;} int read(){return p.sum();}}"},
+        JavaFile{path:"Demo.java",text:"class Demo {static int f(int a){return new Box(new Point(a,2)).read();}}"}
+    ]).classes
+    assert c.methods==4&&c.left==0
+    let s=class_named(c,"box_")
+    assert s.contains("pub p: HopperForeign0Value")&&s.contains("hopper_init_p = p.clone();")
+    assert class_named(c,"demo").contains("HopperForeign1Value::new(&HopperForeign0Value::new(a, 2)).read()")
+}
+test "Nested immutable record component canonical constructor and accessor"{
+    let c=convert([
+        JavaFile{path:"Point.java",text:"record Point(int x,int y){int sum(){return x+y;}}"},
+        JavaFile{path:"Box.java",text:"record Box(Point p,int n){int show(){return p.sum()+n;}}"},
+        JavaFile{path:"Demo.java",text:"class Demo {static int f(int a){return new Box(new Point(a,2),5).p().sum();}}"}
+    ]).classes
+    assert c.methods==3&&c.left==0
+    let s=class_named(c,"box_")
+    assert s.contains("p: p.clone()")&&s.contains("pub fn p(&self) -> HopperForeign0Value")
+    assert class_named(c,"demo").contains(".p().sum()")
+}
+test "Immutable foreign field declaration initializer preserved in default constructor"{
+    let c=convert([
+        JavaFile{path:"Point.java",text:"record Point(int x,int y){int sum(){return x+y;}}"},
+        JavaFile{path:"Box.java",text:"final class Box {private final Point p=new Point(3,4); int read(){return p.sum();}}"},
+        JavaFile{path:"Demo.java",text:"class Demo {static int f(int a){return new Box().read()+a;}}"}
+    ]).classes
+    assert c.methods==3&&c.left==0
+    assert class_named(c,"box_").contains("Self { p: HopperForeign0Value::new(3, 4) }")
+}
+test "Foreign static factory returns exact immutable class value"{
+    let c=convert([
+        JavaFile{path:"Point.java",text:"record Point(int x,int y){static Point make(int x){return new Point(x,7);} int sum(){return x+y;}}"},
+        JavaFile{path:"Demo.java",text:"class Demo {static int f(int a){return Point.make(a).sum();}}"}
+    ]).classes
+    assert c.methods==3&&c.left==0
+    assert class_named(c,"demo").contains("super::point::Point::make(a).sum()")
+}
+test "Foreign identity adapts to the current Self slot when a helper borrows it"{
+    let c=convert([
+        JavaFile{path:"Point.java",text:"record Point(int x,int y){static int f(int a){return Helper.sum(new Point(a,2));} int read(){return x+y;}}"},
+        JavaFile{path:"Helper.java",text:"class Helper {static int sum(Point p){return p.read();}}"}
+    ]).classes
+    assert c.methods==3&&c.left==0
+    assert class_named(c,"point").contains("super::helper::Helper::sum(&Self::new(a, 2))")
+    assert class_named(c,"helper").contains("p: &HopperForeign0Value")
+}
+test "Public immutable foreign field direct access and private field refusal"{
+    let c=convert([
+        JavaFile{path:"Point.java",text:"final class Point {public final int x; private final int hidden; Point(int n){this.x=n;this.hidden=n+1;} int read(){return x;}}"},
+        JavaFile{path:"Demo.java",text:"class Demo {static int f(Point p){return p.x;} static int g(Point p){return p.hidden;} static int safe(int a){return a+1;}}"}
+    ]).classes
+    let s=class_named(c,"demo");assert s.contains("pub fn f(")&&!s.contains("pub fn g(")
+}
+test "Unimported same-name foreign class does not resolve across packages"{
+    let c=convert([
+        JavaFile{path:"p/Point.java",text:"package p; public record Point(int x,int y){}"},
+        JavaFile{path:"demo/Demo.java",text:"package demo; class Demo {static int f(int a){return new Point(a,2).x();} static int safe(int a){return a+1;}}"}
+    ]).classes
+    let s=class_named(c,"demo");assert !s.contains("pub fn f(")&&s.contains("pub fn safe(")
+}
+test "Mutable or unproved foreign class cannot acquire immutable value proof"{
+    let c=convert([
+        JavaFile{path:"Point.java",text:"final class Point {private int x; Point(int n){this.x=n;} int read(){return x;} }"},
+        JavaFile{path:"Demo.java",text:"class Demo {static int f(int a){return new Point(a).read();} static int safe(int a){return a+1;}}"}
+    ]).classes
+    let s=class_named(c,"demo");assert !s.contains("pub fn f(")&&s.contains("pub fn safe(")
+}
+test "Foreign borrowed return and existing local alias remain refused"{
+    let c=convert([
+        JavaFile{path:"Point.java",text:"record Point(int x,int y){}"},
+        JavaFile{path:"Demo.java",text:"class Demo {static Point alias(Point p){return p;} static int f(int a){Point p=new Point(a,2);Point q=p;return q.x();} static int safe(int a){return a+1;}}"}
+    ]).classes
+    let s=class_named(c,"demo");assert !s.contains("pub fn alias(")&&!s.contains("pub fn f(")
+}
+test "Foreign compact record constructor is unavailable, not fabricated"{
+    let c=convert([
+        JavaFile{path:"Point.java",text:r#"record Point(int x){Point { if(x<0)throw new RuntimeException("x"); }}"#},
+        JavaFile{path:"Demo.java",text:"class Demo {static int f(int a){return new Point(a).x();} static int safe(int a){return a+1;}}"}
+    ]).classes
+    assert class_named(c,"point")==""
+    assert !class_named(c,"demo").contains("pub fn f(")
+}
+test "Foreign recursive record field graph never acquires constructor proof"{
+    let c=convert([
+        JavaFile{path:"A.java",text:"record A(B b){}"},
+        JavaFile{path:"B.java",text:"record B(A a){}"},
+        JavaFile{path:"Demo.java",text:"class Demo {static int f(A a){return a.b()==null?1:2;} static int safe(int a){return a+1;}}"}
+    ]).classes
+    assert !class_named(c,"a").contains("pub fn new(")&&!class_named(c,"b").contains("pub fn new(")
+    assert !class_named(c,"demo").contains("pub fn f(")
+}
+test "Foreign SDK-valued nested record field remains exact"{
+    let c=convert([
+        JavaFile{path:"Position.java",text:"import net.minecraft.core.BlockPos; record Position(BlockPos at){Position up(){return new Position(at.above());} int y(){return at.getY();}}"},
+        JavaFile{path:"Wrap.java",text:"record Wrap(Position pos){}"},
+        JavaFile{path:"Demo.java",text:"import net.minecraft.core.BlockPos; class Demo {static int f(int a){return new Wrap(new Position(new BlockPos(0,a,0))).pos().up().y();}}"}
+    ]).classes
+    assert c.methods==3&&c.left==0
+    assert class_named(c,"demo").contains(".pos().up().y()")
+}
+
+test "Upstream primitive array allocation indexed assignment and read"{
+    let c=class_fixture("class Demo {static int f(int[] a){ int[] b=new int[a.length]; b[b.length-1]=a[0]; return b[0]; }}")
+    assert c.methods==1&&c.left==0
+    let s=class_code(c)
+    assert s.contains("a: &[i32]")&&s.contains("let mut b: Vec<i32>")
+    assert s.contains("usize::try_from(a.len() as i32)")&&s.contains("b[hopper_array_index] = hopper_array_value")
+}
+test "Primitive array literal compound arithmetic and increment"{
+    let c=class_fixture("class Demo {static int[] f(int a){int[] b={1,2,3}; b[1]+=a;b[0]++;return b;} }")
+    assert c.methods==1&&c.left==0
+    let s=class_code(c);assert s.contains("vec![1, 2, 3]")&&s.contains("i32::wrapping_add(hopper_array_old, a)")
+    assert s.contains("i32::wrapping_add(hopper_array_old, 1)")
+}
+test "Primitive array foreach copied immutable input"{
+    let c=class_fixture("class Demo {static int f(int[] a){int n=0;for(int i:a){n+=i;}return n;} }")
+    assert c.methods==1
+    assert class_code(c).contains("for i in a.iter().copied()")
+}
+test "Private final retained primitive array updates evaluate reads before lock"{
+    let c=class_fixture("class Demo {private static final int[] SLOTS={1,2}; static void f(int a){SLOTS[0]+=a;SLOTS[1]=SLOTS[0]+1;} static int read(){return SLOTS[0]+SLOTS[1];}}")
+    assert c.keeps&&c.methods==2&&c.left==0
+    let s=class_code(c)
+    assert s.contains("super::Kept<Vec<i32>>")&&s.contains("Self::slots().read()[hopper_array_index]")
+    assert s.contains("Self::slots().change(|all| all[hopper_array_index] = hopper_array_value)")
+}
+test "Fresh primitive array return and receiver-first indexing"{
+    let c=class_fixture("class Demo {static int[] make(int n){return new int[n];} static int f(int n){return make(n).length+make(n)[0];}}")
+    assert c.methods==2&&c.left==0
+    let s=class_code(c)
+    assert s.contains("usize::try_from(n).expect(\"negative Java array length\")")
+    assert s.contains("let hopper_array_source = Self::make(n)")
+}
+test "Boolean arrays have Java default false"{
+    let c=class_fixture("class Demo {static boolean[] f(boolean value){boolean[] a=new boolean[2];a[1]=value;return a;}}")
+    assert c.methods==1
+    assert class_code(c).contains("vec![false;")
+}
+test "Borrowed primitive array mutation or alias return is refused"{
+    let c=class_fixture("class Demo {static void f(int[] a){a[0]=1;} static int[] g(int[] a){return a;} static int safe(int a){return a+1;}}")
+    assert c.methods==1&&c.left==2
+    let s=class_code(c);assert !s.contains("pub fn f(")&&!s.contains("pub fn g(")
+}
+test "Public mutable array and nullable object array are not translated"{
+    let c=class_fixture(r#"class Demo {public static final int[] S={1}; static int f(){return S[0];} static String[] g(int n){return new String[n];} static int safe(int a){return a+1;}}"#)
+    assert !c.keeps&&c.methods==1&&c.left>=2
+}
+test "Local typed HashMap integer lookup and mutation"{
+    let c=class_fixture(r#"import java.util.Map; import java.util.HashMap; class Demo {static int f(int n){Map<String,Integer> map=new HashMap<>();map.put("a",n);map.put("b",map.get("a")+1);return map.get("b")+map.size();}}"#)
+    assert c.methods==1&&c.left==0
+    let s=class_code(c);assert s.contains("HashMap<String, i32>")&&s.contains(".copied().expect(\"missing Java map value\")")
+    assert s.contains("map.insert(hopper_map_key, hopper_map_value)")
+}
+test "Read-only String map getOrDefault eagerly evaluates owned fallback"{
+    let c=class_fixture(r#"import java.util.*; class Demo {static String f(Map<String,String> m,String key){return m.getOrDefault(key,"none");}}"#)
+    assert c.methods==1
+    let s=class_code(c);assert s.contains("m: &std::collections::HashMap<String, String>")&&s.contains(".cloned().unwrap_or(hopper_map_default)")
+}
+test "Retained map self-lookup finishes before Kept change lock"{
+    let c=class_fixture(r#"import java.util.*; class Demo {private static final Map<String,Integer> S=new HashMap<>();static void f(int n){S.put("a",n);S.put("b",S.get("a")+1);} static int read(){return S.getOrDefault("b",0)+S.size();}}"#)
+    assert c.methods==2&&c.keeps
+    let s=class_code(c);assert s.contains("super::Kept<std::collections::HashMap<String, i32>>")
+    assert s.contains("Self::s().read().get(&hopper_map_key)")&&s.contains("Self::s().change(|all| { all.insert")
+}
+test "Uniquely owned Map return and read-only helper arguments"{
+    let c=class_fixture(r#"import java.util.*; class Demo {static int f(Map<String,Integer> m,int n){return m.getOrDefault("a",n);} static int g(int n){Map<String,Integer> m=new HashMap<>();return f(m,n);} }"#)
+    assert c.methods==2&&c.left==0
+    assert class_code(c).contains("Self::f(&m, n)")
+}
+test "Borrowed map mutation and existing alias return remain refused"{
+    let c=class_fixture(r#"import java.util.*; class Demo {static void f(Map<String,Integer> a){a.put("x",1);} static Map<String,Integer> g(Map<String,Integer> a){return a;} static int safe(int a){return a+1;}}"#)
+    assert c.methods==1&&c.left==2
+}
+test "Map with unsupported null key or value refuses retained mutable state"{
+    let c=class_fixture(r#"import java.util.*; class Demo {private static final Map<String,String> S=new HashMap<>();static void lost(){S.put("a",null);} static int f(){return S.size();} static int safe(int a){return a+1;}}"#)
+    assert !c.keeps&&c.methods==1&&c.left==2
+}
+test "Upstream nullable String return from explicit null ternary"{
+    let c=class_fixture(r#"class Demo {static String f(int a){return a>1?"b":null;} }"#)
+    assert c.methods==1
+    assert class_code(c).contains("-> Option<String>")&&class_code(c).contains("Some(\"b\".to_string()) } else { None }")
+}
+test "Nullable String parameter guard and UTF16 length"{
+    let c=class_fixture("class Demo {static int f(String a){if(a==null)return 0;return a.length();}}")
+    assert c.methods==1
+    let s=class_code(c);assert s.contains("a: &Option<String>")&&s.contains("if a.is_none()")&&s.contains("a.as_deref().unwrap().encode_utf16()")
+}
+test "Nullable String short circuit preserves guard before dereference"{
+    let c=class_fixture("class Demo {static boolean f(String a){return a!=null&&a.isEmpty();}}")
+    assert c.methods==1
+    assert class_code(c).contains("a.is_some() && a.as_deref().unwrap().is_empty()")
+}
+test "String map nullable get represented then narrowed by exact guard ternary"{
+    let c=class_fixture(r#"import java.util.Map; class Demo {static String f(Map<String,String> a){String b=a.get("b");return b!=null?b:"";}}"#)
+    assert c.methods==1
+    let s=class_code(c);assert s.contains("let b: Option<String>")&&s.contains("if b.is_some() { b.as_deref().unwrap().to_string() }")
+}
+test "Nullable local assignment preserves Some/None"{
+    let c=class_fixture(r#"class Demo {static String f(int n){String a=null;if(n>0)a="foo";return a!=null?a:"";}}"#)
+    assert c.methods==1
+    let s=class_code(c);assert s.contains("let mut a: Option<String> = None")&&s.contains("a = Some(\"foo\".to_string())")
+}
+test "Unproven nullable-to-nonnull call and identity stay Java"{
+    let c=class_fixture("class Demo {static int f(String a){if(a==null)return 0;return g(a);} static int g(String a){return a.length();} static boolean same(String a,String b){return a==b;} static int safe(int a){return a+1;}}")
+    assert c.methods==2&&c.left==2
+    let s=class_code(c);assert !s.contains("pub fn f(")&&!s.contains("pub fn same(")
+}
+
+test "Class writer rechecks a moving original for bound including continues" {
+    let c=class_fixture("class Demo {static int f(int n){for(int i=0;i<n;i++){if(i==3)continue;n--;}return n;}}")
+    let s=class_code(c)
+    assert c.methods==1&&c.left==0
+    assert s.contains("while i < n {")&&!s.contains(" in 0..n")
+    // Both the continue path and the normal path must advance the counter.
+    assert s.split("i = i32::wrapping_add(i, 1);").len()==3
+}
+
+test "Class counted loop continue targets only its innermost loop" {
+    let c=class_fixture("class Demo {static int f(int n){int sum=0;for(int i=n;i>=1;--i){for(int j=0;j<3;j++){if(j==1)continue;sum+=j;}while(sum<1){sum++;continue;}if(i==2)continue;sum+=i;}return sum;}}")
+    let s=class_code(c)
+    assert c.methods==1&&c.left==0
+    assert s.contains("while i >= 1")&&s.contains("for j in 0..3")&&s.contains("while sum < 1")
+    assert s.split("i = i32::wrapping_sub(i, 1);").len()==3
+}
+
+test "Class counted loops preserve counter mutation, scope and guard refusals" {
+    let c=class_fixture("class Demo {static int f(int n){int s=0;for(int i=0;i<=n;++i){s+=i;if(i==2)i++;if(i==5)break;}int i=3;return s+i;}static int g(int n){for(int i=0;i<n;i+=2){n--;}return n;}static int h(int n){for(int i=0;i<n;i++){continue outside;}return n;}}")
+    let s=class_code(c)
+    assert c.methods==1&&c.left==2
+    assert s.contains("while i <= n")&&s.contains("let i: i32 = 3;")&&!s.contains("pub fn g(")&&!s.contains("pub fn h(")
+}
+
+test "Class String value methods work on borrowed, owned and temporary receivers" {
+    let c=class_fixture(r#"class Demo {static boolean q(String input,String part){return input.contains(part)&&input.startsWith("Ω")&&input.endsWith(part);}static String f(String input,String tail,short count){String s=input.trim().concat(tail);return s.replace("Ω",tail).repeat(count).toString();}}"#)
+    let s=class_code(c)
+    assert c.methods==2&&c.left==0
+    assert s.contains(".contains(part)")&&s.contains(".starts_with(\"Ω\")")&&s.contains(".ends_with(part)")
+    assert s.contains(".trim_matches(|c: char| c <= ' ').to_string()")&&s.contains(".replace(\"Ω\", tail)")&&s.contains(".repeat(usize::try_from(")
+}
+
+test "Class String methods do not guess empty UTF16 patterns, locale or overloads" {
+    let c=class_fixture(r#"class Demo {static String empty(String s){return s.replace(""," ");}static String dynamic(String s,String needle){return s.replace(needle,"!");}static String locale(String s){return s.toLowerCase();}static boolean offset(String s){return s.startsWith("x",2);}static String type(String s,long n){return s.repeat(n);}static String ok(String s){return s.trim();}}"#)
+    assert c.methods==1&&c.left==5
+    let s=class_code(c);assert s.contains("pub fn ok(")&&!s.contains("pub fn empty(")&&!s.contains("pub fn dynamic(")
+}
+
+test "Native class output preference comes only from a proved portable extension" {
+    let advanced:Vec<JavaFile>=[JavaFile{path:"Demo.java",text:"class Demo {static String f(String s){return s.trim();}static int z(){return 1;}}"}]
+    assert convert_classes(advanced).methods==2
+    assert class_needs_extended_values(advanced)
+    let old:Vec<JavaFile>=[JavaFile{path:"Demo.java",text:"class Demo {static int f(String trim){return trim.length();}}"}]
+    assert convert_classes(old).methods==1
+    assert !class_needs_extended_values(old)
+    assert !class_needs_extended_values([advanced[0].clone(),old[0].clone()])
+}

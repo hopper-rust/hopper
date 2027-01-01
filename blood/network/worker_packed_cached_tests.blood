@@ -1,0 +1,114 @@
+namespace hopper.network
+
+// Both old and new paths receive exactly these same deterministic effects.
+// The trace keeps actual request order and digest call count. No HTTP socket
+// can be reached. The real production one-shot still supplies SystemDigest.
+layer OneShotTraceDigest(log:std.sync.Shared<std.sync.Mutex<Vec<str>>>):ByteDigest {
+    fn sha512(bytes:[u8])->str fails{NetworkError}{
+        std.sync.Shared.with_mutex<Vec<str>,()>(log,{mut rows=>rows.push("digest")})
+        std.enc.hex_str(std.crypto.sha512(bytes))
+    }
+}
+layer OneShotTraceTransport(log:std.sync.Shared<std.sync.Mutex<Vec<str>>>,data:Vec<u8>,mode:str):Transport {
+    fn send(request:Request)->Response fails{NetworkError}{
+        std.sync.Shared.with_mutex<Vec<str>,()>(log,{mut rows=>rows.push(if request.span is .Some{"range"}else{"whole"})})
+        if request.purpose!=.ModrinthFile{fail net_error(.Transport,"unexpected test request")}
+        if mode=="deny"{fail net_error(.Transport,"unexpected fetch on hit")}
+        if mode=="rate"{return Response{status:429u16}}
+        if mode=="transport"{fail net_error(.Transport,"test connection failure")}
+        let digest=if mode=="bad_digest"{"0".repeat(128u64)}else{std.enc.hex_str(std.crypto.sha512(data))}
+        Response{status:200u16,body:data.clone(),sha512:.Some(digest)}
+    }
+}
+struct OneShotTraceResult {report:Option<hopper.checker.UpstreamReport>,cache:Option<str>,error:Option<NetworkError>,trace:Vec<str>}
+fn one_shot_trace(library:hopper.checker.Library,ready:ReadyRemote,policy:CachePolicy,data:Vec<u8>,mode:str,packed:bool)->OneShotTraceResult needs{std.sys.Fs} fails{std.json.Bad}{
+    let log=std.sync.Shared.new_mutex<Vec<str>>([])
+    defer std.sync.Shared.release_mutex<Vec<str>>(move log)
+    let result=provide {OneShotTraceDigest(log),OneShotTraceTransport(log,data,mode)}{
+        let report:Option<hopper.checker.UpstreamReport>=.None
+        let cache:Option<str>=.None
+        let error:Option<NetworkError>=.None
+        if packed{
+            try{let c=checked_cached_worker_report(library,ready,policy)?;report=.Some(c.report.clone());cache=.Some(c.cache.clone())}catch{e=>error=.Some(e)}
+        }else{
+            try{
+                let c=checked_cached(library,.Ready(ready.clone()),policy)?
+                let converted=try std.json.decode<hopper.checker.UpstreamReport>(std.json.encode(c.checked.report))
+                let .Ok(r)=move converted else{assert false;return OneShotTraceResult{report:.None,cache:.None,error:.None,trace:[]}}
+                report=.Some(hopper.checker.UpstreamReport.for_game(move r,.Horizon));cache=.Some(c.cache.clone())
+            }catch{e=>error=.Some(e)}
+        }
+        OneShotTraceResult{report,cache,error,trace:[]}
+    }
+    result.trace=std.sync.Shared.with_mutex<Vec<str>,Vec<str>>(log,{mut rows=>rows.clone()})
+    move result
+}
+fn one_shot_assert_same(a:OneShotTraceResult,b:OneShotTraceResult){
+    assert a.cache==b.cache&&a.error==b.error&&a.trace==b.trace
+    assert std.json.encode(a.report)==std.json.encode(b.report)
+}
+fn one_shot_fixture(license:str)->Vec<u8> fails{zip.Error}{
+    let a=zip.Archive.new()
+    a.put("fabric.mod.json","{\"id\":\"oneshot-test\",\"name\":\"One shot test\",\"version\":\"1\",\"license\":${std.json.encode(license)}}",.Stored)?
+    a.put("assets/oneshot-test/lang/en_us.json","{}",.Stored)?
+    a.to_bytes()
+}
+fn one_shot_pair_cases(data:Vec<u8>,license:str,mode:str,capacity:u64) needs{std.sys.Fs,std.sys.Env} fails{std.sys.IoError,std.json.Bad,NetworkError}{
+    let old=std.test.TempDir.with_prefix("hopper-old-oneshot")?;defer std.test.TempDir.close_quiet(move old)
+    let new=std.test.TempDir.with_prefix("hopper-packed-oneshot")?;defer std.test.TempDir.close_quiet(move new)
+    let pa=CachePolicy{directory:old.path(),capacity};let pb=CachePolicy{directory:new.path(),capacity}
+    let digest=std.enc.hex_str(std.crypto.sha512(data));let ready=cache_ready(data,digest,license,false)
+    let lib=hopper.checker.Library.new([])
+    let before=one_shot_trace(lib,ready,pa,data,mode,false)?
+    let after=one_shot_trace(lib,ready,pb,data,mode,true)?
+    one_shot_assert_same(before,after)
+    let fa=cache_path(pa,digest)?;let fb=cache_path(pb,digest)?
+    assert std.sys.Fs.exists(fa)?==std.sys.Fs.exists(fb)?
+    if std.sys.Fs.exists(fa)?{assert std.sys.Fs.read(fa)?==std.sys.Fs.read(fb)?}
+}
+
+test "packed one-shot typed miss hit and damaged-cache recovery keep same digest effect order" {
+    provide {std.sys.Host}{
+        let data=one_shot_fixture("MIT")?
+        let digest=std.enc.hex_str(std.crypto.sha512(data));let ready=cache_ready(data,digest,"MIT",false)
+        let a=std.test.TempDir.with_prefix("hop-one-shot-old")?;defer std.test.TempDir.close_quiet(move a)
+        let b=std.test.TempDir.with_prefix("hop-one-shot-new")?;defer std.test.TempDir.close_quiet(move b)
+        let pa=CachePolicy{directory:a.path(),capacity:1024u64*1024u64};let pb=CachePolicy{directory:b.path(),capacity:1024u64*1024u64}
+        let lib=hopper.checker.Library.new([])
+        let x=one_shot_trace(lib,ready,pa,data,"ok",false)?;let y=one_shot_trace(lib,ready,pb,data,"ok",true)?
+        one_shot_assert_same(x,y);assert y.cache==.Some("stored")&&y.trace==["whole","digest"]
+        let fa=cache_path(pa,digest)?;let fb=cache_path(pb,digest)?
+        assert std.sys.Fs.read(fa)?==data&&std.sys.Fs.read(fb)?==data
+        let x=one_shot_trace(lib,ready,pa,data,"deny",false)?;let y=one_shot_trace(lib,ready,pb,data,"deny",true)?
+        one_shot_assert_same(x,y);assert y.cache==.Some("hit")&&y.trace==["digest"]
+        let wrong=data.clone();wrong[0u64]=0u8
+        std.sys.Fs.write(fa,wrong)?;std.sys.Fs.write(fb,wrong)?
+        let x=one_shot_trace(lib,ready,pa,data,"ok",false)?;let y=one_shot_trace(lib,ready,pb,data,"ok",true)?
+        one_shot_assert_same(x,y);assert y.cache==.Some("stored")&&y.trace==["digest","whole","digest"]
+        assert std.sys.Fs.read(fa)?==data&&std.sys.Fs.read(fb)?==data
+    }
+}
+test "packed one-shot typed limits embedded license and transport faults preserve first error" {
+    provide {std.sys.Host}{
+        let data=one_shot_fixture("MIT")?
+        for mode in ["rate","transport","bad_digest"]{one_shot_pair_cases(data,"MIT",mode,1024u64*1024u64)?}
+        one_shot_pair_cases(data,"MIT","ok",1u64)?
+        one_shot_pair_cases(data,"ARR","ok",1024u64*1024u64)?
+        one_shot_pair_cases(one_shot_fixture("All-Rights-Reserved")?,"MIT","ok",1024u64*1024u64)?
+        one_shot_pair_cases([1u8,2u8,3u8],"MIT","ok",1024u64*1024u64)?
+    }
+}
+test "packed one-shot typed hit retains actual SystemDigest and exact report" {
+    provide {std.sys.Host,SystemDigest,NoNetwork}{
+        let data=one_shot_fixture("MIT")?;let digest=ByteDigest.sha512(data)?
+        let ready=cache_ready(data,digest,"MIT",false)
+        let d=std.test.TempDir.with_prefix("hop-one-shot-system")?;defer std.test.TempDir.close_quiet(move d)
+        let policy=CachePolicy{directory:d.path(),capacity:1024u64*1024u64}
+        assert cache_put(policy,ready,data)?
+        let lib=hopper.checker.Library.new([])
+        let before=checked_cached(lib,.Ready(ready.clone()),policy)?
+        let after=checked_cached_worker_report(lib,ready,policy)?
+        let old=hopper.checker.UpstreamReport.for_game(std.json.decode<hopper.checker.UpstreamReport>(std.json.encode(before.checked.report))?,.Horizon)
+        assert after.cache=="hit"&&before.cache=="hit"&&std.json.encode(after.report)==std.json.encode(old)
+    }
+}

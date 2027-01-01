@@ -1,0 +1,46 @@
+namespace converter
+test "audit text text_joined_from_the_left" {
+    let c=convert([JavaFile{path:"Test.java",text:"\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;\nclass Deep {\n    static final KeyMapping KEY = new KeyMapping(\"key.deep.key\", GLFW.GLFW_KEY_K, \"deep\");\n    void init() { ClientTickEvents.END_CLIENT_TICK.register(client -> { int x = 1; String s = \"At \"; String all = s + x + \", \" + client.isPaused(); client.player.sendMessage(Text.literal(all + (x + 1) + x), false); client.player.sendMessage(Text.literal(\"Half: \" + 0.5), false); }); }\n}"}])
+    let b=c.hooks.get_cloned("client_tick_post")??[]
+    let lines=std.text.join(b[0].lines,"\n")
+    assert c.converted==4u64&&c.statements==5u64
+    assert lines.contains("let all = format!(\"{}{}{}{}\", s, x, \", \", host.is_paused());")
+    assert lines.contains("host.chat_line(Text::literal(format!(\"{}{}{}\", all, x + 1, x)))")
+    assert lines.contains("// TODO (Java): client.player.sendMessage(Text.literal(\"Half: \" + 0.5), false);")
+}
+test "audit text text_that_changes_or_is_used_again" {
+    let c=convert([JavaFile{path:"Test.java",text:"\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;\nclass Deep {\n    static final KeyMapping KEY = new KeyMapping(\"key.deep.key\", GLFW.GLFW_KEY_K, \"deep\");\n    void init() { ClientTickEvents.END_CLIENT_TICK.register(client -> { Text hi = Text.literal(\"Hi\"); String name = \"a\" + 1; String line = \"b\"; line = \"c\"; line += 1;\n        while (KEY.consumeClick()) client.player.sendMessage(hi, false);\n        client.player.sendMessage(Text.literal(name), false);\n        client.player.sendMessage(Text.literal(name), false);\n        client.player.sendMessage(Text.literal(line), false); }); }\n}"}])
+    let b=c.hooks.get_cloned("client_tick_post")??[]
+    let lines=std.text.join(b[0].lines,"\n")
+    assert c.converted==10u64&&c.statements==10u64
+    assert lines.contains("let mut line = \"b\".to_string();")
+    assert lines.contains("line = \"c\".to_string();")
+    assert lines.contains("line = format!(\"{}{}\", line, 1);")
+    assert lines.contains("host.chat_line(hi.clone())")
+    assert lines.contains("Text::literal(name.clone())")
+    assert !lines.contains("// TODO")
+}
+test "audit text string_reference_equality_stays_java" {
+    let c=convert([JavaFile{path:"Test.java",text:"\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;\nclass Deep {\n    static final KeyMapping KEY = new KeyMapping(\"key.deep.key\", GLFW.GLFW_KEY_K, \"deep\");\n    void init() { ClientTickEvents.END_CLIENT_TICK.register(client -> { String a = \"HELLO\".toLowerCase();\n        if (a == \"hello\") client.player.sendMessage(Text.literal(\"same object\"), false);\n        if (a != \"hello\") client.player.sendMessage(Text.literal(\"different object\"), false);\n        if (a.equals(\"hello\")) client.player.sendMessage(Text.literal(\"same contents\"), false); }); }\n}"}])
+    let b=c.hooks.get_cloned("client_tick_post")??[]
+    let lines=std.text.join(b[0].lines,"\n")
+    assert c.converted==3u64&&c.statements==5u64
+    assert lines.contains("let a = \"HELLO\".to_lowercase();")
+    assert lines.contains("// TODO (Java): if (a == \"hello\")")
+    assert lines.contains("// TODO (Java): if (a != \"hello\")")
+    assert lines.contains("\nif (a == \"hello\") {\n")
+    assert lines.contains("Text::literal(\"same contents\")")
+    assert !lines.contains("the code below must only run")
+}
+test "audit text locale and identity conservative limits" {
+    for body in [
+        "String label=\"alpha\"; if(label==\"alpha\")client.player.sendSystemMessage(Component.literal(\"yes\"));",
+        "String s=\"I\".toLowerCase(); client.player.sendSystemMessage(Component.literal(s));",
+        "String s=\"i\".toUpperCase(); client.player.sendSystemMessage(Component.literal(s));",
+        "String s=\"old\"; s=unknown(); client.player.sendSystemMessage(Component.literal(s));",
+        "String s=\"old\"; if(s==\"old\") {return;} client.player.sendSystemMessage(Component.literal(s));"
+    ]{
+        let c=expr_tick(body)
+        assert c.converted==0u64
+    }
+}

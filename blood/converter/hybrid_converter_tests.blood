@@ -1,0 +1,121 @@
+namespace converter
+
+priv fn hybrid_integer(src:str)->IntegerValue{
+    let ts=lex(src)??assert false
+    const_integer(ts,Range{a:0u64,b:ts.len()},0u64)??assert false
+}
+test "hybrid converter full width Java constant arithmetic"{
+    let min=hybrid_integer("9223372036854775807L + 1L")
+    assert min.value==(-9223372036854775807i64-1i64)&&min.kind=="long"&&min.wrapped
+    let wide=hybrid_integer("3_000_000_000L * 3_000_000_000L")
+    assert wide.value==9000000000000000000i64&&!wide.wrapped
+    let hex=hybrid_integer("-0x80000000")
+    assert hex.value==-2147483648i64&&hex.wrapped
+    let nested=hybrid_integer("-(2_000_000_000 + 1_000_000_000)")
+    assert nested.value==1294967296i64&&nested.wrapped
+}
+test "hybrid converter config numeric range and name normalization"{
+    let ts=lex("-1.25e-3")??assert false
+    assert config_number(ts,Range{a:0u64,b:ts.len()},false)==.Some(-0.00125f64)
+    let wide=lex("2_500.5")??assert false
+    assert config_number(wide,Range{a:0u64,b:wide.len()},false)==.Some(2500.5f64)
+    let bad=lex("1__")??assert false
+    assert config_number(bad,Range{a:0u64,b:bad.len()},false).is_none()
+    assert config_range_step(-1e-4f64,1e-4f64,0.0f64,false).is_none()
+    assert config_range_step(-1e3f64,1e3f64,1e2f64,false)==.Some(0.5f64)
+    assert old_config("MyConfig_V2")=="MyConfig"
+    assert config_label("show-cross.hair")=="Show cross hair"
+}
+test "hybrid converter exact Java float bounds with verified API"{
+    let c=cmd_test(r#"ClientCommands.literal("scale").then(ClientCommands.argument("value",FloatArgumentType.floatArg(0.1f,2.5f)).executes(c->{return 1;}))"#,"import com.mojang.brigadier.arguments.FloatArgumentType;")
+    assert c.converted==2&&c.statements==3
+    let run=std.text.join((c.hooks.get_cloned("command")??[])[0].lines,"\n")
+    assert run.contains("parse::<f32>()")&&run.contains("0.10000000149011612")&&run.contains("2.5")
+    let d=cmd_bound(r#"ClientCommands.literal("scale").then(ClientCommands.argument("value",DoubleArgumentType.doubleArg(0.1f,2.5f)).executes(c->{return 1;}))"#)
+    assert d.converted==2&&std.text.join((d.hooks.get_cloned("command")??[])[0].lines,"\n").contains("0.10000000149011612")
+}
+test "hybrid converter blocked Brigadier paths preserve disjoint root"{
+    let src=r#"import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
+class Main {void init(){ClientCommandRegistrationCallback.EVENT.register((d,a)->{
+d.register(ClientCommands.literal("root").then(ClientCommands.argument("quoted",StringArgumentType.string()).executes(c->{return 1;})).then(ClientCommands.argument("word",StringArgumentType.word()).executes(c->{return 1;})));
+d.register(ClientCommands.literal("other").executes(c->{return 1;}));
+});}}"#
+    let c=convert([JavaFile{path:"Commands.java",text:src}])
+    let reg=std.text.join((c.hooks.get_cloned("register_client_commands")??[])[0].lines,"\n")
+    let run=std.text.join((c.hooks.get_cloned("command")??[])[0].lines,"\n")
+    assert reg.contains("// TODO: port /root")&&reg.contains("Command::new(\"other\")")
+    assert run.contains("// /other")&&!run.contains("// /root")&&c.converted==2
+}
+test "hybrid converter multi target Mixin library association only"{
+    let src=r#"import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Hud;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.At;
+@Mixin({Minecraft.class,Hud.class}) class Multi {
+@Inject(method={"tick","handleKeybinds"},at={@At("HEAD")})
+void init(CallbackInfo ci){return;}
+}"#
+    // Exact associations from library/mixins/{minecraft-handle-keybinds,hud-tick}.toml.
+    let hooks:Vec<EventHook>=[EventHook{class:"net.minecraft.client.Minecraft",member:.Some("handleKeybinds"),hook:"client_tick_post"},EventHook{class:"net.minecraft.client.gui.Hud",member:.Some("tick"),hook:"client_tick_post"}]
+    let c=convert_with_hooks([JavaFile{path:"Multi.java",text:src}],hooks)
+    let b=c.hooks.get_cloned("client_tick_pre")??[]
+    assert b.len()==3&&c.kept==3&&c.converted==0
+    for block in b{assert block.lines.len()==2&&block.lines[1]=="// TODO (Java): return;"}
+}
+
+test "hybrid converter Unicode scalar names and qualified config references"{
+    assert config_key("xé中Y")=="x___y"
+    assert config_key("Aİ")=="ai"
+    assert unicode_constant_name("fooßBar")=="FOOSS_BAR"
+    assert constant_name("fooßBar")==""
+    assert library_event_name("demo.Écran.Nested")=="demo.Écran$$Nested"
+    let c=config_test("class ModConfig extends MidnightConfig { @Entry static boolean show$$Crosshair=true; }","if(demo.ModConfig.show$$Crosshair) return;")
+    assert c.settings.len()==1
+    assert c.settings[0].get("key")?.as_str()==.Some("show__crosshair")
+    assert tick_lines(c)[0].contains("host.setting_bool")
+}
+test "hybrid converter qualified Brigadier and trailing true requirement"{
+    let c=cmd_test(r#"net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal("show").then(net.fabricmc.fabric.api.client.command.v2.ClientCommands.argument("what",com.mojang.brigadier.arguments.StringArgumentType.word()).executes(c->{final String alias=com.mojang.brigadier.arguments.StringArgumentType.getString(c,"what"); c.getSource().sendFeedback(Component.literal(alias)); return 1;})).requires(p -> true)"#)
+    assert c.converted==5
+    let run=std.text.join((c.hooks.get_cloned("command")??[])[0].lines,"\n")
+    assert run.contains("Text::literal(what)")&&run.contains("/show <what:word>")
+    let d=cmd_test(r#"ClientCommands.literal("show").then(ClientCommands.argument("what",word()).executes(c->{var alias=getString(c,"what"); c.getSource().sendFeedback(Component.literal(alias));return 1;}))"#,"import static com.mojang.brigadier.arguments.StringArgumentType.word; import static com.mojang.brigadier.arguments.StringArgumentType.getString;")
+    assert d.converted==4
+    assert std.text.join((d.hooks.get_cloned("command")??[])[0].lines,"\n").contains("Text::literal(what)")
+}
+test "hybrid converter refuses malformed arrays and underflowed config literals"{
+    let ts=lex("{Minecraft.class,,Hud.class}")??assert false
+    assert annotation_values(ts,Range{a:0u64,b:ts.len()}).is_none()
+    let array=lex("{Minecraft.class,Hud.class,}")??assert false
+    assert (annotation_values(array,Range{a:0u64,b:array.len()})??assert false).len()==2
+    let num=lex("1.0e-999")??assert false
+    assert config_number(num,Range{a:0u64,b:num.len()},false).is_none()
+    let zero=lex("0.0e-999")??assert false
+    assert config_number(zero,Range{a:0u64,b:zero.len()},false)==.Some(0.0f64)
+}
+test "hybrid converter static HUD constant and interface method ref"{
+    let src=r#"package demo;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import static net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements.CROSSHAIR;
+class Main {void init(){HudElementRegistry.attachElementBefore(CROSSHAIR, id, Drawers::draw);}}"#
+    let listener=r#"package demo; interface Drawers { public static void draw(GuiGraphicsExtractor graphics, DeltaTracker dt){graphics.fill(0,0,10,10,-1);} }"#
+    let c=convert([JavaFile{path:"Main.java",text:src},JavaFile{path:"Drawers.java",text:listener}])
+    let b=c.hooks.get_cloned("gui_layer_pre")??[]
+    assert b.len()==1&&c.converted==1
+    let lines=std.text.join(b[0].lines,"\n")
+    assert lines.contains("event.layer.ends_with(\"crosshair\")")&&lines.contains("event.draw.fill")
+}
+test "hybrid converter typed mutable state and guarded do registration"{
+    let shape=Shape{hook:"client_tick_post",roles:[],state_fields:[StateField{class:"M",java:"ticks",rust:"TICKS",kind:"int",initial:"0"}]}
+    let ts=lex("(ticks) += 3000000000L")??assert false
+    let ctx=Context{shape}
+    assert state_write(ts,0u64,ts.len(),ctx)==.Some("TICKS.fetch_add((3000000000i64) as i32, Relaxed);")
+    let src=r#"import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; class Main {void init(){do {ClientTickEvents.END_CLIENT_TICK.register(c->{return;});}while(keepRunning());}}"#
+    let c=convert([JavaFile{path:"Main.java",text:src}])
+    let b=c.hooks.get_cloned("client_tick_post")??[]
+    assert b.len()==1&&c.converted==0
+    let lines=std.text.join(b[0].lines,"\n")
+    assert lines.contains("do {")&&lines.contains("while(keepRunning())")
+}

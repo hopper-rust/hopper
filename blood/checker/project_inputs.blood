@@ -1,0 +1,99 @@
+namespace hopper.checker
+
+// A generator reads only these three names. In particular, do not pass the legacy
+// Forge-only metadata through as NeoForge or alter the scanner's separate diagnostics.
+pub fn generation_metadata(data:[u8])->hopper_metadata.meta.Meta fails {ScanError,hopper.limits.LimitError,zip.Error}{
+    let limits=hopper.limits.Limits.default()
+    let ar=hopper.limits.open(data,mut limits)?
+    generation_metadata_within(ar,mut limits)?
+}
+// Caller has validated the same archive with `limits`. This keeps the
+// generator's three-name extraction/error rules without opening it twice.
+pub fn generation_metadata_within(ar:zip.Archive,mut limits:hopper.limits.Limits)->hopper_metadata.meta.Meta fails {ScanError,hopper.limits.LimitError,zip.Error}{
+    let f=hopper_metadata.meta.Files.new()
+    for name in ["fabric.mod.json","META-INF/neoforge.mods.toml","META-INF/MANIFEST.MF"] {
+        if ar.find(name) is .Some(i){
+            let text:Option<Vec<u8>>=try hopper.limits.extract_metadata(ar,i,mut limits)
+            if text is .Some(b){f.add(name,std.text.from_utf8_lossy(b))}
+        }
+    }
+    limits.check()?
+    match hopper_metadata.meta.read(f){.Ok(m)=>m.clone(),.Err(why)=>fail ScanError{message:why.clone()}}
+}
+fn project_license_rank(n:str)->u8 {
+    if n=="LICENSE"{return 0u8}
+    let base=std.text.ascii_upper_str(n.split(".")[0])
+    if base=="LICENSE"||base=="LICENCE"{1u8}else if base=="COPYING"{2u8}else{3u8}
+}
+fn project_safe_notice_name(n:str)->str {
+    let safe="";let count=0u64
+    for c in n.chars(){
+        if count==80u64{break};count+=1u64
+        if ('a'<=c&&c<='z')||('A'<=c&&c<='Z')||('0'<=c&&c<='9')||c=='.'||c=='_'||c=='-'||c==' '||c=='('||c==')'{safe.push_char(c)}else{safe.push("_")}
+    }
+    let bytes:[u8]=safe;let end=bytes.len()
+    while end>0u64 && (bytes[end-1u64]==46u8||bytes[end-1u64]==32u8){end-=1u64}
+    std.text.from_utf8_lossy(bytes[..end])
+}
+pub struct ProjectLicenseFile {source:str,name:str,bytes:Vec<u8>}
+pub fn generation_license_files(data:[u8])->Vec<ProjectLicenseFile> fails {hopper.limits.LimitError,zip.Error}{
+    let limits=hopper.limits.Limits.default();let ar=hopper.limits.open(data,mut limits)?
+    generation_license_files_within(ar,mut limits)?
+}
+/// Notices in an already opened archive, sharing the caller's resource budget.
+pub fn generation_license_files_within(ar:zip.Archive,mut limits:hopper.limits.Limits)->Vec<ProjectLicenseFile> fails {hopper.limits.LimitError,zip.Error}{
+    let names:Vec<str>=[]
+    for e in ar.entries(){if is_license_file(e.path){names.push(e.path.clone())}}
+    names.sort_by_key {n=>(project_license_rank(n),n.clone())}
+    let out:Vec<ProjectLicenseFile>=[];let used=Set.new<str>()
+    for n in names{
+        let .Some(i)=ar.find(n) else{continue}
+        let raw:Option<Vec<u8>>=try hopper.limits.extract(ar,i,mut limits,hopper.limits.MAX_FILE)
+        let .Some(b)=raw else{continue}
+        let safe=project_safe_notice_name(n);let dest=if out.is_empty(){"LICENSE"}else{safe.clone()};let count=1u64
+        while used.contains_str(std.text.ascii_lower_str(dest)){count+=1u64;dest="$safe-$count"}
+        let _=used.insert(std.text.ascii_lower_str(dest))
+        out.push(ProjectLicenseFile{source:n.clone(),name:dest,bytes:b.clone()})
+    }
+    limits.check()?
+    out
+}
+@derive(std.Json)
+struct ProjectMetaJson {loader:str,id:str,name:str,version:str,description:str,authors:Vec<str>,environment:str,r#requires:Vec<str>}
+fn project_meta_json(m:hopper_metadata.meta.Meta)->ProjectMetaJson {
+    ProjectMetaJson{loader:std.text.ascii_lower_str(m.loader.name()),id:m.id.clone(),name:m.name.clone(),version:m.version.clone(),description:m.description.clone(),
+        authors:m.authors.clone(),environment:m.environment.clone(),r#requires:m.r#requires.clone()}
+}
+@derive(std.Json)
+struct ProjectNoticeJson {source:str,name:str,bytes:u64,sha512:str}
+@derive(std.Json)
+struct ProjectInputs {kind:str="generator_metadata_not_a_port",meta:Option<ProjectMetaJson>,notices:Vec<ProjectNoticeJson>,refused:bool,reason:Option<str>,private:bool,copied:bool=false}
+pub fn project_inputs(data:[u8],spdx:str,private:bool)->ProjectInputs fails {ScanError,hopper.limits.LimitError,zip.Error}{
+    let l=hopper_metadata.license.check(spdx)
+    if l.verdict is .Stop && !(l.private&&private){return ProjectInputs{meta:.None,notices:[],refused:true,reason:.Some(l.reason.clone()),private:false}}
+    let private_port=l.verdict is .Stop && l.private && private
+    let m=generation_metadata(data)?
+    // Read the native metadata/embedded declared licenses before publishing even a notice index.
+    let j=scan_jar(Library.new([]),data,private_port)?
+    if local_license_conflict(j.info,spdx) is .Some((_,why)){return ProjectInputs{meta:.None,notices:[],refused:true,reason:.Some(why.clone()),private:false}}
+    let notices:Vec<ProjectNoticeJson>=[]
+    if !private_port{
+        let limits=hopper.limits.Limits.default()
+        let ar=hopper.limits.open(data,mut limits)?
+        let files=generation_license_files_within(ar,mut limits)?
+        if files.is_empty(){files=upstream_bundle_license_files_at(ar,j.bundled_at,mut limits)?}
+        for f in files{notices.push(ProjectNoticeJson{source:f.source.clone(),name:f.name.clone(),bytes:f.bytes.len(),sha512:std.enc.hex_str(std.crypto.sha512(f.bytes))})}
+    }
+    ProjectInputs{meta:.Some(project_meta_json(m)),notices,refused:false,reason:.None,private:private_port}
+}
+fn run_project_inputs(path:str,spdx:str,private_requested:bool)->u8 needs {std.sys.Fs,std.sys.Stdio} fails {std.sys.IoError,ScanError,hopper.limits.LimitError,zip.Error}{
+    let l=hopper_metadata.license.check(spdx)
+    let result=if l.verdict is .Stop && !(private_requested&&l.private){
+        // No filesystem call on a license refusal.
+        ProjectInputs{meta:.None,notices:[],refused:true,reason:.Some(l.reason.clone()),private:false}
+    }else{
+        let b=std.sys.Fs.read_regular_bounded_nofollow(path,200u64<<20)?
+        project_inputs(b,spdx,private_requested)?
+    }
+    std.sys.Stdio.write_out("${std.json.encode(result)}\n")?;0u8
+}

@@ -1,0 +1,56 @@
+use serde_json::{json,Value};
+use std::path::Path;
+use hopper_core::{library::{Library,Status},builds::Target};
+#[path="@ROADMAP@"]
+mod roadmap;
+#[path="@SURVEY@"]
+mod survey;
+mod limit;
+
+fn known(library: &Library, name: &str, mixin: bool) -> bool {
+    match name.split_once('#') {
+        Some((class, member)) if mixin => !library.find_mixin(class,Some(member),Target::Horizon).is_empty(),
+        Some((class, member)) => !library.find(class,Some(member)).is_empty(),
+        None => library.entries.iter().any(|e| e.keys().any(|(c,m)| c==name && m.is_none())),
+    }
+}
+fn main(){
+    let args: Vec<_>=std::env::args().skip(1).collect();
+    let mode=&args[0];
+    match mode.as_str(){
+        "roadmap" => {
+            let input=std::fs::read_to_string(&args[1]).unwrap();
+            let p=roadmap::render(&input);
+            println!("{}",json!({"intro":p.intro,"menu":p.menu,"now":p.now,"body":p.body}));
+        }
+        "roadmap-fill" => {
+            let input=std::fs::read_to_string(&args[1]).unwrap();
+            let page=roadmap::render(&input);
+            println!("{}",json!(page.fill(&std::fs::read_to_string(&args[2]).unwrap())));
+        }
+        "find" => println!("{}",survey::Finder::load().find(&args[1])),
+        "pages" => {
+            let lib=Library::load(Path::new(&args[1])).unwrap();
+            let raw:Value=serde_json::from_str(&std::fs::read_to_string(&args[2]).unwrap()).unwrap();
+            let keys=|key:&str,mixin:bool|->Vec<String> {
+                raw[key].as_array().unwrap().iter().map(|p|p[0].as_str().unwrap()).filter(|n|known(&lib,n,mixin)).map(str::to_string).collect()
+            };
+            let missing:Vec<_>=lib.entries.iter().filter(|e|e.info.status==Status::Missing).map(|e|e.id.clone()).collect();
+            let index=json!({"members":keys("unknown_members",false),"mixins":keys("unknown_mixins",true),"missing_ids":missing});
+            std::fs::write(&args[3],index.to_string()).unwrap();
+            std::fs::write(&args[4],serde_json::to_vec(&lib.entries).unwrap()).unwrap();
+            println!("{}",String::from_utf8(survey::page_data(&lib)).unwrap());
+        }
+        "limit"|"limit-state"=>{
+            let raw:Value=serde_json::from_str(&std::fs::read_to_string(&args[1]).unwrap()).unwrap();
+            println!("{}",limit::replay(raw,mode=="limit-state"));
+        }
+        "limiter-client"=>{
+            let raw=std::fs::read_to_string(&args[1]).unwrap();
+            let mut headers=axum::http::HeaderMap::new();
+            if let Ok(v)=axum::http::HeaderValue::from_str(&raw){headers.insert("cf-connecting-ip",v);}
+            println!("{}",json!(limit::client(&headers)));
+        }
+        _=>panic!("unknown")
+    }
+}

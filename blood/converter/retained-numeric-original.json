@@ -1,0 +1,6 @@
+[
+  {
+    "path": "demo/Main.java",
+    "text": "package demo;\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\npublic class Main {\n    static int ticks;\n    static long last;\n    static final long FAR = 3000000000L;\n    public void onInitializeClient() {\n        ClientTickEvents.END_CLIENT_TICK.register(client -> {\nticks++;\nlast = ticks;\nif (last > ticks) ticks = 0;\nif (ticks > 3000000000L) ticks = 0;\nif (ticks > FAR) ticks = 0;\nlong seen = ticks;\nif (seen > last) last = seen;\n        });\n    }\n}\n"
+  }
+]

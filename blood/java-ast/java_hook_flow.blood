@@ -1,0 +1,56 @@
+namespace java_ast
+
+// Source-level queue proof from the original translator: syntactic shape alone
+// is insufficient; the already resolved key ID and actual emitted first line
+// must match the single queue-consumption operation.
+pub fn java_hook_click_loop(file:AstFile,node:u64,id:str,lines:[str])->bool{
+    if node>=file.nodes.len()||lines.len()==0{return false}
+    let .Some(cond)=child_by_field(file,node,"condition") else{return false}
+    let n=cond
+    for _ in 0u64..64u64{
+        if file.nodes[n].kind!="parenthesized_expression"{break}
+        let inner=java_named(file,n);if inner.len()==0{return false};n=inner[0]
+    }
+    if file.nodes[n].kind!="method_invocation"||java_hook_arg_nodes(file,n).len()!=0{return false}
+    let .Some(name)=child_by_field(file,n,"name") else{return false}
+    let method=source_text(file,name)
+    if method!="consumeClick"&&method!="wasPressed"{return false}
+    let line=lines[0].trim_start()
+    if !line.starts_with("while ")||!line.ends_with(" {"){return false}
+    let rust=line[6u64..line.len()-2u64].clone()
+    for _ in 0u64..64u64{
+        if !rust.starts_with("(")||!rust.ends_with(")"){break}
+        rust=rust[1u64..rust.len()-1u64].clone()
+    }
+    rust=="host.consume_click(ID, \"$id\")"
+}
+// The actual original label allocator starts with the requested title and
+// appends 2, 3, ... while that title is already in the enclosing leave stack.
+priv fn flow_label_has(labels:[str],name:str)->bool{for label in labels{if label==name{return true}};false}
+pub fn java_hook_enter(name:str,labels:[str])->str{
+    if !flow_label_has(labels,name){return name.clone()}
+    for n in 2u64..labels.len()+3u64{
+        let label="$name$n"
+        if !flow_label_has(labels,label){return label}
+    }
+    ""
+}
+// Structural part of the original owned-value route; reject a method with
+// any other code before rendering a return, even comments are skipped exactly.
+pub fn java_hook_own_return(file:AstFile,body:u64,most:u64)->Option<u64>{
+    let statements:Vec<u64>=[]
+    for node in java_named(file,body){if !file.nodes[node].kind.ends_with("comment"){statements.push(node)}}
+    if statements.len()!=1||file.nodes[statements[0]].kind!="return_statement"{return .None}
+    let values=java_named(file,statements[0]);if values.len()!=1{return .None}
+    let result=values[0]
+    // Bound actual AST height and count before any recursive source rendering.
+    let pending:Vec<(u64,u64)>=[(result,1u64)]
+    let visited=0u64
+    while pending.len()>0{
+        let (n,h)=pending.pop()??(result,most+1u64)
+        visited+=1u64
+        if h>most||visited>4096u64{return .None}
+        for c in file.nodes[n].children{pending.push((c,h+1u64))}
+    }
+    .Some(result)
+}

@@ -1,0 +1,219 @@
+{
+  "passed": 3,
+  "total": 3,
+  "cases": {
+    "true_guard": {
+      "passed": true,
+      "evidence": {
+        "exact_ignoring_constant_true_todo": true
+      },
+      "rust": {
+        "hooks": {
+          "command": [
+            {
+              "file": "Demo.java",
+              "lines": [
+                "// /safe",
+                "if let [\"safe\"] = event.command.split_whitespace().collect::<Vec<_>>()[..] {",
+                "    // TODO (Java): only if .requires(s->true)",
+                "    return Flow::Cancel;",
+                "}"
+              ]
+            }
+          ],
+          "register_client_commands": [
+            {
+              "file": "Demo.java",
+              "lines": [
+                "event.commands.push(Command::new(\"safe\"));"
+              ]
+            }
+          ]
+        },
+        "sunrise": {
+          "command": [],
+          "register_client_commands": [
+            {
+              "file": "Demo.java",
+              "lines": [
+                "event.commands.push(Command::new(\"safe\").executes_client(|_host, _invocation| {",
+                "    // TODO (Java): only if .requires(s->true)",
+                "    Some(1)",
+                "}));"
+              ]
+            }
+          ]
+        },
+        "statements": 3,
+        "converted": 2
+      },
+      "blood": {
+        "hooks": {
+          "command": [
+            {
+              "file": "Demo.java",
+              "lines": [
+                "// /safe",
+                "if let [\"safe\"] = event.command.split_whitespace().collect::<Vec<_>>()[..] {",
+                "    return Flow::Cancel;",
+                "}"
+              ]
+            }
+          ],
+          "register_client_commands": [
+            {
+              "file": "Demo.java",
+              "lines": [
+                "event.commands.push(Command::new(\"safe\"));"
+              ]
+            }
+          ]
+        },
+        "sunrise": {
+          "command": [],
+          "register_client_commands": [
+            {
+              "file": "Demo.java",
+              "lines": [
+                "event.commands.push(Command::new(\"safe\").executes_client(|_host, _invocation| {",
+                "    Some(1)",
+                "}));"
+              ]
+            }
+          ]
+        },
+        "statements": 3,
+        "converted": 3
+      }
+    },
+    "bounded_double": {
+      "passed": true,
+      "evidence": {
+        "original_refused_decimal_registration": true,
+        "runtime": {
+          "compiled": true,
+          "ran": true,
+          "stderr": "",
+          "horizon_cases": 15,
+          "sunrise_cases": 11
+        }
+      },
+      "rust": {
+        "hooks": {},
+        "sunrise": {},
+        "statements": 1,
+        "converted": 0
+      },
+      "blood": {
+        "hooks": {
+          "command": [
+            {
+              "file": "Demo.java",
+              "lines": [
+                "// /scale <value:number>",
+                "if let [\"scale\", value] = event.command.split_whitespace().collect::<Vec<_>>()[..] {",
+                "    if value.bytes().all(|b| b.is_ascii_digit() || b == b'-' || b == b'.') {",
+                "        if let Ok(_value) = value.parse::<f64>() {",
+                "            // TODO (Java): also preserve registration bounds DoubleArgumentType.doubleArg(-0.5,2.5)",
+                "            if _value.is_finite() && _value >= -0.5 && _value <= 2.5 {",
+                "                return Flow::Cancel;",
+                "            }",
+                "        }",
+                "    }",
+                "}"
+              ]
+            }
+          ],
+          "register_client_commands": [
+            {
+              "file": "Demo.java",
+              "lines": [
+                "event.commands.push(Command::new(\"scale <value:number>\"));"
+              ]
+            }
+          ]
+        },
+        "sunrise": {
+          "command": [],
+          "register_client_commands": [
+            {
+              "file": "Demo.java",
+              "lines": [
+                "event.commands.push(Command::new(\"scale <value:number>\").executes_client(|_host, invocation| {",
+                "    let Some(CommandArgumentValue::Number(value)) = invocation.argument(\"value\") else { return None };",
+                "    let value = *value;",
+                "    // TODO (Java): also preserve registration bounds DoubleArgumentType.doubleArg(-0.5,2.5)",
+                "    if !(value.is_finite() && value >= -0.5 && value <= 2.5) { return None; }",
+                "    Some(1)",
+                "}));"
+              ]
+            }
+          ]
+        },
+        "statements": 3,
+        "converted": 2
+      }
+    },
+    "unknown_permission": {
+      "passed": true,
+      "evidence": {
+        "unknown_permission_inert": true
+      },
+      "rust": {
+        "hooks": {
+          "command": [
+            {
+              "file": "Demo.java",
+              "lines": [
+                "// /admin",
+                "if let [\"admin\"] = event.command.split_whitespace().collect::<Vec<_>>()[..] {",
+                "    // TODO (Java): only if .requires(FabricClientCommandSource::attended)",
+                "    return Flow::Cancel;",
+                "}"
+              ]
+            }
+          ],
+          "register_client_commands": [
+            {
+              "file": "Demo.java",
+              "lines": [
+                "event.commands.push(Command::new(\"admin\"));"
+              ]
+            }
+          ]
+        },
+        "sunrise": {
+          "command": [],
+          "register_client_commands": [
+            {
+              "file": "Demo.java",
+              "lines": [
+                "event.commands.push(Command::new(\"admin\").executes_client(|_host, _invocation| {",
+                "    // TODO (Java): only if .requires(FabricClientCommandSource::attended)",
+                "    Some(1)",
+                "}));"
+              ]
+            }
+          ]
+        },
+        "statements": 3,
+        "converted": 2
+      },
+      "blood": {
+        "hooks": {
+          "register_client_commands": [
+            {
+              "file": "Demo.java",
+              "lines": [
+                "// TODO (Java): ClientCommandRegistrationCallback.EVENT.register((d,a)->{d.register(ClientCommands.literal(\"admin\").requires(FabricClientCommandSource::attended).executes(c->{return 1;}));})"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "statements": 1,
+        "converted": 0
+      }
+    }
+  }
+}

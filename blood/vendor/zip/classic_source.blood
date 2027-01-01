@@ -1,0 +1,130 @@
+namespace zip
+
+// A checked random byte source. Native provider authenticates the entire
+// original file and each exposed block; in-memory tests supply exact bytes.
+// This service does not itself confer any filesystem/network capability.
+pub service ArchiveSource {fn read(at:u64,len:u64)->Vec<u8> fails {Error}}
+
+// Deliberately narrow certificate for the ordinary original exact-EOF ZIP
+// fast branch. Any other form or error is NOT a new rejection: caller must
+// fall back to the existing full verified owning parser.
+pub struct ClassicDirectory {priv length:u64,priv offset:u64,priv count:u64,priv central:Vec<u8>}
+pub fn ClassicDirectory.count(d:ClassicDirectory)->u64 {d.count}
+pub fn ClassicDirectory.bytes(d:ClassicDirectory)->[u8] {d.central.view_of()}
+pub fn ClassicDirectory.read(length:u64,max_directory:u64)->ClassicDirectory needs {ArchiveSource} fails {Error}{
+    if length<42u64||length>(256u64<<20){fail Error.Malformed}
+    let tail=ArchiveSource.read(length-42u64,42u64)?
+    if tail.len()!=42u64{fail Error.Truncated}
+    let e=tail[20u64..42u64]
+    // Original zip_directory_with immediately accepts exact classic EOF
+    // candidate, with no comment, nonempty dir, no preceding ZIP64 locator.
+    if std.bytes.load_u32_le(e,0u64)!=SIG_EOCD||std.bytes.load_u16_le(e,20u64)!=0u16||std.bytes.load_u32_le(tail,0u64)==SIG_ZIP64_LOCATOR{fail Error.Malformed}
+    let disk=std.bytes.load_u16_le(e,4u64);let dir_disk=std.bytes.load_u16_le(e,6u64)
+    let disk_count=std.bytes.load_u16_le(e,8u64).to_u64();let count=std.bytes.load_u16_le(e,10u64).to_u64()
+    let size=std.bytes.load_u32_le(e,12u64).to_u64();let offset=std.bytes.load_u32_le(e,16u64).to_u64()
+    let bound=length-22u64
+    if disk!=0u16||dir_disk!=0u16||disk_count!=count||count==0u64||count==65535u64||size==ZIP_MAX||offset==ZIP_MAX||offset>bound||size!=bound-offset||count>size/46u64||size>max_directory{fail Error.Malformed}
+    let cd=ArchiveSource.read(offset,size)?
+    if cd.len()!=size||std.bytes.load_u32_le(cd,0u64)!=SIG_CENTRAL{fail Error.Malformed}
+    ClassicDirectory{length,offset,count,central:move cd}
+}
+
+// This type records the actual complete validated directory and original
+// payload offsets, before any compact projection. Cannot be mistaken for a
+// writer-compatible Archive or handed to the scanner as empty payloads.
+pub struct CertifiedClassic {priv index:IndexedArchive}
+pub fn CertifiedClassic.entries(c:CertifiedClassic)->[IndexedEntry] {c.index.entries()}
+pub fn CertifiedClassic.find(c:CertifiedClassic,path:str)->Option<u64> {c.index.find(path)}
+@overflow(wrap)
+pub fn CertifiedClassic.from_directory(d:ClassicDirectory,opts:Options)->CertifiedClassic needs {ArchiveSource} fails {Error}{
+    if d.length>opts.max_archive_bytes{fail Error.ArchiveTooLarge{size:d.length,limit:opts.max_archive_bytes}}
+    if d.count>opts.max_entries{fail Error.TooManyEntries{count:d.count,limit:opts.max_entries}}
+    let cd=d.central.view_of();let end=cd.len();let items:Vec<Entry>=Vec.with_capacity<Entry>(d.count)
+    let index=name_index_with_capacity(d.count);let spans:Vec<EntrySpan>=Vec.with_capacity<EntrySpan>(d.count)
+    let p=0u64;let total_plain=0u64;let total_compressed=0u64;let prev_end=0u64
+    for idx in 0u64..d.count {
+        if p>end||end-p<46u64{fail Error.Malformed}
+        let m=read_cd_entry_meta(cd,p,end)?
+        // Only ordinary, extra/comment-free unsplit records; ZIP64 or any
+        // nonclassic detail falls back to the exact existing parser.
+        if m.name_end!=m.extra_end||m.next!=m.extra_end||m.disk!=0u64||m.plain==ZIP_MAX||m.compressed==ZIP_MAX||m.offset==ZIP_MAX{fail Error.Malformed}
+        let name_len=m.name_end-m.name_at;let name_bytes=cd[m.name_at..m.name_end]
+        if name_len==0u64||has_nul_fast(name_bytes){fail Error.InvalidName{len:name_len}}
+        let path=std.bytes.to_str(name_bytes) ?? ""
+        if path.len()!=name_len{fail Error.InvalidName{len:name_len}}
+        if opts.validate_paths{
+            if !is_safe_entry_path(name_bytes){fail Error.InvalidName{len:name_len}}
+            if is_unix_symlink(m.version_made_by,m.external_attrs){fail Error.Unsupported{feature:.Symlink}}
+        }
+        if !name_index_insert_unique(mut index,items.view_of(),name_bytes,hash_name(name_bytes),idx){fail Error.DuplicateEntry}
+        if m.plain>opts.max_entry_bytes{fail Error.EntryTooLarge{size:m.plain,limit:opts.max_entry_bytes}}
+        if m.plain>opts.max_inflated_bytes-total_plain{fail Error.AggregateTooLarge{used:total_plain,size:m.plain,limit:opts.max_inflated_bytes}}
+        total_plain+=m.plain
+        if m.offset>d.offset||d.offset-m.offset<30u64||m.offset<prev_end{fail Error.Overlap}
+        let lh=ArchiveSource.read(m.offset,30u64)?
+        if lh.len()!=30u64||std.bytes.load_u32_le(lh,0u64)!=SIG_LOCAL{fail Error.Malformed}
+        let local_name=std.bytes.load_u16_le(lh,26u64).to_u64();let local_extra=std.bytes.load_u16_le(lh,28u64).to_u64()
+        if local_name!=name_len||local_extra!=0u64||local_name>d.offset-m.offset-30u64||std.bytes.load_u16_le(lh,6u64)!=m.flags{fail Error.Malformed}
+        let local=ArchiveSource.read(m.offset,30u64+local_name)?
+        if local.len()!=30u64+local_name{fail Error.Truncated}
+        // Exact original shared validator, relative offset zero, real
+        // remaining bound before central directory; its only data accesses
+        // are the complete authenticated local header/name/extra bytes.
+        let (rel_start,_,local64)=read_local_header_checked(local,d.offset-m.offset,0u64,m.flags,m.method_raw,name_bytes,m.crc32,m.compressed,m.plain)?
+        if local64||rel_start!=local.len(){fail Error.Malformed}
+        let start=m.offset+rel_start
+        if start>d.offset||m.compressed>d.offset-start||m.compressed>d.offset-total_compressed{fail Error.Overlap}
+        total_compressed+=m.compressed
+        let payload_end=start+m.compressed;let record_end=payload_end
+        if (m.flags&FLAG_DESCRIPTOR)!=0u16{
+            // Classic signed 16-byte descriptor is the original preferred
+            // match; shared exact matcher resolves this before any fallback.
+            // Unsigned, ZIP64, deferred/no descriptor, ambiguity -> old parser.
+            if d.offset-payload_end<16u64{fail Error.Malformed}
+            let desc=ArchiveSource.read(payload_end,16u64)?
+            if desc.len()!=16u64||match_data_descriptor(desc,0u64,16u64,m.crc32,m.compressed,m.plain,false)!=.Some(16u64){fail Error.Malformed}
+            record_end+=16u64
+        }
+        prev_end=record_end
+        let method=if m.method_raw==0u16{Method.Stored}else{Method.Deflated}
+        items.push(Entry{path,method,crc32:m.crc32,uncompressed_size:m.plain,raw_compressed:[],version_made_by:m.version_made_by,external_attrs:m.external_attrs})
+        spans.push(EntrySpan{start,end:payload_end});p=m.next
+    }
+    if p!=end{fail Error.Malformed}
+    CertifiedClassic{index:indexed_from_layout(ParsedLayout{items:move items,index:move index,spans:move spans},d.length)}
+}
+
+pub fn CertifiedClassic.plain_at(c:CertifiedClassic,i:u64,opts:Options)->Vec<u8> needs {ArchiveSource} fails {Error}{
+    if i>=c.index.items.len(){fail Error.Missing}
+    let e=c.index.items[i]
+    if e.uncompressed_size>opts.max_entry_bytes||e.compressed_size>(8u64<<20){fail Error.EntryTooLarge{size:e.uncompressed_size,limit:opts.max_entry_bytes}}
+    let raw=ArchiveSource.read(e.payload_start,e.compressed_size)?
+    if raw.len()!=e.compressed_size{fail Error.Truncated}
+    zip_decode_raw(e.method,e.uncompressed_size,e.crc32,raw,opts)?
+}
+
+// Compact exact backing retains only selected actual payloads. All entry
+// metadata and original compressed sizes/order remain. Unretained is an
+// explicit error (not an empty valid payload) on any unexpected extraction.
+pub fn CertifiedClassic.project(move c:CertifiedClassic,wanted:[bool],max_bytes:u64)->(IndexedArchive,Vec<u8>) needs {ArchiveSource} fails {Error}{
+    let CertifiedClassic{index}=move c
+    if wanted.len()!=index.items.len(){fail Error.Malformed}
+    let total=0u64
+    for i in 0u64..wanted.len(){
+        if !wanted[i]{continue}
+        let n=index.items[i].compressed_size
+        if n>(8u64<<20)||n>max_bytes-total{fail Error.ArchiveTooLarge{size:total+n,limit:max_bytes}}
+        total+=n
+    }
+    let backing:Vec<u8>=Vec.with_capacity<u8>(total)
+    for i in 0u64..wanted.len(){
+        if !wanted[i]{index.items[i].retained=false;continue}
+        let e=index.items[i]
+        let raw=ArchiveSource.read(e.payload_start,e.compressed_size)?
+        if raw.len()!=e.compressed_size{fail Error.Truncated}
+        index.items[i].payload_start=backing.len()
+        backing.push_bytes(raw)
+    }
+    index.data_len=backing.len()
+    (move index,move backing)
+}

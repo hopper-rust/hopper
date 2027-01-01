@@ -1,0 +1,69 @@
+namespace converter
+
+// A class's own private static final Minecraft singleton alias may stand
+// for a known game receiver. No public/writable field, another owner,
+// dynamic accessor, competing declaration, nested-class shadow or
+// alternate assignment is accepted.
+priv fn static_client_alias(ts:Vec<Token>,l:Listener)->str {
+    let site=enclosing_class(ts,l.a)
+    let .Some(owner)=site else{return ""}
+    // A lambda or method inside a nested class gets its own lexical
+    // interpretation; this recognizer is deliberately top-level only.
+    for i in owner.a..l.a{
+        if ts[i].braces<1u64||t(ts,i)!="class"||t(ts,i-1u64)=="."{continue}
+        let j=i+1u64;while j<l.a&&t(ts,j)!="{"&&t(ts,j)!=";"{j+=1u64}
+        if j<l.a&&t(ts,j)=="{"&&ts[j].pair>=l.b{return ""}
+    }
+    let imp=imports(ts)
+    let candidate=""
+    for i in owner.a..owner.b{
+        if ts[i].braces!=1u64||!(t(ts,i)=="Minecraft"||t(ts,i)=="MinecraftClient")||t(ts,i+2u64)!="="{continue}
+        let ty=t(ts,i)
+        let full=if ty=="Minecraft"{"net.minecraft.client.Minecraft"}else{"net.minecraft.client.MinecraftClient"}
+        if imp.get_cloned(ty)!=.Some(full)||compact(ts,i+3u64,i+8u64)!="$ty.getInstance()"||t(ts,i+8u64)!=";"{continue}
+        let name=t(ts,i+1u64)
+        if !ident(name)||l.params.contains(name)||name_changed(ts,l.a,l.b,name){continue}
+        let start=i
+        while start>owner.a&&t(ts,start-1u64)!=";"&&t(ts,start-1u64)!="}"&&t(ts,start-1u64)!="{"{start-=1u64}
+        let private_found=false;let static_found=false;let final_found=false
+        for j in start..i{
+            if t(ts,j)=="private"{private_found=true}
+            if t(ts,j)=="static"{static_found=true}
+            if t(ts,j)=="final"{final_found=true}
+        }
+        if !private_found||!static_found||!final_found{continue}
+        let bad=false
+        for j in owner.a..owner.b{
+            if j==i+1u64||t(ts,j)!=name{continue}
+            let previous=t(ts,j-1u64);let next=t(ts,j+1u64)
+            if (ident(previous)&&previous!="return")||next=="="||next=="++"||next=="--"||previous=="++"||previous=="--"||((next=="+"||next=="-"||next=="*"||next=="/"||next=="%")&&t(ts,j+2u64)=="="){bad=true;break}
+        }
+        if bad{continue}
+        for c in class_sites(ts){if c.name==ty{bad=true}}
+        // Distinguish an imported type occurrence (final Minecraft name)
+        // from a variable named Minecraft or nested type declaration,
+        // either of which can shadow the static receiver expression.
+        for j in owner.a..owner.b{
+            if t(ts,j)!=ty{continue}
+            let before=t(ts,j-1u64);let after=t(ts,j+1u64)
+            if (ident(before)&&!ident(after)&&after!="."&&before!="new")||before=="class"||before=="record"||before=="interface"||before=="enum"{bad=true}
+        }
+        if bad{continue}
+        if candidate!=""{return ""}
+        candidate=name.clone()
+    }
+    candidate
+}
+
+
+// A non-terminal cancellation cannot become an unconditional Rust return.
+// The exact paused-read conditional is retained around its TODO only if both
+// targets emitted no executable side effects or returns anywhere in the body.
+priv fn inert_paused_mixin(lines:Vec<str>)->bool{
+    for line in lines{
+        let trimmed=line.trim()
+        if trimmed==""||trimmed.starts_with("//")||trimmed=="}"||trimmed=="{"||trimmed=="if !host.is_paused() {"||trimmed=="if host.is_paused() {" {continue}
+        return false
+    }
+    true
+}

@@ -1,0 +1,219 @@
+namespace semantic
+
+// Exact graph identities for a local immutable own-class receiver. Neither
+// arbitrary object identity nor an external Java class is converted here.
+pub struct NestedValueProof {pub file:str,pub hook:str,pub before:Vec<str>,pub after:Vec<str>,pub old_statements:u64,pub new_statements:u64,pub class_output:java_ast.EnumClassEmission}
+priv struct NVLocal {binding:u64,rust:str,kind:str,mutable_:bool}
+priv struct NVExpr {code:str,kind:str,prec:u64=8,fresh:bool=false}
+priv struct NVContext {class_id:u64,class_writer:java_ast.NestedValueClass,env:EmitEnv,locals:Vec<NVLocal>=[],assigned:Vec<u64>=[],used:bool=false}
+priv fn nv_find(c:NVContext,id:u64)->Option<NVLocal>{for l in c.locals{if l.binding==id{return .Some(l.clone())}};.None}
+priv fn nv_type(c:NVContext,ty:TypeInfo)->str{
+    if ty.dimensions!=0{return ""}
+    if ty.class_id==.Some(c.class_id){return "own"}
+    if !ty.primitive{return ""}
+    if ty.canonical=="int"||ty.canonical=="boolean"{return ty.canonical.clone()}
+    ""
+}
+priv fn nv_at(e:NVExpr,prec:u64)->str{if e.prec<prec{"(${e.code})"}else{e.code.clone()}}
+priv fn nv_ident(s:str)->bool{
+    if s.len()==0{return false}
+    for i in 0..s.len(){let b=s.byte(i);if !(b>='a'&&b<='z'||b>='A'&&b<='Z'||b=='_'||i>0&&b>='0'&&b<='9'){return false}}
+    true
+}
+priv fn nv_rust_name(s:str)->Option<str>{
+    let name=java_ast.class_variable(s)
+    if !nv_ident(name)||name=="_"{return .None}
+    .Some(name)
+}
+priv fn nv_args(g:SemanticGraph,args:Vec<Ref>,method:MethodInfo,mut c:NVContext,depth:u64)->Option<str>{
+    if args.len()!=method.params.len(){return .None}
+    let out:Vec<str>=[]
+    for i in 0..args.len(){
+        let value=nv_expr(g,args[i],mut c,depth+1u64)?
+        if nv_type(c,method.params[i].ty)!=value.kind||value.kind=="own"{return .None}
+        out.push(value.code)
+    }
+    .Some(std.text.join(out,", "))
+}
+priv fn nv_member_known(c:NVContext,node:u64)->bool{for m in c.class_writer.info.methods{if m.node==node{return true}};false}
+priv fn nv_expr(g:SemanticGraph,r:Ref,mut c:NVContext,depth:u64)->Option<NVExpr>{
+    if depth>=24u64{return .None}
+    let kind=ast_kind(g.files,r)
+    if i32_literal(g,r,0u64) is .Some(n){return .Some(NVExpr{code:"$n",kind:"int"})}
+    if kind=="true"||kind=="false"{return .Some(NVExpr{code:kind.clone(),kind:"boolean"})}
+    if kind=="parenthesized_expression"{
+        let xs=ast_named(g.files,r);if xs.len()!=1{return .None}
+        return nv_expr(g,xs[0],mut c,depth+1u64)
+    }
+    if kind=="identifier"{
+        let id=visible_binding(g,r,ast_text(g.files,r))?
+        let l=nv_find(c,id)?
+        return .Some(NVExpr{code:l.rust.clone(),kind:l.kind.clone()})
+    }
+    if kind=="object_creation_expression"{
+        let resolved=resolve_constructor(g,r)
+        if resolved.constructor_class!=.Some(c.class_id)||resolved.proof!="declared constructor"{return .None}
+        let m=g.methods[resolved.method?]
+        if !nv_member_known(c,m.at.node){return .None}
+        let args=nv_args(g,args_of(g,r),m,mut c,depth+1u64)?
+        let e=c.class_writer.emission
+        c.used=true
+        return .Some(NVExpr{code:"classes::${e.module}::${e.class_name}::new($args)",kind:"own",fresh:true})
+    }
+    if kind=="field_access"{
+        let owner=object_of(g,r)?
+        if ast_kind(g.files,owner)!="identifier"{return .None}
+        let value=nv_expr(g,owner,mut c,depth+1u64)?
+        if value.kind!="own"{return .None}
+        let field=g.fields[resolved_field(g,r)?]
+        if field.owner!=c.class_id||!one_of(field.modifiers,"final")||one_of(field.modifiers,"static"){return .None}
+        let ty=nv_type(c,field.ty)
+        if ty!="int"&&ty!="boolean"{return .None}
+        c.used=true
+        return .Some(NVExpr{code:"${value.code}.${nv_rust_name(field.name)?}",kind:ty})
+    }
+    if kind=="method_invocation"{
+        let owner=object_of(g,r)?
+        let name=named(g,r,"name");let arguments=args_of(g,r)
+        if name=="isPaused"&&arguments.len()==0&&value_of(g,owner,c.env,0u64) is .Some(role)&&role.kind=="client"{
+            return .Some(NVExpr{code:"host.is_paused()",kind:"boolean"})
+        }
+        if ast_kind(g.files,owner)!="identifier"{return .None}
+        let value=nv_expr(g,owner,mut c,depth+1u64)?
+        if value.kind!="own"{return .None}
+        let resolved=resolve_call(g,r)
+        let m=g.methods[resolved.method?]
+        if m.owner!=c.class_id||!nv_member_known(c,m.at.node)||one_of(m.modifiers,"static"){return .None}
+        if !one_of(["private method","final method","final value receiver","exact constructed receiver","closed supplied-source graph"],resolved.proof){return .None}
+        let ty=nv_type(c,m.return_type)
+        if ty!="int"&&ty!="boolean"{return .None}
+        let args=nv_args(g,arguments,m,mut c,depth+1u64)?
+        c.used=true
+        return .Some(NVExpr{code:"${value.code}.${nv_rust_name(m.name)?}($args)",kind:ty})
+    }
+    if kind=="binary_expression"{
+        let left=nv_expr(g,ast_field(g.files,r,"left")?,mut c,depth+1u64)?
+        let right=nv_expr(g,ast_field(g.files,r,"right")?,mut c,depth+1u64)?
+        let op=named(g,r,"operator")
+        if op=="&&"||op=="||"{
+            if left.kind!="boolean"||right.kind!="boolean"{return .None}
+            let p=if op=="&&"{2u64}else{1u64}
+            return .Some(NVExpr{code:"${nv_at(left,p)} $op ${nv_at(right,p+1u64)}",kind:"boolean",prec:p})
+        }
+        if left.kind==right.kind&&(left.kind=="int"||left.kind=="boolean"){
+            if op=="=="||op=="!="||left.kind=="int"&&one_of(["<",">","<=",">="],op){return .Some(NVExpr{code:"${nv_at(left,4u64)} $op ${nv_at(right,4u64)}",kind:"boolean",prec:3u64})}
+            if left.kind=="int"&&one_of(["+","-","*","/","%"],op){
+                let m=match op{"+"=>"wrapping_add","-"=>"wrapping_sub","*"=>"wrapping_mul","/"=>"wrapping_div",_=>"wrapping_rem"}
+                return .Some(NVExpr{code:"i32::$m(${left.code}, ${right.code})",kind:"int"})
+            }
+        }
+    }
+    .None
+}
+priv fn nv_body(g:SemanticGraph,node:Ref,mut c:NVContext,depth:u64)->Option<Body>{
+    if depth>=24u64{return .None}
+    let kind=ast_kind(g.files,node)
+    if kind=="block"{
+        let prior=c.locals.clone()
+        let out=Body{}
+        for stmt in ast_named(g.files,node){
+            if out.leaves||out.count>=256u64{return .None}
+            let item=nv_body(g,stmt,mut c,depth+1u64)?
+            out.count+=item.count;out.leaves=item.leaves
+            for line in item.lines{out.lines.push(line.clone())}
+        }
+        c.locals=prior
+        return .Some(out)
+    }
+    if kind=="local_variable_declaration"{
+        let declaration:Option<Ref>=.None
+        for child in ast_named(g.files,node){
+            let ck=ast_kind(g.files,child)
+            if ck=="variable_declarator"{if declaration is .Some(_){return .None};declaration=.Some(child)}
+        }
+        let d=declaration?
+        let binding:Option<Binding>=.None
+        for b in g.bindings{if b.at==d&&b.kind=="local"{if binding is .Some(_){return .None};binding=.Some(b.clone())}}
+        let b=binding?
+        let ty=nv_type(c,b.ty)
+        if ty==""{return .None}
+        let value=nv_expr(g,ast_field(g.files,d,"value")?,mut c,depth+1u64)?
+        if ty!=value.kind||ty=="own"&&!value.fresh{return .None}
+        let rust=nv_rust_name(b.name)?
+        for local in c.locals{if local.rust==rust{return .None}}
+        let mutable_=c.assigned.contains(b.id)
+        c.locals.push(NVLocal{binding:b.id,rust:rust.clone(),kind:ty,mutable_})
+        return .Some(Body{lines:["let ${if mutable_{"mut "}else{""}}$rust = ${value.code};"],count:1u64})
+    }
+    if kind=="expression_statement"{
+        let xs=ast_named(g.files,node)
+        if xs.len()!=1||ast_kind(g.files,xs[0])!="assignment_expression"{return .None}
+        let e=xs[0]
+        if named(g,e,"operator")!="="{return .None}
+        let left=ast_field(g.files,e,"left")?
+        if ast_kind(g.files,left)!="identifier"{return .None}
+        let local=nv_find(c,visible_binding(g,left,ast_text(g.files,left))?)?
+        if !local.mutable_{return .None}
+        let v=nv_expr(g,ast_field(g.files,e,"right")?,mut c,depth+1u64)?
+        if v.kind!=local.kind||v.kind=="own"&&!v.fresh{return .None}
+        return .Some(Body{lines:["${local.rust} = ${v.code};"],count:1u64})
+    }
+    if kind=="if_statement"{
+        let cond=nv_expr(g,ast_field(g.files,node,"condition")?,mut c,depth+1u64)?
+        if cond.kind!="boolean"{return .None}
+        let prior=c.locals.clone()
+        let yes=nv_body(g,ast_field(g.files,node,"consequence")?,mut c,depth+1u64)?
+        c.locals=prior.clone()
+        let out=Body{lines:["if ${cond.code} {"],count:yes.count+1u64}
+        for line in indent_lines(yes.lines){out.lines.push(line.clone())}
+        if ast_field(g.files,node,"alternative") is .Some(other){
+            let no=nv_body(g,other,mut c,depth+1u64)?
+            c.locals=prior
+            out.lines.push("} else {");for line in indent_lines(no.lines){out.lines.push(line.clone())}
+            out.count+=no.count;out.leaves=yes.leaves&&no.leaves
+        }
+        out.lines.push("}")
+        return .Some(out)
+    }
+    if kind=="return_statement"&&ast_named(g.files,node).len()==0{return .Some(Body{lines:["return;"],count:1u64,leaves:true})}
+    .None
+}
+pub fn nested_value_proofs(g:SemanticGraph)->Vec<NestedValueProof>{
+    let out:Vec<NestedValueProof>=[]
+    // Single closed supplied source, exactly one nested candidate. No flat
+    // class-name collision, missing source, anonymous subclass or inheritance.
+    if !g.complete_sources||g.files.len()!=1||g.classes.len()!=2{return out}
+    let c=g.classes[1]
+    if c.parent!=.Some(0u64)||c.open||c.mixin||c.superclass!=""||c.interfaces.len()!=0||!one_of(c.modifiers,"static")||c.annotations.len()!=0{return out}
+    for m in c.methods{if g.methods[m].annotations.len()!=0||!g.methods[m].signature_ok{return out}}
+    for f in c.fields{if g.fields[f].annotations.len()!=0{return out}}
+    let .Some(class_writer)=java_ast.original_nested_value_class(g.files[c.at.file],c.at.node) else{return out}
+    for n in 0..g.files[0].nodes.len(){
+        let r=Ref{file:0,node:n}
+        if registry_kind(g,r)!="tick"{continue}
+        let .Some(route)=route_of(g,r,"tick") else{continue}
+        if ast_kind(g.files,route.listener)!="lambda_expression"{continue}
+        let .Some(cb)=lambda_listener(g,route) else{continue}
+        if context(g,r).class_id!=c.parent||ast_kind(g.files,cb.body)!="block"{continue}
+        let before:Vec<str>=[];let old=0u64
+        for s in ast_named(g.files,cb.body){
+            old+=1u64
+            for line in ast_text(g.files,s).lines(){if line.trim()!=""{before.push("// TODO (Java): ${line.trim()}")}}
+        }
+        if old==0u64||old>64u64{continue}
+        let ctx=NVContext{class_id:c.id,class_writer:class_writer.clone(),env:cb.env.clone()}
+        let f=g.files[cb.body.file]
+        let start=ast_start(g.files,cb.body);let end=ast_end(g.files,cb.body)
+        for i in cb.body.node..f.nodes.len(){
+            let item=f.nodes[i]
+            if item.start>=end{break}
+            if item.start<start||item.end>end||item.kind!="assignment_expression"{continue}
+            let e=Ref{file:cb.body.file,node:i}
+            if ast_field(g.files,e,"left") is .Some(left)&&ast_kind(g.files,left)=="identifier"&&visible_binding(g,left,ast_text(g.files,left)) is .Some(id)&&!ctx.assigned.contains(id){ctx.assigned.push(id)}
+        }
+        if nv_body(g,cb.body,mut ctx,0u64) is .Some(body)&&ctx.used&&body.lines.len()!=0{
+            out.push(NestedValueProof{file:g.files[cb.file].path.clone(),hook:route.hook,before,after:body.lines,old_statements:old,new_statements:body.count,class_output:class_writer.emission.clone()})
+        }
+    }
+    out
+}

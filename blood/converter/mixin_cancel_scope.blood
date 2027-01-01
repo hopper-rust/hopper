@@ -1,0 +1,61 @@
+namespace converter
+
+priv struct MixinCancelBody{lines:Vec<str>=[],seen:u64=0,stops:bool=false}
+priv fn mixin_cancel_branch(ts:Vec<Token>,a:u64,b:u64,ctx:Context,label:str,depth:u64)->Option<MixinCancelBody>{
+    if a>=b{return .None}
+    if t(ts,a)=="{"{if ts[a].pair!=b-1u64{return .None};return mixin_cancel_body(ts,a+1u64,b-1u64,ctx,label,depth)}
+    mixin_cancel_body(ts,a,b,ctx,label,depth)
+}
+priv fn mixin_cancel_body(ts:Vec<Token>,a:u64,b:u64,ctx:Context,label:str,depth:u64)->Option<MixinCancelBody>{
+    if depth>12u64||b-a>1024u64{return .None}
+    let out=MixinCancelBody{};let i=a
+    while i<b{
+        let end=stmt_end(ts,i,b,0u64)
+        if end<=i||out.stops{return .None}
+        if t(ts,i)=="if"&&t(ts,i+1u64)=="("{
+            let close=ts[i+1u64].pair
+            if close+1u64>=end{return .None}
+            let raw=compact(ts,i+2u64,close)
+            if !ct_in(["Minecraft.getInstance().isPaused()","!Minecraft.getInstance().isPaused()","true","false"],raw){return .None}
+            let value=if raw=="true"||raw=="false"{raw}else{cond(ts,i+2u64,close,ctx)?}
+            let after=stmt_end(ts,close+1u64,end,0u64)
+            let yes=mixin_cancel_branch(ts,close+1u64,after,ctx,label,depth+1u64)?
+            out.lines.push("if $value {")
+            for l in yes.lines{out.lines.push("    $l")}
+            out.seen+=1u64+yes.seen
+            if after<end{
+                if t(ts,after)!="else"{return .None}
+                let no=mixin_cancel_branch(ts,after+1u64,end,ctx,label,depth+1u64)?
+                out.lines.push("} else {");for l in no.lines{out.lines.push("    $l")}
+                out.seen+=no.seen;out.stops=yes.stops&&no.stops
+            }
+            out.lines.push("}")
+        }else if compact(ts,i,end)=="${ctx.callback}.cancel();"{out.lines.push("__hopper_mixin_cancelled = true;");out.seen+=1}
+        else if compact(ts,i,end)=="return;"{
+            out.lines.push("if __hopper_mixin_cancelled {")
+            out.lines.push("    return Flow::Cancel;")
+            out.lines.push("}")
+            out.lines.push("break '$label;")
+            out.seen+=1;out.stops=true
+        }else{return .None}
+        i=end
+    }
+    .Some(out)
+}
+priv fn mixin_cancel_record(mut out:Converted,file:JavaFile,ts:Vec<Token>,shape:Shape,l:Listener)->bool{
+    if !shape.cancel||!ct_in(["render_gui_pre","gui_layer_pre"],shape.hook){return false}
+    let .Some(ctx)=context(shape,l.params,std.BTreeMap.new<str,str>()) else{return false}
+    if ctx.callback==""||name_changed(ts,l.a,l.b,ctx.callback)||!mixin_exact_type(ts,"Minecraft","net.minecraft.client.Minecraft"){return false}
+    let label="hopper_mixin_cancel_${l.a}"
+    let .Some(body)=mixin_cancel_body(ts,l.a,l.b,ctx,label,0u64) else{return false}
+    let cancels=for line in body.lines{if line.contains("__hopper_mixin_cancelled = true;"){break true}}else{false}
+    if !cancels{return false}
+    let lines:Vec<str>=["let mut __hopper_mixin_cancelled = false;"]
+    for l in body.lines{lines.push(l.clone())}
+    if !body.stops{lines.push("if __hopper_mixin_cancelled {");lines.push("    return Flow::Cancel;");lines.push("}")}
+    out.statements+=body.seen;out.converted+=body.seen
+    let wrapped=mixin_tick_local_scope(lines,label)
+    emit_block(mut out,shape.hook,file.path,shaped_lines(wrapped,shape,shape.guard))
+    emit_sunrise(mut out,shape.hook,file.path,shaped_lines(wrapped,shape,shape.guard))
+    true
+}

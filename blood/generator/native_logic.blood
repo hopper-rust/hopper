@@ -1,0 +1,43 @@
+namespace generator
+// This is a real, narrowly typed native source route, not the incomplete Java starter.
+pub fn native_pulse_hmod(id:str,title:str,source:str,license:[u8])->Vec<u8> fails {Invalid,std.Malformed} {
+    let generated=match generator.pulse_codegen.emit(source) {.Some(s)=>s.clone(),.None=>fail Invalid{message:"Unsupported Blood pulse grammar; no native archive emitted"}}
+    let license_text=std.bytes.to_str(license)?
+    if !canonical_mit_notice(license_text) {fail Invalid{message:"Supplied MIT license notice missing or conflicting"}}
+    let head=make_manifest(id,title,"HUD marker with tested Blood tint logic emitted as native Rust source.","MIT","Blood source translated into Rust using Hopper's supported pulse grammar; original MIT notice retained.","client")?
+    let manifest="${head}\n[native]\ngame = \"26.4.1\"\nhorizon = \"b7fad5b4222906033b3a3621924169e9256b1eee\"\nmixins = \"4b21053b491513f3991272cca1898e39889de06c\"\n"
+    let cargo=cargo_toml(id,title,"MIT","horizon",false)?.replace("publish = false\n","publish = false\nbuild = false\n")
+    let files:Vec<File>=[
+        text_file("horizon-mod.toml",manifest),
+        text_file("Cargo.toml",cargo),
+        text_file("src/lib.rs",PULSE_ADAPTER),
+        text_file("src/pulse.rs",generated),
+        File{path:"LICENSE.txt",bytes:license.to_vec()},
+        text_file("NOTICE-Hopper.txt",HOPPER_NOTICE)
+    ]
+    zip_stored(files)?
+}
+
+const PULSE_ADAPTER: str = "use mod_api::{self, ClientHost, ClientTickPostEvent, Hooks, RenderGuiPostEvent};\nuse std::sync::atomic::{AtomicU32, Ordering};\n\nmod pulse;\n\n#[derive(Default)]\nstruct Mod {\n    ticks: AtomicU32,\n}\n\n#[mod_api::horizon_mod]\nimpl Hooks for Mod {\n    fn client_tick_post(&self, _: &mut dyn ClientHost, _: &mut ClientTickPostEvent) {\n        self.ticks.fetch_add(1, Ordering::Relaxed);\n    }\n\n    fn render_gui_post(&self, _: &dyn ClientHost, event: &mut RenderGuiPostEvent<'_>) {\n        let tint = pulse::tint(self.ticks.load(Ordering::Relaxed));\n        event.draw.fill([8.0, 8.0, 18.0, 8.0], tint);\n    }\n}\n"
+const HOPPER_NOTICE: str = "MIT License\n\nCopyright (c) 2026 selfmonoraque5 and the Hopper contributors\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
+
+// Require the complete unmodified standard MIT grant, credit condition and disclaimer.
+// Allow whitespace wrapping and original author/year lines, not appended restrictions.
+pub fn canonical_mit_notice(text:str)->bool {
+    let a=comment_line(text)
+    let canonical=comment_line(HOPPER_NOTICE)
+    let marker="Permission is hereby granted, free of charge"
+    let .Ok(i)=try a.find(marker) else {return false}
+    let .Ok(j)=try canonical.find(marker) else {return false}
+    if a[i..]!=canonical[j..] {return false}
+    let .Ok(raw_start)=try text.find(marker) else {return false}
+    let pre=text[..raw_start].clone()
+    let copyright=false
+    for l in pre.split("\n") {
+        let line=l.trim()
+        if line=="" || line=="MIT License" || line=="The MIT License (MIT)" || line=="MIT" {continue}
+        if line.starts_with("Copyright") {copyright=true;continue}
+        return false
+    }
+    copyright && !hopper_metadata.license.closed_text(text)
+}

@@ -1,0 +1,45 @@
+namespace hopper.limits
+test "counted actual bytes, short read, seek and EOF" {
+    let cursor=CountedCursor.new(6)
+    let limits=Limits.default()
+    assert cursor.read(mut limits,b"abcdef",2)?==b"ab".to_vec()
+    assert cursor.stream_position()==2
+    assert cursor.seek(.Current(-1))?==1
+    assert cursor.read(mut limits,b"abcdef",10)?==b"bcdef".to_vec()
+    assert limits.unpacked==(256u64<<20)-7
+    assert cursor.seek(.Start(99))?==99
+    assert cursor.read(mut limits,b"abcdef",2)?==[]
+    assert cursor.seek(.End(-1))?==5
+    assert (try cursor.seek(.End(-7))) is .Err
+    assert cursor.stream_position()==5
+}
+test "counted budget fails sticky and field bounds before read" {
+    let cursor=CountedCursor.new(6)
+    let limits=Limits.default()
+    limits.list=3
+    limits.opening_begin()
+    assert cursor.read(mut limits,b"abcdef",2)?==b"ab".to_vec()
+    assert limits.list==1
+    assert (try cursor.read(mut limits,b"abcdef",2)) is .Err
+    assert cursor.stream_position()==4
+    assert limits.error().message=="this jar is more than Hopper reads: its list of files is too long, or missing"
+    assert (try cursor.read(mut limits,b"abcdef",1)) is .Err
+    assert cursor.stream_position()==4
+    let other=Limits.default();other.opening_begin()
+    assert (try cursor.read(mut other,b"abcdef",4097)) is .Err
+    assert other.error().message=="this jar is more than Hopper reads: its list of files has too long a field"
+}
+test "counted ZIP64 end record before charge and checked extreme seeks" {
+    let data:Vec<u8>=[0x50,0x4b,0x06,0x06]
+    for _ in 0..52u64 {data.push(0)}
+    data[4]=44;data[32]=2
+    let cursor=CountedCursor.new(56)
+    let limits=Limits.default();limits.opening_begin();limits.files=1
+    assert (try cursor.read(mut limits,data,56)) is .Err
+    assert limits.error().message=="this jar is more than Hopper reads: it has too many files"
+    let x=CountedCursor.new(0)
+    assert x.seek(.Start(std.u64.MAX))?==std.u64.MAX
+    assert (try x.seek(.Current(1))) is .Err
+    assert x.seek(.Current(std.i64.MIN))?==9223372036854775807u64
+    assert (try x.seek(.End(std.i64.MIN))) is .Err
+}

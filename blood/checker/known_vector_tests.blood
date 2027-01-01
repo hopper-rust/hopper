@@ -1,0 +1,33 @@
+namespace hopper.checker
+
+// The original pre-refinement set algorithm is the independent expected
+// known class result, including every primary/alias and dollar ancestor.
+fn reference_known(entries:Vec<Entry>)->Vec<str>{
+    let known=std.Set.new<str>()
+    for e in entries{for key in e.keys(){
+        let class=key.class.clone()
+        loop{
+            let _=known.insert(class.clone())
+            if (try std.text.rfind(class,r#"$"#)) is .Ok(n){class=class[0u64..n].clone()}
+            else{break}
+        }
+    }}
+    let out=known.items();out.sort();out
+}
+test "sorted known vector preserves every primary alias and exact nested ancestor"{
+    let entries:Vec<Entry>=[
+        entry("z",r#"custom.Outer$Inner$Deep"#,.Some("go"),[r#"custom.Alias$Middle$Leaf#other"#,r#"custom.Outer$Inner#shared"#,r#"custom.Alias$Middle$Leaf#other"#],.Partial),
+        entry("a",r#"custom.Outer$Inner"#,.None,[r#"$Leading$Deep#member"#,"odd.Class#with#hash"],.Direct),
+        entry("b",r#"custom.Alias$Middle"#,.Some("x"),[],.Missing)
+    ]
+    let l=Library.new(entries.clone())
+    assert l.known_classes()==reference_known(entries)
+    assert l.is_known_class("custom.Outer")&&l.is_known_class(r#"custom.Outer$Inner"#)&&l.is_known_class(r#"custom.Outer$Inner$Deep"#)
+    assert l.is_known_class("custom.Alias")&&l.is_known_class(r#"custom.Alias$Middle"#)
+    assert l.is_known_class("")&&l.is_known_class(r#"$Leading"#)
+    assert l.is_known_class("odd.Class")&&!l.is_known_class("odd.Class#with")
+    assert !l.is_known_class("custom.Out")&&!l.is_known_class(r#"custom.Outer$Inner$Deep2"#)
+    assert map_class(l,"custom.Outer")&&!map_class(l,"custom.Out")
+    assert map_class(l,"net.minecraft.Unlisted")&&!l.is_known_class("net.minecraft.Unlisted")
+    assert map_class(l,"net.fabricmc.fabric.api.Unlisted")&&!map_class(l,"net.fabricmc.fabric.apix.Unlisted")
+}

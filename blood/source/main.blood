@@ -1,0 +1,133 @@
+namespace hopper.source
+
+@derive(Eq,Show)
+pub struct Usage {message:str}
+
+fn arg(i:u64)->str needs {std.sys.Env} fails {Usage} {
+    match std.sys.Env.arg(i){.Some(s)=>s,.None=>fail Usage{message:"Missing command argument"}}
+}
+
+fn rest(start:u64)->Vec<str> needs {std.sys.Env} fails {Usage} {
+    let args:Vec<str>=[]
+    let i=start
+    while std.sys.Env.arg(i) is .Some(s) {
+        if args.len()>=4096 {fail Usage{message:"Too many input paths"}}
+        args.push(s)
+        i+=1
+    }
+    args
+}
+
+fn parse_bool(s:str)->bool fails {Usage} {
+    if s=="true" {return true}
+    if s=="false" {return false}
+    fail Usage{message:"Expected true or false"}
+}
+
+@derive(std.Json)
+struct PlanReport {
+    selection:Option<hopper.source.original.Original>,
+    other_folders:Vec<str>,
+    manifest:Option<str>,
+    readme:Option<str>
+}
+@derive(std.Json)
+struct ArchiveReport {slim_bytes:u64,slim_entries:Vec<str>,classes:Vec<str>}
+@derive(std.Json)
+struct FileInfo {path:str,bytes:u64}
+@derive(std.Json)
+struct RangeReport {size:u64,position:u64,body_hex:str,failed:bool,requests:Vec<hopper.source.remote.Range>}
+
+fn run() needs {std.sys.Env,std.sys.Fs,std.sys.Stdio} fails {Usage,hopper.source.archive.SourceError,hopper.source.remote.RemoteError,hopper.limits.LimitError,zip.Error,std.sys.IoError,std.Malformed,std.Overflow} {
+    let cmd=arg(0)?
+    if cmd=="original" {
+        let target_text=arg(1)?
+        let target=match target_text {
+            "horizon"=>hopper.source.original.Target.Horizon,
+            "sunrise"=>hopper.source.original.Target.Sunrise,
+            _=>fail Usage{message:"Target must be horizon or sunrise"}
+        }
+        let date=arg(2)?
+        let code=parse_bool(arg(3)?)?
+        let id=arg(4)?
+        let version=arg(5)?
+        let hash=arg(6)?
+        let paths=rest(7)?
+        let p=hopper.source.original.original(paths,code,target,date)
+        let manifest:Option<str>=.None
+        let readme:Option<str>=.None
+        if p is .Some(o) {manifest=o.manifest(id,version,hash);readme=o.readme(target)}
+        let report=PlanReport{selection:p,other_folders:hopper.source.original.for_others(paths),manifest,readme}
+        std.sys.Stdio.write_out("${std.json.encode(report)}\n")?
+    } else if cmd=="analysis-list" {
+        let path=arg(1)?
+        let license=arg(2)?
+        let private=parse_bool(arg(3)?)?
+        if std.sys.Env.arg(4) is .Some{fail Usage{message:"analysis-list expects PATH LICENSE PRIVATE"}}
+        let gate=hopper_metadata.license.check(license)
+        if gate.verdict==.Stop && !(private && gate.private){fail hopper.source.archive.SourceError{message:"License does not allow analysis for this port"}}
+        let raw=std.sys.Fs.read_regular_bounded_nofollow(path,hopper.source.archive.MAX_DOWNLOAD)?
+        let slim=hopper.source.archive.slim_for_analysis(raw.view_of(),license,private)?
+        let zip=zip.Archive.from_bytes(slim)?
+        let names:Vec<str>=[]
+        for e in zip.entries(){names.push(e.path.clone())}
+        let classes=hopper.source.archive.classes(slim,license,private)?
+        // The command emits names/size only, never retained class bytes or an installable artifact.
+        std.sys.Stdio.write_out("${std.json.encode(ArchiveReport{slim_bytes:slim.len(),slim_entries:move names,classes})}\n")?
+    } else if cmd=="source-list" {
+        let path=arg(1)?
+        let loader=match arg(2)? {
+            "fabric"=>hopper_metadata.meta.Loader.Fabric,
+            "neoforge"=>hopper_metadata.meta.Loader.NeoForge,
+            _=>fail Usage{message:"Loader must be fabric or neoforge"}
+        }
+        let license=arg(3)?
+        let private=parse_bool(arg(4)?)?
+        if std.sys.Env.arg(5) is .Some{fail Usage{message:"source-list expects PATH LOADER LICENSE PRIVATE"}}
+        let gate=hopper_metadata.license.check(license)
+        if private || gate.verdict==.Stop {fail hopper.source.archive.SourceError{message:"The license or private-port mode prohibits reading source code"}}
+        let raw=std.sys.Fs.read_regular_bounded_nofollow(path,hopper.source.archive.MAX_DOWNLOAD)?
+        let sources=hopper.source.archive.java_files(raw.view_of(),loader,license,private,hopper.source.archive.MAX_DOWNLOAD)?
+        let files:Vec<FileInfo>=[]
+        for f in sources{files.push(FileInfo{path:f.path.clone(),bytes:f.text.len()})}
+        std.sys.Stdio.write_out("${std.json.encode(files)}\n")?
+    } else if cmd=="range-probe" {
+        let path=arg(1)?
+        let at=std.num.parse_u64(arg(2)?)?
+        let count=std.num.parse_u64(arg(3)?)?
+        if count>65536 || std.sys.Env.arg(4) is .Some {fail Usage{message:"range-probe expects PATH OFFSET COUNT (max 65536 bytes)"}}
+        let raw=std.sys.Fs.read_regular_bounded_nofollow(path,hopper.source.archive.MAX_DOWNLOAD)?
+        let r=hopper.source.remote.Remote.new(raw.len())
+        let _=r.seek(.Start(at))?
+        let requests:Vec<hopper.source.remote.Range>=[]
+        let out:Vec<u8>=[]
+        while out.len()<count && r.position()<r.size() {
+            if r.request() is .Some(w) {
+                requests.push(w)
+                let body:Vec<u8>=[]
+                body.push_bytes(raw.view_of()[w.start..w.end])
+                r.supply(w,.Some(move body))?
+            }
+            let chunk=r.read_cached(count-out.len())?
+            out.push_bytes(chunk)
+        }
+        std.sys.Stdio.write_out("${std.json.encode(RangeReport{size:r.size(),position:r.position(),body_hex:std.enc.hex_str(out),failed:r.failed(),requests})}\n")?
+    } else {fail Usage{message:"Commands: original TARGET DATE HAS_CODE ID VERSION SHA PATHS... | analysis-list PATH LICENSE PRIVATE | source-list PATH LOADER LICENSE PRIVATE | range-probe PATH OFFSET COUNT"}}
+}
+
+
+/// Render explicit failures without conflating licence refusal with an I/O error.
+pub fn main()->u8 needs {std.sys.Env,std.sys.Fs,std.sys.Stdio} {
+    cli_main()
+}
+
+// Independently wireable entry logic for the shared root apps package.
+pub fn cli_main()->u8 needs {std.sys.Env,std.sys.Fs,std.sys.Stdio} {
+    try {run()?;0u8} catch {
+        Usage {message}=>{std.sys.Stdio.eprintln(message);1u8},
+        hopper.source.archive.SourceError {message}=>{std.sys.Stdio.eprintln(message);1u8},
+        hopper.source.remote.RemoteError {message}=>{std.sys.Stdio.eprintln(message);1u8},
+        hopper.limits.LimitError {message}=>{std.sys.Stdio.eprintln(message);1u8},
+        _=>{std.sys.Stdio.eprintln("Malformed archive, invalid numeric argument, or I/O failure");1u8},
+    }
+}

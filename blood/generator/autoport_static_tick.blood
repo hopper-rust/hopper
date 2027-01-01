@@ -1,0 +1,107 @@
+namespace generator
+
+// Exact certified two-class static method-reference profile. A two-file HUD
+// registration is NOT accepted here: aggregate/reordered render layers and
+// different visibility/phase semantics require an independently proven adapter.
+struct StaticTickProvenance {jar_digest:str,source_digest:str,mod_url:str,source_url:str,ref_name:str,source_root:str,paths:Vec<str>}
+
+priv fn static_tick_lines(cert:java_coverage.StaticTickCertificate,emitted:semantic.SemanticEmit)->Vec<str> fails {Invalid} {
+    let expected_count=cert.messages.len()+2u64
+    if emitted.source_game!=cert.source_game || emitted.recognized!=1 || emitted.emitted!=1 || emitted.statements!=expected_count || emitted.converted!=expected_count || emitted.kept!=0 || emitted.gaps.len()!=0 || emitted.keys.len()!=0 || emitted.key_defaults.keys_cloned().len()!=0 || emitted.key_ids.keys_cloned().len()!=0 || emitted.key_bindings.len()!=0 || emitted.hud_bindings.len()!=0 || emitted.callback_bindings.len()!=1 || emitted.hooks.keys_cloned()!=["client_tick_post"] || emitted.sunrise.keys_cloned().len()!=0 {
+        fail Invalid{message:"Semantic graph did not prove exactly one complete cross-file static tick callback"}
+    }
+    let bind=emitted.callback_bindings[0]
+    if bind.installer_owner!=cert.class_name || bind.installer_name!="onInitializeClient" || bind.callback_file!=cert.helper_source_path || bind.callback_owner!=cert.helper_class_name || bind.callback_name!=cert.helper_method || bind.callback_method is .None || bind.hook!="client_tick_post" || bind.roles!=["client"] {
+        fail Invalid{message:"Semantic graph static tick registration and helper identity differs from whole-source certificate"}
+    }
+    // Compare the exact independently claimed AST registration node, not
+    // inferred file ordering or just matching textual owner/method names.
+    let sites=0u64
+    for c in cert.coverage.claims {
+        if c.kind=="method_invocation" && c.rule=="fabric.tick.register-static-methodref.v1" {
+            if c.file!=bind.registration.file || c.node!=bind.registration.node || c.file>=cert.coverage.files.len() || cert.coverage.files[c.file].path!=cert.source_path {
+                fail Invalid{message:"Semantic graph registration node differs from independently claimed static tick AST"}
+            }
+            sites+=1
+        }
+    }
+    if sites!=1 {fail Invalid{message:"Expected exactly one claimed static tick AST registration node"}}
+    let blocks=emitted.hooks.get_cloned("client_tick_post")??[]
+    if blocks.len()!=1 || blocks[0].file!=cert.helper_source_path {fail Invalid{message:"Semantic graph callback file/region mismatch"}}
+    let lines=blocks[0].lines.clone()
+    let expected:Vec<str>=["if host.local_player().is_none() {","    return;","}"]
+    for message in cert.messages {expected.push("let _ = host.chat_line(Text::literal(${toml_str(message)}));")}
+    if lines!=expected {fail Invalid{message:"Semantic graph static tick body differs from complete source/JVM certificate"}}
+    lines
+}
+priv fn static_tick_rust(target:AutoportTarget,lines:[str])->str {
+    let code="// Automatically emitted from certified cross-file Java client-tick method reference via the local semantic graph.\nuse mod_api::{ClientHost, ClientTickPostEvent, Hooks, Text};\n\n#[derive(Default)]\nstruct AutoportMod;\n\n#[mod_api::${target.target}_mod]\nimpl Hooks for AutoportMod {\n    fn client_tick_post(&self, host: &mut dyn ClientHost, _event: &mut ClientTickPostEvent) {\n"
+    for line in lines {code.push("        $line\n")}
+    code.push("    }\n}\n");code
+}
+priv fn prepare_complete_static_tick(target:AutoportTarget,ex:zip.Archive,original:zip.Archive,source:zip.Archive,mut exl:hopper.limits.Limits,mut jl:hopper.limits.Limits,mut sl:hopper.limits.Limits,root:std.json.DocNode,p:StaticTickProvenance)->AutoportPackage needs {java_ast.ParserC} fails {Invalid,hopper.limits.LimitError,zip.Error,std.Malformed} {
+    let files:Vec<java_ast.SourceFile>=[]
+    for path in p.paths {
+        if !portable_member(path) {fail Invalid{message:"Unsafe exact static tick Java source path"}}
+        let selected=export_member(ex,"sources/$path",mut exl,16_384)?
+        let archived=export_member(source,"${p.source_root}/$path",mut sl,16_384)?
+        if selected!=archived {fail Invalid{message:"Selected static tick source differs from independently trusted source archive"}}
+        files.push(java_ast.SourceFile{path:path.clone(),text:std.bytes.to_str(archived)?})
+    }
+    let cert=match java_coverage.certify_fabric_static_tick(files,target.game) {
+        .Ok(v)=>v.clone(),
+        .Err(e)=>fail Invalid{message:"Two-class complete profile requires exact END_CLIENT_TICK static method-reference (HUD phase not certified): ${e.message}"}
+    }
+    if cert.source_game!=target.game || cert.event!="END_CLIENT_TICK" || cert.callback_arity!=1 || !cert.coverage.source_complete || cert.coverage.files.len()!=2 || cert.source_path==cert.helper_source_path || cert.class_path==cert.helper_class_path {
+        fail Invalid{message:"Complete cross-file tick requires exact source-game static method-reference and source coverage"}
+    }
+    let covered=0u64
+    for f in cert.coverage.files {for original_file in files {if f.path==original_file.path && f.sha256==std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(original_file.text))) {covered+=1}}}
+    if covered!=2 || cert.coverage.claims.len()!=cert.coverage.files[0].nodes+cert.coverage.files[1].nodes {fail Invalid{message:"Native static tick AST coverage fingerprint or claim inventory mismatch"}}
+    let report=doc_checked(export_member(ex,"report.json",mut exl,4*1024*1024)?,4*1024*1024)?
+    check_autoport_scan(report.root(),target,false,2)?
+    let mb=export_member(original,"fabric.mod.json",mut jl,65_536)?
+    let metadata=doc_checked(mb,65_536)?;let meta=metadata.root()
+    check_autoport_metadata(meta,cert.class_name,target)?
+    if export_member(source,"${p.source_root}/src/main/resources/fabric.mod.json",mut sl,65_536)?!=mb {fail Invalid{message:"Source archive Fabric metadata differs from original JAR"}}
+    let id=node_str(meta,"id");let name=node_str(meta,"name");let version=node_str(meta,"version")
+    let .Some(authorsnode)=meta.get("authors") else {fail Invalid{message:"Original cross-file tick authors required"}}
+    let authors=string_array(authorsnode,64)?
+    if authors.len()==0 {fail Invalid{message:"Original author attribution missing"}}
+    let entry_class="${cert.class_path}.class";let helper_class="${cert.helper_class_path}.class"
+    certify_static_tick_classes(export_member(original,entry_class,mut jl,1_048_576)?,export_member(original,helper_class,mut jl,1_048_576)?,cert.class_path,cert.helper_class_path,cert.helper_method,cert.messages)?
+    let original_license=if original.find("LICENSE.txt") is .Some {"LICENSE.txt"}else{"LICENSE"}
+    let license=export_member(original,original_license,mut jl,65_536)?
+    for e in original.entries() {
+        if e.path.ends_with("/") {continue}
+        if e.path==entry_class || e.path==helper_class || e.path=="fabric.mod.json" || e.path==original_license {continue}
+        if e.path=="META-INF/MANIFEST.MF" {check_manifest_mf(export_member(original,e.path,mut jl,65_536)?)?;continue}
+        fail Invalid{message:"Unaccounted file in original certified cross-file tick JAR: ${e.path}"}
+    }
+    let .Some(sn)=root.get("source_notices") else {fail Invalid{message:"Missing source notice inventory"}}
+    let snames=string_array(sn,1)?
+    if snames.len()!=1 || !(snames[0]=="LICENSE" || snames[0]=="LICENSE.txt") {fail Invalid{message:"Complete certified cross-file tick requires exactly one canonical MIT notice"}}
+    let source_license_name=snames[0].clone()
+    let source_license=export_member(source,"${p.source_root}/$source_license_name",mut sl,65_536)?
+    if !canonical_mit_notice(std.bytes.to_str(source_license)?) || export_member(ex,"licenses/source/$source_license_name",mut exl,65_536)?!=source_license {fail Invalid{message:"Source MIT notice differs from independently verified source"}}
+    for e in source.entries() {
+        if e.path.ends_with("/") {continue}
+        if e.path=="${p.source_root}/${cert.source_path}" || e.path=="${p.source_root}/${cert.helper_source_path}" || e.path=="${p.source_root}/src/main/resources/fabric.mod.json" || e.path=="${p.source_root}/$source_license_name" {continue}
+        fail Invalid{message:"Unaccounted source archive file outside whole static tick certificate: ${e.path}"}
+    }
+    exl.check()?;jl.check()?;sl.check()?
+    let emitted=match semantic.emit_sources_for_game(files,target.game) {
+        .Ok(v)=>v.clone(),
+        .Err(e)=>fail Invalid{message:"Native Java semantic graph failed: $e"}
+    }
+    let lines=static_tick_lines(cert,emitted)?
+    let certificate=AutoportCertificate{schema:1,target:target.target.clone(),game:target.game.clone(),sdk:target.sdk.clone(),mixins:target.mixins.clone(),original_jar_sha512:p.jar_digest.clone(),source_archive_sha512:p.source_digest.clone(),modrinth_url:p.mod_url.clone(),source_url:p.source_url.clone(),source_files:[cert.source_path.clone(),cert.helper_source_path.clone()],source_class:cert.class_name.clone(),certification:"strict_fabric_static_methodref_guarded_literal_chat_v1",source_bytecode_verified:true,converter_statements:emitted.statements,converter_converted:emitted.converted,converter_kept:emitted.kept,converter_generic_complete:emitted.complete,missing:[],complete:true,sdk_compilation_verified:false}
+    let credits="Certified whole-source Java cross-file tick port of $name $version, ${p.mod_url}. Original MIT notices retained."
+    let manifest=autoport_manifest(target,id,name,version,authors,credits)?
+    let cargo=cargo_toml(id,name,"MIT",target.target,false)?.replace("version = \"0.1.0\"","version = ${toml_str(version)}").replace("publish = false","publish = false\nbuild = false")
+    let provenance="Verified original JAR SHA-512: ${p.jar_digest}\nIndependently supplied source ZIP SHA-512: ${p.source_digest}\nSource URL: ${p.source_url}\nReported tree ref: ${p.ref_name}\nBoth complete Java source files and original symbolic JVM executable classes certified; actual static callback binding and native semantic graph owner, method, callback body and message inventory matched. Actual semantic emitter body maps exact END_CLIENT_TICK to the native client_tick_post hook. Stock SDK compilation and gameplay are separate.\nOriginal Fabric metadata (not loaded by native SDK):\n${std.bytes.to_str(mb)?}\n"
+    let readme="# Certified cross-file client tick literal-chat source port\n\nBoth whole Java source files and executable classfiles certified, including the exact static callback binding. Actual native semantic graph resolves that helper body and emits ordinary Rust. Generic conversion remains incomplete outside this restricted certified grammar. This raw source candidate must be built with the stock pinned SDK to add API-use evidence before installation. No native binary or gameplay test claimed by this archive.\n"
+    provenance.push(local_analysis_provenance(report.root(),root,p.source_digest)?)
+    let members:Vec<File>=[text_file("${target.target}-mod.toml",manifest),text_file("Cargo.toml",cargo),text_file("src/lib.rs",static_tick_rust(target,lines)),File{path:"LICENSE",bytes:move license},File{path:"NOTICE-Source-MIT.txt",bytes:move source_license},text_file("NOTICE-Hopper.txt",HOPPER_NOTICE),text_file("NOTICE-Port.txt",provenance),text_file("NOTICE-AUTOPORT.json",std.json.encode(certificate)),text_file("README.md",readme)]
+    AutoportPackage{bytes:zip_stored(members)?,certificate}
+}

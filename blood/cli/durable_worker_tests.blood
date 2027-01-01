@@ -1,0 +1,28 @@
+namespace hopper.cli
+
+test "durable worker admission is bounded known Ready only" {
+    let good=r#"{"slug":"demo","project":{"project_type":"mod","slug":"demo","title":"Demo","license":{"id":"MIT"},"loaders":["fabric"],"game_versions":["26.3"]},"all":true,"versions":[{"id":"a1B2","loaders":["fabric"],"game_versions":["26.3"],"files":[{"primary":true,"filename":"mod.jar","size":1,"url":"https://cdn.modrinth.com/mod.jar","hashes":{"sha512":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}}]}],"report":"unused"}"#
+    assert durable_admission(good)==.Some(1u64)
+    assert durable_admission(good.replace("\"size\":1","\"size\":0")) is .None
+    assert durable_admission(good.replace("MIT","ARR")) is .None
+    assert durable_admission(good.replace("https://cdn.modrinth.com/","https://example.invalid/")) is .None
+    assert durable_admission("not JSON") is .None
+    assert durable_admission(" ".repeat(65537)) is .None
+}
+test "durable exchange real bounded pipe timeout and mismatched generation reject" {
+    provide {std.sys.Host} {
+        let child=std.sys.spawn_io(std.sys.Command{program:"/bin/sh",args:["-c","while :; do :; done"],cwd:".",stdout:.Capture,stderr:.Inherit,timeout_ns:0u64},std.sys.SpawnOptions{stdin:.Pipe,stdout:.Capture,stderr:.Inherit,own_group:true,reset_sigpipe:true})?
+        defer std.sys.IoChild.abort(move child)
+        let ctl=DurableControl{generation:1u64,sequence:1u64}
+        let timeout=try durable_exchange(mut child,ctl,std.sys.Clock.now(),100000000u64)
+        assert timeout is .Err(e)&&e.timed_out
+    }
+    provide {std.sys.Host} {
+        let script=r#"printf '{"generation":99,"sequence":1,"miss":true}\n'; while :; do :; done"#
+        let child=std.sys.spawn_io(std.sys.Command{program:"/bin/sh",args:["-c",script],cwd:".",stdout:.Capture,stderr:.Inherit,timeout_ns:0u64},std.sys.SpawnOptions{stdin:.Pipe,stdout:.Capture,stderr:.Inherit,own_group:true,reset_sigpipe:true})?
+        defer std.sys.IoChild.abort(move child)
+        let ctl=DurableControl{generation:1u64,sequence:1u64}
+        let wrong=try durable_exchange(mut child,ctl,std.sys.Clock.now(),1000000000u64)
+        assert wrong is .Err(e)&&!e.timed_out
+    }
+}

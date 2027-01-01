@@ -1,0 +1,18 @@
+namespace hopper.source.legacy_slim
+test "legacy FNV trailer exact known vectors" {
+    assert std.enc.hex_str(checksum([]))=="25232284e49cf2cb"
+    assert std.enc.hex_str(checksum(b"hello"))=="0bbdaa8046d830a4"
+    let packed=pack_trailer(b"slim")
+    assert verify_trailer(packed)
+    assert unpack_trailer(packed)==.Some(b"slim".to_vec())
+    packed[0]=0u8
+    assert !verify_trailer(packed)
+    assert unpack_trailer(b"half") is .None
+}
+test "legacy cache leaf canonical hash only" {
+    let sha="A1".repeat(64)
+    assert cache_leaf(sha)==.Some("${sha.lower()}.jar")
+    assert cache_leaf("../../x") is .None
+    assert cache_leaf("/".repeat(128)) is .None
+    assert cache_leaf("gg".repeat(64)) is .None
+}

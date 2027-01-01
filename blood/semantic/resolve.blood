@@ -1,0 +1,572 @@
+namespace semantic
+
+@derive(std.Json)
+pub struct ValueInfo {
+    pub ty:TypeInfo,pub category:str,
+    pub binding:Option<u64>=.None,pub field:Option<u64>=.None,pub class_id:Option<u64>=.None,
+    pub exact_receiver:bool=false
+}
+@derive(std.Json)
+pub struct CallInfo {
+    pub at:Ref,pub caller:Option<u64>=.None,pub kind:str,pub text:str,pub name:str,
+    pub arity:Option<u64>=.None,pub receiver_class:Option<u64>=.None,pub receiver_kind:str="",
+    pub method:Option<u64>=.None,pub field:Option<u64>=.None,pub constructor_class:Option<u64>=.None,
+    pub proof:str="",pub reason:str="",pub argument_types:Vec<TypeInfo>=[]
+}
+@derive(std.Json)
+pub struct FieldUse {pub at:Ref,pub caller:Option<u64>=.None,pub field:u64,pub access:str}
+@derive(std.Json)
+pub struct MethodEffects {
+    pub method:u64,pub direct_writes:Vec<u64>=[],pub transitive_writes:Vec<u64>=[],pub calls:Vec<u64>=[],
+    pub unresolved_calls:u64=0,pub transitive_unknown:bool=false,pub receiver_effects:Vec<u64>=[]
+}
+
+priv fn contains_name(xs:[str],name:str)->bool{for x in xs{if x==name{return true}};false}
+priv fn simple_name(s:str)->str{let last="";for part in s.split("."){last=part.clone()};last}
+priv fn class_type(g:SemanticGraph,id:u64)->TypeInfo{
+    TypeInfo{written:g.classes[id].name.clone(),canonical:g.classes[id].qualified.clone(),class_id:.Some(id)}
+}
+priv fn field_type(g:SemanticGraph,id:u64)->ValueInfo{
+    let f=g.fields[id]
+    ValueInfo{ty:f.ty.clone(),category:"field",field:.Some(id),class_id:if f.ty.dimensions==0{f.ty.class_id}else{.None}}
+}
+priv fn binding_value(g:SemanticGraph,id:u64)->ValueInfo{
+    let b=g.bindings[id]
+    ValueInfo{ty:b.ty.clone(),category:"local",binding:.Some(id),class_id:if b.ty.dimensions==0{b.ty.class_id}else{.None}}
+}
+priv fn nest_root(g:SemanticGraph,id:u64)->u64{
+    let at=id;let depth:u64=0
+    while g.classes[at].parent is .Some(p){if depth>=128{return at};depth+=1;at=p}
+    at
+}
+priv fn accessible(g:SemanticGraph,caller:Context,file:u64,owner:u64,mods:[str])->bool{
+    if contains_name(mods,"public"){return true}
+    if contains_name(mods,"private"){
+        if caller.class_id is .Some(c){return nest_root(g,c)==nest_root(g,owner)}
+        return false
+    }
+    // Cross-package protected access through inherited receivers is intentionally not proved.
+    g.file_infos[file].package_name==g.file_infos[g.classes[owner].at.file].package_name
+}
+priv fn class_accessible(g:SemanticGraph,ctx:Context,file:u64,id:u64)->bool{
+    let c=g.classes[id]
+    accessible(g,ctx,file,id,c.modifiers)
+}
+priv fn class_field(g:SemanticGraph,id:u64,name:str)->Option<u64>{
+    let matches:Vec<u64>=[]
+    for f in g.classes[id].fields{if g.fields[f].name==name{matches.push(f)}}
+    if matches.len()!=1{return .None};.Some(matches[0])
+}
+priv fn has_field(g:SemanticGraph,id:u64,name:str)->bool{
+    for f in g.classes[id].fields{if g.fields[f].name==name{return true}};false
+}
+priv fn static_context(g:SemanticGraph,ctx:Context)->bool{
+    if ctx.method_id is .Some(id){return contains_name(g.methods[id].modifiers,"static")}
+    false
+}
+priv fn unqualified_field(g:SemanticGraph,r:Ref,name:str)->Option<u64>{
+    if visible_binding(g,r,name) is .Some(_){return .None}
+    let ctx=context(g,r)
+    if ctx.opaque_owner{return .None}
+    let at=ctx.class_id
+    let static_only=static_context(g,ctx)
+    let depth:u64=0
+    while at is .Some(id){
+        if depth>=128{return .None};depth+=1
+        if has_field(g,id,name){
+            let f=class_field(g,id,name)?
+            if static_only&&!contains_name(g.fields[f].modifiers,"static"){return .None}
+            if !accessible(g,ctx,r.file,id,g.fields[f].modifiers){return .None}
+            return .Some(f)
+        }
+        let c=g.classes[id]
+        if c.interface_||c.superclass!=""{return .None}
+        if contains_name(c.modifiers,"static"){static_only=true}
+        at=c.parent
+    }
+    .None
+}
+priv fn top_qualifier(s:str)->str{s.split(".")[0].clone().trim().clone()}
+priv fn receiver_class_name(g:SemanticGraph,r:Ref)->Option<u64>{
+    let kind=ast_kind(g.files,r)
+    if kind!="identifier"&&kind!="field_access"&&kind!="scoped_identifier"&&kind!="type_identifier"&&kind!="scoped_type_identifier"{return .None}
+    let written=ast_text(g.files,r);let first=top_qualifier(written)
+    let ctx=context(g,r)
+    if ctx.opaque_owner||visible_binding(g,r,first) is .Some(_)||unqualified_field(g,r,first) is .Some(_){return .None}
+    let id=resolve_class(g,r.file,ctx.class_id,written)?
+    if !class_accessible(g,ctx,r.file,id){return .None}
+    .Some(id)
+}
+priv fn receiver(g:SemanticGraph,r:Ref,depth:u64)->Option<ValueInfo>{
+    if depth>=48{return .None}
+    if ast_kind(g.files,r)=="this"{
+        let ctx=context(g,r)
+        if ctx.opaque_owner||static_context(g,ctx){return .None}
+        let id=ctx.class_id?
+        return .Some(ValueInfo{ty:class_type(g,id),category:"this",class_id:.Some(id)})
+    }
+    if ast_kind(g.files,r)=="super"{return .None}
+    if receiver_class_name(g,r) is .Some(id){
+        return .Some(ValueInfo{ty:class_type(g,id),category:"class",class_id:.Some(id)})
+    }
+    infer(g,r,depth+1)
+}
+priv fn explicit_field(g:SemanticGraph,r:Ref,depth:u64)->Option<u64>{
+    if depth>=48{return .None}
+    let ctx=context(g,r)
+    let object=ast_field(g.files,r,"object")?
+    let name=ast_text(g.files,ast_field(g.files,r,"field")?)
+    let value=receiver(g,object,depth+1)?
+    let id=value.class_id?
+    if !class_accessible(g,ctx,r.file,id){return .None}
+    let target=class_field(g,id,name)?
+    let f=g.fields[target]
+    if value.category=="class"&&!contains_name(f.modifiers,"static"){return .None}
+    if !accessible(g,ctx,r.file,id,f.modifiers){return .None}
+    .Some(target)
+}
+pub fn resolved_field(g:SemanticGraph,r:Ref)->Option<u64>{
+    let kind=ast_kind(g.files,r)
+    if kind=="identifier"{return unqualified_field(g,r,ast_text(g.files,r))}
+    if kind=="field_access"{return explicit_field(g,r,0)}
+    .None
+}
+priv fn method_candidates(g:SemanticGraph,id:u64,name:str,arity:Option<u64>,constructor:bool)->Vec<u64>{
+    let out:Vec<u64>=[]
+    for m in g.classes[id].methods{
+        let method=g.methods[m]
+        let ctor=contains_name(["constructor_declaration","compact_constructor_declaration"],method.kind)
+        if ctor!=constructor||(!constructor&&method.name!=name)||!method.signature_ok{continue}
+        let count=if method.kind=="compact_constructor_declaration"{
+            let n:u64=0
+            for f in g.classes[id].fields{if g.fields[f].record_component{n+=1}}
+            n
+        }else{method.params.len()}
+        if arity is .Some(a){if a!=count{continue}}
+        out.push(m)
+    }
+    out
+}
+priv fn has_method(g:SemanticGraph,id:u64,name:str)->bool{
+    for m in g.classes[id].methods{let q=g.methods[m];if q.kind=="method_declaration"&&q.name==name{return true}}
+    false
+}
+priv fn implicit_record_accessor(g:SemanticGraph,id:u64,name:str,arity:Option<u64>)->Option<u64>{
+    if g.classes[id].kind!="record_declaration"||has_method(g,id,name){return .None}
+    if arity is .Some(n){if n!=0{return .None}}
+    let field=class_field(g,id,name)?
+    if !g.fields[field].record_component{return .None}
+    .Some(field)
+}
+priv fn around_method(g:SemanticGraph,ctx:Context,name:str)->Option<(u64,bool)>{
+    if ctx.opaque_owner{return .None}
+    let at=ctx.class_id
+    let static_only=static_context(g,ctx)
+    let depth:u64=0
+    while at is .Some(id){
+        if depth>=128{return .None};depth+=1
+        if has_method(g,id,name)||implicit_record_accessor(g,id,name,.None) is .Some(_){return .Some((id,static_only))}
+        let c=g.classes[id]
+        if c.interface_||c.superclass!=""{return .None}
+        if contains_name(c.modifiers,"static"){static_only=true}
+        at=c.parent
+    }
+    .None
+}
+priv fn argument_nodes(g:SemanticGraph,r:Ref)->Vec<Ref>{
+    if ast_field(g.files,r,"arguments") is .Some(n){return ast_named(g.files,n)}
+    []
+}
+priv fn argument_types(g:SemanticGraph,args:Vec<Ref>,depth:u64)->Vec<TypeInfo>{
+    let out:Vec<TypeInfo>=[]
+    for a in args{
+        let ty=if infer(g,a,depth+1) is .Some(v){v.ty.clone()}else{TypeInfo{written:ast_text(g.files,a),reason:"expression type unproved"}}
+        out.push(ty)
+    }
+    out
+}
+priv fn describe(g:SemanticGraph,r:Ref,kind:str,name:str,arity:Option<u64>,args:Vec<Ref>,depth:u64)->CallInfo{
+    let ctx=context(g,r)
+    // Avoid repeated exponential argument inference in a deeply nested call chain.
+    let types:Vec<TypeInfo>=if depth==0{argument_types(g,args,depth)}else{[]}
+    CallInfo{at:r,caller:ctx.method_id,kind:kind.clone(),text:ast_text(g.files,r),name:name.clone(),arity,argument_types:types}
+}
+priv fn primitive_rank(name:str)->u64{
+    match name{"byte"=>1,"short"|"char"=>2,"int"=>3,"long"=>4,"float"=>5,"double"=>6,_=>0}
+}
+priv fn compatible_known(g:SemanticGraph,actual:TypeInfo,expected:TypeInfo)->bool{
+    if actual.dimensions!=expected.dimensions{
+        if expected.dimensions==0&&expected.canonical=="java.lang.Object"&&actual.dimensions>0{return true}
+        if actual.canonical!=""&&expected.canonical!=""{return false}
+        return true
+    }
+    if actual.canonical==""||expected.canonical==""{return true}
+    if actual.canonical==expected.canonical{return true}
+    if actual.primitive&&expected.primitive{
+        if actual.dimensions>0{return false}
+        let a=primitive_rank(actual.canonical);let b=primitive_rank(expected.canonical)
+        if a==0||b==0{return false}
+        if actual.canonical=="char"&&expected.canonical=="short"{return false}
+        if expected.canonical=="char"{return false}
+        return a<=b
+    }
+    if expected.canonical=="java.lang.Object"&&!expected.primitive{return true}
+    if actual.class_id is .Some(a)&&expected.class_id is .Some(b){
+        let at:Option<u64>=.Some(a)
+        let depth:u64=0
+        while at is .Some(id){
+            if depth>=128{return false};depth+=1
+            if id==b{return true}
+            let c=g.classes[id]
+            for iface in c.interfaces{if resolve_class(g,c.at.file,c.parent,iface)==.Some(b){return true}}
+            if c.superclass==""{return false}
+            at=resolve_class(g,c.at.file,c.parent,c.superclass)
+            if at is .None{return true}
+        }
+        return false
+    }
+    // External class/interface assignability and boxing are not decided from guessed SDK types.
+    true
+}
+priv fn known_arguments_fit(g:SemanticGraph,args:Vec<TypeInfo>,params:Vec<ParamInfo>)->bool{
+    if args.len()!=params.len(){return true}
+    for i in 0..args.len(){if !compatible_known(g,args[i],params[i].ty){return false}}
+    true
+}
+priv fn select_method(g:SemanticGraph,r:Ref,mut out:CallInfo,id:u64,of_class:bool,exact:bool){
+    let ctx=context(g,r)
+    out.receiver_class=.Some(id)
+    if !class_accessible(g,ctx,r.file,id){out.reason="receiver class is not accessible";return}
+    let candidates=method_candidates(g,id,out.name,out.arity,false)
+    if candidates.len()==0{
+        if !of_class{
+            if implicit_record_accessor(g,id,out.name,out.arity) is .Some(f){out.field=.Some(f);out.proof="implicit record accessor";return}
+        }
+        out.reason="no exact body-bearing declared method of this arity";return
+    }
+    if candidates.len()!=1{out.reason="ambiguous overload arity";return}
+    let method=g.methods[candidates[0]]
+    let static_=contains_name(method.modifiers,"static")
+    if of_class&&!static_{out.reason="instance method through class or static context";return}
+    if !accessible(g,ctx,r.file,id,method.modifiers){out.reason="method is not accessible";return}
+    if method.body is .None{out.reason="method has no body";return}
+    if !known_arguments_fit(g,out.argument_types,method.params){out.reason="known argument type mismatch (overload not guessed)";return}
+    for annotation in method.annotations{
+        if simple_name(annotation)=="Shadow"{out.reason="Mixin Shadow has no owned executable semantic body";return}
+    }
+    let class=g.classes[id]
+    let proof=if static_{"static method"}
+        else if contains_name(method.modifiers,"private"){"private method"}
+        else if contains_name(method.modifiers,"final"){"final method"}
+        else if class.kind=="record_declaration"||(class.kind=="enum_declaration"&&!class.open)||contains_name(class.modifiers,"final"){"final value receiver"}
+        else if exact{"exact constructed receiver"}
+        else if !class.open&&g.complete_sources{"closed supplied-source graph"}
+        else{""}
+    if proof==""{out.reason="virtual dispatch is not proved";return}
+    out.method=.Some(method.id);out.proof=proof
+}
+priv fn resolve_call_internal(g:SemanticGraph,r:Ref,depth:u64)->CallInfo{
+    let name=if ast_field(g.files,r,"name") is .Some(n){ast_text(g.files,n)}else{""}
+    let args=argument_nodes(g,r)
+    let out=describe(g,r,"method_invocation",name,.Some(args.len()),args,depth)
+    if depth>=48{out.reason="semantic expression depth limit";return out}
+    if name==""{out.reason="missing method name";return out}
+    if ast_field(g.files,r,"object") is .Some(object){
+        if receiver(g,object,depth+1) is .Some(value){
+            out.receiver_kind=value.category.clone()
+            if value.class_id is .Some(id){select_method(g,r,mut out,id,value.category=="class",value.exact_receiver);return out}
+        }
+        out.reason="receiver type is external, unresolved, or unproved";return out
+    }
+    let ctx=context(g,r)
+    if around_method(g,ctx,name) is .Some((id,static_only)){
+        out.receiver_kind=if static_only{"static context"}else{"implicit this"}
+        select_method(g,r,mut out,id,static_only,false);return out
+    }
+    out.reason="unqualified method outside proved owned class scope"
+    out
+}
+pub fn resolve_call(g:SemanticGraph,r:Ref)->CallInfo{resolve_call_internal(g,r,0)}
+pub fn resolve_reference(g:SemanticGraph,r:Ref,takes:Option<u64>)->CallInfo{
+    let children=ast_named(g.files,r)
+    let name=if children.len()>1{ast_text(g.files,children[children.len()-1])}else{""}
+    let out=describe(g,r,"method_reference",name,takes,[],0)
+    if children.len()<2||name=="new"{out.reason="constructor or unsupported method reference";return out}
+    let object=children[0]
+    if receiver(g,object,0) is .Some(value){
+        out.receiver_kind=value.category.clone()
+        if value.class_id is .Some(id){select_method(g,r,mut out,id,value.category=="class",value.exact_receiver);return out}
+    }
+    out.reason="unproved method-reference receiver"
+    out
+}
+priv fn resolve_constructor_internal(g:SemanticGraph,r:Ref,depth:u64)->CallInfo{
+    let args=argument_nodes(g,r)
+    let written=if ast_field(g.files,r,"type") is .Some(t){ast_text(g.files,t)}else{""}
+    let out=describe(g,r,"object_creation_expression",written,.Some(args.len()),args,depth)
+    if depth>=48{out.reason="semantic expression depth limit";return out}
+    for c in ast_named(g.files,r){if ast_kind(g.files,c)=="class_body"{out.reason="anonymous constructor receiver";return out}}
+    let ctx=context(g,r)
+    if ctx.opaque_owner{out.reason="opaque local/anonymous owner";return out}
+    if resolve_class(g,r.file,ctx.class_id,written) is .Some(id){
+        out.receiver_class=.Some(id)
+        if !class_accessible(g,ctx,r.file,id){out.reason="constructor class is inaccessible";return out}
+        let class=g.classes[id]
+        if class.interface_||contains_name(class.modifiers,"abstract"){out.reason="non-instantiable declared class";return out}
+        let candidates=method_candidates(g,id,class.name,.Some(args.len()),true)
+        if candidates.len()>1{out.reason="ambiguous constructor arity";return out}
+        if candidates.len()==1{
+            let method=g.methods[candidates[0]]
+            if !accessible(g,ctx,r.file,id,method.modifiers){out.reason="constructor is inaccessible";return out}
+            if method.body is .None{out.reason="constructor has no body";return out}
+            if !known_arguments_fit(g,out.argument_types,method.params){out.reason="known constructor argument type mismatch";return out}
+            out.method=.Some(method.id);out.constructor_class=.Some(id);out.proof=if method.kind=="compact_constructor_declaration"{"declared compact record constructor (requires emitter support)"}else{"declared constructor"}
+            return out
+        }
+        let declared=method_candidates(g,id,class.name,.None,true)
+        // An unsupported or wrong-arity explicit constructor must never be replaced by a default.
+        let has_ctor=false
+        for m in class.methods{if contains_name(["constructor_declaration","compact_constructor_declaration"],g.methods[m].kind){has_ctor=true}}
+        if has_ctor||declared.len()>0{out.reason="no unique supported explicit constructor of this arity";return out}
+        if class.kind=="record_declaration"{
+            let n:u64=0
+            for f in class.fields{if g.fields[f].record_component{n+=1}}
+            if args.len()!=n{out.reason="wrong implicit record constructor arity";return out}
+            out.constructor_class=.Some(id);out.proof="implicit canonical record constructor";return out
+        }
+        if class.kind=="enum_declaration"{out.reason="enum constructor not directly callable";return out}
+        if args.len()==0{out.constructor_class=.Some(id);out.proof="implicit default constructor";return out}
+        out.reason="no declared constructor of this arity";return out
+    }
+    out.reason="external or unresolved constructor type";out
+}
+pub fn resolve_constructor(g:SemanticGraph,r:Ref)->CallInfo{resolve_constructor_internal(g,r,0)}
+priv fn literal_type(g:SemanticGraph,r:Ref)->Option<ValueInfo>{
+    let kind=ast_kind(g.files,r)
+    let written=ast_text(g.files,r)
+    let raw=match kind{
+        "decimal_integer_literal"|"hex_integer_literal"|"octal_integer_literal"|"binary_integer_literal"=>if written.ends_with("L")||written.ends_with("l"){"long"}else{"int"},
+        "decimal_floating_point_literal"|"hex_floating_point_literal"=>if written.ends_with("f")||written.ends_with("F"){"float"}else{"double"},
+        "character_literal"=>"char","string_literal"=>"String","true"|"false"=>"boolean",_=>""
+    }
+    if raw==""{return .None}
+    let ty=resolve_type(g,r.file,context(g,r).class_id,raw)
+    .Some(ValueInfo{ty:ty.clone(),category:"literal",class_id:ty.class_id})
+}
+pub fn infer(g:SemanticGraph,r:Ref,depth:u64)->Option<ValueInfo>{
+    if depth>=48{return .None}
+    let kind=ast_kind(g.files,r)
+    let ctx=context(g,r)
+    if kind=="identifier"{
+        let name=ast_text(g.files,r)
+        if visible_binding(g,r,name) is .Some(id){return .Some(binding_value(g,id))}
+        if unqualified_field(g,r,name) is .Some(f){return .Some(field_type(g,f))}
+        return .None
+    }
+    if kind=="field_access"{
+        if explicit_field(g,r,depth+1) is .Some(f){return .Some(field_type(g,f))}
+        let object=ast_field(g.files,r,"object")?
+        let name=ast_text(g.files,ast_field(g.files,r,"field")?)
+        let value=infer(g,object,depth+1)?
+        if name=="length"&&value.ty.dimensions>0{return .Some(ValueInfo{ty:TypeInfo{written:"int",canonical:"int",primitive:true},category:"array length"})}
+        return .None
+    }
+    if kind=="method_invocation"{
+        let call=resolve_call_internal(g,r,depth+1)
+        if call.method is .Some(id){
+            let ret=g.methods[id].return_type.clone()
+            return .Some(ValueInfo{ty:ret.clone(),category:"method result",class_id:if ret.dimensions==0{ret.class_id}else{.None}})
+        }
+        if call.field is .Some(f){return .Some(field_type(g,f))}
+        return .None
+    }
+    if kind=="object_creation_expression"{
+        let call=resolve_constructor_internal(g,r,depth+1)
+        let id=call.constructor_class?
+        return .Some(ValueInfo{ty:class_type(g,id),category:"constructed",class_id:.Some(id),exact_receiver:true})
+    }
+    if kind=="parenthesized_expression"{
+        let children=ast_named(g.files,r)
+        if children.len()!=1{return .None};return infer(g,children[0],depth+1)
+    }
+    if kind=="cast_expression"{
+        let written=ast_text(g.files,ast_field(g.files,r,"type")?)
+        let ty=resolve_type(g,r.file,ctx.class_id,written)
+        return .Some(ValueInfo{ty:ty.clone(),category:"cast",class_id:if ty.dimensions==0{ty.class_id}else{.None}})
+    }
+    if kind=="array_access"{
+        let value=infer(g,ast_field(g.files,r,"array")?,depth+1)?
+        if value.ty.dimensions==0{return .None}
+        let ty=value.ty.clone();ty.dimensions-=1
+        return .Some(ValueInfo{ty:ty.clone(),category:"array element",class_id:if ty.dimensions==0{ty.class_id}else{.None}})
+    }
+    literal_type(g,r)
+}
+priv fn is_declaration_identifier(g:SemanticGraph,r:Ref)->bool{
+    let p=match ast_parent(g.files,r){.Some(n)=>n,.None=>return true}
+    let kind=ast_kind(g.files,p)
+    let field=g.files[r.file].nodes[r.node].field
+    if contains_name(["package_declaration","import_declaration","scoped_identifier","scoped_type_identifier","annotation","marker_annotation"],kind){return true}
+    if field==.Some("name")||field==.Some("field")||field==.Some("type"){return true}
+    if kind=="method_reference"{return true}
+    false
+}
+priv fn classify_access(g:SemanticGraph,r:Ref)->str{
+    let at=r
+    let element=false
+    let depth:u64=0
+    while depth<48{
+        depth+=1
+        let parent=match ast_parent(g.files,at){.Some(p)=>p,.None=>return "read"}
+        let kind=ast_kind(g.files,parent)
+        let edge=g.files[at.file].nodes[at.node].field
+        if kind=="parenthesized_expression"{at=parent;continue}
+        if kind=="array_access"&&edge==.Some("array"){element=true;at=parent;continue}
+        if kind=="assignment_expression"&&edge==.Some("left"){
+            let op=if ast_field(g.files,parent,"operator") is .Some(o){ast_text(g.files,o)}else{""}
+            if element{return if op=="="{"element_write"}else{"element_read_write"}}
+            return if op=="="{"write"}else{"read_write"}
+        }
+        if kind=="update_expression"{return if element{"element_read_write"}else{"read_write"}}
+        if kind=="method_invocation"&&edge==.Some("object"){return "possible_receiver_effect"}
+        return "read"
+    }
+    "unproved_access"
+}
+pub fn collect_calls(g:SemanticGraph)->Vec<CallInfo>{
+    let calls:Vec<CallInfo>=[]
+    for i in 0..g.files.len(){
+        if !g.file_infos[i].parse_ok{continue}
+        for n in 0..g.files[i].nodes.len(){
+            let r=Ref{file:i,node:n}
+            let kind=ast_kind(g.files,r)
+            if kind=="method_invocation"{calls.push(resolve_call(g,r))}
+            else if kind=="method_reference"{calls.push(resolve_reference(g,r,.None))}
+            else if kind=="object_creation_expression"{calls.push(resolve_constructor(g,r))}
+        }
+    }
+    calls
+}
+pub fn collect_field_uses(g:SemanticGraph)->Vec<FieldUse>{
+    let uses:Vec<FieldUse>=[]
+    for i in 0..g.files.len(){
+        if !g.file_infos[i].parse_ok{continue}
+        for n in 0..g.files[i].nodes.len(){
+            let r=Ref{file:i,node:n}
+            let kind=ast_kind(g.files,r)
+            if kind=="field_access"||(kind=="identifier"&&!is_declaration_identifier(g,r)){
+                if resolved_field(g,r) is .Some(id){uses.push(FieldUse{at:r,caller:context(g,r).method_id,field:id,access:classify_access(g,r)})}
+            }
+        }
+    }
+    uses
+}
+priv fn push_unique(mut v:Vec<u64>,id:u64){if !v.contains(id){v.push(id)}}
+pub fn effects(g:SemanticGraph,calls:Vec<CallInfo>,uses:Vec<FieldUse>)->Vec<MethodEffects>{
+    let out:Vec<MethodEffects>=[]
+    for m in g.methods{out.push(MethodEffects{method:m.id})}
+    for call in calls{
+        if call.caller is .Some(id){
+            if call.method is .Some(target){push_unique(mut out[id].calls,target)}
+            else if call.proof==""{out[id].unresolved_calls+=1;out[id].transitive_unknown=true}
+        }
+    }
+    for use in uses{
+        if use.caller is .Some(id){
+            if contains_name(["write","read_write","element_write","element_read_write"],use.access){
+                push_unique(mut out[id].direct_writes,use.field);push_unique(mut out[id].transitive_writes,use.field)
+            }else if use.access=="possible_receiver_effect"{
+                push_unique(mut out[id].receiver_effects,use.field)
+                out[id].transitive_unknown=true
+            }
+        }
+    }
+    // Fixed point over actual proved calls. Unknown/receiver effects propagate conservatively.
+    for pass in 0..64{
+        let _=pass
+        let changed=false
+        for id in 0..out.len(){
+            let method_calls=out[id].calls.clone()
+            for target in method_calls{
+                let inherited=out[target].transitive_writes.clone()
+                for f in inherited{if !out[id].transitive_writes.contains(f){out[id].transitive_writes.push(f);changed=true}}
+                let effects=out[target].receiver_effects.clone()
+                for f in effects{if !out[id].receiver_effects.contains(f){out[id].receiver_effects.push(f);changed=true}}
+                if out[target].transitive_unknown&&!out[id].transitive_unknown{out[id].transitive_unknown=true;changed=true}
+            }
+        }
+        if !changed{return out}
+    }
+    // No claim of complete transitive effects after the bound.
+    for id in 0..out.len(){out[id].transitive_unknown=true}
+    out
+}
+@derive(std.Json)
+pub struct SemanticReport {
+    pub files:Vec<FileInfo>,pub classes:Vec<ClassInfo>,pub fields:Vec<FieldInfo>,pub methods:Vec<MethodInfo>,pub bindings:Vec<Binding>,
+    pub calls:Vec<CallInfo>,pub field_uses:Vec<FieldUse>,pub effects:Vec<MethodEffects>,pub diagnostics:Vec<Diagnostic>,pub complete_sources:bool
+}
+pub fn report(g:SemanticGraph)->SemanticReport{
+    let calls=collect_calls(g);let field_uses=collect_field_uses(g)
+    let summary=effects(g,calls,field_uses)
+    SemanticReport{files:g.file_infos.clone(),classes:g.classes.clone(),fields:g.fields.clone(),methods:g.methods.clone(),bindings:g.bindings.clone(),
+        calls,field_uses,effects:summary,diagnostics:g.diagnostics.clone(),complete_sources:g.complete_sources}
+}
+pub fn analyze_sources(files:[java_ast.SourceFile])->Result<SemanticReport,str> needs {java_ast.ParserC}{
+    let parsed=java_ast.parse_project(files)
+    let batch=match parsed{.Ok(project)=>project.clone(),.Err(why)=>return .Err(why.clone())}
+    if validate(batch.files) is .Some(why){return .Err(why)}
+    if build(move batch) is .Some(graph){return .Ok(report(graph))}
+    .Err("semantic AST graph limit or invalid source")
+}
+pub fn cli_main()->u8 needs {std.sys.Stdio,java_ast.ParserC}{
+    try{
+        let bytes=std.sys.Stdio.read_all_bytes(134217728)?
+        let written:Option<WrittenRequest>=try std.json.decode_bytes<WrittenRequest>(bytes.view_of())
+        if written is .Some(request)&&request.mode=="written-state"{
+            if written_trace(request) is .Some(steps){std.sys.Stdio.write_out(std.json.encode(steps))?;std.sys.Stdio.write_out("\n")?;return 0u8}
+            std.sys.Stdio.eprintln("invalid Written transaction request");return 1u8
+        }
+        let fixed:Option<StateFixpointRequest>=try std.json.decode_bytes<StateFixpointRequest>(bytes.view_of())
+        if fixed is .Some(request)&&request.mode=="state-fixpoint"{
+            match fixpoint_request(request){
+                .Ok(result)=>{std.sys.Stdio.write_out(std.json.encode(result))?;std.sys.Stdio.write_out("\n")?;return 0u8},
+                .Err(why)=>{std.sys.Stdio.eprintln(why);return 1u8}
+            }
+        }
+        let state:Option<StatePassRequest>=try std.json.decode_bytes<StatePassRequest>(bytes.view_of())
+        if state is .Some(request)&&request.mode=="state-pass"{
+            match state_request(request){
+                .Ok(result)=>{std.sys.Stdio.write_out(std.json.encode(result))?;std.sys.Stdio.write_out("\n")?;return 0u8},
+                .Err(why)=>{std.sys.Stdio.eprintln(why);return 1u8}
+            }
+        }
+        let emit:Option<EmitRequest>=try std.json.decode_bytes<EmitRequest>(bytes.view_of())
+        if emit is .Some(request)&&request.mode=="emit"{
+            let rendered=if request.source_game==""{emit_sources(request.files)}else{emit_sources_for_game(request.files,request.source_game)}
+            match rendered{
+                .Ok(r)=>{std.sys.Stdio.write_out(std.json.encode(r))?;std.sys.Stdio.write_out("\n")?;return 0u8},
+                .Err(why)=>{std.sys.Stdio.eprintln(why);return 1u8}
+            }
+        }
+        let parsed:Option<java_ast.AstProject>=try std.json.decode_bytes<java_ast.AstProject>(bytes.view_of())
+        if parsed is .Some(batch){
+            if validate(batch.files) is .Some(why){std.sys.Stdio.eprintln(why);return 1u8}
+            if build(batch.clone()) is .Some(graph){
+                std.sys.Stdio.write_out(std.json.encode(report(graph)))?
+                std.sys.Stdio.write_out("\n")?
+                return 0u8
+            }
+        }else{
+            let sources:Option<Vec<java_ast.SourceFile>>=try std.json.decode_bytes<Vec<java_ast.SourceFile>>(bytes.view_of())
+            if sources is .Some(files){
+                let result=analyze_sources(files)
+                match result{
+                    .Ok(r)=>{std.sys.Stdio.write_out(std.json.encode(r))?;std.sys.Stdio.write_out("\n")?;return 0u8},
+                    .Err(why)=>{std.sys.Stdio.eprintln(why);return 1u8}
+                }
+            }
+        }
+        std.sys.Stdio.eprintln("semantic: invalid AST/source request or graph limit");1u8
+    }catch{_=>{std.sys.Stdio.eprintln("semantic: invalid AST JSON or I/O failure");1u8}}
+}

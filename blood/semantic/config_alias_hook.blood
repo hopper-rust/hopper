@@ -1,0 +1,311 @@
+namespace semantic
+
+// The actual source local, config getter, nested owning field and each
+// option are graph identities. No config-looking name authorizes an erased
+// constructor, receiver, save callback or arbitrary method.
+pub struct ConfigAliasOption{pub field:u64,pub java:str,pub key:str,pub label:str,pub default_value:bool,pub nested:bool}
+pub struct ConfigAliasProof{
+    pub file:str,pub hook:str,pub source:Vec<str>,pub barriers:Vec<str>,
+    pub horizon:Vec<str>,pub sunrise:Vec<str>,pub options:Vec<ConfigAliasOption>,
+    pub root:str,pub statements:u64
+}
+priv struct ConfigAliasFrame{root:u64,inner:u64,ownership:u64,binding:u64,options:Vec<ConfigAliasOption>}
+priv fn ca_import(g:SemanticGraph,file:u64,name:str,full:str)->bool{
+    let count=0u64
+    for i in g.file_infos[file].imports{
+        if i.wildcard{return false}
+        if i.name!=name{continue}
+        if i.static_||i.full!=full{return false};count+=1
+    }
+    count==1u64
+}
+priv fn ca_basename(g:SemanticGraph,c:ClassInfo)->bool{
+    let p=g.files[c.at.file].path.split("/")
+    p.len()!=0&&p[p.len()-1]=="${c.name}.java"
+}
+priv fn ca_compact(g:SemanticGraph,r:Ref)->str{no_space(ast_text(g.files,r))}
+priv fn ca_method(g:SemanticGraph,c:ClassInfo,name:str,ty:str,body:str)->Option<u64>{
+    let result:Option<u64>=.None
+    for mid in c.methods{
+        let m=g.methods[mid]
+        if m.name!=name{continue}
+        if result is .Some(_)||!m.signature_ok||m.kind!="method_declaration"||m.modifiers.len()!=2u64||
+            !m.modifiers.contains("public")||!m.modifiers.contains("static")||m.annotations.len()!=0||
+            m.return_text!=ty||m.params.len()!=0||ca_compact(g,m.body?)!=body{return .None}
+        // Check the actual standard holder receiver and exact config class
+        // literal, not only equal compact spelling/imports. A Java field
+        // named AutoConfig may shadow an imported class in expression scope.
+        let b=m.body?
+        let holders=0u64
+        for n in java_ast.class_all_nodes(g.files[b.file],b.node){
+            let r=Ref{file:b.file,node:n}
+            if ast_kind(g.files,r)!="method_invocation"||named(g,r,"name")!="getConfigHolder"{continue}
+            if !canonical_qualifier(g,object_of(g,r)?,"me.shedaniel.autoconfig.AutoConfig"){return .None}
+            let args=args_of(g,r)
+            if args.len()!=1||!ca_class_literal(g,args[0],c){return .None}
+            holders+=1
+        }
+        if holders!=1{return .None}
+        result=.Some(mid)
+    }
+    result
+}
+priv fn ca_class_literal(g:SemanticGraph,r:Ref,c:ClassInfo)->bool{
+    if ast_kind(g.files,r)!="class_literal"{return false}
+    let children=ast_named(g.files,r)
+    children.len()==1&&resolve_class(g,r.file,context(g,r).class_id,ast_text(g.files,children[0]))==.Some(c.id)
+}
+priv fn ca_static_call(g:SemanticGraph,r:Ref,id:u64)->bool{
+    let call=resolve_call(g,r)
+    call.kind=="method_invocation"&&call.proof=="static method"&&call.receiver_kind=="class"&&call.method==.Some(id)
+}
+priv fn ca_ident(s:str)->bool{
+    if s==""||s.len()>60u64||s.byte(0)<'a'||s.byte(0)>'z'{return false}
+    for i in 0..s.len(){let c=s.byte(i);if !(c>='a'&&c<='z'||c>='A'&&c<='Z'||i>0&&c>='0'&&c<='9'||c=='_'){return false}}
+    true
+}
+priv fn ca_option(g:SemanticGraph,f:FieldInfo,nested:bool)->Option<ConfigAliasOption>{
+    if !f.ty.primitive||f.ty.canonical!="boolean"||f.ty.dimensions!=0||f.modifiers.contains("static")||
+        f.modifiers.contains("final")||f.modifiers.contains("transient")||f.modifiers.contains("volatile")||
+        f.annotations.len()!=0||!ca_ident(f.name){return .None}
+    let value=false
+    if f.initializer is .Some(n){
+        if ast_kind(g.files,n)=="true"{value=true}else if ast_kind(g.files,n)!="false"{return .None}
+    }
+    let key=java_ast.java_snake(f.name)
+    if key==""||key.len()>60{return .None}
+    let label="${std.text.upper(key[..1])}${key[1..]}".replace("_"," ")
+    .Some(ConfigAliasOption{field:f.id,java:"${g.classes[f.owner].name}.${f.name}",key,label,default_value:value,nested})
+}
+priv fn ca_alias(g:SemanticGraph,r:Ref,ctx:ConfigAliasFrame)->bool{
+    ast_kind(g.files,r)=="identifier"&&visible_binding(g,r,ast_text(g.files,r))==.Some(ctx.binding)
+}
+priv fn ca_unwrap(g:SemanticGraph,r:Ref)->Ref{
+    let n=r
+    for _i in 0..16{
+        if ast_kind(g.files,n)!="parenthesized_expression"{break}
+        let kids=ast_named(g.files,n)
+        if kids.len()!=1{break}
+        n=kids[0]
+    }
+    n
+}
+priv fn ca_access(g:SemanticGraph,r:Ref,ctx:ConfigAliasFrame)->Option<ConfigAliasOption>{
+    let n=ca_unwrap(g,r)
+    if ast_kind(g.files,n)!="field_access"{return .None}
+    let field=resolved_field(g,n)?
+    let o=object_of(g,n)?
+    for p in ctx.options{
+        if p.field!=field||!g.fields[field].modifiers.contains("public"){continue}
+        if !p.nested&&ca_alias(g,o,ctx){return .Some(p.clone())}
+        if p.nested&&ast_kind(g.files,o)=="field_access"&&resolved_field(g,o)==.Some(ctx.ownership)&&ca_alias(g,object_of(g,o)?,ctx){return .Some(p.clone())}
+    }
+    .None
+}
+priv fn ca_bool(g:SemanticGraph,r:Ref,ctx:ConfigAliasFrame,allow_literal:bool)->Option<str>{
+    let n=ca_unwrap(g,r)
+    let k=ast_kind(g.files,n)
+    if allow_literal&&one_of(["true","false"],k){return .Some(k)}
+    let negate=false
+    let at=n
+    if k=="unary_expression"&&named(g,n,"operator")=="!"{
+        at=ca_unwrap(g,ast_field(g.files,n,"operand")?)
+        negate=true
+    }
+    let p=ca_access(g,at,ctx)?
+    let prefix=if negate{"!"}else{""}
+    .Some("${prefix}host.setting_bool(\"${p.key}\").unwrap_or(${p.default_value})")
+}
+priv fn ca_write(g:SemanticGraph,s:Ref,ctx:ConfigAliasFrame)->Option<str>{
+    if ast_kind(g.files,s)!="expression_statement"{return .None}
+    let ns=ast_named(g.files,s)
+    if ns.len()!=1||ast_kind(g.files,ns[0])!="assignment_expression"||named(g,ns[0],"operator")!="="{return .None}
+    let p=ca_access(g,ast_field(g.files,ns[0],"left")?,ctx)?
+    let value=ca_bool(g,ast_field(g.files,ns[0],"right")?,ctx,true)?
+    let text=if value=="true"||value=="false"{"\"$value\""}else{"if $value { \"true\" } else { \"false\" }"}
+    .Some("host.set_setting(ID, \"${p.key}\", $text);")
+}
+priv fn ca_inner_getter(g:SemanticGraph,c:ClassInfo,m:MethodInfo)->bool{
+    if m.kind!="method_declaration"||m.params.len()!=0||m.return_type.canonical!="boolean"||!m.return_type.primitive||
+        m.annotations.len()!=0||m.modifiers.len()!=1u64||!m.modifiers.contains("public"){return false}
+    let .Some(b)=m.body else{return false}
+    let stmts=ast_named(g.files,b)
+    if stmts.len()!=1||ast_kind(g.files,stmts[0])!="return_statement"{return false}
+    let ns=ast_named(g.files,stmts[0])
+    if ns.len()!=1{return false}
+    let .Some(fid)=resolved_field(g,ns[0]) else{return false}
+    g.fields[fid].owner==c.id&&ca_option(g,g.fields[fid],true) is .Some(_)
+}
+priv fn ca_root_fields(g:SemanticGraph,root:ClassInfo,inner:ClassInfo,owned:u64)->bool{
+    for id in root.fields{
+        let f=g.fields[id]
+        if f.annotations.len()>0&&!ca_import(g,root.at.file,"ConfigEntry","me.shedaniel.autoconfig.annotation.ConfigEntry"){return false}
+        for a in f.annotations{if !one_of(["ConfigEntry.BoundedDiscrete","ConfigEntry.Gui.Excluded","ConfigEntry.Gui.CollapsibleObject"],a){return false}}
+        if id==owned{continue}
+        if f.ty.class_id==.Some(inner.id){return false}
+        if f.initializer is .Some(n){
+            if f.ty.primitive&&f.ty.dimensions==0&&one_of(["true","false","decimal_integer_literal","decimal_floating_point_literal"],ast_kind(g.files,n)){continue}
+            if f.ty.class_id is .Some(e)&&g.classes[e].kind=="enum_declaration"&&g.classes[e].parent==.Some(root.id){
+                if resolved_field(g,n) is .Some(v)&&g.fields[v].owner==e&&g.fields[v].enum_constant{continue}
+            }
+            return false
+        }
+    }
+    true
+}
+priv fn ca_proof(g:SemanticGraph,root:ClassInfo,route:Route)->Option<ConfigAliasProof>{
+    if root.parent is .Some(_)||root.kind!="class_declaration"||root.open||root.mixin||root.superclass!=""||
+        !root.modifiers.contains("public")||!ca_basename(g,root)||root.interfaces.len()!=1||
+        resolve_type(g,root.at.file,.Some(root.id),root.interfaces[0]).canonical!="me.shedaniel.autoconfig.ConfigData"||
+        !ca_import(g,root.at.file,"ConfigData","me.shedaniel.autoconfig.ConfigData")||
+        !ca_import(g,root.at.file,"AutoConfig","me.shedaniel.autoconfig.AutoConfig")||root.methods.len()!=2{return .None}
+    if root.annotations.len()!=0&&!(root.annotations==["Config"]&&ca_import(g,root.at.file,"Config","me.shedaniel.autoconfig.annotation.Config")){return .None}
+    let holder="AutoConfig.getConfigHolder(${root.name}.class)"
+    let get=ca_method(g,root,"get",root.name,"{return$holder.getConfig();}")?
+    let save=ca_method(g,root,"save","void","{$holder.save();}")?
+    if g.methods[get].return_type.class_id!=.Some(root.id)||!g.methods[save].return_type.primitive||g.methods[save].return_type.canonical!="void"{return .None}
+    let inner:Option<ClassInfo>=.None
+    let owned:Option<u64>=.None
+    for id in root.fields{
+        let f=g.fields[id]
+        if f.ty.class_id is .Some(cid){
+            let c=g.classes[cid]
+            if c.kind=="enum_declaration"{continue}
+            if inner is .Some(_)||c.kind!="class_declaration"||c.parent!=.Some(root.id)||c.at.file!=root.at.file||!c.modifiers.contains("public")||!c.modifiers.contains("static")||
+                c.open||c.mixin||c.interface_||c.superclass!=""||c.interfaces.len()!=0||c.annotations.len()!=0||f.modifiers.contains("static")||
+                f.modifiers.contains("transient")||f.modifiers.contains("volatile")||
+                !(f.annotations.len()==0||f.annotations==["ConfigEntry.Gui.CollapsibleObject"])||
+                !f.modifiers.contains("public")||f.ty.dimensions!=0{return .None}
+            let init=f.initializer?
+            if ast_kind(g.files,init)!="object_creation_expression"||args_of(g,init).len()!=0||
+                resolve_type(g,init.file,.Some(root.id),named(g,init,"type")).class_id!=.Some(cid)||ca_compact(g,init)!="new${c.name}()"{return .None}
+            inner=.Some(c.clone());owned=.Some(id)
+        }
+    }
+    let hud=inner?;let hud_field=owned?
+    if !ca_root_fields(g,root,hud,hud_field){return .None}
+    let opts:Vec<ConfigAliasOption>=[]
+    for id in root.fields{let f=g.fields[id];if ca_option(g,f,false) is .Some(o){opts.push(o)}}
+    for id in hud.fields{opts.push(ca_option(g,g.fields[id],true)?)}
+    if hud.fields.len()==0{return .None}
+    let keys=Set.new<str>()
+    for p in opts{if keys.contains(p.key){return .None};keys.insert(p.key.clone())}
+    for mid in hud.methods{if !ca_inner_getter(g,hud,g.methods[mid]){return .None}}
+    for r in ast_named(g.files,hud.body){if !one_of(["field_declaration","method_declaration","line_comment","block_comment"],ast_kind(g.files,r)){return .None}}
+    for r in ast_named(g.files,root.body){if !one_of(["field_declaration","method_declaration","class_declaration","enum_declaration","line_comment","block_comment"],ast_kind(g.files,r)){return .None}}
+    let oid=context(g,route.node).class_id?
+    let owner=g.classes[oid]
+    if owner.id==root.id||owner.at.file==root.at.file||owner.parent is .Some(_)||owner.kind!="class_declaration"||owner.open||owner.mixin||owner.superclass!=""||
+        owner.methods.len()!=1||owner.annotations.len()!=0||owner.interfaces.len()!=1||
+        resolve_type(g,owner.at.file,.Some(owner.id),owner.interfaces[0]).canonical!="net.fabricmc.api.ClientModInitializer"{return .None}
+    let m=g.methods[owner.methods[0]]
+    if m.name!="onInitializeClient"||m.return_text!="void"||m.params.len()!=0||!m.modifiers.contains("public")||m.modifiers.contains("static")||
+        m.modifiers.contains("synchronized")||!scalar_override(g,m){return .None}
+    let b=m.body?
+    let stmts=ast_named(g.files,b)
+    if stmts.len()!=2||ast_parent(g.files,route.node)!=.Some(stmts[1])||ast_kind(g.files,stmts[0])!="expression_statement"{return .None}
+    let reg=ast_named(g.files,stmts[0])
+    if reg.len()!=1||ast_kind(g.files,reg[0])!="method_invocation"||named(g,reg[0],"name")!="register"||
+        !canonical_qualifier(g,object_of(g,reg[0])?,"me.shedaniel.autoconfig.AutoConfig")||
+        !ca_import(g,b.file,"AutoConfig","me.shedaniel.autoconfig.AutoConfig")||
+        !ca_import(g,b.file,"GsonConfigSerializer","me.shedaniel.autoconfig.serializer.GsonConfigSerializer"){return .None}
+    let args=args_of(g,reg[0])
+    if args.len()!=2||!ca_class_literal(g,args[0],root)||ca_compact(g,args[1])!="GsonConfigSerializer::new"{return .None}
+    for r in ast_named(g.files,owner.body){if !one_of(["field_declaration","method_declaration","line_comment","block_comment"],ast_kind(g.files,r)){return .None}}
+    for id in owner.fields{
+        let f=g.fields[id]
+        if !f.modifiers.contains("static")||f.annotations.len()!=0||f.modifiers.contains("volatile"){return .None}
+        if f.initializer is .Some(n)&&ast_kind(g.files,n)!="null_literal"{return .None}
+    }
+    // Exactly the two top-level classes and the single owned nested
+    // config object; enum options are inert simple source declarations.
+    for c in g.classes{
+        if c.id==root.id||c.id==hud.id||c.id==owner.id{continue}
+        if c.parent!=.Some(root.id)||c.kind!="enum_declaration"||c.open||c.interfaces.len()!=0||c.methods.len()!=0||c.annotations.len()!=0{return .None}
+        for fid in c.fields{if !g.fields[fid].enum_constant{return .None}}
+        for r in ast_named(g.files,c.body){
+            let k=ast_kind(g.files,r)
+            if k=="enum_constant"{
+                if ast_field(g.files,r,"arguments") is .Some(_)||ast_named(g.files,r).len()!=1{return .None}
+            }else if k=="enum_body_declarations"{
+                if ast_named(g.files,r).len()!=0{return .None}
+            }else if k!="line_comment"&&k!="block_comment"{return .None}
+        }
+    }
+    let cb=lambda_listener(g,route)?
+    if ast_kind(g.files,cb.body)!="block"{return .None}
+    let children=ast_named(g.files,cb.body)
+    if children.len()<3||children.len()>32||ast_kind(g.files,children[0])!="local_variable_declaration"{return .None}
+    let first=children[0]
+    let all=ast_named(g.files,first)
+    let decl:Option<Ref>=.None
+    for n in all{
+        if ast_kind(g.files,n)=="variable_declarator"{if decl is .Some(_){return .None};decl=.Some(n)}
+    }
+    let d=decl?
+    let binding:Option<u64>=.None
+    for v in g.bindings{if v.at==d&&v.kind=="local"&&v.ty.class_id==.Some(root.id){binding=.Some(v.id);break}}
+    let alias=binding?
+    if !ca_static_call(g,ast_field(g.files,d,"value")?,get){return .None}
+    // No other source use of the owner/nested instance can be erased. The
+    // only allowed non-hook uses are the verified trivial nested getters.
+    for u in collect_field_uses(g){
+        let fid=g.fields[u.field]
+        if fid.owner==owner.id{return .None}
+        if fid.owner!=root.id&&fid.owner!=hud.id{continue}
+        if node_inside(g,u.at,cb.body){continue}
+        if fid.owner==hud.id&&u.caller is .Some(id)&&hud.methods.contains(id){continue}
+        return .None
+    }
+    // All additional calls to the config methods or allocations of Hud
+    // would create another identity or observable save/get effect.
+    for call in collect_calls(g){
+        if call.method==.Some(get)||call.method==.Some(save){
+            if !node_inside(g,call.at,cb.body){return .None}
+        }
+        if call.kind=="object_creation_expression"&&call.constructor_class==.Some(hud.id)&&g.fields[hud_field].initializer!=.Some(call.at){return .None}
+    }
+    let ctx=ConfigAliasFrame{root:root.id,inner:hud.id,ownership:hud_field,binding:alias,options:opts.clone()}
+    let horizon:Vec<str>=[];let sunrise:Vec<str>=[];let source:Vec<str>=[];let barriers:Vec<str>=[]
+    let count=1u64;let writes=0u64;let unconditional_write=false
+    source.push(ast_text(g.files,first))
+    for i in 1..children.len(){
+        let s=children[i]
+        source.push(ast_text(g.files,s))
+        for line in prefix_todo(ast_text(g.files,s)){sunrise.push(line.clone())}
+        if i+1==children.len(){
+            let nodes=ast_named(g.files,s)
+            if ast_kind(g.files,s)!="expression_statement"||nodes.len()!=1||!ca_static_call(g,nodes[0],save)||writes==0||!unconditional_write{return .None}
+            count+=1;continue
+        }
+        if ast_kind(g.files,s)=="if_statement"{
+            if ast_field(g.files,s,"alternative") is .Some(_){return .None}
+            let cond=ca_bool(g,ast_field(g.files,s,"condition")?,ctx,false)?
+            let body=ast_field(g.files,s,"consequence")?
+            let ss:Vec<Ref>=if ast_kind(g.files,body)=="block"{ast_named(g.files,body)}else{[body]}
+            if ss.len()!=1{return .None}
+            let line=ca_write(g,ss[0],ctx)?
+            horizon.push("if $cond {");horizon.push("    $line");horizon.push("}")
+            barriers.push(no_space(std.text.join(source,"")))
+            count+=2;writes+=1
+        }else{horizon.push(ca_write(g,s,ctx)?);count+=1;writes+=1;unconditional_write=true}
+    }
+    .Some(ConfigAliasProof{file:g.files[cb.body.file].path.clone(),hook:route.hook.clone(),source,barriers,horizon,sunrise,options:opts,root:root.name.clone(),statements:count})
+}
+pub fn config_alias_proofs(g:SemanticGraph)->Vec<ConfigAliasProof>{
+    let out:Vec<ConfigAliasProof>=[]
+    if !g.complete_sources||g.files.len()!=2u64||g.classes.len()<3u64||g.classes.len()>5u64{return out}
+    // Resolve only explicitly supplied standard APIs. User-defined
+    // lookalike config libraries and callbacks are not erased.
+    for c in g.classes{if one_of(["AutoConfig","ConfigData","ConfigEntry","Config","GsonConfigSerializer","ClientTickEvents"],c.name){return out}}
+    for f in 0..g.files.len(){
+        for n in 0..g.files[f].nodes.len(){
+            let r=Ref{file:f,node:n}
+            if registry_kind(g,r)!="tick"{continue}
+            let .Some(route)=route_of(g,r,"tick") else{continue}
+            if ast_kind(g.files,route.listener)!="lambda_expression"{continue}
+            for c in g.classes{if ca_proof(g,c,route) is .Some(p){out.push(p)}}
+        }
+    }
+    out
+}

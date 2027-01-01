@@ -1,0 +1,121 @@
+namespace converter
+priv fn own_main(code:str,members:str="",imports_extra:str="")->JavaFile{
+    JavaFile{path:"Main.java",text:"package demo; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; $imports_extra class Main { $members void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{ $code });}}"}
+}
+test "private state survives unrelated supplied Java classes" {
+    let c=convert([own_main("n++;","private static int n;"),JavaFile{path:"Other.java",text:"package demo; class Other {int n; void f(){n=4;}}"}])
+    assert c.variables.len()==1
+    assert tick_lines(c)==["N.fetch_add(1, Relaxed);"]
+}
+test "one shared state is declared once across converted tick hooks" {
+    let c=convert([JavaFile{path:"Main.java",text:r#"package demo; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+class Main {
+ private static int n;
+ void init(){
+   ClientTickEvents.START_CLIENT_TICK.register(c->{n++;});
+   ClientTickEvents.END_CLIENT_TICK.register(c->{if(n>3)n=0;});
+ }
+}"#}])
+    assert c.variables.len()==1
+    assert (c.hooks.get_cloned("client_tick_pre")??[])[0].lines==["N.fetch_add(1, Relaxed);"]
+    assert tick_lines(c)==["if N.load(Relaxed) > 3 {","    N.store(0, Relaxed);","}"]
+}
+test "known package static qualified and explicitly imported references" {
+    let state=JavaFile{path:"State.java",text:"package demo; class State {static int ticks; static final int LIMIT=20*60;}"}
+    let c=convert([own_main("State.ticks++; if(State.ticks>State.LIMIT)State.ticks=0;"),state.clone()])
+    assert c.variables.len()==1
+    assert tick_lines(c)==["TICKS.fetch_add(1, Relaxed);","if TICKS.load(Relaxed) > (20 * 60) {","    TICKS.store(0, Relaxed);","}"]
+    let d=convert([own_main("ticks++; if(ticks>LIMIT)ticks=0;","","import static demo.State.ticks; import static demo.State.LIMIT;"),state])
+    assert d.variables.len()==1
+    assert tick_lines(d)==tick_lines(c)
+}
+test "cross-package public final exact constant may be inlined" {
+    let c=convert([own_main("n=Limits.LIMIT;","private static int n;","import config.Limits;"),JavaFile{path:"Limits.java",text:"package config; public class Limits {public static final int LIMIT=20*60;}"}])
+    assert c.variables.len()==1
+    assert tick_lines(c)==["N.store((20 * 60), Relaxed);"]
+}
+test "external assignment and static wildcard defeat state ownership" {
+    let state=JavaFile{path:"State.java",text:"package demo; class State {static int ticks;}"}
+    for other in [
+      "package demo; class Other {void reset(){State.ticks=0;}}",
+      "package demo; import static demo.State.ticks; class Other {void reset(){ticks=0;}}",
+      "package demo; import static demo.State.*; class Other {void reset(){ticks=0;}}",
+      "package demo; class Other {void reset(State value){value.ticks=0;}}"
+    ]{
+        let c=convert([own_main("State.ticks++;"),state.clone(),JavaFile{path:"Other.java",text:other.clone()}])
+        assert c.variables.len()==0&&c.converted==0
+    }
+}
+test "cross-hook partial state transaction rolls back all writes" {
+    let c=convert([JavaFile{path:"Main.java",text:r#"import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+class Main { static int n; void init(){
+ ClientTickEvents.START_CLIENT_TICK.register(c->{n++;});
+ ClientTickEvents.END_CLIENT_TICK.register(c->{n++;other.run(()->n=1);});
+}}"#}])
+    assert c.variables.len()==0 && c.converted==0
+    assert (c.hooks.get_cloned("client_tick_pre")??[])[0].lines[0].starts_with("// TODO")
+}
+test "singleton Fabric initializer admits private instance primitive but not constructed instance" {
+    let source="import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; class Main implements ClientModInitializer {private long last=-1L; static int ticks; void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{ticks++; this.last=ticks;});}}"
+    let c=convert([JavaFile{path:"Main.java",text:source.clone()}])
+    assert c.variables.len()==2
+    assert c.variables[0].0=="LAST"&&c.variables[0].1.contains("AtomicI64::new(-1)")
+    let other=JavaFile{path:"Other.java",text:"class Other {Object o=new Main();}"}
+    let d=convert([JavaFile{path:"Main.java",text:source},other])
+    assert d.variables.len()==0
+}
+test "field names are prefixed on collision and reserved ID" {
+    let a=JavaFile{path:"A.java",text:"package demo; class A {static int n;}"}
+    let b=JavaFile{path:"B.java",text:"package demo; class B {static int n;}"}
+    let c=convert([own_main("A.n++; B.n++; ID++;","private static int ID;"),a,b])
+    assert c.variables.len()==3
+    assert tick_lines(c)==["A_N.fetch_add(1, Relaxed);","B_N.fetch_add(1, Relaxed);","MAIN_ID.fetch_add(1, Relaxed);"]
+}
+test "logger class literal not reflection but real introspection remains unported" {
+    let a=convert([own_main("n++;","static int n; static final Logger LOG=LoggerFactory.getLogger(Main.class);")])
+    assert a.variables.len()==1 && a.converted==1
+    let b=convert([own_main("n++;","static int n;"),JavaFile{path:"Other.java",text:"class Other {void f(){Main.class.getDeclaredFields();}}"}])
+    assert b.variables.len()==0
+}
+test "never executed state write does not create declaration" {
+    let c=convert([own_main("if(c==null)n++;","static int n;")])
+    assert c.variables.len()==0
+}
+test "source resource selection keeps exact text and version/loader chosen logical path" {
+    let source:Vec<SourceFragment>=[
+      SourceFragment{path:"src/main/resources/assets/test/lang/en_us.json",text:"{\"hello\":\"base\"}\n"},
+      SourceFragment{path:"versions/26.4/src/main/resources/assets/test/lang/en_us.json",text:"{ \"hello\": \"new\" }\r\n"},
+      SourceFragment{path:"versions/26.3/src/main/resources/assets/test/lang/en_us.json",text:"old"},
+      SourceFragment{path:"fabric/src/main/resources/test.properties",text:"x=1\ny=2\n"},
+      SourceFragment{path:"neoforge/src/main/resources/test.properties",text:"x=3\n"},
+      SourceFragment{path:"src/main/resources/../escape.json",text:"bad"},
+      SourceFragment{path:"src/main/resources/CON.json",text:"bad"},
+      SourceFragment{path:"src/main/resources/raw.png",text:"not a text fragment"}
+    ]
+    let result=select_fragments(source,"26.4","fabric")
+    assert result.len()==2
+    assert result[0].source_path=="versions/26.4/src/main/resources/assets/test/lang/en_us.json"
+    assert result[0].path=="assets/test/lang/en_us.json"&&result[0].text=="{ \"hello\": \"new\" }\r\n"
+    assert result[1].text=="x=1\ny=2\n"
+}
+test "resource request requires explicit game and loader" {
+    assert request_files(r#"{"files":[],"resources":[{"path":"src/main/resources/a.json","text":"{}"}]}"#) is .None
+    let result=request_files(r#"{"files":[],"game":"26.4","loader":"fabric","resources":[{"path":"src/main/resources/a.json","text":"{}\n"}]}"#)
+    assert result is .Some(_)
+    if result is .Some(r){assert r.selected_resources.len()==1&&r.selected_resources[0].text=="{}\n"}
+}
+test "version span tie chooses greatest from when no span holds" {
+    let paths=["versions/26.1-26.3/src/main/java/demo/A.java","versions/26.2-26.3/src/main/java/demo/A.java"]
+    let files:Vec<JavaFile>=[]
+    for path in paths{files.push(JavaFile{path:path.clone(),text:"package demo; class A {}"})}
+    let selected=one_of_each(files,"26.4","fabric")
+    assert selected.len()==1&&selected[0].path==paths[1]
+}
+test "type-qualified state refuses lexical receiver shadowing" {
+    let c=convert([
+        own_main("Other State=other(); State.ticks++;"),
+        JavaFile{path:"State.java",text:"package demo; class State {static int ticks;}"},
+        JavaFile{path:"Other.java",text:"package demo; class Other {int ticks;}"}
+    ])
+    assert c.variables.len()==0&&c.converted==0
+}

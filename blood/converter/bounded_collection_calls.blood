@@ -1,0 +1,238 @@
+namespace converter
+
+// Each accepted callback occurrence has its own source-ordered proof and exact
+// rendering. No lookup is inferred from the final collection contents.
+priv struct CollectionCall { at:u64, end:u64, kind:str, code:str }
+priv struct CollectionCallShape { method:str, args:Vec<Range>, next_at:u64 }
+priv fn bounded_collection_shape(ts:Vec<Token>,a:u64,limit:u64,f:CollectionLocal)->Option<CollectionCallShape>{
+    if a+4u64>=limit||t(ts,a)!=f.java||t(ts,a+1u64)!="."||t(ts,a+3u64)!="("{return .None}
+    let close=ts[a+3u64].pair
+    if close<a+4u64||close>=limit{return .None}
+    .Some(CollectionCallShape{method:t(ts,a+2u64),args:split_args(ts,a+4u64,close),next_at:close+1u64})
+}
+priv fn bounded_collection_new_decl(ts:Vec<Token>,a:u64,b:u64,imp:std.BTreeMap<str,str>)->Option<CollectionLocal>{
+    let ty=t(ts,a)
+    let list=ty=="List"||ty=="ArrayList"
+    let map=ty=="Map"||ty=="HashMap"
+    let set=ty=="Set"||ty=="HashSet"
+    if !list&&!map&&!set{return .None}
+    let ctor=if list{"ArrayList"}else if map{"HashMap"}else{"HashSet"}
+    if !collection_exact_import(ts,ty,"java.util.$ty")||ty!=ctor&&!collection_exact_import(ts,ctor,"java.util.$ctor"){return .None}
+    if (imp.get_cloned("String")??"java.lang.String")!="java.lang.String"||(imp.get_cloned("Integer")??"java.lang.Integer")!="java.lang.Integer"{return .None}
+    let kind="";let name_at=a+4u64
+    if list||set{
+        if t(ts,a+1u64)!="<"||t(ts,a+3u64)!=">"{return .None}
+        kind=if t(ts,a+2u64)=="String"{if list{"string_list"}else{"string_set"}}else if list&&t(ts,a+2u64)=="Integer"{"int_list"}else{""}
+    }else{
+        if compact(ts,a+1u64,a+4u64)!="<String,"||t(ts,a+5u64)!=">"{return .None}
+        kind=if t(ts,a+4u64)=="Integer"{"int_map"}else if t(ts,a+4u64)=="String"{"string_map"}else{""}
+        name_at=a+6u64
+    }
+    if kind==""||!ident(t(ts,name_at))||compact(ts,name_at+1u64,b)!="=new$ctor<>()"{return .None}
+    let name=t(ts,name_at)
+    .Some(CollectionLocal{java:name.clone(),rust:variable(name),kind,decl:Range{a,b},name_at})
+}
+priv fn bounded_collection_standard_names(ts:Vec<Token>)->bool{
+    let names:Vec<str>=["List","ArrayList","Map","HashMap","Set","HashSet","String","Integer"]
+    for i in 0u64..ts.len(){
+        let v=t(ts,i)
+        if v=="class"||v=="interface"||v=="record"||v=="enum"{
+            if names.contains(t(ts,i+1u64)){return false}
+            // An enclosing type parameter can hide the implicit java.lang or
+            // explicitly imported types even when no class has that name.
+            if t(ts,i+2u64)=="<"{
+                let j=i+3u64
+                while j<ts.len()&&t(ts,j)!="{"&&t(ts,j)!=">"{
+                    if names.contains(t(ts,j)){return false}
+                    j+=1u64
+                }
+            }
+        }
+        if i>0u64&&v=="<"&&(t(ts,i-1u64)=="static"||t(ts,i-1u64)=="public"||t(ts,i-1u64)=="private"||t(ts,i-1u64)=="protected"||t(ts,i-1u64)=="{"||t(ts,i-1u64)==";"||t(ts,i-1u64)=="}"){
+            let j=i+1u64
+            while j<ts.len()&&t(ts,j)!="{"&&t(ts,j)!=">"&&j<i+32u64{
+                if names.contains(t(ts,j)){return false}
+                j+=1u64
+            }
+        }
+    }
+    true
+}
+priv fn bounded_list_index(ts:Vec<Token>,r:Range,f:CollectionLocal,allow_end:bool=false)->Option<str>{
+    if decimal_integer(ts,r) is .Some(n){
+        if n.kind!="int"||n.value<0i64||n.value.to_u64()>f.length||!allow_end&&n.value.to_u64()==f.length{return .None}
+        return .Some(n.text.clone())
+    }
+    // Original Names.last(): all.get(all.size() - 1). No empty list and no
+    // arbitrary dynamic index. The length here is proved at this exact use.
+    if !allow_end&&f.length>0u64&&compact(ts,r.a,r.b)=="${f.java}.size()-1"{return .Some("${f.length-1u64}")}
+    .None
+}
+priv fn bounded_collection_read(ts:Vec<Token>,a:u64,limit:u64,f:CollectionLocal,keys:Vec<str>)->Option<CollectionCall>{
+    let call=bounded_collection_shape(ts,a,limit,f)?;let args=call.args;let method=call.method;let rust=f.rust
+    let k=f.kind
+    if args.len()==0u64&&method=="size"{return .Some(CollectionCall{at:a,end:call.next_at,kind:"int",code:"($rust.len() as i32)"})}
+    if args.len()==0u64&&method=="isEmpty"{return .Some(CollectionCall{at:a,end:call.next_at,kind:"boolean",code:"$rust.is_empty()"})}
+    if k=="string_list"||k=="int_list"{
+        if method=="get"&&args.len()==1u64{
+            let index=bounded_list_index(ts,args[0],f)?
+            let code="$rust[$index]"
+            return .Some(CollectionCall{at:a,end:call.next_at,kind:if k=="int_list"{"boxed_int"}else{"String"},code:if k=="int_list"{code}else{"$code.clone()"}})
+        }
+        if method=="contains"&&args.len()==1u64{
+            let value=if k=="string_list"{literal(ts,args[0])?}else{let n=decimal_integer(ts,args[0])?;if n.kind!="int"{return .None};n.text.clone()}
+            let code=if k=="string_list"{"$rust.iter().any(|v| v == $value)"}else{"$rust.contains(&$value)"}
+            return .Some(CollectionCall{at:a,end:call.next_at,kind:"boolean",code})
+        }
+    }
+    if k=="string_set"&&method=="contains"&&args.len()==1u64{
+        let key=literal(ts,args[0])?
+        return .Some(CollectionCall{at:a,end:call.next_at,kind:"boolean",code:"$rust.contains($key)"})
+    }
+    if k=="int_map"||k=="string_map"{
+        if method=="containsKey"&&args.len()==1u64{
+            let key=literal(ts,args[0])?
+            return .Some(CollectionCall{at:a,end:call.next_at,kind:"boolean",code:"$rust.contains_key($key)"})
+        }
+        if method=="get"&&args.len()==1u64{
+            let key=literal(ts,args[0])?
+            if !keys.contains(key){
+                if k!="string_map"{return .None}
+                // A missing String key has an explicit nullable result, never
+                // a fabricated non-null String or indexing panic. Only a
+                // source-certified direct String initializer may consume it.
+                return .Some(CollectionCall{at:a,end:call.next_at,kind:"NullableString",code:"$rust.get($key).cloned()"})
+            }
+            let code=if k=="int_map"{"$rust[$key]"}else{"$rust[$key].clone()"}
+            return .Some(CollectionCall{at:a,end:call.next_at,kind:if k=="int_map"{"boxed_int"}else{"String"},code})
+        }
+        if method=="getOrDefault"&&args.len()==2u64{
+            let key=literal(ts,args[0])?
+            // The Java fallback is eager. Only a closed, total literal (no
+            // evaluation effect and no possible null) is admitted here.
+            let value=if k=="int_map"{let n=decimal_integer(ts,args[1])?;if n.kind!="int"{return .None};n.text.clone()}else{"${literal(ts,args[1])?}.to_string()"}
+            let copy=if k=="int_map"{"copied"}else{"cloned"}
+            return .Some(CollectionCall{at:a,end:call.next_at,kind:if k=="int_map"{"boxed_int"}else{"String"},code:"$rust.get($key).$copy().unwrap_or($value)"})
+        }
+    }
+    .None
+}
+// A direct mutation value is a closed literal, or a same-owner total read.
+// Integer arithmetic is wrapping with precise Java precedence.
+priv fn bounded_collection_value(ts:Vec<Token>,r:Range,f:CollectionLocal,keys:Vec<str>,int_value:bool,depth:u64=0u64)->Option<str>{
+    if r.a>=r.b||r.b-r.a>64u64||depth>12u64{return .None}
+    if int_value{
+        if decimal_integer(ts,r) is .Some(n){if n.kind=="int"{return .Some(n.text.clone())}}
+        for level in [5u64,6u64]{
+            if hsplit(ts,r,level) is .Some((at,op,n)){
+                if op!="+"&&op!="-"&&op!="*"{return .None}
+                let x=bounded_collection_value(ts,Range{a:r.a,b:at},f,keys,true,depth+1u64)?
+                let y=bounded_collection_value(ts,Range{a:at+n,b:r.b},f,keys,true,depth+1u64)?
+                let name=if op=="+"{"wrapping_add"}else if op=="-"{"wrapping_sub"}else{"wrapping_mul"}
+                return .Some("i32::$name($x, $y)")
+            }
+        }
+        if t(ts,r.a)=="("&&ts[r.a].pair==r.b-1u64{return bounded_collection_value(ts,Range{a:r.a+1u64,b:r.b-1u64},f,keys,true,depth+1u64)}
+    }else if literal(ts,r) is .Some(s){return .Some("$s.to_string()")}
+    let read=bounded_collection_read(ts,r.a,r.b,f,keys)?
+    if read.end!=r.b||int_value&&read.kind!="int"&&read.kind!="boxed_int"||!int_value&&read.kind!="String"{return .None}
+    .Some(read.code.clone())
+}
+priv struct CollectionMutation { code:str, length:u64, keys:Vec<str> }
+priv fn bounded_collection_mutation(ts:Vec<Token>,a:u64,b:u64,f:CollectionLocal,keys:Vec<str>)->Option<CollectionMutation>{
+    let call=bounded_collection_shape(ts,a,b,f)?;let args=call.args;let method=call.method;let rust=f.rust;let kind=f.kind
+    if call.next_at!=b{return .None}
+    let next=CollectionMutation{code:"",length:f.length,keys:keys.clone()}
+    if method=="clear"&&args.len()==0u64{next.code="$rust.clear();";next.length=0u64;next.keys=[];return .Some(next)}
+    if kind=="string_list"||kind=="int_list"{
+        let int_value=kind=="int_list"
+        if method=="add"&&args.len()==1u64&&f.length<4096u64{
+            let value=bounded_collection_value(ts,args[0],f,keys,int_value)?
+            next.code="$rust.push($value);";next.length+=1u64;return .Some(next)
+        }
+        if method=="set"&&args.len()==2u64{
+            let index=bounded_list_index(ts,args[0],f)?;let value=bounded_collection_value(ts,args[1],f,keys,int_value)?
+            // Rust evaluates the assignment RHS before the place. Both are
+            // closed total reads (no side effects), so this is equivalent.
+            next.code="$rust[$index] = $value;";return .Some(next)
+        }
+        // Both overload families are distinct: literal int selects positional
+        // remove, not remove(Object). Insertion at length is valid.
+        if method=="add"&&args.len()==2u64&&f.length<4096u64{
+            let index=bounded_list_index(ts,args[0],f,true)?;let value=bounded_collection_value(ts,args[1],f,keys,int_value)?
+            next.code="$rust.insert($index, $value);";next.length+=1u64;return .Some(next)
+        }
+        if method=="remove"&&args.len()==1u64{
+            let index=bounded_list_index(ts,args[0],f)?;next.code="$rust.remove($index);";next.length-=1u64;return .Some(next)
+        }
+    }
+    if kind=="string_set"&&(method=="add"||method=="remove")&&args.len()==1u64{
+        let key=literal(ts,args[0])?
+        next.code=if method=="add"{"$rust.insert($key.to_string());"}else{"$rust.remove($key);"}
+        return .Some(next)
+    }
+    if kind=="int_map"||kind=="string_map"{
+        if method=="put"&&args.len()==2u64{
+            let key=literal(ts,args[0])?;let value=bounded_collection_value(ts,args[1],f,keys,kind=="int_map")?
+            if !next.keys.contains(key){if next.keys.len()>=4096u64{return .None};next.keys.push(key.clone())}
+            next.code="$rust.insert($key.to_string(), $value);";return .Some(next)
+        }
+        if method=="remove"&&args.len()==1u64{
+            let key=literal(ts,args[0])?;let keep:Vec<str>=[]
+            for existing in next.keys{if existing!=key{keep.push(existing.clone())}}
+            next.keys=keep;next.code="$rust.remove($key);";return .Some(next)
+        }
+    }
+    .None
+}
+// Boxed Integer identity is observable in Java. Only an explicit int local
+// initialized by exactly this call proves immediate unboxing (mutation values
+// above are likewise known closed and same-width). No arbitrary Integer local,
+// comparison between boxed references or unknown argument is accepted.
+priv fn bounded_unboxing(ts:Vec<Token>,a:u64,b:u64,call:CollectionCall)->bool{
+    t(ts,a)=="int"&&ident(t(ts,a+1u64))&&t(ts,a+2u64)=="="&&call.at==a+3u64&&call.end==b-1u64&&t(ts,b-1u64)==";"
+}
+priv fn bounded_collection_plan(ts:Vec<Token>,l:Listener,f:CollectionLocal)->Option<CollectionLocal>{
+    if f.kind=="int_array"||!bounded_collection_standard_names(ts)||l.b-l.a>4096u64{return .None}
+    let out=f.clone();let keys:Vec<str>=[];let level=ts[l.a].braces
+    for i in l.a..f.decl.b+1u64{if t(ts,i)==f.java&&i!=f.name_at{return .None}}
+    let at=f.decl.b+1u64
+    while at<l.b{
+        let end=stmt_end(ts,at,l.b,0u64)
+        if end<=at||end>l.b{return .None}
+        let mentions=false;let delayed=false
+        for i in at..end{
+            if t(ts,i)==f.java{mentions=true}
+            if t(ts,i)=="->"||t(ts,i)=="::"||t(ts,i)=="synchronized"{delayed=true}
+        }
+        if mentions{
+            if delayed{return .None}
+            if t(ts,at)==f.java&&ts[at].braces==level&&t(ts,end-1u64)==";"{
+                if bounded_collection_mutation(ts,at,end-1u64,out,keys) is .Some(m){
+                    out.mutable_value=true;out.length=m.length;keys=m.keys.clone()
+                    out.calls.push(CollectionCall{at,end:end-1u64,kind:"stmt",code:m.code.clone()});at=end;continue
+                }
+            }
+            let i=at
+            while i<end{
+                if t(ts,i)!=f.java{i+=1u64;continue}
+                if ts[i].braces!=level||t(ts,i-1u64)=="."||ident(t(ts,i-1u64)){return .None}
+                let call=bounded_collection_read(ts,i,end,out,keys)?
+                if call.kind=="boxed_int"&&!bounded_unboxing(ts,at,end,call){return .None}
+                if call.kind=="NullableString"&&!(t(ts,at)=="String"&&ident(t(ts,at+1u64))&&t(ts,at+2u64)=="="&&call.at==at+3u64&&call.end==end-1u64&&t(ts,end-1u64)==";"){return .None}
+                // A boxed call is safe as a scalar only after the proven
+                // unboxing check; it must not masquerade as a reference.
+                if call.kind=="boxed_int"{call.kind="int"}
+                out.calls.push(call.clone());i=call.end
+            }
+        }
+        if out.calls.len()>128u64{return .None}
+        at=end
+    }
+    if out.calls.len()==0u64{return .None}
+    .Some(out)
+}
+priv fn bounded_collection_call(f:CollectionLocal,r:Range,kind:str)->Option<str>{
+    for c in f.calls{if c.at==r.a&&c.end==r.b&&c.kind==kind{return .Some(c.code.clone())}}
+    .None
+}

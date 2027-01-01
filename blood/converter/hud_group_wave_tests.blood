@@ -1,0 +1,76 @@
+namespace converter
+
+priv fn hud_group_makes(h:str)->u64 {h.split("classes::Graphics::new(").len()-1u64}
+test "HUD group wave actual adjacent blocks merge and lexical declarations separate groups"{
+    let src=drawing_fixture("graphics.horizontalLine(0,10,5,-1); graphics.verticalLine(5,0,10,-1); int gap=2; graphics.outline(gap,0,10,10,-1); graphics.horizontalLine(0,gap,0,-1);")
+    let c=convert([JavaFile{path:"Test.java",text:src}])
+    assert c.converted==5u64&&c.statements==5u64
+    let h=draw_hook(c)
+    assert hud_group_makes(h)==2u64
+    assert h.contains("    graphics.horizontal_line(0, 10, 5, -1);\n    graphics.vertical_line(5, 0, 10, -1);\n}\nlet gap: i32 = 2;\n{")
+    assert h.contains("graphics.outline(gap, 0, 10, 10, -1);\n    graphics.horizontal_line(0, gap, 0, -1);")
+}
+test "HUD group wave standalone size locals and dependent unused locals return to Java"{
+    let src=drawing_fixture("int unusedWidth=graphics.guiWidth(); int unusedCopy=unusedWidth; int width=graphics.guiWidth(); graphics.outline(0,0,width,3,-1);")
+    let c=convert([JavaFile{path:"Test.java",text:src}])
+    assert c.statements==4u64&&c.converted==2u64
+    let h=draw_hook(c)
+    assert h.contains("// TODO (Java): int unusedWidth=graphics.guiWidth();")&&h.contains("// TODO (Java): int unusedCopy=unusedWidth;")
+    assert h.contains("let width: i32 = {\n    let graphics = &mut classes::Graphics::new(event.draw, host);\n    graphics.gui_width()\n};")
+    assert hud_group_makes(h)==2u64&&h.contains("graphics.outline(0, 0, width, 3, -1);")
+}
+test "HUD group wave helper getter args hoisted before shared borrow in left-to-right order"{
+    let src=drawing_fixture(r#"Panel.draw(graphics, MC.font, graphics.guiWidth()); Panel.draw(graphics, MC.font, MC.font.width("a"));"#)
+    let c=convert([JavaFile{path:"Test.java",text:src}])
+    assert c.converted==2u64&&c.statements==2u64
+    let h=draw_hook(c)
+    assert hud_group_makes(h)==1u64
+    assert h.contains("let __hopper_hud_arg_2 = graphics.gui_width(); classes::test::Panel::draw(graphics, classes::Font, __hopper_hud_arg_2);")
+    assert h.contains("let __hopper_hud_arg_2 = graphics.width(&mod_api::Text::literal(\"a\"));")
+}
+test "HUD group wave typed helper apart hoists earlier argument before later draw read"{
+    let src=drawing_fixture("Panel.draw(graphics, MC.font, 3);").replace("static void draw(GuiGraphicsExtractor g, Font font, int x) { g.fill(x, 0, x + 5, 9, -1); g.text(font, \"a\", x, 0, -1); }",
+      "static void stroke(GuiGraphicsExtractor g, Font font, int x, int y) { g.fill(x,y,x+5,y+5,-1); } static void draw(GuiGraphicsExtractor g, Font font, int x) { stroke(g,font,font.width(\"a\"),g.guiHeight()); }")
+    let c=convert([JavaFile{path:"Test.java",text:src}])
+    assert c.converted==1u64&&c.classes.methods>=2u64
+    let (_,cl)=c.classes.files[0]
+    assert cl.contains("let __hopper_hud_arg_2 = g.width(&mod_api::Text::literal(\"a\")); let __hopper_hud_arg_3 = g.gui_height(); Self::stroke(g, font, __hopper_hud_arg_2, __hopper_hud_arg_3);")
+}
+test "HUD group wave scope unknown helper and temporary collision roll back"{
+    for body in [
+        "Panel.draw(graphics, MC.font, unknown()); graphics.outline(0,0,3,3,-1);",
+        "graphics.horizontalLine(0, unknown(), 3, -1); graphics.fill(0,0,3,3,-1);",
+        "int __hopper_hud_arg_2=1; Panel.draw(graphics, MC.font, graphics.guiWidth());",
+        "Panel.draw(graphics, MC.font, MC.font.width(unknown()));",
+        "graphics.enableScissor(0,0,3,3); Panel.draw(graphics, MC.font, graphics.guiWidth());"
+    ]{
+        let c=convert([JavaFile{path:"Test.java",text:drawing_fixture(body)}])
+        assert c.converted==0u64&&draw_hook(c).contains("TODO")&&!draw_hook(c).contains("classes::Graphics::new")
+    }
+}
+test "HUD group wave tidy ignores own initializer and retains malformed and duplicate bindings"{
+    let lines=["let width = {", "    graphics.width(&text)", "};", "call();"]
+    let lets=[JavaHookLet{name:"width",java:.Some("int width = font.width(text);")}]
+    let .Some(c)=java_tidy_lets(lines,lets,2u64) else{assert false;return}
+    assert c.lines==["// TODO (Java): int width = font.width(text);","call();"]&&c.done==1u64
+    let malformed=["let width = {","    call();"]
+    let .Some(d)=java_tidy_lets(malformed,lets,2u64) else{assert false;return}
+    assert d.lines==malformed&&d.done==2u64
+    let duplicate=["let width = 1;","{","    let width = 2;","}"]
+    let .Some(e)=java_tidy_lets(duplicate,lets,2u64) else{assert false;return}
+    assert e.lines==duplicate&&e.done==2u64
+}
+
+test "HUD group wave no merging across local shadow or incomplete wrapper"{
+    let a=["{","    $JAVA_HOOK_GRAPHICS_MAKE","    let x = 2;","    graphics.fill(x,0,3,3,-1);","}","{","    $JAVA_HOOK_GRAPHICS_MAKE","    graphics.fill(x,0,3,3,-1);","}"]
+    assert java_one_graphics(a)==a
+    let broken=["{","    $JAVA_HOOK_GRAPHICS_MAKE","    graphics.fill(1,0,3,3,-1);","}","{","    $JAVA_HOOK_GRAPHICS_MAKE","    graphics.fill(2,0,3,3,-1);"]
+    assert java_one_graphics(broken)==broken
+}
+test "HUD group wave distinct registrations retain distinct output blocks"{
+    let src=drawing_fixture("graphics.outline(0,0,10,10,-1); graphics.verticalLine(1,2,3,-1);").replace(" }); } }"," }); HudElementRegistry.addLast(Identifier.parse(\"a:other\"), (graphics, delta) -> { graphics.horizontalLine(2,3,4,-1); }); } }")
+    let c=convert([JavaFile{path:"Test.java",text:src}])
+    let b=c.hooks.get_cloned("render_gui_post")??[]
+    assert b.len()==2u64&&c.converted==3u64&&c.statements==3u64
+    for block in b{assert hud_group_makes(std.text.join(block.lines,"\n"))==1u64}
+}

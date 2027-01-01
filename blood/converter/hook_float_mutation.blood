@@ -1,0 +1,30 @@
+namespace converter
+
+// Each Java compound assignment promotes the two operands first, performs
+// one floating-point operation, then narrows to the declared local's width.
+// In particular a float += double differs from doing an f32 addition.
+priv fn hook_float_mutation(ts:Vec<Token>,a:u64,b:u64,ctx:Context,local:HookLocal)->Option<str>{
+    let name=local.rust
+    let kind=local.kind
+    let op=t(ts,a+1u64)
+    if !(kind=="float"||kind=="double"){return .None}
+    if (op=="++"||op=="--")&&b==a+2u64{
+        let sign=if op=="++"{"+"}else{"-"}
+        let one=if kind=="float"{"1.0f32"}else{"1.0f64"}
+        return .Some("$name = $name $sign $one;")
+    }
+    if op=="="&&b>a+2u64{
+        let value=hook_decl_kind(kind,hook_expression(ts,Range{a:a+2u64,b},ctx)?)?
+        return .Some("$name = ${value.rust};")
+    }
+    if b<=a+3u64||t(ts,a+2u64)!="="||!(op=="+"||op=="-"||op=="*"||op=="/"||op=="%"){return .None}
+    let other=hook_expression(ts,Range{a:a+3u64,b},ctx)?
+    if !hnumeric(other){return .None}
+    let lhs=hvalue(name,kind)
+    let promoted=hkind(lhs,other)
+    let x=hcast(lhs,promoted)?;let y=hcast(other,promoted)?
+    let left=hwrap(x,8u64);let right=hwrap(y,8u64)
+    let value="($left) $op ($right)"
+    if kind=="float"&&promoted=="double"{return .Some("$name = ($value) as f32;")}
+    .Some("$name = $value;")
+}

@@ -1,0 +1,57 @@
+namespace converter
+
+test "live enhanced array copies each current element before bounded writes"{
+    let c=state_test("","int[] items=new int[3];for(int i:items){items[0]=i;}")
+    assert c.converted==3u64&&c.statements==3u64
+    let lines=tick_lines(c)
+    assert lines[0]=="let mut items = vec![0; 3];"
+    assert lines[1].starts_with("for _hopper_array_index_")&&lines[1].ends_with(" in 0..items.len() {")
+    assert lines[2].starts_with("    let i = items[_hopper_array_index_")
+    assert lines[3]=="    items[0] = i;"
+    let future=state_test("",r#"int[] a=new int[3]; a[0]=1; for(int n:a){client.player.sendSystemMessage(Component.literal(""+n)); a[1]=n+1;} client.player.sendSystemMessage(Component.literal(""+a[1]));"#)
+    assert future.converted==future.statements&&future.converted==6u64
+    let text=std.text.join(tick_lines(future),"\n")
+    assert text.contains("let n = a[_hopper_array_index_")&&text.contains("wrapping_add")
+}
+test "owned ArrayList and List String iteration preserves insertion order and refuses structural modification"{
+    let c=state_test("",r#"ArrayList<String> words=new ArrayList<>(); words.add("one"); words.add("two"); for(String word:words){client.player.sendSystemMessage(Component.literal(word));} words.add("three");"#)
+    assert c.converted==6u64&&c.statements==6u64
+    assert tick_lines(c).contains("for word in words.iter().cloned() {")
+    assert tick_lines(c).contains("words.push(\"three\".to_string());")
+    let d=state_test("",r#"List<String> words=new ArrayList<>(); words.add("one"); for(String word:words){client.player.sendSystemMessage(Component.literal(word));} for(String word:words){client.player.sendSystemMessage(Component.literal(word));}"#)
+    assert d.converted==6u64&&d.statements==6u64
+    let bad=state_test("",r#"List<String> words=new ArrayList<>(); words.add("one"); for(String word:words){words.add("late"); client.player.sendSystemMessage(Component.literal(word));}"#)
+    assert bad.converted==0u64
+}
+test "live enhanced collection refuses dynamic index aliases captures and nested owner mutation"{
+    for code in [
+        "int[] a=new int[3]; for(int n:a){a[n]=n;}",
+        "int[] a=new int[3]; for(int n:a){a[3]=n;}",
+        "int[] a=new int[3]; for(int n:a){consume(a);a[0]=n;}",
+        "int[] a=new int[3]; for(int n:a){int[] alias=a;alias[0]=n;}",
+        "int[] a=new int[3]; for(int n:a){other.run(()->{a[0]=n;});}",
+        "int[] a=new int[3]; for(int n:a){if(true){a[0]=n;}}",
+        "int[] a=new int[3]; for(int n:a){a[0]=unknown();}",
+        "int[] a=new int[3]; for(int n:a){a[0]=n;n++;}",
+        "int[] a=new int[3]; for(int n:a){a[0]=2147483648L;}",
+        "int[] a=new int[0]; for(int n:a){a[0]=n;}"
+    ]{
+        let out=state_test("",code)
+        assert out.converted==0u64
+        assert !std.text.join(tick_lines(out),"\n").contains("let mut a = vec!")
+    }
+}
+
+test "live ArrayList nonstructural set reads each current value in source order"{
+    let c=state_test("",r#"List<String> a=new ArrayList<>(); a.add("one"); a.add("two"); a.add("three"); for(String word:a){client.player.sendSystemMessage(Component.literal(word)); a.set(1,"next"); a.set(2,word);}"#)
+    assert c.converted==8u64&&c.statements==8u64
+    let lines=tick_lines(c)
+    assert lines[4].starts_with("for _hopper_array_index_")&&lines[4].ends_with(" in 0..a.len() {")
+    assert lines[5].starts_with("    let word = a[_hopper_array_index_")&&lines[5].ends_with("].clone();")
+    assert lines.contains(r#"    a[1] = "next".to_string();"#)&&lines.contains("    a[2] = word.clone();")
+    for code in [
+        r#"List<String> a=new ArrayList<>(); a.add("one"); for(String s:a){a.set(1,"x");} a.add("later");"#,
+        r#"List<String> a=new ArrayList<>(); a.add("one"); for(String s:a){a.set(0,other);}"#,
+        r#"List<String> a=new ArrayList<>(); a.add("one"); for(String s:a){a.remove(0);}"#
+    ]{assert state_test("",code).converted==0u64}
+}

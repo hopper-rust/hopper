@@ -1,0 +1,28 @@
+namespace hopper.network
+
+// Test-only loopback transport. No production URL overrides or verification bypasses.
+@tag("loopback")
+test "compiled Java autoport fixtures through actual native exporter" {
+    provide {std.sys.Host} {
+        let port=std.sys.Env.var("HOPPER_AUTOPORT_PORT")
+        let cert=std.sys.Env.var("HOPPER_AUTOPORT_CERT")
+        let dest=std.sys.Env.var("HOPPER_AUTOPORT_DIR")
+        let library_path=std.sys.Env.var("HOPPER_AUTOPORT_LIBRARY")
+        if port is .None && cert is .None && dest is .None && library_path is .None {return}
+        let .Some(port)=port else {assert false;return}
+        let .Some(cert)=cert else {assert false;return}
+        let .Some(dest)=dest else {assert false;return}
+        let .Some(library_path)=library_path else {assert false;return}
+        let library=hopper.checker.Library.load(library_path)?
+        provide {WorkflowLoopback(port,cert),SystemDigest} {
+            for name in ["guard","key"] {
+                for game in ["26.4.1","26.3"] {
+                    let .Ready(ready)=resolve("autoport-$name",.Some(game.clone()),MAX_FILE,false)? else {assert false;return}
+                    let req=ExportRequest{resources:ResourcePolicy{target:if game=="26.4.1"{.Horizon}else{.Sunrise},build_date:"2026-12-31"},source:.Some(SourceFitRequest{verified_source_license:"MIT",target_game:game.clone(),max:1u64<<20})}
+                    let result=export_remote(library,ready,req,dest,"$name-$game.zip")?
+                    assert result.sha512_verified&&!result.port_verified&&result.source_files==1u64
+                }
+            }
+        }
+    }
+}

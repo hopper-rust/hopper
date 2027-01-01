@@ -1,0 +1,181 @@
+namespace converter
+
+// Text mutation is unlike a Java string assignment: append/style returns
+// the same mutable Java object. Rust Text owns its tree and append consumes
+// it. Admit only a fresh local with all of its source uses proved; never
+// rewrite a borrowed/aliased receiver into a mutated Rust clone.
+priv fn owned_text_import(ts:Vec<Token>,name:str,full:str)->bool{
+    let found=0u64
+    for i in 0u64..ts.len(){
+        if t(ts,i)!="import"||ts[i].braces!=0u64{continue}
+        let end=i+1u64
+        while end<ts.len()&&t(ts,end)!=";"{end+=1u64}
+        if end>=ts.len(){return false}
+        let path=compact(ts,i+1u64,end)
+        if last_part(path,".")==name{
+            if path!=full{return false};found+=1u64
+        }
+    }
+    found==1u64
+}
+priv fn owned_text_type(ts:Vec<Token>,ty:str,ctx:Context)->Option<str>{
+    if ty=="MutableComponent"&&ctx.rich.moj_mutable&&ctx.rich.moj&&owned_text_import(ts,ty,"net.minecraft.network.chat.MutableComponent")&&
+        owned_text_import(ts,"Component","net.minecraft.network.chat.Component"){return .Some("Component")}
+    if ty=="MutableText"&&ctx.rich.yarn_mutable&&ctx.rich.yarn&&owned_text_import(ts,ty,"net.minecraft.text.MutableText")&&
+        owned_text_import(ts,"Text","net.minecraft.text.Text"){return .Some("Text")}
+    .None
+}
+priv fn owned_text_factory(ts:Vec<Token>,a:u64,b:u64,factory:str)->bool{
+    if b<a+4u64||t(ts,a)!=factory||t(ts,a+1u64)!="."||t(ts,a+3u64)!="("||ts[a+3u64].pair!=b-1u64{return false}
+    let method=t(ts,a+2u64)
+    if method=="empty"{return b==a+5u64}
+    method=="literal"&&b==a+6u64&&hstring_literal(ts,Range{a:a+4u64,b:a+5u64}) is .Some(_)
+}
+// Exact complete mutating call chain; arguments are independently fresh
+// literals or known style enum constants, never another Java local.
+// The existing rich_text_method owns type lowering and SDK Text rendering.
+priv fn owned_text_chain(ts:Vec<Token>,a:u64,b:u64,ctx:Context,factory:str,base:HookValue)->Option<HookValue>{
+    let i=a;let n=0u64;let value=base.clone()
+    while i<b&&n<16u64{
+        if t(ts,i)!="."||t(ts,i+2u64)!="("{return .None}
+        let method=t(ts,i+1u64);let close=ts[i+2u64].pair
+        if close>=b{return .None}
+        let args=split_args(ts,i+3u64,close)
+        if method=="append"{
+            if args.len()!=1u64{return .None}
+            let r=args[0]
+            if hstring_literal(ts,r) is .None&&!owned_text_factory(ts,r.a,r.b,factory){return .None}
+        }else if (factory=="Component"&&method=="withStyle")||(factory=="Text"&&method=="formatted"){
+            let mark=if factory=="Component"{"ChatFormatting"}else{"Formatting"}
+            let full=if factory=="Component"{"net.minecraft.ChatFormatting"}else{"net.minecraft.util.Formatting"}
+            if !owned_text_import(ts,mark,full)||args.len()==0u64{return .None}
+            for r in args{if t(ts,r.a)!=mark||known_text_style(ts,r,ctx) is .None{return .None}}
+        }else{return .None}
+        value=rich_text_method(ts,value,method,args,ctx,0u64)?
+        i=close+1u64;n+=1u64
+    }
+    if n==0u64||i!=b{return .None}
+    .Some(value)
+}
+priv fn owned_text_observation(ts:Vec<Token>,a:u64,b:u64,ctx:Context,factory:str,name:str)->bool{
+    if b<=a+6u64||ctx.client==""{return false}
+    // Exactly one direct observation of the owned value, no copy, alias,
+    // callback, nested return, getter, or other lifetime crossing.
+    let plain=compact(ts,a,b)
+    if factory=="Component"{return plain=="${ctx.client}.player.sendSystemMessage($name);"}
+    plain=="${ctx.client}.player.sendMessage($name,false);"
+}
+// The condition itself is never a receiver/alias use. Restrict dynamic
+// branching to the existing side-effect-free client pause query and a
+// locally proved Boolean, rendered identically on both targets.
+priv fn owned_text_branch_cond(ts:Vec<Token>,a:u64,b:u64,ctx:Context)->bool{
+    if a>=b||b-a>16u64{return false}
+    let direct=compact(ts,a,b)
+    if !(direct=="true"||direct=="false"||direct=="${ctx.client}.isPaused()"||direct=="!${ctx.client}.isPaused()"||
+        ctx.bools.contains(direct)||direct.starts_with("!")&&ctx.bools.contains(direct[1u64..])){return false}
+    let horizon=ctx.clone();horizon.sunrise=false
+    let sunrise=ctx.clone();sunrise.sunrise=true
+    let .Some(h)=cond(ts,a,b,horizon) else{return false}
+    cond(ts,a,b,sunrise)==.Some(h)
+}
+// Each immediate arm is a complete tree of mutations to this exact owner,
+// or an empty block. No loops, escapes, other effects or observations in
+// an arm, and no missing/unrecognized side of an if/else. Returning the
+// actual number of source receiver uses makes the outer proof transactional.
+priv fn owned_text_branch(ts:Vec<Token>,a:u64,b:u64,ctx:Context,factory:str,name:str,depth:u64)->Option<u64>{
+    if depth>8u64||a>b||b-a>512u64{return .None}
+    if a==b{return .Some(0u64)}
+    if t(ts,a)=="{"&&ts[a].pair==b-1u64{
+        let at=a+1u64;let count=0u64
+        while at<b-1u64{
+            let end=stmt_end(ts,at,b-1u64,0u64)
+            if end<=at||end>b-1u64{return .None}
+            count+=owned_text_branch(ts,at,end,ctx,factory,name,depth+1u64)?
+            if count>16u64{return .None}
+            at=end
+        }
+        return .Some(count)
+    }
+    if t(ts,a)=="if"&&t(ts,a+1u64)=="("{
+        let close=ts[a+1u64].pair
+        if close+1u64>=b||!owned_text_branch_cond(ts,a+2u64,close,ctx){return .None}
+        let end=stmt_end(ts,close+1u64,b,0u64)
+        if end<=close+1u64||end>b{return .None}
+        let left=owned_text_branch(ts,close+1u64,end,ctx,factory,name,depth+1u64)?
+        if end==b{return .Some(left)}
+        if t(ts,end)!="else"||end+1u64>=b{return .None}
+        let right=owned_text_branch(ts,end+1u64,b,ctx,factory,name,depth+1u64)?
+        if left+right>16u64{return .None}
+        return .Some(left+right)
+    }
+    if t(ts,a)!=name||t(ts,b-1u64)!=";"{return .None}
+    let base=HookValue{rust:variable(name),kind:"Text",owned:true,text_fresh:true}
+    let _=owned_text_chain(ts,a+1u64,b-1u64,ctx,factory,base)?
+    .Some(1u64)
+}
+priv fn owned_text_local(ts:Vec<Token>,l:Listener,at:u64,end:u64,ty:str,name:str,ctx:Context,init:HookValue)->bool{
+    if read_only(ctx)||ctx.execute_depth!=0u64||ctx.loop_depth!=0u64||ctx.shape.origin!=""||ctx.shape.state_fields.len()!=0u64||
+        ctx.client==""||!(ctx.shape.hook=="client_tick_pre"||ctx.shape.hook=="client_tick_post")||!init.text_fresh||!init.owned||init.kind!="Text"{return false}
+    let .Some(factory)=owned_text_type(ts,ty,ctx) else{return false}
+    if !owned_text_factory(ts,at+3u64,end-1u64,factory){return false}
+    let uses=0u64
+    for j in l.a..l.b{if j!=at+1u64&&t(ts,j)==name{uses+=1u64}}
+    if uses<2u64||uses>17u64{return false}
+    let i=end;let changes=0u64;let observed=false;let covered=0u64
+    while i<l.b{
+        let next=stmt_end(ts,i,l.b,0u64)
+        if next<=i{return false}
+        let count=0u64
+        for j in i..next{if t(ts,j)==name{count+=1u64}}
+        if count!=0u64{
+            if observed{return false}
+            if count==1u64&&changes>0u64&&t(ts,next-1u64)==";"&&owned_text_observation(ts,i,next,ctx,factory,name){observed=true}
+            else{
+                let .Some(n)=owned_text_branch(ts,i,next,ctx,factory,name,0u64) else{return false}
+                if n!=count{return false}
+                changes+=n
+            }
+            covered+=count
+        }
+        i=next
+    }
+    changes>0u64&&observed&&covered==uses
+}
+priv fn owned_text_mutation(ts:Vec<Token>,a:u64,b:u64,ctx:Context,local:HookLocal)->Option<str>{
+    if local.kind!="Text"||!local.mutable||!local.owned||!local.unique_text||read_only(ctx){return .None}
+    let factory=owned_text_type(ts,t(ts,local.at-1u64),ctx)?
+    let base=HookValue{rust:local.rust.clone(),kind:"Text",owned:true,text_fresh:true}
+    let v=owned_text_chain(ts,a+1u64,b,ctx,factory,base)?
+    .Some("${local.rust} = ${v.rust};")
+}
+
+
+// Only the proved unique Text slice of the general local analyzer enters a
+// nested lexical scope. Inherited names and their Rust spellings are not
+// rebound, and the outer scope keeps its original frame on exit.
+priv fn owned_text_scoped_locals(ts:Vec<Token>,a:u64,b:u64,mut ctx:Context){
+    let candidate=false
+    let i=a
+    while i<b{
+        let end=stmt_end(ts,i,b,0u64)
+        if end<=i{break}
+        if t(ts,i)=="MutableComponent"||t(ts,i)=="MutableText"{candidate=true;break}
+        i=end
+    }
+    if !candidate{return}
+    let locals=hook_local_candidates(ts,Listener{a,b,params:[]},ctx)
+    for local in locals{
+        if !local.unique_text||!flow_name_free(ctx,local.java,local.rust){continue}
+        let collision=for prior in ctx.hook_locals{if prior.java==local.java||prior.rust==local.rust{break true}}else{false}
+        if !collision{ctx.hook_locals.push(local.clone())}
+    }
+}
+priv fn owned_text_scope_lost(outer:Context,active:Context,out:Output)->bool{
+    if out.done==out.seen&&!out.unsafe_flow{return false}
+    for local in active.hook_locals{
+        if !local.unique_text{continue}
+        let inherited=for prior in outer.hook_locals{if prior.at==local.at&&prior.java==local.java{break true}}else{false}
+        if !inherited{return true}
+    }
+    false
+}

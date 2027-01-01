@@ -1,0 +1,36 @@
+namespace hopper.native_converter
+
+// A partial callback proof is allowed only when it matches the exact legacy
+// inert block, source file and hook, uniquely. It changes no existing runnable
+// statement and never executes an unsupported tail.
+pub fn augment_client_alias_prefixes(legacy:converter.Converted,graph:semantic.SemanticEmit)->converter.Converted{
+    let out=legacy.clone()
+    if graph.client_prefixes.len()==0||legacy.complete||legacy.kept!=0||legacy.warnings.len()!=0{return out}
+    for p in graph.client_prefixes{
+        let blocks=out.hooks.get_cloned(p.hook)??[]
+        let selected:Option<u64>=.None
+        let ambiguous=false
+        for i in 0..blocks.len(){
+            if blocks[i].file==p.file&&blocks[i].lines==p.before&&direct_inert_block(blocks[i]){
+                if selected is .Some(_){ambiguous=true;break};selected=.Some(i)
+            }
+        }
+        if ambiguous{continue}
+        let .Some(i)=selected else{continue}
+        // Another identical proof could mean two repeated registrations.
+        let duplicates=0u64
+        for q in graph.client_prefixes{if q.file==p.file&&q.hook==p.hook&&q.before==p.before{duplicates+=1}}
+        if duplicates!=1||out.statements<p.old_statements{continue}
+        let sun=out.sunrise.get_cloned(p.hook)
+        if sun is .Some(alternate){
+            if alternate.len()!=blocks.len()||alternate[i].file!=p.file||alternate[i].lines!=p.before{continue}
+            alternate[i].lines=p.after.clone()
+            out.sunrise.insert(p.hook.clone(),alternate)
+        }
+        blocks[i].lines=p.after.clone()
+        out.hooks.insert(p.hook.clone(),blocks)
+        out.statements=out.statements-p.old_statements+p.new_statements
+        out.converted+=p.converted
+    }
+    out
+}

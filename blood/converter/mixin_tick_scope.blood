@@ -1,0 +1,251 @@
+namespace converter
+
+// Closed Minecraft singleton mixin state: exact private @Unique primitive
+// fields, a single verified tick injection, and same-owner private @Unique
+// helper(s) reached only through the standard (Minecraft)(Object)this cast.
+// Each accepted statement is proved before any atomics or hooks are emitted.
+priv struct MixinTickHelper{name:str,param:str,decl:u64,body:Range}
+priv struct MixinTickEnv{ctx:Context,helpers:Vec<MixinTickHelper>=[],delay:bool=false,exit_label:str="",inside_helper:bool=false}
+priv struct MixinTickBody{h:Vec<str>=[],s:Vec<str>=[],seen:u64=0,done_h:u64=0,stops:bool=false}
+priv fn mixin_shadow_exact(ts:Vec<Token>,open:u64,name:str,ty:str,visibility:str)->bool{
+    let count:u64=0
+    for i in open+1u64..ts[open].pair{
+        if ts[i].braces!=1u64||t(ts,i)!="@"{continue}
+        let .Some(a)=annotation_at(ts,i) else{continue}
+        if !mixin_exact_annotation(ts,a,"org.spongepowered.asm.mixin.Shadow")||a.params.a!=a.params.b{continue}
+        let j=a.next
+        if t(ts,j)=="@"{
+            let .Some(extra)=annotation_at(ts,j) else{continue}
+            if !(mixin_exact_annotation(ts,extra,"org.jetbrains.annotations.Nullable")||mixin_exact_annotation(ts,extra,"javax.annotation.Nullable"))||extra.params.a!=extra.params.b{continue}
+            j=extra.next
+        }
+        if t(ts,j)!=visibility||t(ts,j+2u64)!=name||t(ts,j+3u64)!=";"{continue}
+        if ty=="int"&&t(ts,j+1u64)=="int"||ty!="int"&&mixin_exact_type(ts,t(ts,j+1u64),ty){count+=1}
+    }
+    count==1u64
+}
+priv fn mixin_tick_owner_closed(ts:Vec<Token>,open:u64)->bool{
+    if ts.len()>24000u64{return false}
+    let count:u64=0
+    for i in open+1u64..ts[open].pair{
+        let name=t(ts,i)
+        if name=="getDeclaredField"||name=="getDeclaredFields"||name=="getField"||name=="getMethod"||name=="forName"||name=="MethodHandles"{return false}
+        if ts[i].braces==1u64&&ct_in(["class","interface","enum","record"],name)&&i>0u64&&t(ts,i-1u64)!="."{return false}
+        if ts[i].braces==1u64&&t(ts,i)=="@"&&annotation_at(ts,i) is .Some(a)&&injection_kind(annotation_name(a)){count+=1}
+    }
+    count==1u64
+}
+priv fn mixin_tick_call(ts:Vec<Token>,a:u64,b:u64)->Option<str>{
+    if b<=a+4u64||t(ts,b-1u64)!=";"||t(ts,b-2u64)!=")"{return .None}
+    let open=ts[b-2u64].pair
+    let name=if open==a+1u64{t(ts,a)}else if open==a+3u64&&t(ts,a)=="this"&&t(ts,a+1u64)=="."{t(ts,a+2u64)}else{return .None}
+    if !mixin_java_ident(name){return .None}
+    if compact(ts,open+1u64,b-2u64)!="(Minecraft)(Object)this"{return .None}
+    .Some(name)
+}
+priv fn mixin_tick_helpers(ts:Vec<Token>,open:u64,l:Listener)->Option<Vec<MixinTickHelper>>{
+    let result:Vec<MixinTickHelper>=[]
+    for i in open+1u64..ts[open].pair{
+        if t(ts,i)!="@"||ts[i].braces!=1u64{continue}
+        let .Some(a)=annotation_at(ts,i) else{continue}
+        if !mixin_exact_annotation(ts,a,"org.spongepowered.asm.mixin.Unique")||a.params.a!=a.params.b{continue}
+        let j=a.next
+        if t(ts,j)!="private"||t(ts,j+1u64)!="void"||!mixin_java_ident(t(ts,j+2u64))||t(ts,j+3u64)!="("{continue}
+        let close=ts[j+3u64].pair
+        if t(ts,close+1u64)!="{"{return .None}
+        let args=split_args(ts,j+4u64,close)
+        if args.len()!=1u64{continue}
+        let r=args[0];let start=if t(ts,r.a)=="final"{r.a+1u64}else{r.a}
+        if r.b<=start+1u64||!ident(t(ts,r.b-1u64))||!mixin_exact_type(ts,compact(ts,start,r.b-1u64),"net.minecraft.client.Minecraft"){continue}
+        let name=t(ts,j+2u64)
+        let uses:u64=0
+        for k in 0u64..ts.len(){
+            if t(ts,k)!=name||k==j+2u64{continue}
+            if k<l.a||k>=l.b||t(ts,k+1u64)!="("{return .None}
+            let call=if k>=2u64&&t(ts,k-1u64)=="."&&t(ts,k-2u64)=="this"{k-2u64}else{k}
+            let end=ts[k+1u64].pair+2u64
+            if end>l.b||mixin_tick_call(ts,call,end)!=.Some(name.clone()){return .None}
+            uses+=1u64
+        }
+        if uses==0u64{continue}
+        if uses>8u64||result.len()>=8u64||!mixin_exact_type(ts,"Minecraft","net.minecraft.client.Minecraft")||!hook_unshadowed(ts,"Object"){return .None}
+        result.push(MixinTickHelper{name,decl:j+2u64,param:t(ts,r.b-1u64),body:Range{a:close+2u64,b:ts[close+1u64].pair}})
+    }
+    .Some(result)
+}
+priv fn mixin_tick_scoped(l:Listener,helpers:Vec<MixinTickHelper>,i:u64)->bool{
+    if i>=l.a&&i<l.b{return true}
+    for h in helpers{if i>=h.body.a&&i<h.body.b{return true}}
+    false
+}
+priv fn mixin_tick_symbol(path:str,owner:str,name:str)->str{
+    let bytes:Vec<u8>=[]
+    for c in byte_vec("${path}_${owner}_$name"){bytes.push(if alpha(c)||digit(c)||c==95u8{c}else{95u8})}
+    let suffix=std.text.from_utf8_slice(bytes)??""
+    "__hopper_mixin_$suffix"
+}
+priv fn mixin_tick_fields(ts:Vec<Token>,file:JavaFile,open:u64,l:Listener,helpers:Vec<MixinTickHelper>)->Option<Vec<StateField>>{
+    let owner=enclosing_class(ts,l.a)?
+    let fields:Vec<StateField>=[]
+    for i in open+1u64..ts[open].pair{
+        if t(ts,i)!="@"||ts[i].braces!=1u64{continue}
+        let .Some(a)=annotation_at(ts,i) else{continue}
+        if !mixin_exact_annotation(ts,a,"org.spongepowered.asm.mixin.Unique")||a.params.a!=a.params.b{continue}
+        let j=a.next
+        if t(ts,j)!="private"||!ct_in(["int","long","boolean"],t(ts,j+1u64))||!ident(t(ts,j+2u64)){continue}
+        let name=t(ts,j+2u64);let end=stmt_end(ts,j,ts[open].pair,0u64)
+        if end<=j+3u64||t(ts,end-1u64)!=";"{return .None}
+        let init=if t(ts,j+3u64)=="="{j+4u64}else{j+3u64}
+        if init==j+3u64&&end!=init+1u64{return .None}
+        let kind=t(ts,j+1u64)
+        let value=state_init(ts,kind,Range{a:init,b:end-1u64},false)?
+        let used=false
+        for k in 0u64..ts.len(){
+            if t(ts,k)!=name||k==j+2u64{continue}
+            if !mixin_tick_scoped(l,helpers,k){return .None}
+            if k>0u64&&t(ts,k-1u64)=="."{
+                if k<2u64||t(ts,k-2u64)!="this"{return .None}
+            }else if k>0u64&&ident(t(ts,k-1u64))&&t(ts,k-1u64)!="return"{return .None}
+            used=true
+        }
+        if used{
+            let rust=mixin_tick_symbol(file.path,owner.name,name)
+            if rust.len()>256u64||fields.len()>=16u64{return .None}
+            for other in fields{if other.java==name||other.rust==rust{return .None}}
+            fields.push(StateField{class:owner.name.clone(),java:name.clone(),rust,kind,initial:value,refs:[name.clone(),"this.$name"]})
+        }
+    }
+    .Some(fields)
+}
+priv fn mixin_player_test(ts:Vec<Token>,r:Range,ctx:Context)->str{
+    // Reuse the actual same-expression player mapping; a general condition
+    // is not claimed as a proof of local-player presence.
+    let x=cond(ts,r.a,r.b,ctx)??""
+    if x=="host.local_player().is_none()"{"absent"}else if x=="host.local_player().is_some()"{"present"}else{""}
+}
+priv fn mixin_tick_chat(ts:Vec<Token>,a:u64,b:u64,ctx:Context,present:bool)->Option<str>{
+    if !present||b<=a+5u64||t(ts,b-1u64)!=";"||t(ts,b-2u64)!=")"||!mixin_exact_type(ts,"Component","net.minecraft.network.chat.Component"){return .None}
+    let open=ts[b-2u64].pair
+    if open<a+3u64||t(ts,open-1u64)!="sendSystemMessage"||t(ts,open-2u64)!="."{return .None}
+    let recv=compact(ts,a,open-2u64)
+    if !(recv=="player"||recv=="this.player"||ctx.client!=""&&recv=="${ctx.client}.player"){return .None}
+    let args=split_args(ts,open+1u64,b-2u64)
+    if args.len()!=1u64{return .None}
+    let r=args[0]
+    if r.b!=r.a+6u64||compact(ts,r.a,r.a+4u64)!="Component.literal("||ts[r.a+3u64].pair!=r.b-1u64{return .None}
+    let value=literal(ts,Range{a:r.a+4u64,b:r.b-1u64})?
+    .Some("let _ = host.chat_line(Text::literal($value));")
+}
+priv fn mixin_tick_delay(ts:Vec<Token>,a:u64,b:u64,present:bool,allowed:bool)->Option<str>{
+    if !allowed||!present||b<=a+3u64||t(ts,b-1u64)!=";"{return .None}
+    let eq=if t(ts,a)=="rightClickDelay"{a+1u64}else if compact(ts,a,a+3u64)=="this.rightClickDelay"{a+3u64}else{return .None}
+    if t(ts,eq)!="="{return .None}
+    let n=decimal_integer(ts,Range{a:eq+1u64,b:b-1u64})?
+    if n.kind!="int"||n.value<0i64{return .None}
+    .Some("let _ = host.set_right_click_delay(${n.value});")
+}
+priv fn mixin_tick_add(mut out:MixinTickBody,body:MixinTickBody,pad:str){
+    for l in body.h{out.h.push("$pad$l")}
+    for l in body.s{out.s.push("$pad$l")}
+    out.seen+=body.seen;out.done_h+=body.done_h
+}
+priv fn mixin_tick_both(mut out:MixinTickBody,line:str){
+    out.h.push(line.clone());out.s.push(line.clone())
+}
+priv fn mixin_tick_branch(file:JavaFile,ts:Vec<Token>,a:u64,b:u64,env:MixinTickEnv,present:bool,depth:u64)->Option<MixinTickBody>{
+    if a>=b{return .None}
+    if t(ts,a)=="{"{
+        if ts[a].pair!=b-1u64{return .None}
+        return mixin_tick_body(file,ts,a+1u64,b-1u64,env,present,depth)
+    }
+    mixin_tick_body(file,ts,a,b,env,present,depth)
+}
+priv fn mixin_tick_body(file:JavaFile,ts:Vec<Token>,a:u64,b:u64,env:MixinTickEnv,initial_present:bool,depth:u64)->Option<MixinTickBody>{
+    if depth>12u64||b-a>2048u64{return .None}
+    let out=MixinTickBody{};let i=a;let present=initial_present
+    while i<b{
+        let end=stmt_end(ts,i,b,0u64)
+        if end<=i||out.stops{return .None}
+        if t(ts,i)=="if"&&t(ts,i+1u64)=="("{
+            let close=ts[i+1u64].pair
+            if close+1u64>=end{return .None}
+            let r=Range{a:i+2u64,b:close}
+            let condition=cond(ts,r.a,r.b,env.ctx)?
+            let presence_test=mixin_player_test(ts,r,env.ctx)
+            let next=stmt_end(ts,close+1u64,end,0u64)
+            let yes=mixin_tick_branch(file,ts,close+1u64,next,env,present||presence_test=="present",depth+1u64)?
+            mixin_tick_both(mut out,"if $condition {");mixin_tick_add(mut out,yes,"    ")
+            out.seen+=1;out.done_h+=1
+            if next<end{
+                if t(ts,next)!="else"{return .None}
+                let no=mixin_tick_branch(file,ts,next+1u64,end,env,present||presence_test=="absent",depth+1u64)?
+                mixin_tick_both(mut out,"} else {");mixin_tick_add(mut out,no,"    ")
+                out.stops=yes.stops&&no.stops
+                if yes.stops&&presence_test=="absent"||no.stops&&presence_test=="present"{present=true}
+            }else if yes.stops&&presence_test=="absent"{present=true}
+            mixin_tick_both(mut out,"}");i=end;continue
+        }
+        if end==i+2u64&&t(ts,i)=="return"&&t(ts,i+1u64)==";"{
+            mixin_tick_both(mut out,if env.exit_label==""{"return;"}else{"break '${env.exit_label};"})
+            out.seen+=1;out.done_h+=1;out.stops=true
+        }else if t(ts,end-1u64)==";"&&state_write(ts,i,end-1u64,env.ctx) is .Some(line){
+            mixin_tick_both(mut out,line);out.seen+=1;out.done_h+=1
+        }else if mixin_tick_chat(ts,i,end,env.ctx,present) is .Some(line){
+            mixin_tick_both(mut out,line);out.seen+=1;out.done_h+=1
+        }else if mixin_tick_delay(ts,i,end,present,env.delay) is .Some(line){
+            // Different actual ABI: Sunrise exposes this setter at tick
+            // time. Horizon's click-input replacement is not the tick setter.
+            out.h.push("// TODO (Java): ${raw(file.text,ts,i,end).trim()}")
+            out.s.push(line.clone());out.seen+=1
+        }else if mixin_tick_call(ts,i,end) is .Some(name){
+            if env.inside_helper{return .None}
+            let h:Option<MixinTickHelper>=.None
+            for helper in env.helpers{if helper.name==name{h=.Some(helper.clone())}}
+            let helper=h?
+            let scope=env.clone();let label="hopper_mixin_helper_$i"
+            scope.ctx.client=helper.param.clone();scope.exit_label=label.clone();scope.inside_helper=true
+            let called=mixin_tick_body(file,ts,helper.body.a,helper.body.b,scope,present,depth+1u64)?
+            mixin_tick_both(mut out,"// $name((Minecraft) (Object) this):")
+            // The label preserves an early return from the helper only.
+            let has_return=for line in called.h{if line.contains("break '$label"){break true}}else{false}
+            mixin_tick_both(mut out,if has_return{"'$label: {"}else{"{"})
+            mixin_tick_add(mut out,called,"    ");mixin_tick_both(mut out,"}")
+            out.seen+=1;out.done_h+=1
+        }else{return .None}
+        i=end
+    }
+    .Some(out)
+}
+priv fn mixin_tick_local_scope(lines:Vec<str>,label:str)->Vec<str>{
+    let has_return=for line in lines{if line.contains("break '$label;"){break true}}else{false}
+    if !has_return{return lines.clone()}
+    let result:Vec<str>=["'$label: {"]
+    for line in lines{result.push("    $line")}
+    result.push("}")
+    result
+}
+priv fn mixin_tick_record(mut out:Converted,file:JavaFile,ts:Vec<Token>,shape:Shape,l:Listener,open:u64,handler:str)->bool{
+    if !shape.mixin_mc||!ct_in(["client_tick_pre","client_tick_post"],shape.hook)||!mixin_tick_owner_closed(ts,open){return false}
+    if !mixin_shadow_exact(ts,open,"player","net.minecraft.client.player.LocalPlayer","public")||name_changed(ts,l.a,l.b,"player"){return false}
+    let .Some(helpers)=mixin_tick_helpers(ts,open,l) else{return false}
+    for h in helpers{if name_changed(ts,h.body.a,h.body.b,"player")||name_changed(ts,h.body.a,h.body.b,h.param){return false}}
+    let .Some(fields)=mixin_tick_fields(ts,file,open,l,helpers) else{return false}
+    let delay=mixin_shadow_exact(ts,open,"rightClickDelay","int","private")
+    if fields.is_empty()&&helpers.is_empty()&&!delay{return false}
+    for f in fields{for (name,_) in out.variables{if name==f.rust{return false}}}
+    let exact=shape.clone();exact.mixin_player=true;exact.state_fields=fields.clone()
+    let .Some(ctx)=context(exact,l.params,std.BTreeMap.new<str,str>()) else{return false}
+    ctx.minecraft_known=true;ctx.hook_minecraft=true;ctx.rich=rich_policy(ts,l)
+    let label="hopper_mixin_handler_${l.a}"
+    let env=MixinTickEnv{ctx,helpers,delay,exit_label:label.clone()}
+    let .Some(proof)=mixin_tick_body(file,ts,l.a,l.b,env,false,0u64) else{return false}
+    if proof.seen==0u64{return false}
+    state_declarations(mut out,fields)
+    out.statements+=proof.seen;out.converted+=proof.done_h
+    if proof.done_h<proof.seen{out.warnings.push("${file.path}: rightClickDelay at Minecraft.tick has no exact Horizon SDK setter; Sunrise uses its verified client-input setter")}
+    let finish_h=mixin_tick_local_scope(proof.h,label)
+    let finish_s=mixin_tick_local_scope(proof.s,label)
+    emit_block(mut out,shape.hook,file.path,shaped_lines(finish_h,shape,shape.guard))
+    emit_sunrise(mut out,shape.hook,file.path,shaped_lines(finish_s,shape,shape.sun_guard))
+    true
+}

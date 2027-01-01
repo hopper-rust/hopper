@@ -1,0 +1,96 @@
+namespace converter
+
+// Reuse the lexical class writer for one AST-certified direct static nested
+// Java class or record. The caller owns actual source identity and module
+// merging; this projection introduces no guessed outer receiver or alias.
+pub struct NestedClassPiece{pub class_name:str,pub module:str,pub code:str,pub methods:u64,pub statements:u64,pub left:u64}
+pub fn project_nested_class(path:str,prefix:str,declaration:str,expected:str)->Option<NestedClassPiece>{
+    if path.len()==0||declaration.len()>262144||prefix.len()>65536{return .None}
+    let source="$prefix\n$declaration"
+    let ts=lex(source)?
+    // A static import or wildcard provider could bind a name outside the
+    // projection's closed lexical scope; leave such a method to the native
+    // AST proof instead of inventing that resolution.
+    for i in 0..ts.len(){
+        if ts[i].braces==0&&t(ts,i)=="import"{
+            if t(ts,i+1)=="static"{return .None}
+            let end=i+1;while end<ts.len()&&t(ts,end)!=";"{end+=1}
+            if end>=ts.len()||t(ts,end-1)=="*"{return .None}
+        }
+    }
+    let file=JavaFile{path:path.clone(),text:source}
+    let seed=ct_seed(ts,path,0)?
+    if seed.name!=expected{return .None}
+    let seeds:Vec<CSeed>=[seed]
+    let c=class_parse(file,ts,0,seeds)?
+    if c.name!=expected{return .None}
+    // Standalone lexical class proof is deliberately closed; cross-file or
+    // outer-object identity is not reinterpreted as a fresh value slot.
+    let result=ct_write(c,[]).output
+    if result.files.len()!=1||result.keeps||result.draws||result.methods==0{return .None}
+    let (module,whole)=result.files[0]
+    let header="//! Converted from $path by Hopper's rules: check it.\n\n"
+    if !whole.starts_with(header){return .None}
+    let body=whole[header.len()..].clone()
+    if body.contains("use super::")||body.len()>4194304{return .None}
+    .Some(NestedClassPiece{class_name:ct_typename(c),module:module.clone(),code:body,methods:result.methods,statements:result.statements,left:result.left})
+}
+
+// A second source may import an actually emitted public nested immutable
+// record by its exact Java qualified identity. This descriptor names its
+// real enclosing source class, not a fabricated top-level Java type.
+pub struct NestedRecordLink{pub path:str,pub prefix:str,pub declaration:str,pub name:str,pub owner:str}
+priv fn ncp_imports_exact(ts:Vec<Token>)->bool{
+    let used=Set.new<str>()
+    for i in 0..ts.len(){
+        if ts[i].braces!=0||t(ts,i)!="import"{continue}
+        if t(ts,i+1)=="static"{return false}
+        let end=i+1;while end<ts.len()&&t(ts,end)!=";"{end+=1}
+        if end>=ts.len()||t(ts,end-1)=="*"{return false}
+        let simple=t(ts,end-1)
+        if !ident(simple)||used.contains(simple){return false}
+        used.insert(simple)
+    }
+    true
+}
+pub fn project_linked_nested_class(file:JavaFile,links:Vec<NestedRecordLink>)->Option<NestedClassPiece>{
+    if links.len()==0||links.len()>32||file.text.len()>262144{return .None}
+    let ts=lex(file.text)?
+    if !ncp_imports_exact(ts){return .None}
+    let own=ct_seed(ts,file.path,0)?
+    let imp=imports(ts)
+    let seeds:Vec<CSeed>=[own.clone()]
+    let external:Vec<CExternal>=[]
+    for i in 0..links.len(){
+        let link=links[i]
+        if link.path==file.path||imp.get_cloned(link.name)!=.Some(ct_full_name(link.owner,link.name)){continue}
+        if link.name==own.name{return .None}
+        let source="${link.prefix}\n${link.declaration}"
+        let tokens=lex(source)?
+        let slot=i+1u64
+        let initial=ct_seed(tokens,link.path,slot)?
+        if initial.name!=link.name||!initial.may_value||!initial.public_{return .None}
+        let projected=class_parse(JavaFile{path:link.path.clone(),text:source},tokens,slot,[initial.clone()])?
+        if !projected.record_||!projected.value_type{return .None}
+        let result=ct_write(projected,[])
+        if result.output.files.len()!=1||result.output.left!=0||result.output.keeps||result.output.draws||!result.value_ok{return .None}
+        let target=ct_external(projected,result)
+        target.pkg=link.owner.clone()
+        let proved=initial.clone();proved.pkg=link.owner.clone()
+        external.push(target);seeds.push(proved)
+    }
+    if external.len()==0{return .None}
+    let parsed=class_parse(file,ts,0,seeds)?
+    let result=ct_write(parsed,external).output
+    if result.files.len()!=1||result.methods==0||result.keeps||result.draws{return .None}
+    let (module,whole)=result.files[0]
+    let header="//! Converted from ${file.path} by Hopper's rules: check it.\n\n"
+    if !whole.starts_with(header){return .None}
+    let body=whole[header.len()..].clone()
+    // At least one source-proved foreign value path must actually have
+    // emitted the linked nested type's distinct Rust alias.
+    let linked=false
+    for ext in external{if body.contains("use super::${ext.module}::${ext.typename} as ${ct_rust(.Foreign(ext.slot))};"){linked=true}}
+    if !linked||body.len()>4194304{return .None}
+    .Some(NestedClassPiece{class_name:ct_typename(parsed),module:module.clone(),code:body,methods:result.methods,statements:result.statements,left:result.left})
+}

@@ -1,0 +1,448 @@
+namespace generator
+test "normalizes Rust generator ids by scalar and preserves fallback/limit" {
+    assert horizon_id(" .Demo-2! ") == "demo_2"
+    assert horizon_id("é😀") == "ported_mod"
+    assert horizon_id("a💡z") == "a_z"
+    assert horizon_id("ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZ").len() == 64
+    assert key_id("key.demo.main.edit") == "main_edit"
+    assert key_id("key.demo.Café") == "caf_"
+}
+test "assign ids collision suffix never steals another key's base" {
+    let ids = Map.new<str,str>()
+    assign_key_ids(["key.demo.a-b","key.demo.a.b","key.demo.a_b_2"],mut ids)
+    assert ids.get("key.demo.a-b")? == "a_b"
+    assert ids.get("key.demo.a.b")? == "a_b_3"
+    assert ids.get("key.demo.a_b_2")? == "a_b_2"
+}
+test "TOML strings cannot inject extra fields; comments one line" {
+    assert toml_str("a\"b\\c\n\t") == "\"a\\\"b\\\\c\\n\""
+    assert comment_line("hello\n\t  world") == "hello world"
+    assert !valid_id("minecraft")
+    assert !valid_id("Hopper")
+    assert valid_id("demo_99")
+}
+test "validates path components" {
+    assert valid_path("data/demo/recipe/new.json")
+    assert !valid_path("../escape")
+    assert !valid_path("/absolute")
+    assert !valid_path("x\\y")
+    assert !valid_path("x//y")
+    assert !valid_path("x:y")
+    let duplicate: Vec<File> = [text_file("a","x"), text_file("A","y")]
+    assert (try zip_stored(duplicate)) is .Err
+}
+test "ZIP stores bytes with known CRC and directory" {
+    let files: Vec<File> = [text_file("a.txt","123456789")]
+    let z = zip_stored(files)?
+    let r = std.bytes.Reader.new(z)
+    assert r.u32_le() is .Some(0x04034b50u32)
+    assert std.bytes.load_u32_le(z,14) == 0xcbf43926u32
+    assert std.bytes.load_u32_le(z,z.len()-22) == 0x06054b50u32
+    assert std.bytes.load_u32_le(z,z.len()-6) == 44u32
+    let nested = Project {id:"demo",files:move files}
+    let z2 = nested.zip()?
+    assert std.bytes.find(z2,0,z2.len(),b"demo/a.txt") != z2.len()
+}
+test "demo project has ten safe files and references own id" {
+    let p = demo_project("example","Name")?
+    assert p.files.len() == 10
+    assert p.files[0].path == "horizon-mod.toml"
+    let manifest = std.bytes.to_str(p.files[0].bytes)?
+    assert manifest.contains("api = \"0.2\"")
+    assert !manifest.contains("[native]")
+    for i in 1..p.files.len() {
+        if !p.files[i].path.ends_with(".json") {continue}
+        let doc = std.json.Doc.parse_bytes(p.files[i].bytes)?
+        assert doc.root().kind() is .Object
+    }
+    assert (try demo_hmod("minecraft","Bad")) is .Err
+    let bytes = demo_hmod("example","Name")?
+    assert std.bytes.find(bytes,0,bytes.len(),b"data/example/horizon/block/glowing_calcite.json") != bytes.len()
+}
+test "native manifests pin both commits and target-specific API" {
+    let pin = "1234567890abcdef1234567890abcdef12345678"
+    assert commit_valid(pin)
+    assert !commit_valid("123")
+    assert (try native_manifest("demo","Name","MIT","horizon","26.4.1","bad",pin)) is .Err
+    let m = native_manifest("demo","Name","MIT","sunrise","26.4.1",pin,pin)?
+    assert m.contains("[native]\ngame = \"26.4.1\"\nsunrise =")
+    let cargo = cargo_toml("demo_mod","Example","MIT","sunrise",true)?
+    assert cargo.contains("mod-demo-mod")
+    assert cargo.contains(".sunrise/sdk/api/crates/sunrise-mod-api")
+    assert cargo.contains("log = \"0.4\"")
+}
+test "hook table uses exact signatures, distinguishes parts and rejects duplicate/malformed rows" {
+    let rows = parse_hooks("# SDK\nlogin\tfn login(&self)\nblock_entity\tfn block_entity(&self) -> Option<Compound>\tBlockPart\n")?
+    assert rows.len() == 2
+    assert rows[1].part == "BlockPart"
+    assert (try parse_hooks("bad\tfn other(&self)")) is .Err
+    assert (try parse_hooks("login\tfn login(&self)\nlogin\tfn login(&self)")) is .Err
+    let pin = "1234567890abcdef1234567890abcdef12345678"
+    let z = native_starter("demo","Name","MIT","horizon","26.4.1",pin,pin,rows)?
+    assert std.bytes.find(z,0,z.len(),b"INCOMPLETE") != z.len()
+    assert std.bytes.find(z,0,z.len(),b"demo/src/lib.rs") != z.len()
+}
+
+test "lang comments and embedded control newline become JSON" {
+    let input = "{ /* comment */ \"url\":\"http://site\", \"note\":\"a\nb\" # tail\n}"
+    let output = plain_lang(input)
+    let doc = std.json.Doc.parse_bytes(output)?
+    assert doc.root().get("url") is .Some(n) && n.as_str()==.Some("http://site")
+    assert doc.root().get("note") is .Some(n) && n.as_str()==.Some("a\nb")
+    assert std.bytes.to_str(plain_lang("bad json"))?=="bad json"
+}
+test "source classes only match java file suffixes" {
+    assert in_jar(["com/example/Foo"],"src/main/java/com/example/Foo.java")
+    assert !in_jar(["com/example/Foo"],"src/main/java/com/example/Foo.class")
+    assert !in_jar(["com/example/Foo"],"src/main/java/xxcom/example/Foo.java")
+}
+test "recipe strict validation of vanilla allowlist and shaped pattern" {
+    assert valid_recipe("{\"type\":\"minecraft:crafting_shaped\",\"pattern\":[\"LLL\",\"S S\",\"I I\"],\"key\":{\"I\":\"minecraft:iron_ingot\",\"S\":\"minecraft:string\",\"L\":\"minecraft:leather\"},\"result\":{\"id\":\"minecraft:saddle\",\"count\":1}}")
+    assert !valid_recipe("{\"type\":\"minecraft:crafting_shaped\",\"pattern\":[\"R\"],\"key\":{\"R\":\"mod:unknown\"},\"result\":{\"id\":\"minecraft:saddle\",\"count\":1}}")
+    assert !valid_recipe("{\"type\":\"minecraft:crafting_shaped\",\"pattern\":[\"R\",\"RR\"],\"key\":{\"R\":\"minecraft:iron_ingot\"},\"result\":{\"id\":\"minecraft:saddle\",\"count\":1}}")
+    assert !valid_recipe("{\"type\":\"minecraft:crafting_shaped\",\"pattern\":[\"T\"],\"key\":{\"T\":\"minecraft:iron_ingot\"},\"result\":{\"id\":\"minecraft:saddle\",\"count\":0}}")
+}
+
+test "recipe catalog checks tags and accepts supported shapeless recipes" {
+    assert target_vanilla_tag("#minecraft:eggs")
+    assert target_vanilla_tag("#minecraft:chains")
+    assert !target_vanilla_tag("#other:eggs")
+    assert target_vanilla_item("minecraft:allay_spawn_egg")
+    assert !target_vanilla_item("minecraft:not_a_real_item")
+    assert valid_recipe("{\"type\":\"minecraft:crafting_shapeless\",\"ingredients\":[\"#minecraft:eggs\",\"minecraft:diamond\"],\"category\":\"misc\",\"result\":{\"id\":\"minecraft:allay_spawn_egg\"}}")
+    assert !valid_recipe("{\"type\":\"minecraft:crafting_shaped\",\"pattern\":[\"A\"],\"key\":{\"A\":\"#minecraft:no_such_tag\"},\"result\":{\"id\":\"minecraft:saddle\"}}")
+    assert !valid_recipe("{\"type\":\"minecraft:crafting_shapeless\",\"type\":\"minecraft:crafting_shaped\",\"ingredients\":[\"minecraft:iron_ingot\"],\"result\":{\"id\":\"minecraft:saddle\"}}")
+    assert !valid_recipe("{\"type\":\"minecraft:crafting_shapeless\",\"ingredients\":[\"minecraft:iron_ingot\"],\"result\":{\"id\":\"minecraft:saddle\",\"components\":{}}}")
+}
+test "license requires complete MIT language not an abbreviated grant or appended restriction" {
+    assert canonical_mit_notice(HOPPER_NOTICE)
+    assert !canonical_mit_notice("Copyright example. Permission is hereby granted, free of charge. Redistribution prohibited.")
+    assert !canonical_mit_notice("${HOPPER_NOTICE}\nNo redistribution to any third party.")
+}
+priv fn recipe_fixture(extra: [File]) -> Vec<u8> fails {Invalid} {
+    let entries:Vec<File>= [
+        text_file("fabric.mod.json","{\"id\":\"recipe_fixture\",\"version\":\"1.0.0\",\"name\":\"Fixture\",\"authors\":[\"Fixture Author\"],\"license\":\"MIT\",\"depends\":{\"minecraft\":\">=26.4\"}}"),
+        text_file("LICENSE.txt",HOPPER_NOTICE),
+        text_file("pack.mcmeta","{\"pack\":{\"min_format\":129,\"max_format\":130,\"description\":\"Fixture\"}}"),
+        text_file("data/recipe_fixture/recipe/saddle.json","{\"type\":\"minecraft:crafting_shaped\",\"pattern\":[\"G\"],\"key\":{\"G\":\"minecraft:gold_ingot\"},\"result\":{\"id\":\"minecraft:saddle\",\"count\":1}}"),
+        text_file("data/recipe_fixture/recipe/egg.json","{\"type\":\"minecraft:crafting_shapeless\",\"ingredients\":[\"#minecraft:eggs\"],\"result\":{\"id\":\"minecraft:allay_spawn_egg\"}}")
+    ]
+    for f in extra {entries.push(File{path:f.path.clone(),bytes:f.bytes.clone()})}
+    zip_stored(entries)?
+}
+test "complete recipe route includes both recipes and original author, rejects wrong SHA" {
+    let jar=recipe_fixture([])?
+    let sha=std.enc.hex_str(std.crypto.sha512(jar))
+    let bytes=port_recipes_all(jar,sha,"Fixture by Fixture Author","https://modrinth.com/mod/fixture")?
+    let limits=hopper.limits.Limits.default()
+    let arc=hopper.limits.open(bytes,mut limits)?
+    assert arc.find("data/recipe_fixture/recipe/saddle.json") is .Some(_)
+    assert arc.find("data/recipe_fixture/recipe/egg.json") is .Some(_)
+    let i=arc.find("horizon-mod.toml") ?? 0u64
+    let manifest=std.bytes.to_str(hopper.limits.extract(arc,i,mut limits,65536)?)?
+    assert manifest.contains("authors = [\"Fixture Author\"]")
+    let rejected143:Option<Vec<u8>>=try port_recipes_all(jar,"wrong","Fixture","https://modrinth.com/mod/fixture")
+    assert rejected143 is .None
+}
+test "complete recipe route refuses opaque payloads and conflicting secondary licenses" {
+    let jar=recipe_fixture([text_file("data/recipe_fixture/function/secret.mcfunction","say not ported")])?
+    let rejected147:Option<Vec<u8>>=try port_recipes_all(jar,std.enc.hex_str(std.crypto.sha512(jar)),"Fixture","https://modrinth.com/mod/fixture")
+    assert rejected147 is .None
+    let jar2=recipe_fixture([text_file("META-INF/mods.toml","modLoader=\"lowcodefml\"\nlicense=\"All Rights Reserved\"\n[[mods]]\nmodId=\"recipe_fixture\"\nversion=\"1.0.0\"")])?
+    let rejected149:Option<Vec<u8>>=try port_recipes_all(jar2,std.enc.hex_str(std.crypto.sha512(jar2)),"Fixture","https://modrinth.com/mod/fixture")
+    assert rejected149 is .None
+}
+test "native-pulse archive contains generated Rust and no Blood or build script" {
+    let source="namespace pulse_logic pub fn tint(tick:u32)->u32 { if tick%120<40 {0xFF40D060} else if tick%120<80 {0xFFFFC040} else {0xFF5080F0} }"
+    let bytes=native_pulse_hmod("example_pulse","Example Pulse",source,HOPPER_NOTICE)?
+    let limits=hopper.limits.Limits.default()
+    let arc=hopper.limits.open(bytes,mut limits)?
+    assert arc.find("src/pulse.rs") is .Some(_)
+    assert arc.find("src/lib.rs") is .Some(_)
+    assert arc.find("src/pulse.blood") is .None
+    assert arc.find("build.rs") is .None
+    let rejected160:Option<Vec<u8>>=try native_pulse_hmod("example_pulse","Bad",source.replace("tick%120","tick%0"),HOPPER_NOTICE)
+    assert rejected160 is .None
+}
+
+test "typed translator parses local types, control flow, float intrinsics and checked integer operators" {
+    let src="namespace typed_test pub fn score(a:u32,b:u32,flag:bool)->u32 { let sum:u32=a+b if flag && sum>10u32 {sum*2u32}else{sum%b} } pub fn gain(x:f32,b:bool)->f32 { if b {std.f32.pow(x,1.25f32)}else{-x} }"
+    let result=generator.typed_codegen.emit(src) ?? ""
+    assert result.contains("pub fn score(a: u32, b: u32, flag: bool) -> u32")
+    assert result.contains("checked_add")
+    assert result.contains("checked_mul")
+    assert result.contains("checked_rem")
+    assert result.contains(".powf(")
+    assert result.contains("if ")
+}
+test "typed translator rejects incompatible types, malformed arguments, unknown calls and injection" {
+    for src in [
+        "namespace t pub fn f(a:u32)->f32 {a}",
+        "namespace t pub fn f(a:u32)->u32 {if a {1u32}else{2u32}}",
+        "namespace t pub fn f(a:bool)->u32 {if a {1u32}else{false}}",
+        "namespace t pub fn f(a:u32,a:u32)->u32 {a}",
+        "namespace t pub fn f(a:u32)->u32 {let x:u32=true x}",
+        "namespace t pub fn f(a:u32)->u32 {a+4294967296u32}",
+        "namespace t pub fn f(x:f32)->f32 {std.f32.pow(x)}",
+        "namespace t pub fn f(x:f32)->f32 {std.f32.unknown(x)}",
+        "namespace t pub fn f(x:f32)->f32 {danger(x)}",
+        "namespace t pub fn f(x:f32)->f32 {x} use std::process::Command;",
+        "namespace t pub fn f(x:f32)->f32 {x} pub fn f(x:f32)->f32 {x}",
+        "namespace t pub fn f(x:f32)->f32 {x;}",
+        "namespace t pub fn f(x:f32)->f32 {let x:f32=x x}"
+    ] {assert generator.typed_codegen.emit(src) is .None}
+}
+
+test "typed arrays, earlier checked calls and bounded loops emit checked indexing" {
+    let src="namespace t pub fn twice(x:f64)->f64 { x*2.0f64 } pub fn map(a:[f64;3])->[f64;3] { let out:[f64;3]=[0.0f64,0.0f64,0.0f64] for i in 0u64..3u64 {out[i]=twice(a[i])} out }"
+    let r=generator.typed_codegen.emit(src) ?? ""
+    assert r.contains("pub fn map(a: [f64; 3]) -> [f64; 3]")
+    assert r.contains("let mut out: [f64; 3]")
+    assert r.contains("for i in 0u64..3u64")
+    assert r.contains("usize::try_from(i).expect")
+    assert r.contains("twice(a[")
+}
+test "extended translator rejects dynamic or over-limit loops, recursion, parameter writes and invalid array types" {
+    for src in [
+        "namespace t pub fn f(a:[f64;33])->f64 {a[0u64]}",
+        "namespace t pub fn f(a:[f64;0])->f64 {a[0u64]}",
+        "namespace t pub fn f(a:[f64;2])->f64 {a[0.0f64]}",
+        "namespace t pub fn f(a:[f64;2])->f64 {a[0u64]=1.0f64 a[0u64]}",
+        "namespace t pub fn f(a:u64)->u64 {a=1u64 a}",
+        "namespace t pub fn f(a:u64)->u64 {let x:u64=0u64 for i in 0u64..a {x=x+i} x}",
+        "namespace t pub fn f(a:u64)->u64 {let x:u64=0u64 for i in 0u64..33u64 {x=x+i} x}",
+        "namespace t pub fn f(a:u64)->u64 {let x:u64=0u64 for i in 0u64..3u64 {i=4u64} x}",
+        "namespace t pub fn f(a:u64)->u64 {f(a)}",
+        "namespace t pub fn f(a:u64)->u64 {g(a)} pub fn g(a:u64)->u64 {a}",
+        "namespace t pub fn f(a:f64)->f64 {a} pub fn g()->f64 {f(1u64)}",
+        "namespace t pub fn f()->[f64;2] {[1.0f64,2u64]}",
+        "namespace t pub fn f()->[f64;2] {[1.0f64]}",
+        "namespace t pub fn f(a:u64)->u64 {while true {a} a}"
+    ] {assert generator.typed_codegen.emit(src) is .None}
+}
+
+test "typed signed integers emit checked arithmetic, sign negation, exact casts and saturation" {
+    let src="namespace t pub fn pos(x:i64,y:i64)->u64 {std.i64.unsigned_abs(x-y)+1u64} pub fn scale(a:u64,b:u64)->u64 {std.u64.saturating_mul(a,b)} pub fn neg(x:i64)->i64 {-x} pub fn cast(x:u64)->i64 {std.u64.to_i64(x)} pub fn minmax(x:i64,y:i64)->i64 {std.num.max(std.num.min(x,y),0i64)}"
+    let result=generator.typed_codegen.emit(src) ?? ""
+    assert result.contains(".unsigned_abs()")
+    assert result.contains(".checked_sub(")
+    assert result.contains(".checked_neg()")
+    assert result.contains(".saturating_mul(")
+    assert result.contains("as i64")
+    assert result.contains(".min(") && result.contains(".max(")
+}
+test "signed integer overflow literals, wrong intrinsic types and arbitrary casts rejected" {
+    for src in [
+        "namespace t pub fn f()->i64 {9223372036854775808i64}",
+        "namespace t pub fn f()->i64 {0x8000000000000000i64}",
+        "namespace t pub fn f(a:i64)->u64 {std.i64.unsigned_abs(1u64)}",
+        "namespace t pub fn f(a:i64)->i64 {std.u64.saturating_mul(a,a)}",
+        "namespace t pub fn f(a:i64)->i64 {std.u64.to_i64(a)}",
+        "namespace t pub fn f(a:f64)->i64 {std.f64.to_i64(a)}",
+        "namespace t pub fn f(a:i64)->i64 {std.num.max(a,0u64)}",
+        "namespace t pub fn f(a:i64)->i64 {std.i64.unknown(a)}"
+    ] {assert generator.typed_codegen.emit(src) is .None}
+}
+
+test "typed i32 emits fixed-width signed checked arithmetic and arrays" {
+    let src="namespace t pub fn offset(x:i32,y:i32)->i32 { let sum:i32=x+y if sum<0i32 {-sum}else{sum} } pub fn bounds(x:i32)->[i32;2] {[x,2147483647i32]} pub fn hex()->i32 {0x7fffffffi32}"
+    let result=generator.typed_codegen.emit(src) ?? ""
+    assert result.contains("x: i32")
+    assert result.contains("-> i32")
+    assert result.contains("-> [i32; 2]")
+    assert result.contains(".checked_add(")
+    assert result.contains(".checked_neg()")
+    assert result.contains("Blood checked signed arithmetic")
+    assert result.contains("0x7fffffffi32")
+}
+test "typed i32 rejects overflow, incompatible operands and wrong signatures" {
+    for src in [
+        "namespace t pub fn f()->i32 {2147483648i32}",
+        "namespace t pub fn f()->i32 {0x80000000i32}",
+        "namespace t pub fn f(x:i32,y:u32)->i32 {x+y}",
+        "namespace t pub fn f(x:i32)->i64 {x}",
+        "namespace t pub fn f(x:i32)->u64 {std.i64.unsigned_abs(x)}"
+    ] {assert generator.typed_codegen.emit(src) is .None}
+}
+
+test "explicit resource policy validates isolated PNG, language, model and item-definition mappings" {
+    let paths=Set.new<str>()
+    paths.insert("assets/demo/textures/item/apple.png")
+    paths.insert("assets/demo/models/item/apple.json")
+    let img=std.enc.hex_decode_vec("89504e470d0a1a0a0000000d49484452000000100000001008060000001ff3ff610000001949444154789c63b866acff9f12cc306ac0a801a3060c170300c401371f62700aa10000000049454e44ae426082")?
+    assert supported_resource("demo","assets/demo/textures/item/apple.png",img,paths)
+    assert supported_resource("demo","assets/demo/lang/en_us.json","{\"item.minecraft.apple\":\"Test Apple\"}",paths)
+    assert supported_resource("demo","assets/demo/models/item/apple.json","{\"parent\":\"minecraft:item/generated\",\"textures\":{\"layer0\":\"demo:item/apple\"}}",paths)
+    assert supported_resource("demo","assets/minecraft/items/apple.json","{\"model\":{\"type\":\"minecraft:model\",\"model\":\"demo:item/apple\"}}",paths)
+    assert !supported_resource("demo","assets/demo/lang/en_us.json","{\"x\":1}",paths)
+    assert !supported_resource("demo","assets/demo/lang/en_us.json","{\"x\":\"1\",\"x\":\"2\"}",paths)
+    assert !supported_resource("demo","assets/demo/models/item/apple.json","{\"parent\":\"minecraft:item/generated\",\"textures\":{\"layer0\":\"demo:item/missing\"}}",paths)
+    assert !supported_resource("demo","assets/minecraft/items/not_a_real_item.json","{\"model\":{\"type\":\"minecraft:model\",\"model\":\"demo:item/apple\"}}",paths)
+    assert !supported_resource("demo","assets/demo/textures/item/apple.png","bad PNG",paths)
+    assert !supported_resource("demo","assets/minecraft/textures/item/apple.png",img,paths)
+    img.push(0u8)
+    assert !supported_resource("demo","assets/demo/textures/item/apple.png",img,paths)
+    assert !content_path("assets/demo/lang/CON.json")
+    assert !content_path("assets/demo/lang/con.json")
+    assert !content_path("assets/demo/lang/../en_us.json")
+    assert !content_path("assets/demo/lang/en_us.json.")
+    assert simple_version("1.2.3") && !simple_version("1.02.3") && !simple_version("1.2")
+}
+priv fn export_fixture(kind:str,game:str,tamper:str)->(Vec<u8>,Vec<u8>,str) fails {Invalid} {
+    let path=if kind=="unknown" {"data/export_demo/function/run.mcfunction"}else{"data/export_demo/recipe/apple.json"}
+    let body=if kind=="unknown" {"say unsupported"}else{"{\"type\":\"minecraft:crafting_shapeless\",\"ingredients\":[\"minecraft:gold_ingot\"],\"result\":{\"id\":\"minecraft:apple\"}}"}
+    let metadata=if kind=="code" {"{\"id\":\"export_demo\",\"version\":\"1.0.0\",\"name\":\"Fixture\",\"license\":\"MIT\",\"entrypoints\":{\"main\":[\"demo.Main\"]}}"}else{"{\"id\":\"export_demo\",\"version\":\"1.0.0\",\"name\":\"Fixture\",\"authors\":[\"Original Author\"],\"license\":\"MIT\",\"depends\":{\"minecraft\":\">=26.4.1\"}}"}
+    let files:Vec<File>=[text_file("fabric.mod.json",metadata),text_file("LICENSE",HOPPER_NOTICE),text_file("pack.mcmeta","{\"pack\":{\"min_format\":129,\"max_format\":129,\"description\":\"Fixture\"}}"),text_file(path,body)]
+    if kind=="code" {files.push(text_file("demo/Main.class","synthetic code marker"))}
+    let jar=zip_stored(files)?
+    let sha=std.enc.hex_str(std.crypto.sha512(jar))
+    let resource_json=if tamper=="omit" {"[]"}else{"[{\"path\":\"$path\",\"size\":${body.len()}}]"}
+    let state=if kind=="code" {"{\"mod_id\":\"export_demo\",\"version\":\"1.0.0\",\"classes\":1,\"mixins\":0,\"unknown\":[{\"name\":\"MissingSDKMethod\"}]}"}else{"{\"mod_id\":\"export_demo\",\"version\":\"1.0.0\",\"classes\":0,\"mixins\":0,\"only_files\":true,\"unknown\":[]}"}
+    let report="{\"checked\":{\"slug\":\"export-fixture\",\"games\":[\"$game\"],\"report\":{\"license\":{\"id\":\"MIT\"},\"scan\":$state}},\"evidence\":{\"sha512_verified\":true,\"port_verified\":false}}"
+    let index="{\"target\":\"horizon\",\"build_date\":\"2026-12-31\",\"project_license\":\"MIT\",\"source_license_asserted\":null,\"sha512\":\"$sha\",\"resource_selection\":{\"take\":null,\"left\":[]},\"resources\":$resource_json,\"source\":null,\"jar_notices\":[\"LICENSE\"],\"source_notices\":[],\"note\":\"Synthetic consumer test\"}"
+    let entries:Vec<File>=[text_file("index.json",index),text_file("report.json",report),text_file("README.txt","Test only"),text_file("licenses/jar/LICENSE",HOPPER_NOTICE)]
+    if tamper!="omit" {entries.push(text_file("resources/$path",if tamper=="bytes" {"tamper"}else{body}))}
+    if tamper=="extra" {entries.push(text_file("undeclared.txt","unexpected"))}
+    let export=zip_stored(entries)?
+    (export,jar,sha)
+}
+test "verified export exact contents generate complete original resource and attribution" {
+    let (ex,jar,sha)=export_fixture("valid","26.4.1","")?
+    let result=prepare_export_port(ex,jar,sha,"https://modrinth.com/mod/export-fixture")?
+    assert result.kind==.Content && result.resource_count==1
+    let limits=hopper.limits.Limits.default();let arc=hopper.limits.open(result.bytes,mut limits)?
+    assert arc.find("data/export_demo/recipe/apple.json") is .Some
+    assert arc.find("LICENSE.txt") is .Some && arc.find("NOTICE-Port.txt") is .Some
+    assert arc.find("Cargo.toml") is .None
+    let idx=arc.find("horizon-mod.toml")??0u64
+    let m=std.bytes.to_str(hopper.limits.extract(arc,idx,mut limits,65_536)?)?
+    assert m.contains("version = \"1.0.0\"") && m.contains("Original Author")
+}
+test "verified unsupported export generates explicit starter only; wrong game and missing APIs named" {
+    for kind in ["unknown","code","wrong-game"] {
+        let (ex,jar,sha)=export_fixture(kind,if kind=="wrong-game" {"26.3"}else{"26.4.1"},"")?
+        let result=prepare_export_port(ex,jar,sha,"https://modrinth.com/mod/export-fixture")?
+        assert result.kind==.Starter
+        let limits=hopper.limits.Limits.default();let arc=hopper.limits.open(result.bytes,mut limits)?
+        assert arc.find("export_demo/PORTING.md") is .Some
+        assert arc.find("export_demo/data/export_demo/recipe/apple.json") is .None
+        let idx=arc.find("export_demo/PORTING.md")??0u64
+        let report=std.bytes.to_str(hopper.limits.extract(arc,idx,mut limits,65_536)?)?
+        assert report.contains("INCOMPLETE")
+        if kind=="code" {assert report.contains("MissingSDKMethod")}
+        if kind=="wrong-game" {assert report.contains("not listed")}
+    }
+}
+test "export tampering, missing selected resources, extras, wrong URL and wrong trusted hash all refuse" {
+    for variant in ["bytes","omit","extra"] {
+        let (ex,jar,sha)=export_fixture("valid","26.4.1",variant)?
+        let attempt:Option<ExportPort>=try prepare_export_port(ex,jar,sha,"https://modrinth.com/mod/export-fixture")
+        assert attempt is .None
+    }
+    let (ex,jar,sha)=export_fixture("valid","26.4.1","")?
+    let wrong:Option<ExportPort>=try prepare_export_port(ex,jar,"wrong","https://modrinth.com/mod/export-fixture")
+    let wrong_url:Option<ExportPort>=try prepare_export_port(ex,jar,sha,"https://modrinth.com/mod/different-project")
+    assert wrong is .None && wrong_url is .None
+}
+
+test "expanded recipe codecs enforce closed-world item tags, cooking fields, numeric and stack limits" {
+    let paths=Set.new<str>();paths.insert("data/demo/tags/item/materials.json")
+    let ctx=new_resource_context(paths);ctx.items.insert("demo:token");ctx.item_limits.insert("demo:token",16u64)
+    assert valid_mapped_recipe("{\"type\":\"minecraft:smelting\",\"ingredient\":\"#demo:materials\",\"result\":{\"id\":\"demo:token\",\"count\":2},\"experience\":0.25,\"cookingtime\":200,\"category\":\"misc\"}",ctx)
+    assert valid_mapped_recipe("{\"type\":\"minecraft:blasting\",\"ingredient\":\"minecraft:iron_ingot\",\"result\":{\"id\":\"demo:token\"}}",ctx)
+    assert valid_mapped_recipe("{\"type\":\"minecraft:smoking\",\"ingredient\":\"minecraft:potato\",\"result\":{\"id\":\"minecraft:baked_potato\"}}",ctx)
+    assert valid_mapped_recipe("{\"type\":\"minecraft:campfire_cooking\",\"ingredient\":\"minecraft:potato\",\"result\":{\"id\":\"minecraft:baked_potato\"}}",ctx)
+    assert valid_mapped_recipe("{\"type\":\"minecraft:stonecutting\",\"ingredient\":\"minecraft:stone\",\"result\":{\"id\":\"minecraft:stone_slab\",\"count\":2}}",ctx)
+    assert valid_mapped_recipe("{\"type\":\"minecraft:smithing_transform\",\"template\":\"minecraft:netherite_upgrade_smithing_template\",\"base\":\"minecraft:diamond_axe\",\"addition\":\"minecraft:netherite_ingot\",\"result\":{\"id\":\"minecraft:netherite_axe\"}}",ctx)
+    assert valid_mapped_recipe("{\"type\":\"minecraft:crafting_transmute\",\"input\":\"minecraft:stick\",\"material\":\"minecraft:red_dye\",\"result\":{\"id\":\"demo:token\"}}",ctx)
+    assert !valid_mapped_recipe("{\"type\":\"minecraft:smelting\",\"ingredient\":\"#demo:missing\",\"result\":{\"id\":\"demo:token\"}}",ctx)
+    assert !valid_mapped_recipe("{\"type\":\"minecraft:smelting\",\"ingredient\":\"minecraft:iron_ingot\",\"result\":{\"id\":\"demo:token\",\"count\":17}}",ctx)
+    assert !valid_mapped_recipe("{\"type\":\"minecraft:smelting\",\"ingredient\":\"minecraft:iron_ingot\",\"result\":{\"id\":\"demo:token\"},\"experience\":-1}",ctx)
+    assert !valid_mapped_recipe("{\"type\":\"minecraft:smelting\",\"ingredient\":\"minecraft:iron_ingot\",\"result\":{\"id\":\"demo:token\"},\"cookingtime\":0}",ctx)
+    assert !valid_mapped_recipe("{\"type\":\"minecraft:brewing\",\"ingredient\":\"minecraft:iron_ingot\",\"result\":{\"id\":\"demo:token\"}}",ctx)
+}
+test "tag graph validates nested own and shared refs, rejects cycles, replace and unknown IDs" {
+    let a="data/demo/tags/item/a.json";let b="data/c/tags/item/b.json"
+    let paths=Set.new<str>();paths.insert(a.clone());paths.insert(b.clone())
+    let ok:Vec<File>=[text_file(a,"{\"values\":[\"minecraft:iron_ingot\"]}"),text_file(b,"{\"values\":[\"#demo:a\"]}")]
+    let context=context_from_files("demo",ok,paths)?
+    assert valid_tag_ref(context,"item","#c:b")
+    let cycle:Vec<File>=[text_file(a,"{\"values\":[\"#c:b\"]}"),text_file(b,"{\"values\":[\"#demo:a\"]}")]
+    let refused:Option<ResourceContext>=try context_from_files("demo",cycle,paths)
+    assert refused is .None
+    assert tag_edges("demo",a,"{\"replace\":true,\"values\":[\"minecraft:iron_ingot\"]}",context) is .None
+    assert tag_edges("demo",a,"{\"values\":[{\"id\":\"external:missing\",\"required\":false}]}",context) is .None
+    assert target_vanilla_block("minecraft:calcite") && target_vanilla_block_tag("#minecraft:mineable/pickaxe")
+    assert target_vanilla_texture("minecraft:block/calcite") && !target_vanilla_texture("minecraft:block/not_a_real_texture")
+}
+test "explicit item declaration requires matching definition and English name; missing registry evidence rejects" {
+    let declaration="data/demo/horizon/item/token.json"
+    let paths=Set.new<str>();paths.insert(declaration.clone())
+    let files:Vec<File>=[text_file(declaration,"{\"template\":\"minecraft:stick\",\"max_stack_size\":16}")]
+    let refused:Option<ResourceContext>=try context_from_files("demo",files,paths)
+    assert refused is .None
+    assert !valid_item_declaration("{\"template\":\"minecraft:stick\",\"max_stack_size\":100}")
+    assert !valid_item_declaration("{\"template\":\"minecraft:stick\",\"custom_behavior\":\"unknown\"}")
+    assert valid_block_declaration("{\"template\":\"minecraft:calcite\",\"properties\":{\"hardness\":1.5,\"light\":6}}")
+    assert !valid_block_declaration("{\"template\":\"minecraft:calcite\",\"properties\":{\"light\":16}}")
+    assert !valid_block_declaration("{\"template\":\"minecraft:chest\"}")
+}
+test "portable original Java source identities are allowed without extracting arbitrary archive paths" {
+    assert portable_member("demo/Main$$Inner.class") && portable_member("version 26.4/src/Main.java")
+    assert !portable_member("demo/../Main.class") && !portable_member("demo/CON.java") && !portable_member("demo/Bad:Name.java")
+    assert source_proof_url("https://github.com/demo/fixture")
+    assert !source_proof_url("https://github.com/demo/fixture/tree/main") && !source_proof_url("https://example.org/demo/fixture")
+}
+
+priv fn guarded_java(body:str,extra:str)->str {
+    "package demo; import net.fabricmc.api.ClientModInitializer; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.network.chat.Component; public final class Main implements ClientModInitializer { @Override public void onInitializeClient() { ClientTickEvents.END_CLIENT_TICK.register(client -> { $body }); } $extra }"
+}
+test "complete Java certificate recognizes every guarded literal statement, never counters alone" {
+    let cert=certify_java_source("src/main/java/demo/Main.java",guarded_java("if (client.player == null) return; client.player.sendSystemMessage(Component.literal(\"First\")); /* harmless comment */ client.player.sendSystemMessage(Component.literal(\"Second\"));",""))?
+    assert cert.class_name=="demo.Main" && cert.class_path=="demo/Main" && cert.messages==["First","Second"]
+}
+test "complete Java certificate rejects ignored executable structures, lexical ambiguity and mismatched identity" {
+    let guard="if (client.player == null) return; client.player.sendSystemMessage(Component.literal(\"First\"));"
+    for extra in ["public void hidden() {}", "static { System.exit(0); }", "private static final int FLAG = 0;", "@Deprecated void hidden() {}", "class Other {}", ""] {
+        let raw=if extra=="" {"${guarded_java(guard,"")}class Other {}"}else{guarded_java(guard,extra)}
+        let refusal:Option<JavaCompleteCert>=try certify_java_source("src/main/java/demo/Main.java",raw)
+        assert refusal is .None
+    }
+    for body in ["client.player.sendSystemMessage(Component.literal(\"No guard\"));", "if (client.player == null) return;", "if (client.player == null) return; hidden();", "if (client.player == null) return; client.player.sendSystemMessage(Component.literal(\"\\u0041\"));"] {
+        let refusal:Option<JavaCompleteCert>=try certify_java_source("src/main/java/demo/Main.java",guarded_java(body,""))
+        assert refusal is .None
+    }
+    let mismatch:Option<JavaCompleteCert>=try certify_java_source("src/main/java/demo/Other.java",guarded_java(guard,""))
+    assert mismatch is .None
+}
+priv fn key_java(field:str,lang:str,key_constant:str,body:str)->str {
+    "package demo; import net.fabricmc.api.ClientModInitializer; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper; import net.minecraft.client.KeyMapping; import com.mojang.blaze3d.platform.InputConstants; import net.minecraft.network.chat.Component; public final class Main implements ClientModInitializer { private static final KeyMapping $field = new KeyMapping(\"$lang\", InputConstants.Type.KEYBOARD, InputConstants.$key_constant, KeyMapping.Category.MISC); @Override public void onInitializeClient() { KeyMappingHelper.registerKeyMapping($field); ClientTickEvents.END_CLIENT_TICK.register(client -> { if (client.player == null) return; while ($field.consumeClick()) { $body } }); } }"
+}
+test "certified modern Java key registration, exact dynamic key IDs and target-specific converter output" {
+    let path="src/main/java/demo/Main.java"
+    let body="client.player.sendSystemMessage(Component.literal(\"First\")); client.player.sendSystemMessage(Component.literal(\"Second\"));"
+    let text=key_java("ACTION","key.moddemo.trigger_key","KEY_Z",body)
+    let cert=certify_java_source(path,text)?
+    assert cert.messages==["First","Second"]
+    let .Some(key)=cert.key else {assert false;return}
+    assert key.field_name=="ACTION" && key.id=="trigger_key" && key.default_key=="key.keyboard.z" && key.default_code==29 && key.category=="MISC"
+    let converted=converter.convert([converter.JavaFile{path:path.clone(),text:text.clone()}])
+    let horizon=autoport_target("horizon")?
+    let sunrise=autoport_target("sunrise")?
+    let a=verified_converter_lines(converted,cert,horizon)?
+    let b=verified_converter_lines(converted,cert,sunrise)?
+    assert a[3]=="while host.consume_click(ID, \"trigger_key\") {"
+    assert b[3]=="while host.mod_key_mapping(ID, \"trigger_key\").and_then(|k| k.consume_click(host)).unwrap_or(false) {"
+    assert a[4]==b[4] && a[5]==b[5]
+    let rust=source_rust(sunrise,b,cert,converted.key_ids,converted.key_defaults,"moddemo")?
+    assert rust.contains("KeyRegistration::new(\"trigger_key\", \"key.keyboard.z\").label(\"key.moddemo.trigger_key\").category(\"key.category.minecraft.misc\")")
+    assert rust.contains("pub const ID: &str = \"moddemo\";")
+}
+test "certified key rejects obsolete ABI, unsupported key/category, mismatched field, loop and extra executable registration" {
+    let path="src/main/java/demo/Main.java"
+    let text=key_java("OPEN","key.moddemo.open","KEY_O","client.player.sendSystemMessage(Component.literal(\"Click\"));")
+    for (a,b) in [("keymapping.v1.KeyMappingHelper","keybinding.v1.KeyBindingHelper"),("KEYBOARD","KEYSYM"),("registerKeyMapping","registerKeyBinding"),("KEY_O","KEY_0"),("Category.MISC","Category.MOVEMENT"),("key.moddemo.open","key.moddemo.other.key"),("key.moddemo.open","key.moddemo.Open"),("OPEN.consumeClick()","OTHER.consumeClick()"),("while (OPEN.consumeClick())","if (OPEN.consumeClick())"),("registerKeyMapping(OPEN);","registerKeyMapping(OPEN); KeyMappingHelper.registerKeyMapping(OPEN);"),("client.player == null","client.player != null")] {
+        let refusal:Option<JavaCompleteCert>=try certify_java_source(path,text.replace(a,b))
+        assert refusal is .None
+    }
+}

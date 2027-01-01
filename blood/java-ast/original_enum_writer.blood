@@ -1,0 +1,440 @@
+namespace java_ast
+
+// AST-native implementation of the original enum declaration/field/whole-method
+// writer. The admission is deliberately transactional: an unsupported field,
+// constructor or method with an unproved side effect leaves this entire enum
+// to the existing converter rather than inventing an independent state model.
+@derive(std.Json,Eq)
+pub struct EnumClassEmission{
+    pub file:u64,pub class_node:u64,pub class_name:str,pub module:str,
+    pub code:str,pub methods:u64,pub statements:u64
+}
+priv struct EnumParam{java:str,rust:str,ty:OriginalTy}
+priv struct EnumMethod{java:str,rust:str,node:u64,body:u64,constructor:bool,static_:bool,params:Vec<EnumParam>,gives:Option<OriginalTy>}
+priv struct EnumField{java:str,rust:str,ty:OriginalTy,value:Option<u64>}
+priv struct EnumExpr{code:str,tag:str,tight:u64=20,literal:bool=false,lent:bool=false}
+priv struct EnumContext{class_name:str,values:Vec<EnumValue>,fields:Vec<EnumField>,params:Vec<EnumParam>,static_:bool}
+priv fn enum_ident(s:str)->bool{
+    if s.len()==0||s=="_"{return false}
+    for i in 0..s.len(){
+        let b=s.byte(i)
+        if !((b>=65u8&&b<=90u8)||(b>=97u8&&b<=122u8)||b==95u8||(i>0&&b>=48u8&&b<=57u8)){return false}
+    }
+    true
+}
+priv fn enum_reserved(s:str)->bool{
+    for word in ["Self","Vec","String","Option","Some","None","Ok","Err","Result","Box","Clone","Copy","Debug","PartialEq","Eq","Hash"]{if s==word{return true}}
+    false
+}
+priv fn enum_type_allowed(ty:OriginalTy,id:u64)->bool{
+    ty.number||ty.tag=="Bool"||ty.tag=="Str"||(ty.tag=="Enum"&&ty.class_id==.Some(id))
+}
+priv fn enum_rust_type(ty:OriginalTy,class_name:str)->str{if ty.tag=="Enum"{class_name.clone()}else{ty.rust.clone()}}
+priv fn enum_borrowed(ty:OriginalTy,class_name:str)->str{if ty.tag=="Enum"{class_name.clone()}else{ty.borrowed.clone()}}
+priv fn enum_type(files:[AstFile],ctx:TypeContext,shapes:Vec<str>,id:u64,node:u64)->Option<OriginalTy>{
+    let .Ok(ty)=original_type(files,ctx,shapes,id,node,0) else{return .None}
+    if enum_type_allowed(ty,id){.Some(ty)}else{.None}
+}
+priv fn enum_methods(files:[AstFile],ctx:TypeContext,shapes:Vec<str>,id:u64,members:Vec<u64>)->Option<Vec<EnumMethod>>{
+    let f=files[ctx.classes[id].file]
+    let methods:Vec<EnumMethod>=[]
+    let taken=Set.new<str>()
+    taken.insert("name")
+    taken.insert("ALL")
+    for n in members{
+        let k=f.nodes[n].kind
+        if k!="method_declaration"&&k!="constructor_declaration"{continue}
+        let constructor=k=="constructor_declaration"
+        let .Some(body)=child_by_field(f,n,"body") else{return .None}
+        if java_height(f,body,CLASS_MAX_HEIGHT)>=CLASS_MAX_HEIGHT||own_is(f,n,"synchronized")||own_is(f,n,"native")||child_by_field(f,n,"dimensions") is .Some(_){return .None}
+        for child in class_children(f,n){
+            let k=f.nodes[child].kind
+            if k=="type_parameters"||k=="throws"{return .None}
+            if k=="modifiers"{for m in class_children(f,child){if f.nodes[m].kind=="annotation"||f.nodes[m].kind=="marker_annotation"{return .None}}}
+        }
+        let java=field_text(f,n,"name")
+        if !enum_ident(java){return .None}
+        let wanted=if constructor{"new"}else{class_variable(java)}
+        if !enum_ident(wanted){return .None}
+        let rust=wanted.clone()
+        let suffix=1u64
+        while taken.contains(rust){
+            suffix+=1
+            let stem=wanted.clone()
+            while stem.ends_with("_"){stem=stem[..stem.len()-1].clone()}
+            rust="${stem}_$suffix"
+        }
+        taken.insert(rust.clone())
+        let params:Vec<EnumParam>=[]
+        let used=Set.new<str>()
+        used.insert("self")
+        for p in class_field_children(f,n,"parameters"){
+            if f.nodes[p].kind!="formal_parameter"||child_by_field(f,p,"dimensions") is .Some(_){return .None}
+            let name=field_text(f,p,"name")
+            let rust_name=class_variable(name)
+            if !enum_ident(name)||!enum_ident(rust_name)||used.contains(rust_name){return .None}
+            used.insert(rust_name.clone())
+            let ty=enum_type(files,ctx,shapes,id,child_by_field(f,p,"type")?)?
+            params.push(EnumParam{java:name.clone(),rust:rust_name,ty})
+        }
+        if params.len()>16{return .None}
+        let gives:Option<OriginalTy>=.None
+        if child_by_field(f,n,"type") is .Some(ty)&&f.nodes[ty].kind!="void_type"{gives=.Some(enum_type(files,ctx,shapes,id,ty)?)}
+        methods.push(EnumMethod{java,rust,node:n,body,constructor,static_:own_is(f,n,"static"),params,gives})
+    }
+    .Some(methods)
+}
+priv fn enum_field_name(java:str,rust:str,methods:Vec<EnumMethod>)->str{
+    let collision=rust=="name"
+    for method in methods{if method.rust==rust{collision=true;break}}
+    if !collision{return rust.clone()}
+    let stem=rust.clone()
+    while stem.ends_with("_"){stem=stem[..stem.len()-1].clone()}
+    "${stem}_field"
+}
+priv fn enum_literal(f:AstFile,node:u64)->Option<EnumExpr>{
+    let n=class_inner(f,node)
+    let kind=f.nodes[n].kind
+    let text=source_text(f,n)
+    if kind=="true"||kind=="false"{return .Some(EnumExpr{code:text,tag:"Bool"})}
+    if kind=="string_literal"{
+        if !text.starts_with("\"")||!text.ends_with("\"")||text.starts_with("\"\"\"")||text.len()<2{return .None}
+        // Plain non-control UTF-8 literals, with only Java/Rust-identical escapes.
+        let i=1u64
+        while i+1<text.len(){
+            let b=text.byte(i)
+            if b<32u8||b==127u8{return .None}
+            if b==92u8{
+                i+=1
+                if i+1>=text.len(){return .None}
+                let c=text.byte(i)
+                if c!=110u8&&c!=116u8&&c!=114u8&&c!=34u8&&c!=92u8{return .None}
+            }else if b==34u8{return .None}
+            i+=1
+        }
+        return .Some(EnumExpr{code:text,tag:"Str",lent:true})
+    }
+    if kind=="decimal_integer_literal"{
+        let digits=text.replace("_","")
+        let tag="Int"
+        if digits.ends_with("l")||digits.ends_with("L"){digits=digits[..digits.len()-1].clone();tag="Long"}
+        if digits.len()==0||(digits.len()>1&&digits.starts_with("0")){return .None}
+        for i in 0..digits.len(){let b=digits.byte(i);if b<48u8||b>57u8{return .None}}
+        let parsed:Option<i64>=try std.num.parse_i64(digits)
+        let value=parsed?
+        if tag=="Int"&&value>2147483647{return .None}
+        return .Some(EnumExpr{code:digits,tag,literal:true})
+    }
+    if kind=="unary_expression"{
+        let op=field_text(f,n,"operator")
+        let operand=class_inner(f,child_by_field(f,n,"operand")?)
+        if op=="-"&&source_text(f,operand)=="2147483648"{return .Some(EnumExpr{code:"i32::MIN",tag:"Int"})}
+        let value=enum_literal(f,operand)?
+        if (op=="-"||op=="+")&&value.literal&&(value.tag=="Int"||value.tag=="Long")&&!value.code.starts_with("-"){
+            return .Some(EnumExpr{code:if op=="-"{ "-${value.code}" }else{value.code.clone()},tag:value.tag.clone(),tight:if op=="-"{15}else{value.tight},literal:true})
+        }
+    }
+    .None
+}
+priv fn enum_rank(tag:str)->u64{match tag{"Byte"=>1,"Short"=>2,"Int"=>3,"Long"=>4,"Float"=>5,"Double"=>6,_=>0}}
+priv fn enum_render_ty(tag:str)->str{match tag{"Byte"=>"i8","Short"=>"i16","Int"=>"i32","Long"=>"i64","Float"=>"f32","Double"=>"f64",_=>""}}
+priv fn enum_at(e:EnumExpr,tight:u64)->str{if e.tight<tight{"(${e.code})"}else{e.code.clone()}}
+priv fn enum_typed(e:EnumExpr)->str{
+    if e.literal&&e.tag!="Int"&&e.tag!="Double"{"${e.code}_${enum_render_ty(e.tag)}"}else{e.code.clone()}
+}
+priv fn enum_give(e:EnumExpr,tag:str,owned:bool)->Option<EnumExpr>{
+    if e.tag==tag{
+        if owned&&tag=="Str"&&e.lent{return .Some(EnumExpr{code:"${enum_at(e,20)}.to_string()",tag:"Str"})}
+        return .Some(e.clone())
+    }
+    let from=enum_rank(e.tag)
+    let to=enum_rank(tag)
+    if from==0||to==0{return .None}
+    if !(from<to||(e.literal&&e.tag=="Int"&&(tag=="Byte"||tag=="Short"))){return .None}
+    if e.literal&&from<=4{
+        let value:Option<i64>=try std.num.parse_i64(e.code)
+        if value is .Some(v){
+            if (tag=="Byte"&&(v< -128||v>127))||(tag=="Short"&&(v< -32768||v>32767))||(tag=="Int"&&(v< -2147483648||v>2147483647)){return .None}
+            return .Some(EnumExpr{code:if to>4{"${e.code}.0"}else{e.code.clone()},tag:tag.clone(),literal:true,tight:e.tight})
+        }
+    }
+    if from<to{return .Some(EnumExpr{code:"${enum_at(EnumExpr{code:enum_typed(e),tag:e.tag.clone(),tight:e.tight},14)} as ${enum_render_ty(tag)}",tag:tag.clone(),tight:14})}
+    .None
+}
+priv fn enum_find_field(ctx:EnumContext,name:str)->Option<EnumField>{for f in ctx.fields{if f.java==name{return .Some(f.clone())}};.None}
+priv fn enum_named(ctx:EnumContext,name:str,explicit:bool)->Option<EnumExpr>{
+    if !explicit{for p in ctx.params{if p.java==name{return .Some(EnumExpr{code:p.rust.clone(),tag:p.ty.tag.clone(),lent:p.ty.tag=="Str"})}}}
+    if enum_find_field(ctx,name) is .Some(f){
+        if ctx.static_{return .None}
+        return .Some(EnumExpr{code:"self.${f.rust}()",tag:f.ty.tag.clone(),lent:f.ty.tag=="Str"})
+    }
+    for v in ctx.values{if v.java==name{return .Some(EnumExpr{code:"Self::${v.rust}",tag:"Enum"})}}
+    .None
+}
+priv fn enum_expression(f:AstFile,node:u64,ctx:EnumContext,depth:u64)->Option<EnumExpr>{
+    if depth>64{return .None}
+    let n=class_inner(f,node)
+    if enum_literal(f,n) is .Some(literal){return .Some(literal)}
+    let kind=f.nodes[n].kind
+    if kind=="this"&&!ctx.static_{return .Some(EnumExpr{code:"self",tag:"Enum"})}
+    if kind=="identifier"{return enum_named(ctx,source_text(f,n),false)}
+    if kind=="field_access"{
+        let ob=child_by_field(f,n,"object")?
+        let name=field_text(f,n,"field")
+        if f.nodes[ob].kind=="this"{return enum_named(ctx,name,true)}
+        if f.nodes[ob].kind=="identifier"&&source_text(f,ob)==ctx.class_name{
+            for p in ctx.params{if p.java==ctx.class_name{return .None}}
+            for field in ctx.fields{if field.java==ctx.class_name{return .None}}
+            // Only explicitly class-qualified enum constants, not instance fields.
+            for v in ctx.values{if v.java==name{return .Some(EnumExpr{code:"Self::${v.rust}",tag:"Enum"})}}
+        }
+        return .None
+    }
+    if kind=="binary_expression"{
+        let op=field_text(f,n,"operator")
+        let a=enum_expression(f,child_by_field(f,n,"left")?,ctx,depth+1)?
+        let b=enum_expression(f,child_by_field(f,n,"right")?,ctx,depth+1)?
+        let equality=op=="=="||op=="!="
+        if equality&&a.tag==b.tag&&(a.tag=="Enum"||a.tag=="Bool"){
+            return .Some(EnumExpr{code:"${enum_at(a,8)} $op ${enum_at(b,8)}",tag:"Bool",tight:7})
+        }
+        if (equality||op=="<"||op==">"||op=="<="||op==">=")&&enum_rank(a.tag)>0&&enum_rank(b.tag)>0{
+            let rank=std.num.max<u64>(3,std.num.max<u64>(enum_rank(a.tag),enum_rank(b.tag)))
+            let tag=match rank{3=>"Int",4=>"Long",5=>"Float",_=>"Double"}
+            let x=enum_give(a,tag,false)?
+            let y=enum_give(b,tag,false)?
+            // Original pair() types both operands when both are literals.
+            // Without this, large long constants would be inferred as i32.
+            if x.literal&&y.literal{x.code=enum_typed(x);y.code=enum_typed(y)}
+            let left=if op.starts_with("<")&&x.code.contains(" as "){20u64}else{8u64}
+            return .Some(EnumExpr{code:"${enum_at(x,left)} $op ${enum_at(y,8)}",tag:"Bool",tight:7})
+        }
+        if (op=="&&"||op=="||")&&a.tag=="Bool"&&b.tag=="Bool"{
+            let tight=if op=="&&"{6u64}else{5u64}
+            return .Some(EnumExpr{code:"${enum_at(a,tight)} $op ${enum_at(b,tight+1)}",tag:"Bool",tight})
+        }
+        // Original optimized Rust emits plain integer arithmetic. Avoid new
+        // overflow-sensitive arithmetic in this enum wave; only comparisons.
+        return .None
+    }
+    if kind=="unary_expression"&&field_text(f,n,"operator")=="!"{
+        let e=enum_expression(f,child_by_field(f,n,"operand")?,ctx,depth+1)?
+        if e.tag=="Bool"{return .Some(EnumExpr{code:"!${enum_at(e,15)}",tag:"Bool",tight:15})}
+    }
+    if kind=="ternary_expression"{
+        let c=enum_expression(f,child_by_field(f,n,"condition")?,ctx,depth+1)?
+        let a=enum_expression(f,child_by_field(f,n,"consequence")?,ctx,depth+1)?
+        let b=enum_expression(f,child_by_field(f,n,"alternative")?,ctx,depth+1)?
+        if c.tag!="Bool"||a.tag!=b.tag{return .None}
+        let lent=a.tag=="Str"&&a.lent&&b.lent
+        let condition=if c.code.contains(" { "){"(${c.code})"}else{c.code.clone()}
+        if a.tag=="Str"&&!lent{return .None}
+        return .Some(EnumExpr{code:"if $condition { ${enum_typed(a)} } else { ${enum_typed(b)} }",tag:a.tag.clone(),tight:0,lent})
+    }
+    .None
+}
+priv struct EnumArm{names:Vec<str>,code:str}
+priv fn enum_constructor_values(f:AstFile,fields:Vec<EnumField>,method:EnumMethod,args:Vec<u64>)->Option<Vec<str>>{
+    if method.params.len()!=args.len()||method.static_||method.gives is .Some(_){return .None}
+    // Even an unused argument is evaluated by Java. Require all arguments
+    // to be proved pure literals and correctly typed before substituting any.
+    for i in 0..args.len(){
+        if java_height(f,args[i],64)>=64{return .None}
+        let expr=enum_literal(f,args[i])?
+        let _checked=enum_give(expr,method.params[i].ty.tag,false)?
+    }
+    let values:Vec<str>=[]
+    let assigned=Set.new<u64>()
+    let from:Vec<Option<u64>>=[]
+    for field in fields{from.push(field.value)}
+    for s in class_children(f,method.body){
+        if f.nodes[s].kind!="expression_statement"{return .None}
+        let list=class_children(f,s)
+        if list.len()!=1||f.nodes[list[0]].kind!="assignment_expression"{return .None}
+        let e=list[0]
+        if field_text(f,e,"operator")!="="{return .None}
+        let left=child_by_field(f,e,"left")?
+        if f.nodes[left].kind!="field_access"{return .None}
+        let object=child_by_field(f,left,"object")?
+        if f.nodes[object].kind!="this"{return .None}
+        let name=field_text(f,left,"field")
+        let index:Option<u64>=.None
+        for i in 0..fields.len(){if fields[i].java==name{index=.Some(i);break}}
+        let i=index?
+        if assigned.contains(i)||from[i] is .Some(_){return .None}
+        assigned.insert(i)
+        from[i]=.Some(child_by_field(f,e,"right")?)
+    }
+    for i in 0..fields.len(){
+        let n=from[i]?
+        if java_height(f,n,64)>=64{return .None}
+        let field=fields[i]
+        let given:Option<u64>=.None
+        if f.nodes[n].kind=="identifier"{
+            let name=source_text(f,n)
+            for j in 0..method.params.len(){if method.params[j].java==name{given=.Some(j);break}}
+            if given is .None{return .None}
+        }
+        let expr=if given is .Some(j){
+            let arg=enum_literal(f,args[j])?
+            enum_give(arg,method.params[j].ty.tag,false)?
+        }else{enum_literal(f,n)?}
+        if field.ty.tag=="Str"&&!expr.lent{return .None}
+        let out=enum_give(expr,field.ty.tag,false)?
+        values.push(out.code.clone())
+    }
+    .Some(values)
+}
+priv fn enum_field_lines(f:AstFile,values:Vec<EnumValue>,fields:Vec<EnumField>,methods:Vec<EnumMethod>)->Option<Vec<str>>{
+    let all_values:Vec<Vec<str>>=[]
+    for v in values{
+        let candidates:Vec<EnumMethod>=[]
+        for m in methods{if m.constructor&&m.params.len()==v.arguments.len(){candidates.push(m.clone())}}
+        if fields.len()==0&&candidates.len()==0&&v.arguments.len()==0{
+            all_values.push([]);continue
+        }
+        if candidates.len()!=1{return .None}
+        all_values.push(enum_constructor_values(f,fields,candidates[0],v.arguments)?)
+    }
+    let result:Vec<str>=[]
+    for i in 0..fields.len(){
+        let arms:Vec<EnumArm>=[]
+        for j in 0..values.len(){
+            let name="Self::${values[j].rust}"
+            let code=all_values[j][i]
+            let found=false
+            for k in 0..arms.len(){if arms[k].code==code{arms[k].names.push(name.clone());found=true;break}}
+            if !found{arms.push(EnumArm{names:[name],code:code.clone()})}
+        }
+        let lines:Vec<str>=[]
+        for arm in arms{lines.push("            ${std.text.join(arm.names," | ")} => ${arm.code},\n")}
+        let ty=if fields[i].ty.tag=="Str"{"&'static str"}else{fields[i].ty.rust.clone()}
+        result.push("    pub fn ${fields[i].rust}(self) -> $ty {\n        match self {\n${std.text.join(lines,"")}        }\n    }")
+    }
+    .Some(result)
+}
+priv fn enum_method_lines(f:AstFile,method:EnumMethod,ctx:EnumContext,class_name:str)->Option<str>{
+    let sig:Vec<str>=[]
+    if !method.static_{sig.push("self")}
+    for p in method.params{sig.push("${p.rust}: ${enum_borrowed(p.ty,class_name)}")}
+    let body=class_children(f,method.body)
+    if body.len()!=1||f.nodes[body[0]].kind!="return_statement"{return .None}
+    let values=class_children(f,body[0])
+    if values.len()!=1{return .None}
+    let ty=method.gives?
+    let value=enum_expression(f,values[0],ctx,0)?
+    let expr=enum_give(value,ty.tag,true)?
+    .Some("    pub fn ${method.rust}(${std.text.join(sig,", ")}) -> ${enum_rust_type(ty,class_name)} {\n        ${expr.code}\n    }")
+}
+priv fn enum_module(path:str)->Option<str>{
+    let parts=path.split("/")
+    let stem=parts[parts.len()-1].clone()
+    while stem.ends_with(".java"){stem=stem[..stem.len()-5].clone()}
+    let module=class_variable(stem)
+    if !enum_ident(module)||module=="mod_"||module=="self"||module=="crate"||module=="super"{return .None}
+    .Some(module)
+}
+priv fn enum_annotation(f:AstFile,node:u64)->bool{
+    for child in class_children(f,node){
+        if f.nodes[child].kind=="annotation"||f.nodes[child].kind=="marker_annotation"{return true}
+        if f.nodes[child].kind=="modifiers"{
+            for m in class_children(f,child){if f.nodes[m].kind=="annotation"||f.nodes[m].kind=="marker_annotation"{return true}}
+        }
+    }
+    false
+}
+priv fn enum_write(files:[AstFile],ctx:TypeContext,shapes:Vec<str>,typed:Vec<TypedOriginalClass>,layouts:Vec<ClassLayout>,id:u64)->Option<EnumClassEmission>{
+    let c=layouts[id].class
+    let layout=layouts[id].layout
+    let f=files[c.file]
+    if layout.shape!="Enum"||shapes[id]!="Enum"||c.mixin||c.main||c.open||enum_annotation(f,c.node)||f.nodes[f.root].has_error||child_by_field(f,c.node,"interfaces") is .Some(_){return .None}
+    let class_name=if c.written.len()>0&&c.written.byte(0)>=65u8&&c.written.byte(0)<=90u8&&!c.written.contains("_"){c.written.clone()}else{class_pascal(c.written)}
+    if !enum_ident(class_name)||enum_reserved(class_name){return .None}
+    let module=enum_module(f.path)?
+    let members:Vec<u64>=[]
+    for n in class_field_children(f,c.node,"body"){
+        let kind=f.nodes[n].kind
+        if kind=="enum_constant"{if enum_annotation(f,n){return .None};continue}
+        if kind!="enum_body_declarations"{return .None}
+        for m in class_children(f,n){
+            let k=f.nodes[m].kind
+            if k!="field_declaration"&&k!="constant_declaration"&&k!="method_declaration"&&k!="constructor_declaration"{return .None}
+            if enum_annotation(f,m){return .None}
+            members.push(m)
+        }
+    }
+    let methods=enum_methods(files,ctx,shapes,id,members)?
+    let declared_count=0u64
+    for member in members{
+        let k=f.nodes[member].kind
+        if k=="field_declaration"||k=="constant_declaration"{
+            for child in class_children(f,member){if f.nodes[child].kind=="variable_declarator"{declared_count+=1}}
+        }
+    }
+    if declared_count!=c.declared.len(){return .None}
+    let fields:Vec<EnumField>=[]
+    let unique=Set.new<str>()
+    for i in 0..layout.fields.len(){
+        let field=layout.fields[i]
+        if field.of_class||!field.fixed||!enum_ident(field.java){return .None}
+        let ty=typed[id].fields[i].ty?
+        if !(ty.number||ty.tag=="Bool"||ty.tag=="Str"){return .None}
+        let rust=enum_field_name(field.java,field.rust,methods)
+        if !enum_ident(rust)||unique.contains(rust){return .None}
+        unique.insert(rust.clone())
+        fields.push(EnumField{java:field.java.clone(),rust,ty:ty.clone(),value:field.value})
+    }
+    // Every constructor must be selected by at least one declared enum value;
+    // extra constructors are not silently dropped because they can hide logic.
+    for method in methods{
+        if method.constructor{
+            let used=false
+            for v in layout.values{if v.arguments.len()==method.params.len(){used=true;break}}
+            if !used{return .None}
+        }
+    }
+    let field_lines=enum_field_lines(f,layout.values,fields,methods)?
+    let variants:Vec<str>=[]
+    let all:Vec<str>=[]
+    let names:Vec<str>=[]
+    for v in layout.values{
+        if !enum_ident(v.java)||!enum_ident(v.rust)||enum_reserved(v.rust){return .None}
+        variants.push("    ${v.rust},\n")
+        all.push("Self::${v.rust}")
+        names.push("            Self::${v.rust} => \"${v.java}\",\n")
+    }
+    let parts:Vec<str>=["    pub const ALL: &'static [Self] = &[${std.text.join(all,", ")}];","    pub fn name(self) -> &'static str {\n        match self {\n${std.text.join(names,"")}        }\n    }"]
+    for line in field_lines{parts.push(line.clone())}
+    let works=false
+    let method_count=0u64
+    let statements=0u64
+    for method in methods{
+        if method.constructor{continue}
+        let mctx=EnumContext{class_name:class_name.clone(),values:layout.values.clone(),fields:fields.clone(),params:method.params.clone(),static_:method.static_}
+        let line=enum_method_lines(f,method,mctx,class_name)?
+        parts.push(line);method_count+=1
+        for n in original_walk(f,method.body){
+            let k=f.nodes[n].kind
+            if k.ends_with("_statement")||k=="local_variable_declaration"{statements+=1}
+            if k=="binary_expression"||k=="ternary_expression"||k=="switch_expression"||k=="update_expression"||k=="method_invocation"{works=true}
+        }
+    }
+    // Original wanted() includes an otherwise unused class only if a method
+    // does work. Hook-used-only enums require the future dependency graph.
+    if !works{return .None}
+    let code="#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\npub enum $class_name {\n${std.text.join(variants,"")}}\n\nimpl $class_name {\n${std.text.join(parts,"\n\n")}\n}\n"
+    if code.len()>ORIGINAL_MAX_CODE{return .None}
+    .Some(EnumClassEmission{file:c.file,class_node:c.node,class_name,module,code,methods:method_count,statements})
+}
+pub fn original_enum_classes(files:[AstFile])->Vec<EnumClassEmission>{
+    let layouts=original_layouts(files,false)
+    let typed=original_typed_classes(files,false)
+    if layouts.len()!=typed.len(){return []}
+    let classes:Vec<OriginalClass>=[]
+    let shapes:Vec<str>=[]
+    for i in 0..layouts.len(){classes.push(layouts[i].class.clone());shapes.push(typed[i].shape.clone())}
+    let ctx=create_type_context(files,classes)
+    let out:Vec<EnumClassEmission>=[]
+    for i in 0..layouts.len(){if enum_write(files,ctx,shapes,typed,layouts,i) is .Some(value){out.push(value)}}
+    out
+}

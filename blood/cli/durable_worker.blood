@@ -1,0 +1,294 @@
+namespace hopper.cli
+
+// Internal opted-in cache-only Ready worker. One generation, one in-flight
+// request, no external network service. Ordinary/custom live libraries and
+// all effectful jobs retain the unchanged one-shot supervisor.
+const DURABLE_MAX_JOBS:u64=32u64
+const DURABLE_MAX_BYTES:u64=512u64<<20
+const DURABLE_MAX_AGE_NS:u64=300u64*1000000000u64
+const DURABLE_PARENT_IDLE_NS:u64=20u64*1000000000u64
+const DURABLE_CHILD_IDLE_NS:u64=30u64*1000000000u64
+const DURABLE_MAX_REPLY:u64=128u64<<20
+const DURABLE_META_BYTES:u64=64u64<<10
+const DURABLE_META_DEPTH:u64=24u64
+const DURABLE_HARD_LIFETIME_SEC:u32=610u32
+
+priv extern service WorkerGuardC {
+    fn arm(parent:u32,lifetime:u32)->i32 = "hopper_worker_guard"
+}
+@derive(std.Json)
+struct DurableControl {generation:u64,sequence:u64}
+@derive(std.Json)
+struct DurableAck {generation:u64,sequence:u64,response:Option<str>=.None,miss:bool=false,retire:bool=false}
+struct DurableError {message:str,timed_out:bool=false}
+struct DurableState {io:Option<std.sys.IoChild>=.None,generation:u64=0u64,sequence:u64=0u64,bytes:u64=0u64,started:u64=0u64,idle:u64=0u64}
+struct DurableFiles {child:WorkerChild,control:str,dir:str}
+fn durable_error(message:str,timed:bool=false)->DurableError {DurableError{message:message.clone(),timed_out:timed}}
+fn durable_remaining(start:u64,budget:u64)->u64 needs {std.sys.Clock}{
+    let now=std.sys.Clock.now()
+    if now<start{return 0u64}
+    let elapsed=now-start
+    if elapsed>=budget{0u64}else{budget-elapsed}
+}
+fn durable_identity()->Option<str> needs {std.sys.Env} fails {FrontError}{
+    let .Some(expected)=std.sys.Env.var("HOPPER_BLOOD_WORKER_IMMUTABLE_LIBRARY_SHA256") else{return .None}
+    if !std.os.linux(){return .None}
+    if !hopper.checker.immutable_snapshot_sha_ok(expected){fail front_error("HOPPER_BLOOD_WORKER_IMMUTABLE_LIBRARY_SHA256 must be the exact 64 lowercase hex canonical mapping digest")}
+    .Some(expected.clone())
+}
+// Same already-established 64KiB/depth24 parse boundary. Preserve
+// the resolved pure metadata decision instead of discarding it and spawning
+// a child that would return exactly the same metadata-only response.
+fn durable_parse(line:[u8])->Option<(WorkerJob,WorkerMetadata)>{
+    if !worker_bounded(line,DURABLE_META_BYTES,DURABLE_META_DEPTH){return .None}
+    let text=std.text.from_utf8_slice(line) catch {_=>return .None}
+    let j=std.json.decode<WorkerJob>(text) catch {_=>return .None}
+    let r=worker_metadata(j) catch {_=>return .None}
+    .Some((move j,move r))
+}
+fn durable_ready_size(ready:hopper.network.ReadyRemote)->Option<u64>{
+    let .Some(digest)=ready.version.sha512 else{return .None}
+    if hopper.network.cache_name(digest) is .None||ready.version.size==0u64||ready.version.size>hopper.network.MAX_FILE||ready.private_port{return .None}
+    .Some(ready.version.size)
+}
+fn durable_admission(line:[u8])->Option<u64>{
+    let .Some((_,r))=durable_parse(line) else{return .None}
+    let .Ready(ready)=r else{return .None}
+    durable_ready_size(ready)
+}
+fn durable_files(base:WorkerChild,dir:str)->DurableFiles{
+    DurableFiles{child:WorkerChild{exe:base.exe.clone(),cwd:base.cwd.clone(),cache:base.cache.clone(),lib:base.lib.clone(),root:base.root.clone(),file:std.path.join(dir,"durable-input.json"),stage:std.path.join(dir,"durable-report.json")},control:std.path.join(dir,"durable-control.json"),dir:dir.clone()}
+}
+fn durable_put(mut s:DurableState,move io:std.sys.IoChild) needs {std.sys.Process}{
+    let prior=std.mem.replace<Option<std.sys.IoChild>>(mut s.io,.Some(move io))
+    if move prior is .Some(old){old.abort()}
+}
+fn durable_abort(mut s:DurableState) needs {std.sys.Process}{
+    let old=std.mem.replace<Option<std.sys.IoChild>>(mut s.io,.None)
+    if move old is .Some(io){io.abort()}
+    s.sequence=0u64;s.bytes=0u64;s.started=0u64;s.idle=0u64
+}
+fn durable_close(move s:DurableState) needs {std.sys.Process}{
+    let DurableState{io,generation:_,sequence:_,bytes:_,started:_,idle:_}=move s
+    if move io is .Some(child){child.abort()}
+}
+fn durable_clear_stage(files:DurableFiles) needs {std.sys.Fs} fails {std.sys.IoError}{
+    let present:Option<std.sys.Stat>=try std.sys.Fs.lstat(files.child.stage)
+    if present is .Some{std.sys.Fs.remove(files.child.stage)?}
+}
+fn durable_idle_reap(mut s:DurableState) needs {std.sys.Process,std.sys.Clock}{
+    if s.io is .None{return}
+    if durable_remaining(s.idle,DURABLE_PARENT_IDLE_NS)==0u64||durable_remaining(s.started,DURABLE_MAX_AGE_NS)==0u64{durable_abort(mut s);return}
+    // A child that died between records has no ambiguous in-flight work;
+    // consume its handle and start a fresh generation before dispatch.
+    let old=std.mem.replace<Option<std.sys.IoChild>>(mut s.io,.None)
+    if move old is .Some(io){
+        let alive=try io.try_wait()
+        if alive is .Ok(.None){durable_put(mut s,move io)}else{io.abort();s.sequence=0u64;s.bytes=0u64;s.started=0u64;s.idle=0u64}
+    }
+}
+fn durable_launch(mut s:DurableState,files:DurableFiles,fingerprint:str) needs {std.sys.Process,std.sys.Clock} fails {std.sys.IoError,DurableError}{
+    if s.generation==std.u64.MAX{fail durable_error("Native cache worker generation exhausted")}
+    s.generation+=1u64
+    let parent=std.sys.Process.pid()
+    let c=files.child
+    let io=std.sys.spawn_io(std.sys.Command{program:c.exe.clone(),args:["--worker-native-cache-stream",c.cache.clone(),c.lib.clone(),files.dir.clone(),fingerprint.clone(),"${s.generation}","$parent"],cwd:c.cwd.clone(),stdout:.Capture,stderr:.Inherit,timeout_ns:0u64},std.sys.SpawnOptions{stdin:.Pipe,stdout:.Capture,stderr:.Inherit,own_group:true,reset_sigpipe:true})?
+    s.started=std.sys.Clock.now();s.idle=s.started;s.sequence=0u64;s.bytes=0u64
+    durable_put(mut s,move io)
+}
+fn durable_exchange(mut io:std.sys.IoChild,ctl:DurableControl,start:u64,budget:u64)->DurableAck needs {std.sys.Clock} fails {DurableError}{
+    if durable_remaining(start,budget)==0u64{fail durable_error("Native cache worker deadline",true)}
+    // One idle empty pipe, exactly one request byte; no unbounded blocking
+    // write. A partial/broken write is never retransmitted.
+    let wrote=io.write_some(b"J") catch {e=>fail durable_error("Native cache worker request write failed",e.kind is .TimedOut)}
+    if wrote!=1u64{fail durable_error("Native cache worker request write was incomplete")}
+    let body=std.bytes.Bytes.new()
+    loop {
+        let remaining=durable_remaining(start,budget)
+        if remaining==0u64{fail durable_error("Native cache worker deadline",true)}
+        let before=body.len()
+        let n=io.read_stdout_within(mut body,remaining) catch {e=>fail durable_error("Native cache worker response read failed",e.kind is .TimedOut)}
+        if durable_remaining(start,budget)==0u64{fail durable_error("Native cache worker deadline",true)}
+        if n==0u64{fail durable_error("Native cache worker closed before replying")}
+        if body.len()>DURABLE_MAX_REPLY{fail durable_error("Native cache worker response exceeds bound")}
+        let found=false
+        for i in before..body.len(){
+            if body.byte(i)==10u8{
+                if i+1u64!=body.len(){fail durable_error("Native cache worker returned multiple responses")}
+                found=true
+            }
+        }
+        if found{break}
+    }
+    let text=body.to_str() catch {_=>fail durable_error("Native cache worker response is not UTF8")}
+    let ack=std.json.decode<DurableAck>(text.trim_end()) catch {_=>fail durable_error("Native cache worker response is invalid")}
+    if ack.generation!=ctl.generation||ack.sequence!=ctl.sequence||ack.miss==(ack.response is .Some){fail durable_error("Native cache worker response does not match dispatched generation/job")}
+    // A reply is the job-completion boundary, as with original persistent
+    // Rust worker. Detect an already dead process before report publication;
+    // a clean declared retirement may exit 0 just after its final ack.
+    let exited=io.try_wait() catch {_=>fail durable_error("Native cache worker exit status unavailable")}
+    if exited is .Some(status)&&(!ack.retire||exit_code(status)!=0u8){fail durable_error("Native cache worker exited before completing the job")}
+    ack
+}
+fn durable_job(mut s:DurableState,base:WorkerChild,dir:str,fingerprint:str,line:[u8],size:u64,budget:u64)->u8 needs {std.sys.Process,std.sys.Clock,std.sys.Fs,std.sys.Stdio} fails {std.sys.IoError}{
+    let start=std.sys.Clock.now()
+    let files=durable_files(base,dir)
+    durable_idle_reap(mut s)
+    if s.sequence>=DURABLE_MAX_JOBS||size>DURABLE_MAX_BYTES-s.bytes{durable_abort(mut s)}
+    // A previous generation is fully killed/reaped before any stage reuse.
+    let prior:Option<std.sys.Stat>=try std.sys.Fs.lstat(files.child.stage)
+    if prior is .Some{durable_abort(mut s);durable_clear_stage(files)?;std.sys.Stdio.eprintln("Native cache worker has stale private stage");return 1u8}
+    if s.io is .None{
+        try {durable_launch(mut s,files,fingerprint)?} catch {_=>{durable_abort(mut s);std.sys.Stdio.eprintln("Could not launch bounded native cache worker");return 1u8}}
+    }
+    let ctl=DurableControl{generation:s.generation,sequence:s.sequence+1u64}
+    // Private token and raw original job are written atomically before the
+    // child receives its one-byte trigger. The child cannot publish final.
+    std.sys.Fs.write_atomic(files.child.file,line)?
+    std.sys.Fs.write_atomic(files.control,std.json.encode(ctl))?
+    let io_opt=std.mem.replace<Option<std.sys.IoChild>>(mut s.io,.None)
+    let .Some(io)=move io_opt else{return 1u8}
+    let result=try durable_exchange(mut io,ctl,start,budget)
+    // Restore the only handle before any branch can fail. All error paths
+    // abort/consume it, and worker_stream also defers final consuming close.
+    durable_put(mut s,move io)
+    let ack=match move result{
+        .Ok(a)=>a,
+        .Err(e)=>{durable_abort(mut s);durable_clear_stage(files)?;if e.timed_out{return 124u8};std.sys.Stdio.eprintln(e.message);return 1u8},
+    }
+    s.sequence=ctl.sequence;s.bytes+=size;s.idle=std.sys.Clock.now()
+    if ack.miss{
+        let stage:Option<std.sys.Stat>=try std.sys.Fs.lstat(files.child.stage)
+        durable_abort(mut s)
+        if stage is .Some{durable_clear_stage(files)?;std.sys.Stdio.eprintln("Native cache miss returned a staged report");return 1u8}
+        let remaining=durable_remaining(start,budget)
+        if remaining==0u64{return 124u8}
+        // Actual missing/integrity-invalid cache goes to existing effectful
+        // one-shot under the same original job deadline, never this child.
+        return supervised_job(base,line,remaining)?
+    }
+    if durable_remaining(start,budget)==0u64{durable_abort(mut s);durable_clear_stage(files)?;return 124u8}
+    let response="${ack.response??""}\n"
+    let reply=try {final_worker_report(files.child,line,response)?} catch{
+        FrontError{message}=>{durable_abort(mut s);durable_clear_stage(files)?;"{\"error\":${std.json.encode(message)}}\n"},
+        _=>{durable_abort(mut s);durable_clear_stage(files)?;std.sys.Stdio.eprintln("Native cache worker returned an unreadable staged report");return 1u8},
+    }
+    // Any actual job error retires its parser state before the next record.
+    let answer=try std.json.decode<WorkerResponse>(reply.trim_end())
+    if ack.retire||s.sequence>=DURABLE_MAX_JOBS||s.bytes>=DURABLE_MAX_BYTES||durable_remaining(s.started,DURABLE_MAX_AGE_NS)==0u64||answer is .Ok(a)&&a.error is .Some{durable_abort(mut s)}
+    std.sys.Stdio.write_out(reply)?
+    0u8
+}
+fn worker_stream_job(mut s:DurableState,base:WorkerChild,dir:str,fingerprint:Option<str>,line:[u8],budget:u64)->u8 needs {std.sys.Process,std.sys.Clock,std.sys.Fs,std.sys.Stdio} fails {std.sys.IoError}{
+    let .Some(identity)=fingerprint else{return worker_job(base,line,budget)?}
+    durable_idle_reap(mut s)
+    if worker_inline_reply(base.root,line) is .Some(reply){std.sys.Stdio.write_out("$reply\n")?;return 0u8}
+    let parsed=durable_parse(line)
+    if move parsed is .Some((job,result)){
+        match move result{
+            .Reply(reply)=>{std.sys.Stdio.write_out("$reply\n")?;return 0u8},
+            .Stopped(report)=>{
+                // Same trusted bounded supervisor operation as the existing
+                // 4KiB inline path: owner path checks and atomic final save.
+                // Metadata needs no JAR/library/Transport and leaves any
+                // admitted child idle (normal age/idle caps still apply).
+                let response=worker_save(base.root,job.report,report) catch{
+                    FrontError{message}=>"{\"error\":${std.json.encode(message)}}",
+                }
+                std.sys.Stdio.write_out("$response\n")?;return 0u8
+            },
+            .Ready(ready)=>{if durable_ready_size(ready) is .Some(size){return durable_job(mut s,base,dir,identity,line,size,budget)?}},
+        }
+    }
+    // Malformed/deep/oversized/errors/unknown size or digest/effectful
+    // remain the unchanged isolated one-shot route. Default mode never
+    // reaches the new bounded metadata path.
+    durable_abort(mut s)
+    supervised_job(base,line,budget)?
+}
+
+// Cache-only child core: no Transport or Process service in this function.
+// The same parsed library, scanner, metadata policy, whole SHA and staging
+// paths as the original worker; only the immutable value is retained.
+fn durable_save_horizon(root:str,path:str,move report:hopper.checker.UpstreamReport,stage:str)->str needs {std.sys.Fs} fails {FrontError}{
+    let _=worker_output(root,path)?
+    if report.sunrise is .Some{fail front_error("Native cache worker must stage Horizon-only report")}
+    let verdict=report.verdict.clone()
+    let data=std.json.encode(report)
+    std.sys.Fs.write_atomic(stage,data) catch {_=>fail front_error("this computer can't save $path: could not atomically write the worker report")}
+    "{\"done\":${std.json.encode(verdict)}}"
+}
+fn durable_child_answer(lib:hopper.checker.WorkerMapping,cache:str,root:str,j:WorkerJob,ready:hopper.network.ReadyRemote,stage:str,capacity:u64)->Option<str>
+    needs {std.sys.Fs,hopper.network.ByteDigest} fails {FrontError,hopper.network.NetworkError}{
+    let sha=ready.version.sha512.clone()
+    let .Some(report)=hopper.network.checked_cache_hit_worker_report_classic(lib,ready,hopper.network.CachePolicy{directory:cache.clone(),capacity})? else{return .None}
+    if sha is .Some(d)&&hopper.network.cache_name(d) is .Some(name){let _=worker_touch_cache(std.path.join(cache,name))}
+    .Some(durable_save_horizon(root,j.report,move report,stage)?)
+}
+fn durable_child_loop(cache:str,library:str,dir:str,expected:str,generation:u64)->u8 needs {std.sys.Env,std.sys.Fs,std.sys.Stdio,std.sys.Clock,std.os.Libc,hopper.network.ByteDigest} fails {FrontError,std.sys.IoError,hopper.checker.LibraryError}{
+    let .Some(root)=std.sys.Env.var("HOPPER_BLOOD_WORKER_REPORT_DIR") else{fail front_error("Set HOPPER_BLOOD_WORKER_REPORT_DIR to an existing owner-controlled output directory")}
+    let st=std.sys.Fs.lstat(dir)?
+    if st.kind!=.Dir||(st.mode&63u16)!=0u16{fail front_error("Internal cache worker staging directory must be private")}
+    let input=std.path.join(dir,"durable-input.json");let stage=std.path.join(dir,"durable-report.json");let control=std.path.join(dir,"durable-control.json")
+    let capacity=worker_capacity()?
+    // Independently read and authenticate the complete immutable source.
+    // Only an exact build-validated mapping identity uses static data; every
+    // unknown/mismatched source retains the full original parser fallback.
+    let lib=hopper.checker.WorkerMapping.load_immutable_snapshot(library,expected)?
+    let seq=0u64;let bytes=0u64
+    let started=std.sys.Clock.now()
+    loop {
+        let signal=std.bytes.Bytes.new()
+        let n=try {std.sys.read_fd_within(0,"native cache worker stdin",mut signal,DURABLE_CHILD_IDLE_NS,false)?} catch{
+            std.sys.IoError{kind:.TimedOut,..}=>return 0u8,
+            e=>fail e,
+        }
+        if n==0u64{return 0u8}
+        if n!=1u64||signal.byte(0u64)!=74u8||seq>=DURABLE_MAX_JOBS||durable_remaining(started,DURABLE_MAX_AGE_NS)==0u64{fail front_error("Invalid or expired native cache worker trigger")}
+        let token=std.sys.Fs.read_regular_bounded_nofollow(control,1024u64)?
+        let ct=token.to_str() catch {_=>fail front_error("Invalid native cache worker control UTF8")}
+        let ctl=std.json.decode<DurableControl>(ct) catch {_=>fail front_error("Invalid native cache worker control")}
+        if ctl.generation!=generation||ctl.sequence!=seq+1u64{fail front_error("Native cache worker generation/job mismatch")}
+        let (size,job,ready)={
+            let line=std.sys.Fs.read_regular_bounded_nofollow(input,MAX_JOB_LINE)?
+            // Child independently validates exactly the same bounded source
+            // metadata as the supervisor, once; no trusted parent plan.
+            let parsed=durable_parse(line.view_of())
+            let .Some((job,meta))=move parsed else{fail front_error("Internal cache worker received inadmissible job")}
+            let .Ready(ready)=move meta else{fail front_error("Internal cache worker received inadmissible job")}
+            let .Some(size)=durable_ready_size(ready) else{fail front_error("Internal cache worker received inadmissible job")}
+            if size>DURABLE_MAX_BYTES-bytes{fail front_error("Native cache worker generation byte bound")}
+            (size,move job,move ready)
+        }
+        let existing:Option<std.sys.Stat>=try std.sys.Fs.lstat(stage)
+        if existing is .Some{fail front_error("Native cache worker private stage already exists")}
+        let out=try {durable_child_answer(lib,cache,root,job,ready,stage,capacity)?} catch{
+            FrontError{message}=>.Some("{\"error\":${std.json.encode(message)}}"),
+            hopper.network.NetworkError{message,kind}=>.Some("{\"error\":${std.json.encode(worker_network_message(kind,message))}}"),
+        }
+        seq=ctl.sequence;bytes+=size
+        let retire=seq>=DURABLE_MAX_JOBS||bytes>=DURABLE_MAX_BYTES||durable_remaining(started,DURABLE_MAX_AGE_NS)==0u64
+        let ack=DurableAck{generation,sequence:seq,response:out.clone(),miss:out is .None,retire}
+        std.sys.Stdio.write_out("${std.json.encode(ack)}\n")?
+        if retire{return 0u8}
+    }
+}
+fn native_durable_child(words:Vec<str>)->u8 needs {std.sys.Env,std.sys.Fs,std.sys.Stdio,std.sys.Clock,std.os.Libc,WorkerGuardC}{
+    if !std.os.linux()||words.len()!=7u64||!worker_native_requested(){std.sys.Stdio.eprintln("Native cache worker is internal Linux immutable mode");return 1u8}
+    let generation:Option<u64>=try std.num.parse_u64(words[5])
+    let parent:Option<u64>=try std.num.parse_u64(words[6])
+    let .Some(g)=generation else{return 1u8};let .Some(p)=parent else{return 1u8}
+    if g==0u64||p==0u64||p>2147483647u64{return 1u8}
+    let configured=try durable_identity()
+    let .Ok(.Some(identity))=configured else{return 1u8}
+    if identity!=words[4]{return 1u8}
+    // Arm independent kernel parent-death and hard-age protection before
+    // any snapshot read. The scanner itself receives no Process capability.
+    let armed=WorkerGuardC.arm(p.to_u32(),DURABLE_HARD_LIFETIME_SEC)
+    if armed!=0i32{std.sys.Stdio.eprintln("Could not arm native cache worker parent/lifetime guard");return 1u8}
+    try {provide {hopper.network.NativeDigest}{durable_child_loop(words[1],words[2],words[3],words[4],g)?}}catch{
+        FrontError{message}=>{std.sys.Stdio.eprintln(message);1u8},
+        hopper.checker.LibraryError{path,message}=>{std.sys.Stdio.eprintln("$path: $message");1u8},
+        std.sys.IoError{..}=>{std.sys.Stdio.eprintln("Could not read/write bounded native cache worker stream");1u8},
+    }
+}

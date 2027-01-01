@@ -1,0 +1,75 @@
+namespace hopper_metadata.reach
+
+// Frozen 47f40ea finalizer as a test-only reference. It sees exactly the
+// same public Links facts, but always builds/traverses unless unsure.
+fn baseline_optional(x:Links,outside:[str],own:[str],library:bool)->bool{
+    if x.unsure{return false}
+    let mine=Set.new<u32>()
+    for name in own{if x.ids.get_cloned(name) is .Some(n){let _=mine.insert(n)}}
+    let keys=Set.new<u32>()
+    for (a,_) in x.keys{let _=keys.insert(a)}
+    let next=Map.new<u32,Vec<u32>>()
+    for (a,b) in x.links{next.push_entry(a,b)}
+    for (a,b) in x.maybe{if mine.contains(b)||keys.contains(b){next.push_entry(a,b)}}
+    for (a,b) in x.services{if mine.contains(a)&&mine.contains(b){next.push_entry(a,b)}}
+    for (a,b) in x.keys{next.push_entry(a,b)}
+    let led_to=follow(next,Set.new<u32>(),x.starts.items())
+    if library&&!keys.is_subset(led_to){return false}
+    let count=read_count(x,led_to)
+    let todo=x.plugins.items();for k in keys.items_view(){todo.push(k)}
+    let others=follow(next,led_to.clone(),move todo)
+    let all=x.read.len();let rest=all-(read_count(x,others)-count);let share=count*100u64
+    if !(share>=all*75u64||(share>=rest*75u64&&share>=all*50u64)){return false}
+    let found=false
+    for name in outside{if x.ids.get_cloned(name) is .Some(n){found=true;if led_to.contains(n){return false}}}
+    found
+}
+
+fn graph_rng(mut state:u64)->u64{
+    state=state.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+    state>>32u64
+}
+
+test "reach prefilter: empty and absent outside names retain exact optional decision" {
+    let x=Links.new()
+    x.class("A",["B","C"],[],true)
+    x.class("B",[],[],false);x.class("C",[],[],false)
+    x.class("D",["external"],[],false);x.plugin("D")
+    let own=["A","B","C","D"]
+    for library in [false,true]{
+        assert !x.only_optional([],own,library)
+        assert !x.only_optional(["never-interned","also-absent"],own,library)
+        assert x.only_optional(["external","never-interned","external"],own,library)
+        assert !x.only_optional(["external","B"],own,library)
+    }
+    assert x.only_optional(["external"],own,false)==baseline_optional(x,["external"],own,false)
+    x.give_up();assert !x.only_optional(["external"],own,false)
+}
+
+test "reach prefilter: deterministic mixed graph differential against frozen finalizer" {
+    let state=0x83d74c17ab912e65u64
+    let names=["A","B","C","D","E","F","G","H","external.X","external.Y","unknown-entry","service.API"]
+    for _ in 0u64..1024u64{
+        let x=Links.new();let own:Vec<str>=[]
+        for i in 0u64..8u64{
+            if graph_rng(mut state)%5u64!=0u64{own.push(names[i].clone())}
+            let uses:Vec<str>=[];let maybe:Vec<str>=[]
+            for _ in 0u64..6u64{
+                let j=graph_rng(mut state)%names.len()
+                if graph_rng(mut state)%2u64==0u64{uses.push(names[j].clone())}else{maybe.push(names[j].clone())}
+                if graph_rng(mut state)%3u64==0u64{uses.push(names[j].clone())}
+            }
+            x.class(names[i],uses,maybe,graph_rng(mut state)%4u64==0u64)
+            if graph_rng(mut state)%5u64==0u64{x.plugin(names[i])}
+        }
+        x.entry_point("unknown-entry",names[graph_rng(mut state)%8u64])
+        x.service("service.API","A\nH # duplicate\nA\n")
+        if graph_rng(mut state)%3u64==0u64{x.service("net.neoforged.Launch","B\n")}
+        if graph_rng(mut state)%4u64==0u64{x.start("C")}
+        if graph_rng(mut state)%11u64==0u64{x.give_up()}
+        let outside_cases:Vec<Vec<str>>=[[],["absent"],["external.X"],["external.X","external.Y","external.X"],["B","absent"]]
+        for outside in outside_cases{
+            for library in [false,true]{assert x.only_optional(outside,own,library)==baseline_optional(x,outside,own,library)}
+        }
+    }
+}

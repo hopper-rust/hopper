@@ -1,0 +1,58 @@
+namespace hopper.checker
+
+// Private read-only parity probe. Every definition and key is projected through
+// the actual Blood Library loader, target mapping, lookup and mixin selection.
+@derive(std.Json) struct SyncFrom {loader:str,class:str,member:Option<str>,aliases:Vec<str>}
+@derive(std.Json) struct SyncTo {hook:Option<str>,host:Option<str>,api:Option<str>,rust:Option<str>,missing:Option<str>}
+@derive(std.Json) struct SyncInfo {status:str,notes:str,since_api:str,minor:bool,seen_in:Vec<str>}
+@derive(std.Json) struct SyncSun {hook:Option<str>,host:Option<str>,api:Option<str>,rust:Option<str>,notes:str,status:Option<str>}
+@derive(std.Json) struct SyncOn {hook:Option<str>,host:Option<str>,shown:str,notes:str,status:str}
+@derive(std.Json) struct SyncEntry {id:str,from:SyncFrom,to:SyncTo,info:SyncInfo,sunrise:Option<SyncSun>,horizon_on:SyncOn,sunrise_on:SyncOn}
+@derive(std.Json) struct SyncKey {class:str,member:Option<str>,calls:Vec<str>,mixin_horizon:Vec<str>,mixin_sunrise:Vec<str>}
+@derive(std.Json) struct SyncBuild {commit:str,date:str,game:str,mixins:str,lacks:Vec<str>,was:Map<str,str>,label:str}
+@derive(std.Json) struct SyncAvailability {symbol:str,oldest_horizon:str,oldest_sunrise:str}
+@derive(std.Json) struct SyncReport {entries:Vec<SyncEntry>,known_classes:Vec<str>,keys:Vec<SyncKey>,horizon_builds:Vec<SyncBuild>,sunrise_builds:Vec<SyncBuild>,availability:Vec<SyncAvailability>}
+fn sync_on(e:Entry,t:Target)->SyncOn{
+    let on=e.on(t)
+    SyncOn{hook:on.hook.clone(),host:on.host.clone(),shown:on.shown.clone(),notes:on.notes.clone(),status:status_text(on.status)}
+}
+fn sync_entry(e:Entry)->SyncEntry{
+    let sun:Option<SyncSun>=if e.sunrise is .Some(s){.Some(SyncSun{hook:s.hook.clone(),host:s.host.clone(),api:s.api.clone(),rust:s.rust.clone(),notes:s.notes.clone(),status:if s.status is .Some(st){.Some(status_text(st))}else{.None}})}else{.None}
+    SyncEntry{id:e.id.clone(),from:SyncFrom{loader:e.from.loader.clone(),class:e.from.class.clone(),member:e.from.member.clone(),aliases:e.from.aliases.clone()},
+      to:SyncTo{hook:e.to.hook.clone(),host:e.to.host.clone(),api:e.to.api.clone(),rust:e.to.rust.clone(),missing:e.to.missing.clone()},
+      info:SyncInfo{status:status_text(e.info.status),notes:e.info.notes.clone(),since_api:e.info.since_api.clone(),minor:e.info.minor,seen_in:e.info.seen_in.clone()},
+      sunrise:sun,horizon_on:sync_on(e,.Horizon),sunrise_on:sync_on(e,.Sunrise)}
+}
+fn sync_ids(entries:Vec<Entry>)->Vec<str>{let out:Vec<str>=[];for e in entries{out.push(e.id.clone())};out}
+fn sync_builds(c:BuildCatalog)->Vec<SyncBuild>{
+    let out:Vec<SyncBuild>=[]
+    for i in 0u64..c.builds.len(){
+        let b=c.builds[i];let lacks=b.lacks.clone();lacks.sort()
+        out.push(SyncBuild{commit:b.commit.clone(),date:b.date.clone(),game:b.game.clone(),mixins:b.mixins.clone(),lacks,was:c.old_signatures[i].clone(),label:b.label()})
+    }
+    out
+}
+pub fn upstream_sync_probe() needs {std.sys.Fs,std.sys.Env,std.sys.Stdio} fails {LibraryError,std.sys.IoError,std.Malformed,std.json.Bad}{
+    let lib=load_library(std.sys.Env.arg(0u64)??"")?
+    let root=std.sys.Env.arg(1u64)??""
+    let h=load_catalog(root,.Horizon)?;let s=load_catalog(root,.Sunrise)?
+    let entries:Vec<SyncEntry>=[];let key_set=Set.new<str>()
+    for e in lib.entries{
+        entries.push(sync_entry(e))
+        for r in e.keys(){let _=key_set.insert(if r.member is .Some(m){"${r.class}#$m"}else{r.class.clone()})}
+        let _=key_set.insert(e.from.class.clone())
+    }
+    let keys:Vec<str>=[];for k in key_set.items_view(){keys.push(k.clone())};keys.sort()
+    let query:Vec<SyncKey>=[]
+    for k in keys{
+        let r=split_key(k)
+        query.push(SyncKey{class:r.class.clone(),member:r.member.clone(),calls:sync_ids(lib.find(r.class,r.member)),mixin_horizon:sync_ids(lib.find_mixin(r.class,r.member,.Horizon)),mixin_sunrise:sync_ids(lib.find_mixin(r.class,r.member,.Sunrise))})
+    }
+    let symbols=Set.new<str>()
+    for c in [h.clone(),s.clone()]{for b in c.builds{for n in b.lacks{let _=symbols.insert(n.clone())}}}
+    let all:Vec<str>=[];for n in symbols.items_view(){all.push(n.clone())};all.sort()
+    let availability:Vec<SyncAvailability>=[]
+    for n in all{availability.push(SyncAvailability{symbol:n.clone(),oldest_horizon:h.builds[h.oldest_with([n.clone()])].commit.clone(),oldest_sunrise:s.builds[s.oldest_with([n.clone()])].commit.clone()})}
+    let report=SyncReport{entries,known_classes:lib.known_classes(),keys:query,horizon_builds:sync_builds(h),sunrise_builds:sync_builds(s),availability}
+    std.sys.Stdio.write_out("${std.json.encode(report)}\n")?
+}

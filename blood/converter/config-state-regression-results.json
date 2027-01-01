@@ -1,0 +1,1702 @@
+{
+  "exact": 19,
+  "total": 29,
+  "cases": {
+    "atomic_toggle_count_and_guard": {
+      "match": true,
+      "differences": {},
+      "rust": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "while host.consume_click(ID, \"go\") {",
+                "    ENABLED.store(!ENABLED.load(Relaxed), Relaxed);",
+                "}",
+                "if ENABLED.load(Relaxed) {",
+                "    TICKS.fetch_add(1, Relaxed);",
+                "}",
+                "if TICKS.load(Relaxed) % 20 == 0 {",
+                "    TICKS.store(0, Relaxed);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 6,
+        "converted": 6,
+        "kept": 0,
+        "classes": []
+      },
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "while host.consume_click(ID, \"go\") {",
+                "    ENABLED.store(!ENABLED.load(Relaxed), Relaxed);",
+                "}",
+                "if ENABLED.load(Relaxed) {",
+                "    TICKS.fetch_add(1, Relaxed);",
+                "}",
+                "if TICKS.load(Relaxed) % 20 == 0 {",
+                "    TICKS.store(0, Relaxed);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 6,
+        "converted": 6,
+        "kept": 0,
+        "classes": []
+      },
+      "blood_variables": [
+        [
+          "ENABLED",
+          "/// `Main.enabled` in the original.\nstatic ENABLED: AtomicBool = AtomicBool::new(true);"
+        ],
+        [
+          "TICKS",
+          "/// `Main.ticks` in the original.\nstatic TICKS: AtomicI32 = AtomicI32::new(0);"
+        ]
+      ]
+    },
+    "atomic_assign_and_long_widen": {
+      "match": true,
+      "differences": {},
+      "rust": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "TICKS.fetch_add(1, Relaxed);",
+                "LAST.store((TICKS.load(Relaxed)) as i64, Relaxed);",
+                "if LAST.load(Relaxed) > (TICKS.load(Relaxed) as i64) {",
+                "    TICKS.store(0, Relaxed);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 4,
+        "converted": 4,
+        "kept": 0,
+        "classes": []
+      },
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "TICKS.fetch_add(1, Relaxed);",
+                "LAST.store((TICKS.load(Relaxed)) as i64, Relaxed);",
+                "if LAST.load(Relaxed) > (TICKS.load(Relaxed) as i64) {",
+                "    TICKS.store(0, Relaxed);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 4,
+        "converted": 4,
+        "kept": 0,
+        "classes": []
+      },
+      "blood_variables": [
+        [
+          "LAST",
+          "/// `Main.last` in the original.\nstatic LAST: AtomicI64 = AtomicI64::new(0);"
+        ],
+        [
+          "TICKS",
+          "/// `Main.ticks` in the original.\nstatic TICKS: AtomicI32 = AtomicI32::new(0);"
+        ]
+      ]
+    },
+    "atomic_compound": {
+      "match": true,
+      "differences": {},
+      "rust": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "TICKS.fetch_add(3, Relaxed);",
+                "TICKS.fetch_sub(1, Relaxed);",
+                "if TICKS.load(Relaxed) > 3 {",
+                "    TICKS.store(0, Relaxed);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 4,
+        "converted": 4,
+        "kept": 0,
+        "classes": []
+      },
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "TICKS.fetch_add(3, Relaxed);",
+                "TICKS.fetch_sub(1, Relaxed);",
+                "if TICKS.load(Relaxed) > 3 {",
+                "    TICKS.store(0, Relaxed);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 4,
+        "converted": 4,
+        "kept": 0,
+        "classes": []
+      },
+      "blood_variables": [
+        [
+          "TICKS",
+          "/// `Main.ticks` in the original.\nstatic TICKS: AtomicI32 = AtomicI32::new(1);"
+        ]
+      ]
+    },
+    "atomic_constant_fold": {
+      "match": true,
+      "differences": {},
+      "rust": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "TICKS.fetch_add(1, Relaxed);",
+                "if TICKS.load(Relaxed) > (20 * 60) {",
+                "    TICKS.store(0, Relaxed);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 3,
+        "converted": 3,
+        "kept": 0,
+        "classes": []
+      },
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "TICKS.fetch_add(1, Relaxed);",
+                "if TICKS.load(Relaxed) > (20 * 60) {",
+                "    TICKS.store(0, Relaxed);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 3,
+        "converted": 3,
+        "kept": 0,
+        "classes": []
+      },
+      "blood_variables": [
+        [
+          "TICKS",
+          "/// `Main.ticks` in the original.\nstatic TICKS: AtomicI32 = AtomicI32::new(0);"
+        ]
+      ]
+    },
+    "atomic_constant_wrap": {
+      "match": true,
+      "differences": {},
+      "rust": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "GOT.store(1410065408, Relaxed);"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 1,
+        "converted": 1,
+        "kept": 0,
+        "classes": []
+      },
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "GOT.store(1410065408, Relaxed);"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 1,
+        "converted": 1,
+        "kept": 0,
+        "classes": []
+      },
+      "blood_variables": [
+        [
+          "GOT",
+          "/// `Main.got` in the original.\nstatic GOT: AtomicI32 = AtomicI32::new(0);"
+        ]
+      ]
+    },
+    "constant_string_and_int": {
+      "match": true,
+      "differences": {},
+      "rust": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let _ = host.chat_line(Text::literal(format!(\"{}{}\", \"a\", (20 * 60))));"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 1,
+        "converted": 1,
+        "kept": 0,
+        "classes": []
+      },
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let _ = host.chat_line(Text::literal(format!(\"{}{}\", \"a\", (20 * 60))));"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 1,
+        "converted": 1,
+        "kept": 0,
+        "classes": []
+      },
+      "blood_variables": []
+    },
+    "another_method_writes_field": {
+      "match": true,
+      "differences": {},
+      "rust": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "// TODO (Java): n++;"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 1,
+        "converted": 0,
+        "kept": 0,
+        "classes": []
+      },
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "// TODO (Java): n++;"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 1,
+        "converted": 0,
+        "kept": 0,
+        "classes": []
+      },
+      "blood_variables": []
+    },
+    "unknown_nested_write": {
+      "match": true,
+      "differences": {},
+      "rust": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "// TODO (Java): n++;",
+                "// TODO (Java): other.run(() -> {n=5;});"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 2,
+        "converted": 0,
+        "kept": 0,
+        "classes": []
+      },
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "// TODO (Java): n++;",
+                "// TODO (Java): other.run(() -> {n=5;});"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 2,
+        "converted": 0,
+        "kept": 0,
+        "classes": []
+      },
+      "blood_variables": []
+    },
+    "unknown_guard_write": {
+      "match": false,
+      "differences": {
+        "hooks": {
+          "rust": {
+            "client_tick_post": [
+              {
+                "file": "Main.java",
+                "lines": [
+                  "// TODO (Java): if (unknown()) { n=2; }",
+                  "// TODO (Java): n++;"
+                ]
+              }
+            ]
+          },
+          "blood": {
+            "client_tick_post": [
+              {
+                "file": "Main.java",
+                "lines": [
+                  "// TODO (Java): if (unknown()) { n=2; }",
+                  "// TODO: the code below must only run when the Java above doesn't leave first.",
+                  "// TODO (Java): n++;"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "rust": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "// TODO (Java): if (unknown()) { n=2; }",
+                "// TODO (Java): n++;"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 2,
+        "converted": 0,
+        "kept": 0,
+        "classes": []
+      },
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "// TODO (Java): if (unknown()) { n=2; }",
+                "// TODO: the code below must only run when the Java above doesn't leave first.",
+                "// TODO (Java): n++;"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 2,
+        "converted": 0,
+        "kept": 0,
+        "classes": []
+      },
+      "blood_variables": []
+    },
+    "never_mutable_field": {
+      "match": true,
+      "differences": {},
+      "rust": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "// TODO (Java): if (on) {client.player.sendSystemMessage(Component.literal(\"a\"));}"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 1,
+        "converted": 0,
+        "kept": 0,
+        "classes": []
+      },
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "// TODO (Java): if (on) {client.player.sendSystemMessage(Component.literal(\"a\"));}"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 1,
+        "converted": 0,
+        "kept": 0,
+        "classes": []
+      },
+      "blood_variables": []
+    },
+    "reflection_field_access": {
+      "match": true,
+      "differences": {},
+      "rust": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "// TODO (Java): n++;"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 1,
+        "converted": 0,
+        "kept": 0,
+        "classes": []
+      },
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "// TODO (Java): n++;"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 1,
+        "converted": 0,
+        "kept": 0,
+        "classes": []
+      },
+      "blood_variables": []
+    },
+    "nonliteral_initializer": {
+      "match": true,
+      "differences": {},
+      "rust": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "// TODO (Java): n++;"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 1,
+        "converted": 0,
+        "kept": 0,
+        "classes": []
+      },
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "// TODO (Java): n++;"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 1,
+        "converted": 0,
+        "kept": 0,
+        "classes": []
+      },
+      "blood_variables": []
+    },
+    "instance_field_ambiguous": {
+      "match": true,
+      "differences": {},
+      "rust": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "// TODO (Java): n++;"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 1,
+        "converted": 0,
+        "kept": 0,
+        "classes": []
+      },
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "// TODO (Java): n++;"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 1,
+        "converted": 0,
+        "kept": 0,
+        "classes": []
+      },
+      "blood_variables": []
+    },
+    "local_shadow": {
+      "match": true,
+      "differences": {},
+      "rust": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let mut n = 2;",
+                "n += 1;"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 2,
+        "converted": 2,
+        "kept": 0,
+        "classes": []
+      },
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let mut n = 2;",
+                "n += 1;"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 2,
+        "converted": 2,
+        "kept": 0,
+        "classes": []
+      },
+      "blood_variables": []
+    },
+    "strict_local_decrement_loop": {
+      "match": true,
+      "differences": {},
+      "rust": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let mut n = 2;",
+                "while n > 0 {",
+                "    n -= 1;",
+                "}"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 3,
+        "converted": 3,
+        "kept": 0,
+        "classes": []
+      },
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let mut n = 2;",
+                "while n > 0 {",
+                "    n -= 1;",
+                "}"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 3,
+        "converted": 3,
+        "kept": 0,
+        "classes": []
+      },
+      "blood_variables": []
+    },
+    "strict_local_increment_loop": {
+      "match": true,
+      "differences": {},
+      "rust": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let mut n = 0;",
+                "while n < 5 {",
+                "    n += 1;",
+                "}"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 3,
+        "converted": 3,
+        "kept": 0,
+        "classes": []
+      },
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let mut n = 0;",
+                "while n < 5 {",
+                "    n += 1;",
+                "}"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 3,
+        "converted": 3,
+        "kept": 0,
+        "classes": []
+      },
+      "blood_variables": []
+    },
+    "unknown_loop_remains_java": {
+      "match": false,
+      "differences": {
+        "hooks": {
+          "rust": {
+            "client_tick_post": [
+              {
+                "file": "Main.java",
+                "lines": [
+                  "// TODO (Java): int n = 2;",
+                  "// TODO (Java): while (n > 0) { n = unknown(); }"
+                ]
+              }
+            ]
+          },
+          "blood": {
+            "client_tick_post": [
+              {
+                "file": "Main.java",
+                "lines": [
+                  "// TODO (Java): int n = 2; while (n > 0) { n = unknown(); }"
+                ]
+              }
+            ]
+          }
+        },
+        "statements": {
+          "rust": 2,
+          "blood": 1
+        }
+      },
+      "rust": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "// TODO (Java): int n = 2;",
+                "// TODO (Java): while (n > 0) { n = unknown(); }"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 2,
+        "converted": 0,
+        "kept": 0,
+        "classes": []
+      },
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "// TODO (Java): int n = 2; while (n > 0) { n = unknown(); }"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 1,
+        "converted": 0,
+        "kept": 0,
+        "classes": []
+      },
+      "blood_variables": []
+    },
+    "local_numeric_comparison": {
+      "match": true,
+      "differences": {},
+      "rust": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let n = 2;",
+                "if n > 1 {",
+                "    return;",
+                "}"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 3,
+        "converted": 3,
+        "kept": 0,
+        "classes": []
+      },
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let n = 2;",
+                "if n > 1 {",
+                "    return;",
+                "}"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 3,
+        "converted": 3,
+        "kept": 0,
+        "classes": []
+      },
+      "blood_variables": []
+    },
+    "array_and_list_local_mutations": {
+      "match": false,
+      "differences": {
+        "hooks": {
+          "rust": {
+            "client_tick_post": [
+              {
+                "file": "Main.java",
+                "lines": [
+                  "let items = vec![0; 5];",
+                  "let all: Vec<String> = Vec::new();",
+                  "items[0] = 1;",
+                  "all.push(\"a\".to_string());"
+                ]
+              }
+            ]
+          },
+          "blood": {
+            "client_tick_post": [
+              {
+                "file": "Main.java",
+                "lines": [
+                  "let mut items = vec![0; 5];",
+                  "let mut all: Vec<String> = Vec::new();",
+                  "items[0] = 1;",
+                  "all.push(\"a\".to_string());"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "rust": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let items = vec![0; 5];",
+                "let all: Vec<String> = Vec::new();",
+                "items[0] = 1;",
+                "all.push(\"a\".to_string());"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 4,
+        "converted": 4,
+        "kept": 0,
+        "classes": []
+      },
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let mut items = vec![0; 5];",
+                "let mut all: Vec<String> = Vec::new();",
+                "items[0] = 1;",
+                "all.push(\"a\".to_string());"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 4,
+        "converted": 4,
+        "kept": 0,
+        "classes": []
+      },
+      "blood_variables": []
+    },
+    "array_read_and_write": {
+      "match": false,
+      "differences": {
+        "hooks": {
+          "rust": {
+            "client_tick_post": [
+              {
+                "file": "Main.java",
+                "lines": [
+                  "let items = vec![0; 3];",
+                  "items[1] = 1;",
+                  "if items[1] > 0 {",
+                  "    return;",
+                  "}"
+                ]
+              }
+            ]
+          },
+          "blood": {
+            "client_tick_post": [
+              {
+                "file": "Main.java",
+                "lines": [
+                  "let mut items = vec![0; 3];",
+                  "items[1] = 1;",
+                  "if items[1] > 0 {",
+                  "    return;",
+                  "}"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "rust": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let items = vec![0; 3];",
+                "items[1] = 1;",
+                "if items[1] > 0 {",
+                "    return;",
+                "}"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 4,
+        "converted": 4,
+        "kept": 0,
+        "classes": []
+      },
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let mut items = vec![0; 3];",
+                "items[1] = 1;",
+                "if items[1] > 0 {",
+                "    return;",
+                "}"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 4,
+        "converted": 4,
+        "kept": 0,
+        "classes": []
+      },
+      "blood_variables": []
+    },
+    "array_length": {
+      "match": true,
+      "differences": {},
+      "rust": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let items = vec![0; 3];",
+                "if (items.len() as i32) > 2 {",
+                "    return;",
+                "}"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 3,
+        "converted": 3,
+        "kept": 0,
+        "classes": []
+      },
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let items = vec![0; 3];",
+                "if (items.len() as i32) > 2 {",
+                "    return;",
+                "}"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 3,
+        "converted": 3,
+        "kept": 0,
+        "classes": []
+      },
+      "blood_variables": []
+    },
+    "list_add_and_empty": {
+      "match": false,
+      "differences": {
+        "hooks": {
+          "rust": {
+            "client_tick_post": [
+              {
+                "file": "Main.java",
+                "lines": [
+                  "let all: Vec<String> = Vec::new();",
+                  "all.push(\"a\".to_string());",
+                  "if !all.is_empty() {",
+                  "    return;",
+                  "}"
+                ]
+              }
+            ]
+          },
+          "blood": {
+            "client_tick_post": [
+              {
+                "file": "Main.java",
+                "lines": [
+                  "let mut all: Vec<String> = Vec::new();",
+                  "all.push(\"a\".to_string());",
+                  "if !all.is_empty() {",
+                  "    return;",
+                  "}"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "rust": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let all: Vec<String> = Vec::new();",
+                "all.push(\"a\".to_string());",
+                "if !all.is_empty() {",
+                "    return;",
+                "}"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 4,
+        "converted": 4,
+        "kept": 0,
+        "classes": []
+      },
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let mut all: Vec<String> = Vec::new();",
+                "all.push(\"a\".to_string());",
+                "if !all.is_empty() {",
+                "    return;",
+                "}"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 4,
+        "converted": 4,
+        "kept": 0,
+        "classes": []
+      },
+      "blood_variables": []
+    },
+    "list_add_and_size": {
+      "match": false,
+      "differences": {
+        "hooks": {
+          "rust": {
+            "client_tick_post": [
+              {
+                "file": "Main.java",
+                "lines": [
+                  "let all: Vec<String> = Vec::new();",
+                  "all.push(\"a\".to_string());",
+                  "if (all.len() as i32) > 0 {",
+                  "    return;",
+                  "}"
+                ]
+              }
+            ]
+          },
+          "blood": {
+            "client_tick_post": [
+              {
+                "file": "Main.java",
+                "lines": [
+                  "let mut all: Vec<String> = Vec::new();",
+                  "all.push(\"a\".to_string());",
+                  "if (all.len() as i32) > 0 {",
+                  "    return;",
+                  "}"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "rust": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let all: Vec<String> = Vec::new();",
+                "all.push(\"a\".to_string());",
+                "if (all.len() as i32) > 0 {",
+                "    return;",
+                "}"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 4,
+        "converted": 4,
+        "kept": 0,
+        "classes": []
+      },
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let mut all: Vec<String> = Vec::new();",
+                "all.push(\"a\".to_string());",
+                "if (all.len() as i32) > 0 {",
+                "    return;",
+                "}"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 4,
+        "converted": 4,
+        "kept": 0,
+        "classes": []
+      },
+      "blood_variables": []
+    },
+    "array_alias_escape": {
+      "match": false,
+      "differences": {
+        "hooks": {
+          "rust": {
+            "client_tick_post": [
+              {
+                "file": "Main.java",
+                "lines": [
+                  "let items = vec![0; 3];",
+                  "// TODO (Java): consume(items);",
+                  "items[1] = 1;"
+                ]
+              }
+            ]
+          },
+          "blood": {
+            "client_tick_post": [
+              {
+                "file": "Main.java",
+                "lines": [
+                  "// TODO (Java): int[] items = new int[3];",
+                  "// TODO (Java): consume(items);",
+                  "// TODO (Java): items[1] = 1;"
+                ]
+              }
+            ]
+          }
+        },
+        "converted": {
+          "rust": 2,
+          "blood": 0
+        }
+      },
+      "rust": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let items = vec![0; 3];",
+                "// TODO (Java): consume(items);",
+                "items[1] = 1;"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 3,
+        "converted": 2,
+        "kept": 0,
+        "classes": []
+      },
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "// TODO (Java): int[] items = new int[3];",
+                "// TODO (Java): consume(items);",
+                "// TODO (Java): items[1] = 1;"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 3,
+        "converted": 0,
+        "kept": 0,
+        "classes": []
+      },
+      "blood_variables": []
+    },
+    "array_dynamic_index": {
+      "match": false,
+      "differences": {
+        "hooks": {
+          "rust": {
+            "client_tick_post": [
+              {
+                "file": "Main.java",
+                "lines": [
+                  "let n = 1;",
+                  "let items = vec![0; 3];",
+                  "items[n as usize] = 1;"
+                ]
+              }
+            ]
+          },
+          "blood": {
+            "client_tick_post": [
+              {
+                "file": "Main.java",
+                "lines": [
+                  "// TODO (Java): int n = 1; int[] items = new int[3]; items[n] = 1;"
+                ]
+              }
+            ]
+          }
+        },
+        "statements": {
+          "rust": 3,
+          "blood": 1
+        },
+        "converted": {
+          "rust": 3,
+          "blood": 0
+        }
+      },
+      "rust": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let n = 1;",
+                "let items = vec![0; 3];",
+                "items[n as usize] = 1;"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 3,
+        "converted": 3,
+        "kept": 0,
+        "classes": []
+      },
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "// TODO (Java): int n = 1; int[] items = new int[3]; items[n] = 1;"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 1,
+        "converted": 0,
+        "kept": 0,
+        "classes": []
+      },
+      "blood_variables": []
+    },
+    "array_out_of_bounds": {
+      "match": false,
+      "differences": {
+        "hooks": {
+          "rust": {
+            "client_tick_post": [
+              {
+                "file": "Main.java",
+                "lines": [
+                  "let items = vec![0; 3];",
+                  "items[4] = 1;"
+                ]
+              }
+            ]
+          },
+          "blood": {
+            "client_tick_post": [
+              {
+                "file": "Main.java",
+                "lines": [
+                  "// TODO (Java): int[] items = new int[3];",
+                  "// TODO (Java): items[4] = 1;"
+                ]
+              }
+            ]
+          }
+        },
+        "converted": {
+          "rust": 2,
+          "blood": 0
+        }
+      },
+      "rust": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let items = vec![0; 3];",
+                "items[4] = 1;"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 2,
+        "converted": 2,
+        "kept": 0,
+        "classes": []
+      },
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "// TODO (Java): int[] items = new int[3];",
+                "// TODO (Java): items[4] = 1;"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 2,
+        "converted": 0,
+        "kept": 0,
+        "classes": []
+      },
+      "blood_variables": []
+    },
+    "list_escape": {
+      "match": false,
+      "differences": {
+        "hooks": {
+          "rust": {
+            "client_tick_post": [
+              {
+                "file": "Main.java",
+                "lines": [
+                  "let all: Vec<String> = Vec::new();",
+                  "// TODO (Java): consume(all);",
+                  "all.push(\"a\".to_string());"
+                ]
+              }
+            ]
+          },
+          "blood": {
+            "client_tick_post": [
+              {
+                "file": "Main.java",
+                "lines": [
+                  "// TODO (Java): List<String> all = new ArrayList<>();",
+                  "// TODO (Java): consume(all);",
+                  "// TODO (Java): all.add(\"a\");"
+                ]
+              }
+            ]
+          }
+        },
+        "converted": {
+          "rust": 2,
+          "blood": 0
+        }
+      },
+      "rust": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let all: Vec<String> = Vec::new();",
+                "// TODO (Java): consume(all);",
+                "all.push(\"a\".to_string());"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 3,
+        "converted": 2,
+        "kept": 0,
+        "classes": []
+      },
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "// TODO (Java): List<String> all = new ArrayList<>();",
+                "// TODO (Java): consume(all);",
+                "// TODO (Java): all.add(\"a\");"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 3,
+        "converted": 0,
+        "kept": 0,
+        "classes": []
+      },
+      "blood_variables": []
+    },
+    "list_return_in_lambda": {
+      "match": true,
+      "differences": {},
+      "rust": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "// TODO (Java): List<String> all = new ArrayList<>();",
+                "// TODO (Java): other.run(() -> all.add(\"a\"));"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 2,
+        "converted": 0,
+        "kept": 0,
+        "classes": []
+      },
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "// TODO (Java): List<String> all = new ArrayList<>();",
+                "// TODO (Java): other.run(() -> all.add(\"a\"));"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 2,
+        "converted": 0,
+        "kept": 0,
+        "classes": []
+      },
+      "blood_variables": []
+    },
+    "list_unknown_implementation": {
+      "match": true,
+      "differences": {},
+      "rust": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "// TODO (Java): List<String> all = new LinkedList<>();",
+                "// TODO (Java): all.add(\"a\");"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 2,
+        "converted": 0,
+        "kept": 0,
+        "classes": []
+      },
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "// TODO (Java): List<String> all = new LinkedList<>();",
+                "// TODO (Java): all.add(\"a\");"
+              ]
+            }
+          ]
+        },
+        "key_defaults": {
+          "key.a.go": "key.keyboard.n"
+        },
+        "statements": 2,
+        "converted": 0,
+        "kept": 0,
+        "classes": []
+      },
+      "blood_variables": []
+    }
+  }
+}

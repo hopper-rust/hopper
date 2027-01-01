@@ -1,0 +1,125 @@
+namespace converter
+
+priv fn config_test(config:str,code:str)->Converted{
+    let main="package demo; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; class Main {void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{ $code });}}"
+    convert([JavaFile{path:"Main.java",text:main},JavaFile{path:"ModConfig.java",text:"package demo; $config"}])
+}
+priv fn cmd_test(tree:str,extra:str="")->Converted{
+    let src="import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback; import net.fabricmc.fabric.api.client.command.v2.ClientCommands; $extra class Main {void init(){ClientCommandRegistrationCallback.EVENT.register((d,a)->{d.register($tree);});}}"
+    convert([JavaFile{path:"Test.java",text:src}])
+}
+test "cloth direct config yields exact range enum toggle and Sun fallback" {
+    let c=config_test(r#"class ModConfig implements ConfigData {
+       boolean hideCrosshair=true;
+       @ConfigEntry.BoundedDiscrete(min=1,max=20) int size=5;
+       int unbounded=3;
+       Mode mode=Mode.RIGHT;
+       @ConfigEntry.Gui.Excluded boolean secret;
+       transient boolean now;
+       static boolean shared;
+       enum Mode { LEFT, RIGHT, IN_THE_MIDDLE; }
+       public static ModConfig get(){return AutoConfig.getConfigHolder(ModConfig.class).getConfig();}
+    }"#,"if(ModConfig.get().hideCrosshair && ModConfig.get().size > 4 && ModConfig.get().mode == ModConfig.Mode.RIGHT) return;")
+    assert c.settings.len()==3
+    assert c.settings[0].get("kind")?.get("Toggle")?.as_bool()==.Some(true)
+    let range=c.settings[1].get("kind")?.get("Range")?
+    assert range.get("min")?.as_f64()==.Some(1.0)
+    assert range.get("max")?.as_f64()==.Some(20.0)
+    assert range.get("default")?.as_f64()==.Some(5.0)
+    assert range.get("step")?.as_f64()==.Some(1.0)
+    let choice=c.settings[2].get("kind")?.get("Choice")?
+    assert choice.get("default")?.as_f64()==.Some(1.0)
+    assert std.json.encode(choice).contains("In the middle")
+    assert tick_lines(c)[0]=="if host.setting_bool(\"hide_crosshair\").unwrap_or(true) && (host.setting_f64(\"size\").unwrap_or(5.0) as i32) > 4 && host.setting_choice(\"mode\") == Some(1) {"
+    let sun=c.sunrise.get_cloned("client_tick_post")??[]
+    assert sun.len()==1 && sun[0].lines[0].starts_with("// TODO (Java):")
+}
+test "midnight only annotated static option, bounded f64" {
+    let c=config_test(r#"class ModConfig extends MidnightConfig {
+      @Entry(category="main") static boolean enabled=true;
+      @Entry(min=0,max=1,isSlider=true) static float speed=0.5f;
+      static boolean loaded;
+    }"#,"if(ModConfig.enabled && ModConfig.speed < 1) return;")
+    assert c.settings.len()==2
+    assert tick_lines(c)[0]=="if host.setting_bool(\"enabled\").unwrap_or(true) && host.setting_f64(\"speed\").unwrap_or(0.5) < 1.0 {"
+}
+test "invalid range, unknown config annotation and final options remain out" {
+    let c=config_test(r#"class ModConfig implements ConfigData {
+       @ConfigEntry.BoundedDiscrete(min=10,max=1) int reversed=5;
+       @ConfigEntry.BoundedDiscrete(min=1,max=3) int beyond=4;
+       int unbounded=7; @Unknown boolean secret; final boolean constant=true;
+    }"#,"")
+    assert c.settings.len()==0
+}
+test "config any guards settings-screen routing" {
+    let c=config_test("class ModConfig implements ConfigData { boolean enabled=true; }","c.setScreen(new ConfigScreen(null));")
+    assert c.settings.len()==1&&tick_lines(c)==["host.open_mod_settings(ID);"]
+    let sun=c.sunrise.get_cloned("client_tick_post")??[]
+    assert sun.len()==1&&sun[0].lines[0].starts_with("// TODO (Java):")
+    let empty=config_test("class ModConfig implements ConfigData { int unbounded=7; }","c.setScreen(new ConfigScreen(null));")
+    assert empty.settings.is_empty()&&empty.converted==0&&tick_lines(empty)[0].starts_with("// TODO (Java):")
+    let side=config_test("class ModConfig implements ConfigData { boolean enabled=true; }","c.setScreen(new ConfigScreen(getParent()));")
+    assert side.converted==0&&tick_lines(side)[0].starts_with("// TODO (Java):")
+}
+test "old config removed and duplicates retain labels" {
+    let c=convert([
+      JavaFile{path:"ModConfig.java",text:"class ModConfig implements ConfigData { boolean enabled=true; }"},
+      JavaFile{path:"ModConfigV1.java",text:"class ModConfigV1 implements ConfigData { boolean enabled=false; }"},
+      JavaFile{path:"ExtraConfig.java",text:"class ExtraConfig implements ConfigData {boolean enabled=false;}"}
+    ])
+    assert c.settings.len()==2
+    assert c.settings[0].get("key")?.as_str()==.Some("mod_config_enabled")
+    assert c.settings[0].get("label")?.as_str()==.Some("Enabled")
+    assert c.settings[1].get("key")?.as_str()==.Some("extra_config_enabled")
+}
+test "bounded and unused command integers are validated on both hosts" {
+    let c=cmd_test(r#"ClientCommands.literal("bounded").then(ClientCommands.argument("value",IntegerArgumentType.integer(-2,9)).executes(c->{return 1;}))"#)
+    let run=(c.hooks.get_cloned("command")??[])[0].lines
+    let text=std.text.join(run,"\n")
+    assert text.contains("value.parse::<i32>()")&&text.contains("_value >= -2 && _value <= 9")
+    let sun=(c.sunrise.get_cloned("register_client_commands")??[])[0].lines
+    assert std.text.join(sun,"\n").contains("if !(value >= -2 && value <= 9) { return None; }")
+    assert c.converted==3 && c.statements==3
+}
+test "word grammar, greedy and reserved binding validated" {
+    let c=cmd_test(r#"ClientCommands.literal("x").then(ClientCommands.argument("true",StringArgumentType.word()).executes(c->{c.getSource().sendFeedback(Component.literal(StringArgumentType.getString(c,"true"))); return 1;}))"#)
+    let run=(c.hooks.get_cloned("command")??[])[0].lines
+    let text=std.text.join(run,"\n")
+    assert text.contains("true_.bytes().all")&&text.contains("Text::literal(true_)")
+    let d=cmd_test(r#"ClientCommands.literal("say").then(ClientCommands.argument("message",StringArgumentType.greedyString()).executes(c->{return 1;}))"#)
+    assert std.text.join((d.hooks.get_cloned("command")??[])[0].lines,"\n").contains("!_message.is_empty()")
+}
+test "typed getter mismatch and permission remain inactive" {
+    let mismatch=cmd_test(r#"ClientCommands.literal("x").then(ClientCommands.argument("value",IntegerArgumentType.integer()).executes(c->{long value=LongArgumentType.getLong(c,"value"); c.getSource().sendFeedback(Component.literal("n="+value));return 1;}))"#)
+    assert mismatch.converted==0&&!mismatch.hooks.contains("command")
+    let permission=cmd_test(r#"ClientCommands.literal("admin").requires(c->allowed()).executes(c->{return 1;})"#)
+    assert permission.converted==0&&!permission.hooks.contains("command")
+}
+test "Java long unbounded keeps Sunrise inert" {
+    let c=cmd_test(r#"ClientCommands.literal("long").then(ClientCommands.argument("value",LongArgumentType.longArg()).executes(c->{return 1;}))"#)
+    assert c.converted==2
+    assert std.text.join((c.hooks.get_cloned("command")??[])[0].lines,"\n").contains("parse::<i64>()")
+    let sun=(c.sunrise.get_cloned("register_client_commands")??[])[0].lines
+    assert sun[0].starts_with("// TODO:")
+}
+test "explicit static import permits disjoint command tree" {
+    let c=cmd_test(r#"literal("home").then(literal("list").executes(c->{return 1;})).then(literal("next").executes(c->{return 1;}))"#,"import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal;")
+    assert c.converted==4
+    let reg=(c.hooks.get_cloned("register_client_commands")??[])[0].lines
+    assert reg==["event.commands.push(Command::new(\"home list\"));","event.commands.push(Command::new(\"home next\"));"]
+}
+test "qualified keys resolve only recognized field bindings" {
+    let c=convert([
+      JavaFile{path:"Main.java",text:"package demo; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; class Main {void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{if(Keys.KEY.wasPressed()) return;});}}"},
+      JavaFile{path:"Keys.java",text:"package demo; class Keys {public static final KeyMapping KEY=new KeyMapping(\"key.demo.key\",InputConstants.KEY_R,\"demo\");}"}
+    ])
+    assert c.key_defaults.get_cloned("key.demo.key")==.Some("key.keyboard.r")
+    assert tick_lines(c)[0]=="if host.consume_click(ID, \"key\") {"
+}
+test "terminal clock-only tick executes, nonterminal body is kept" {
+    let c=state_test("","client.execute(()->{long now=System.currentTimeMillis(); if(Objects.equals(now,0)) return;});")
+    assert c.converted==4 && c.statements==4
+    assert tick_lines(c)[1].contains("SystemTime::now()")
+    let d=state_test("","client.execute(()->{long now=System.currentTimeMillis(); if(Objects.equals(now,0)) return;}); client.setScreen(null);")
+    assert d.converted==0
+}

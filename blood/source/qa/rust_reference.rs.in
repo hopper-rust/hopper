@@ -1,0 +1,49 @@
+mod builds {
+    #[derive(PartialEq, Eq)] pub enum Target { Horizon, Sunrise }
+    impl Target { pub fn id(&self) -> &'static str { match self { Self::Horizon=>"horizon",Self::Sunrise=>"sunrise" } } }
+    pub struct Build { pub target: Target, pub date: String }
+}
+mod generate {
+    // Exact Hopper formatting adapter needed by original.rs.
+    pub fn toml_str(s:&str)->String {
+        let mut out=String::from("\"");
+        for c in s.chars() {
+            match c { '"' => out.push_str("\\\""), '\\' => out.push_str("\\\\"), '\n'=>out.push_str("\\n"),c if c.is_control()=>{},c=>out.push(c) }
+        }
+        out.push('"');out
+    }
+}
+#[path="ORIGINAL_RS"] mod original;
+#[path="REMOTE_RS"] mod remote;
+use std::io::{Read,Seek,SeekFrom};
+fn main(){
+    let a:Vec<String>=std::env::args().skip(1).collect();
+    match a[0].as_str() {
+        "original"=>{
+            let target=match a[1].as_str(){"horizon"=>builds::Target::Horizon,_=>builds::Target::Sunrise};
+            let build=builds::Build{target,date:a[2].clone()};
+            let paths=&a[7..];
+            let p=original::original(paths.iter().map(String::as_str),a[3]=="true",&build);
+            println!("OTHER:{}",original::for_others(paths.iter().map(String::as_str)).join("|"));
+            if let Some(p)=p {
+                print!("MANIFEST:\n{}\n#ENDMANIFEST\n",p.manifest(&a[4],&a[5],&a[6]).unwrap_or_default());
+                print!("README:\n{}\n#ENDREADME\n",p.readme(build.target).unwrap_or_default());
+            }
+        },
+        "range-probe"=>{
+            let data=std::fs::read(&a[1]).unwrap();
+            let mut requests=Vec::new();
+            let mut r=remote::Remote::new(data.len() as u64,|range| {
+                requests.push((range.start,range.end));
+                data.get(range.start as usize..range.end as usize).map(<[u8]>::to_vec)
+            });
+            let at:u64=a[2].parse().unwrap();let count:usize=a[3].parse().unwrap();r.seek(SeekFrom::Start(at)).unwrap();
+            let mut out=Vec::new();r.by_ref().take(count as u64).read_to_end(&mut out).unwrap();
+            let pos=r.stream_position().unwrap();let failed=r.failed;
+            drop(r);
+            let body:String=out.iter().map(|b|format!("{b:02x}")).collect();
+            println!("{}:{}:{}:{}:{}",data.len(),pos,body,failed,requests.iter().map(|(a,b)|format!("{a}-{b}")).collect::<Vec<_>>().join(","));
+        },
+        _=>panic!()
+    }
+}

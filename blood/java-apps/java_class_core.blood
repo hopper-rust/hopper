@@ -1,0 +1,15 @@
+namespace hopper.java_apps.java_class_core
+pub fn augment_closed_classes(legacy:converter.Converted,request:converter.ParsedRequest)->converter.Converted needs {java_ast.ParserC}{hopper.native_converter.augment_closed_classes(legacy,request)}
+// Compatibility entry point for the independently tested class lane.
+// It now calls the same real default native converter as all callers.
+pub fn convert_core_request(input:[u8])->Option<converter.Converted> needs {java_ast.ParserC}{hopper.java_apps.java_converter.convert_native_request(input)}
+pub fn main()->u8 needs {std.sys.Stdio}{
+    provide {java_ast.ParserC}{
+        try{
+            let input=std.sys.Stdio.read_all_bytes(33554432)?
+            let result=convert_core_request(input.view_of())
+            if result is .Some(r){std.sys.Stdio.write_out(std.json.encode(r))?;std.sys.Stdio.write_out("\n")?;return 0u8}
+            std.sys.Stdio.eprintln("class-core candidate: invalid request");1u8
+        }catch{_=>{std.sys.Stdio.eprintln("class-core candidate: I/O failure");1u8}}
+    }
+}

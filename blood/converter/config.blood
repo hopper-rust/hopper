@@ -1,0 +1,572 @@
+namespace converter
+
+// Bounded direct ConfigData and MidnightConfig fields, plus verified local NeoForge
+// ModConfigSpec holders. Unknown libraries, nested objects and unbounded options stay TODO.
+priv struct Toggle {class:str,pkg:str,field:str,key:str,default_value:bool=false,kind:str="toggle",access:str="",fraction:bool=false,min:f64=0.0,max:f64=0.0,step:f64=0.0,default_num:f64=0.0,enum_name:str="",options:Vec<str>=[],choice_default:u64=0,holder:bool=false,setting_name:str="",translation:str=""}
+@derive(std.Json)
+priv struct ToggleJson {key:str,label:str,lang:Vec<str>,kind:std.json.Value,java:str}
+priv struct AnnotationInfo {name:str,args:Range,after:u64}
+priv fn java_package(ts:Vec<Token>)->str{
+    for i in 0..ts.len(){
+        if ts[i].braces!=0||t(ts,i)!="package"{continue}
+        let j=i+1
+        while j<ts.len()&&t(ts,j)!=";"{j+=1}
+        if j<ts.len(){return compact(ts,i+1,j)}
+    }
+    ""
+}
+priv fn config_identifier(name:str)->bool{
+    if name==""{return false}
+    let at=0u64
+    for c in name.chars(){
+        let letter=std.text.is_alphabetic(c)||c==95u32||c==36u32
+        if !letter&&!(at>0u64&&c>=48u32&&c<=57u32){return false}
+        at+=1u64
+    }
+    true
+}
+priv fn config_key(name:str)->str{
+    let lower=for c in name.chars(){if converter_lowercase(c){break true}}else{false}
+    let base=if lower{snake(name)}else{converter_key_lower(name)}
+    let out:str=""
+    for c in base.chars(){
+        if c>=65u32&&c<=90u32{out.push_byte((c+32u32).to_u8())}
+        else if (c>=97u32&&c<=122u32)||(c>=48u32&&c<=57u32){out.push_byte(c.to_u8())}
+        else{out.push("_")}
+    }
+    let start:u64=0;let end=out.len()
+    while start<end&&out.byte(start)=='_'{start+=1}
+    while end>start&&out.byte(end-1)=='_'{end-=1}
+    out[start..end].clone()
+}
+priv fn config_label(key:str)->str{
+    let label=key.replace("_"," ").replace("-"," ").replace("."," ")
+    if label.is_empty(){return ""}
+    let first_end=label.len()
+    for (at,_) in label.char_indices(){if at>0u64{first_end=at;break}}
+    "${std.text.upper(label[..first_end])}${label[first_end..]}"
+}
+priv fn number_text(v:f64)->str{
+    let text=std.json.encode(v)
+    if text.contains(".")||text.contains("e")||text.contains("E"){text}else{"$text.0"}
+}
+priv fn toggle_json(tog:Toggle)->std.json.Value{
+    let kind=if tog.kind=="range"{
+        std.json.Value.parse("{\"Range\":{\"min\":${number_text(tog.min)},\"max\":${number_text(tog.max)},\"step\":${number_text(tog.step)},\"default\":${number_text(tog.default_num)}}}")??.Null
+    }else if tog.kind=="choice"{
+        let labels:Vec<str>=[]
+        for v in tog.options{labels.push(config_label(config_key(v)))}
+        std.json.Value.parse("{\"Choice\":{\"options\":${std.json.encode(labels)},\"default\":${tog.choice_default}}}")??.Null
+    }else{std.json.Value.parse("{\"Toggle\":${tog.default_value}}")??.Null}
+    let java_name=if tog.holder{tog.setting_name.clone()}else{tog.field.clone()}
+    let label=if tog.holder{config_label(config_key(last_part(java_name,".")))}else{config_label(config_key(java_name))}
+    let lang:Vec<str>=[]
+    if tog.holder{
+        if tog.translation!=""{lang.push(tog.translation.clone())}
+        lang.push(".configuration.$java_name")
+    }else{lang=[".option.$java_name",".midnightconfig.$java_name",".config.$java_name"]}
+    let value=ToggleJson{key:tog.key.clone(),label,lang,kind,java:"${tog.class}.$java_name"}
+    std.json.Value.parse(std.json.encode(value))??.Null
+}
+// Same finite numeric lexemes as original config::number, with a Java
+// token-bound check to avoid accidentally joining separate expressions.
+priv fn config_number(ts:Vec<Token>,r:Range,whole:bool)->Option<f64>{
+    if r.a>=r.b||r.b>ts.len()||r.b-r.a>16u64{return .None}
+    if whole{let n=decimal_integer(ts,r)?;if n.kind!="int"{return .None};return .Some(n.value.to_f64())}
+    if decimal_integer(ts,r) is .Some(n){return .Some(n.value.to_f64())}
+    let start=if t(ts,r.a)=="+"||t(ts,r.a)=="-"{r.a+1u64}else{r.a}
+    if start>=r.b{return .None}
+    for i in start+1u64..r.b{if ts[i-1u64].end!=ts[i].start{return .None}}
+    let value=compact(ts,r.a,r.b)
+    if value.is_empty()||value.len()>128u64{return .None}
+    let end=value.len()
+    let float=value.ends_with("f")||value.ends_with("F")
+    let suffix=float||value.ends_with("d")||value.ends_with("D")
+    if suffix{end-=1u64}
+    let bare=value[..end].clone()
+    if bare.is_empty()||(!suffix&&!bare.contains(".")&&!bare.contains("e")&&!bare.contains("E")){return .None}
+    let i=0u64
+    while i<bare.len(){
+        let b=bare.byte(i)
+        if b=='_'{
+            if i==0u64||!digit(bare.byte(i-1u64)){return .None}
+            while i<bare.len()&&bare.byte(i)=='_'{i+=1u64}
+            if i>=bare.len()||!digit(bare.byte(i)){return .None}
+            continue
+        }
+        if !digit(b)&&b!='.'&&b!='+'&&b!='-'&&b!='e'&&b!='E'{return .None}
+        i+=1u64
+    }
+    let text=bare.replace("_","")
+    let parsed:Option<f64>=try std.num.parse_f64(text)
+    let n=parsed?
+    if !std.f64.is_finite(n){return .None}
+    if n==0.0f64{
+        let nonzero=false
+        for c in byte_vec(text){if c=='e'||c=='E'{break};if c>='1'&&c<='9'{nonzero=true}}
+        if nonzero{return .None}
+    }
+    if float{
+        let narrowed:Option<f32>=try std.num.parse_f32(text)
+        let f=narrowed?
+        if !std.f32.is_finite(f)||(n!=0.0f64&&f==0.0f32){return .None}
+    }
+    .Some(n)
+}
+priv fn config_annotation_at(ts:Vec<Token>,a:u64,limit:u64)->Option<AnnotationInfo>{
+    if t(ts,a)!="@"||!ident(t(ts,a+1)){return .None}
+    let at=a+2
+    while at+1<limit&&t(ts,at)=="."&&ident(t(ts,at+1)){at+=2}
+    let name=compact(ts,a+1,at)
+    if t(ts,at)=="("{
+        let b=ts[at].pair
+        if b>=limit{return .None}
+        return .Some(AnnotationInfo{name,args:Range{a:at+1,b},after:b+1})
+    }
+    .Some(AnnotationInfo{name,args:Range{a:at,b:at},after:at})
+}
+priv fn config_range_step(min:f64,max:f64,default_value:f64,whole:bool)->Option<f64>{
+    if !std.f64.is_finite(min)||!std.f64.is_finite(max)||!std.f64.is_finite(default_value){return .None}
+    let width=max-min
+    if !std.f64.is_finite(width){return .None}
+    let step=if whole{1.0f64}else if width<=2.0f64{0.01f64}else if width<=20.0f64{0.1f64}else{0.5f64}
+    if step>width||default_value<min||default_value>max{.None}else{.Some(step)}
+}
+priv fn bounds_at(ts:Vec<Token>,r:Range,whole:bool)->Option<(f64,f64)>{
+    let lo=0.0;let hi:Option<f64>=.None
+    let seen_lo=false
+    for a in split_args(ts,r.a,r.b){
+        if t(ts,a.a+1)!="="{return .None}
+        let name=t(ts,a.a)
+        if name=="min"&&!seen_lo{lo=config_number(ts,Range{a:a.a+2,b:a.b},whole)?;seen_lo=true}
+        else if name=="max"&&hi is .None{hi=.Some(config_number(ts,Range{a:a.a+2,b:a.b},whole)?)}
+        else if name=="isSlider"||name=="category"{if a.b!=a.a+3{return .None}}
+        else{return .None}
+    }
+    .Some((lo,hi?))
+}
+priv fn enum_options(ts:Vec<Token>,a:u64,b:u64,name:str)->Option<Vec<str>>{
+    let values:Option<Vec<str>>=.None
+    for i in a..b{
+        if ts[i].braces!=1||t(ts,i)!="enum"||t(ts,i+1)!=name||t(ts,i+2)!="{"{continue}
+        if values is .Some(_){return .None}
+        let end=ts[i+2].pair;let items:Vec<str>=[];let at=i+3
+        while at<end&&t(ts,at)!=";"{
+            if !config_identifier(t(ts,at))||items.contains(t(ts,at))||items.len()>=64{return .None}
+            items.push(t(ts,at));at+=1
+            if at==end||t(ts,at)==";"{break}
+            if t(ts,at)!=","{return .None};at+=1
+        }
+        if items.len()==0{return .None}
+        if at<end&&at!=end-1{return .None}
+        values=.Some(items)
+    }
+    values
+}
+
+// A client setting has to be owned by the matching non-server spec. Unlike a
+// bare class-name heuristic, require a visible local registration and veto
+// conflicting or unresolved registerConfig calls. Missing source also vetoes
+// holder conversion, since it may contain the registration.
+priv struct SpecAuthority {allowed:Vec<str>=[],denied:Vec<str>=[],uncertain:bool=false}
+priv fn qualified_config_class(pkg:str,class:str)->str{if pkg==""{class.clone()}else{"$pkg.$class"}}
+priv fn registration_target(ts:Vec<Token>,r:Range)->Option<str>{
+    let parts=compact(ts,r.a,r.b).split(".")
+    if parts.len()<2{return .None}
+    for part in parts{if !ident(part){return .None}}
+    if parts.len()>2{return .Some(compact(ts,r.a,r.b))}
+    let qualified=imports(ts).get_cloned(parts[0])??qualified_config_class(java_package(ts),parts[0])
+    .Some("$qualified.${parts[1]}")
+}
+priv fn known_config_import(ts:Vec<Token>,name:str,full:str)->bool{
+    for i in 0..ts.len(){
+        if (t(ts,i)=="class"||t(ts,i)=="interface"||t(ts,i)=="enum"||t(ts,i)=="record")&&t(ts,i+1)==name{return false}
+    }
+    imports(ts).get_cloned(name)==.Some(full.clone())
+}
+priv fn known_config_container(ts:Vec<Token>,i:u64)->bool{
+    if i<3||t(ts,i-1)!="."||!ident(t(ts,i-2))||ts[i].braces!=2||(t(ts,i-3)!="{"&&t(ts,i-3)!=";"){return false}
+    let receiver=t(ts,i-2)
+    // This must be a direct statement in a method or constructor accepting a
+    // ModContainer parameter, not an arbitrary wrapper's registerConfig call.
+    let open=i
+    while open>0&&!(ts[open].braces==1&&t(ts,open)=="{"){open-=1}
+    if open==0||t(ts,open-1)!=")"{return false}
+    let params=split_args(ts,ts[open-1].pair+1,open-1)
+    let simple=known_config_import(ts,"ModContainer","net.neoforged.fml.ModContainer")
+    let count:u64=0
+    for p in params{
+        let text=compact(ts,p.a,p.b)
+        if (simple&&text=="ModContainer$receiver")||text=="net.neoforged.fml.ModContainer$receiver"{count+=1}
+    }
+    // An assignable parameter may have been replaced. Reject any prior
+    // receiver assignment rather than mistaking the new value for this one.
+    for j in open+1..i-2{if t(ts,j)==receiver&&t(ts,j+1)=="="{return false}}
+    count==1
+}
+priv fn config_authority(parsed:Vec<Parsed>,complete:bool)->SpecAuthority{
+    let policy=SpecAuthority{uncertain:!complete}
+    for file in parsed{
+        let ts=file.ts
+        for i in 0..ts.len(){
+            if t(ts,i)!="registerConfig"||t(ts,i+1)!="("{continue}
+            let arguments=split_args(ts,i+2,ts[i+1].pair)
+            if arguments.len()<2{policy.uncertain=true;continue}
+            let side=compact(ts,arguments[0].a,arguments[0].b)
+            let client=(side=="ModConfig.Type.CLIENT"&&known_config_import(ts,"ModConfig","net.neoforged.fml.config.ModConfig")||side=="net.neoforged.fml.config.ModConfig.Type.CLIENT")&&known_config_container(ts,i)
+            // COMMON and STARTUP have different update/ownership semantics.
+            // They are not client settings in this first verified subset.
+            if registration_target(ts,arguments[1]) is .Some(target){
+                if client{if !policy.allowed.contains(target){policy.allowed.push(target)}}
+                else{if !policy.denied.contains(target){policy.denied.push(target)}}
+            }else{policy.uncertain=true}
+        }
+    }
+    policy
+}
+priv struct SpecDecl {kind:str,field:str,enum_name:str="",at:u64,public_access:bool=false}
+priv fn spec_simple_name(ts:Vec<Token>)->bool{known_config_import(ts,"ModConfigSpec","net.neoforged.neoforge.common.ModConfigSpec")}
+priv fn spec_type_end(ts:Vec<Token>,a:u64,simple:bool)->Option<u64>{
+    if simple&&t(ts,a)=="ModConfigSpec"{return .Some(a+1)}
+    if compact(ts,a,a+9)=="net.neoforged.neoforge.common.ModConfigSpec"{return .Some(a+9)}
+    .None
+}
+priv fn spec_decl(ts:Vec<Token>,a:u64,simple:bool)->Option<SpecDecl>{
+    let i=a;let static_field=false;let final_field=false;let access=""
+    while i<ts.len(){
+        let tok=t(ts,i)
+        if tok=="static"&&!static_field{static_field=true}
+        else if tok=="final"&&!final_field{final_field=true}
+        else if access==""&&(tok=="public"||tok=="private"||tok=="protected"){access=tok}
+        else{break}
+        i+=1
+    }
+    if !static_field||!final_field{return .None}
+    i=spec_type_end(ts,i,simple)?
+    let kind="Spec";let enum_name=""
+    if t(ts,i)=="."{
+        kind=t(ts,i+1);i+=2
+        if !(kind=="Builder"||kind=="BooleanValue"||kind=="IntValue"||kind=="DoubleValue"||kind=="EnumValue"){return .None}
+        if kind=="EnumValue"{
+            if t(ts,i)!="<"||!ident(t(ts,i+1))||t(ts,i+2)!=">"{return .None}
+            enum_name=t(ts,i+1);i+=3
+        }
+    }
+    let field=t(ts,i)
+    if !ident(field)||(t(ts,i+1)!="="&&t(ts,i+1)!=";"){return .None}
+    .Some(SpecDecl{kind,field,enum_name,at:i,public_access:access=="public"})
+}
+priv fn spec_value_end(ts:Vec<Token>,a:u64,close:u64)->Option<u64>{
+    let i=a
+    while i<close{
+        let tok=t(ts,i)
+        if tok==";"{return .Some(i)}
+        if tok=="("{i=ts[i].pair+1;continue}
+        if tok=="{"||tok=="}"||tok==","||tok=="["||tok=="]"||tok=="=" {return .None}
+        i+=1
+    }
+    .None
+}
+priv fn spec_value(ts:Vec<Token>,a:u64,b:u64,decl:SpecDecl)->Option<Range>{
+    let found:Option<Range>=.None
+    for i in a..b{
+        if t(ts,i)!=decl.field||t(ts,i+1)!="="{continue}
+        if found is .Some(_){return .None}
+        if i!=decl.at{
+            if ts[i].braces!=2||(t(ts,i-1)!="{"&&t(ts,i-1)!=";"){return .None}
+            let direct=for j in a..i{
+                if ts[j].braces==1&&t(ts,j)=="static"&&t(ts,j+1)=="{"&&ts[j+1].pair>i{break true}
+            }else{false}
+            if !direct{return .None}
+        }
+        let end=spec_value_end(ts,i+2,b)?
+        found=.Some(Range{a:i+2,b:end})
+    }
+    found
+}
+priv fn spec_string(ts:Vec<Token>,r:Range)->Option<str>{
+    let text=literal(ts,r)?
+    .Some(text[1..text.len()-1].clone())
+}
+priv fn spec_name_ok(name:str)->bool{
+    if name==""||name.len()>200{return false}
+    for part in name.split("."){
+        if part==""{return false}
+        for c in byte_vec(part){if !(alpha(c)||digit(c)||c=='_'||c=='-'){return false}}
+    }
+    true
+}
+priv fn spec_option(ts:Vec<Token>,class:str,pkg:str,a:u64,b:u64,builder:str,decl:SpecDecl,r:Range)->Option<Toggle>{
+    if t(ts,r.a)!=builder{return .None}
+    let i=r.a+1;let translation=""
+    while i<r.b{
+        if t(ts,i)!="."||t(ts,i+2)!="("{return .None}
+        let method=t(ts,i+1);let end=ts[i+2].pair
+        if end>=r.b{return .None}
+        let args=split_args(ts,i+3,end)
+        if method=="comment"||method=="translation"{
+            if args.len()==0{return .None}
+            if method=="translation"{
+                if translation!=""||args.len()!=1{return .None}
+                translation=spec_string(ts,args[0])?
+                if !spec_name_ok(translation){return .None}
+            }else{
+                for arg in args{let _=spec_string(ts,arg)?}
+            }
+            i=end+1;continue
+        }
+        // These are terminal literal option declarations; no other builder
+        // calls, aliases, dynamic defaults, wrappers, or restart flags.
+        if end+1!=r.b||args.len()<2{return .None}
+        let name=spec_string(ts,args[0])?
+        if !spec_name_ok(name){return .None}
+        let key=config_key(last_part(name,"."))
+        if key==""||key.len()>60{return .None}
+        let option=Toggle{class:class.clone(),pkg:pkg.clone(),field:decl.field.clone(),key,access:if decl.public_access{class.clone()}else{""},holder:true,setting_name:name.clone(),translation:translation.clone()}
+        if decl.kind=="BooleanValue"&&method=="define"&&args.len()==2&&args[1].b==args[1].a+1{
+            let v=t(ts,args[1].a)
+            if v!="true"&&v!="false"{return .None}
+            option.default_value=v=="true"
+        }else if (decl.kind=="IntValue"||decl.kind=="DoubleValue")&&method=="defineInRange"&&args.len()==4{
+            let whole=decl.kind=="IntValue"
+            let value=config_number(ts,args[1],whole)?;let lo=config_number(ts,args[2],whole)?;let hi=config_number(ts,args[3],whole)?
+            let step=config_range_step(lo,hi,value,whole)?
+            option.kind="range";option.min=lo;option.max=hi;option.step=step;option.default_num=value;option.fraction=!whole
+        }else if decl.kind=="EnumValue"&&method=="defineEnum"&&args.len()==2{
+            let values=enum_options(ts,a,b,decl.enum_name)?
+            let value=args[1]
+            if value.b!=value.a+3||t(ts,value.a)!=decl.enum_name||t(ts,value.a+1)!="."{return .None}
+            let choice:Option<u64>=for j in 0..values.len(){if values[j]==t(ts,value.a+2){break .Some(j)}}else{.None}
+            option.kind="choice";option.options=values;option.choice_default=choice?;option.enum_name=decl.enum_name.clone()
+        }else{return .None}
+        return .Some(option)
+    }
+    .None
+}
+priv fn spec_safe_builder_use(ts:Vec<Token>,at:u64,b:u64,finish:u64)->bool{
+    let i=at+1
+    while i+2<b{
+        if t(ts,i)!="."||t(ts,i+2)!="("{return false}
+        let method=t(ts,i+1);let end=ts[i+2].pair
+        if end>=b{return false}
+        if method=="comment"||method=="translation"{i=end+1;continue}
+        return (method=="define"||method=="defineInRange"||method=="defineEnum"||method=="build"&&at==finish)&&t(ts,end+1)==";"
+    }
+    false
+}
+priv fn scan_specs(ts:Vec<Token>,policy:SpecAuthority)->Vec<Toggle>{
+    let out:Vec<Toggle>=[]
+    if policy.uncertain||policy.allowed.len()==0{return out}
+    let pkg=java_package(ts);let simple=spec_simple_name(ts)
+    for i in 0..ts.len(){
+        if ts[i].braces!=0||t(ts,i)!="class"||!ident(t(ts,i+1))||t(ts,i+2)!="{"{continue}
+        let class=t(ts,i+1);let prefix="${qualified_config_class(pkg,class)}."
+        let registered=for target in policy.allowed{if target.starts_with(prefix){break true}}else{false}
+        if !registered{continue}
+        let a=i+3;let b=ts[i+2].pair;let decls:Vec<SpecDecl>=[]
+        for j in a..b{
+            if ts[j].braces!=1||(t(ts,j-1)!="{"&&t(ts,j-1)!="}"&&t(ts,j-1)!=";"){continue}
+            if spec_decl(ts,j,simple) is .Some(decl){if decls.len()<203{decls.push(decl)}}
+        }
+        if decls.len()>=203{continue}
+        let builders=decls.filter {d=>d.kind=="Builder"}
+        let specs=decls.filter {d=>d.kind=="Spec"}
+        if builders.len()!=1||specs.len()!=1{continue}
+        let builder=builders[0];let spec=specs[0]
+        let target="${qualified_config_class(pkg,class)}.${spec.field}"
+        if !policy.allowed.contains(target)||policy.denied.contains(target){continue}
+        let build=spec_value(ts,a,b,builder)
+        let finish=spec_value(ts,a,b,spec)
+        if build is .Some(br)&&finish is .Some(done){
+            if !(compact(ts,br.a,br.b)=="newModConfigSpec.Builder()"&&simple)&&compact(ts,br.a,br.b)!="newnet.neoforged.neoforge.common.ModConfigSpec.Builder()"{continue}
+            if compact(ts,done.a,done.b)!="${builder.field}.build()"||br.a>=done.a{continue}
+            // Reject scoped category/state mutations and any passing or aliasing
+            // of the builder outside the known define chain. A separate
+            // unsupported value definition does not affect these literal keys.
+            let unsafe_builder=for j in a..b{
+                if t(ts,j)!=builder.field||j==builder.at{continue}
+                if !spec_safe_builder_use(ts,j,b,done.a){break true}
+            }else{false}
+            if unsafe_builder{continue}
+            let options:Vec<(u64,Toggle)>=[]
+            for decl in decls{
+                if decl.kind=="Builder"||decl.kind=="Spec"{continue}
+                if spec_value(ts,a,b,decl) is .Some(r){
+                    if r.a<=br.a||r.a>=done.a{continue}
+                    if spec_option(ts,class,pkg,a,b,builder.field,decl,r) is .Some(option){options.push((r.a,option))}
+                }
+            }
+            options.sort_by {x,y=>x.0.cmp(y.0)}
+            for entry in options{if out.len()<201{out.push(entry.1.clone())}}
+        }
+    }
+    out
+}
+priv fn scan_toggles(ts:Vec<Token>,policy:SpecAuthority)->Vec<Toggle>{
+    let out:Vec<Toggle>=[]
+    let pkg=java_package(ts)
+    for i in 0..ts.len(){
+        if ts[i].braces!=0||t(ts,i)!="class"||!ident(t(ts,i+1))||t(ts,i+4)!="{"{continue}
+        let midnight=t(ts,i+2)=="extends"&&t(ts,i+3)=="MidnightConfig"
+        if !midnight&&!(t(ts,i+2)=="implements"&&t(ts,i+3)=="ConfigData"){continue}
+        let class=t(ts,i+1);let close=ts[i+4].pair;let getters:u64=0
+        for j in i+5..close{
+            if ts[j].braces==1&&t(ts,j)=="public"&&t(ts,j+1)=="static"&&t(ts,j+2)==class&&t(ts,j+3)=="get"&&t(ts,j+4)=="("&&t(ts,j+5)==")"&&t(ts,j+6)=="{"{
+                let end=ts[j+6].pair
+                if t(ts,j+7)=="return"&&t(ts,end-1)==";"{
+                    let value=compact(ts,j+8,end-1)
+                    if (end==j+10&&ident(t(ts,j+8)))||value=="AutoConfig.getConfigHolder($class.class).getConfig()"{getters+=1}
+                }
+            }
+        }
+        let access=if midnight{class.clone()}else if getters==1{"$class.get()"}else{""}
+        let j=i+5
+        while j<close{
+            if ts[j].braces!=1||(t(ts,j-1)!="{"&&t(ts,j-1)!="}"&&t(ts,j-1)!=";"){j+=1;continue}
+            let at=j;let annotation:Option<Range>=.None;let entry=false;let excluded=false
+            while t(ts,at)=="@"{
+                let mark=config_annotation_at(ts,at,close)
+                if mark is .Some(m){
+                    let name=last_part(m.name,".")
+                    if name=="BoundedDiscrete"||name=="Entry"{
+                        if annotation is .Some(_){excluded=true}
+                        annotation=.Some(m.args);entry=name=="Entry"
+                    }else{excluded=true}
+                    at=m.after
+                }else{excluded=true;break}
+            }
+            let static_field=false
+            while t(ts,at)=="public"||t(ts,at)=="private"||t(ts,at)=="protected"||t(ts,at)=="static"||t(ts,at)=="final"||t(ts,at)=="transient"||t(ts,at)=="volatile"{
+                if t(ts,at)=="static"{static_field=true}
+                if t(ts,at)=="transient"||t(ts,at)=="final"||t(ts,at)=="volatile"{excluded=true}
+                at+=1
+            }
+            if excluded||static_field!=midnight||(midnight&&!entry)||(!midnight&&entry){j+=1;continue}
+            let ty=t(ts,at);let field=t(ts,at+1)
+            if !ident(ty)||!config_identifier(field){j+=1;continue}
+            let end=at+2;let start=end
+            if t(ts,end)=="="{start=end+1;end+=1}
+            while end<close&&ts[end].braces==1&&t(ts,end)!=";"&&t(ts,end)!=","&&t(ts,end)!="{"&&t(ts,end)!="("{end+=1}
+            if t(ts,end)!=";"||(start==at+2&&end!=start){j+=1;continue}
+            let key=config_key(field)
+            if key==""||key.len()>60{j=end+1;continue}
+            let option=Toggle{class:class.clone(),pkg:pkg.clone(),field:field.clone(),key,access:access.clone()}
+            if ty=="boolean"||ty=="Boolean"{
+                if start==end&&ty=="boolean"{option.default_value=false}
+                else if end==start+1&&(t(ts,start)=="true"||t(ts,start)=="false"){option.default_value=t(ts,start)=="true"}
+                else{j=end+1;continue}
+            }else if ty=="int"||ty=="float"||ty=="double"{
+                let whole=ty=="int"
+                if annotation is .Some(r){
+                    if bounds_at(ts,r,whole) is .Some((lo,hi)){
+                        let value:Option<f64>=if start==end{.Some(0.0)}else{config_number(ts,Range{a:start,b:end},whole)}
+                        if value is .Some(v){
+                            let .Some(step)=config_range_step(lo,hi,v,whole) else{j=end+1;continue}
+                            option.kind="range";option.min=lo;option.max=hi;option.step=step;option.default_num=v;option.fraction=!whole
+                        }else{j=end+1;continue}
+                    }else{j=end+1;continue}
+                }else{j=end+1;continue}
+            }else{
+                if enum_options(ts,i+5,close,ty) is .Some(values){
+                    if end!=start+3||t(ts,start)!=ty||t(ts,start+1)!="."{j=end+1;continue}
+                    let choice:Option<u64>=.None
+                    for index in 0..values.len(){if values[index]==t(ts,start+2){choice=.Some(index);break}}
+                    if choice is .Some(index){
+                        option.kind="choice";option.options=values;option.choice_default=index;option.enum_name=ty.clone()
+                    }else{j=end+1;continue}
+                }else{j=end+1;continue}
+            }
+            if out.len()<201{out.push(option)}
+            j=end+1
+        }
+    }
+    for option in scan_specs(ts,policy){if out.len()<201{out.push(option.clone())}}
+    out
+}
+priv fn old_config(name:str)->str{
+    let end=name.len()
+    while end>0&&digit(name.byte(end-1)){end-=1}
+    if end<name.len()&&end>1u64&&name.byte(end-1u64)=='V'{
+        let stem=end-1u64
+        while stem>0u64&&name.byte(stem-1u64)=='_'{stem-=1u64}
+        if stem>0u64{return name[..stem].clone()}
+    }
+    for mark in ["Old","Legacy"]{
+        if name.starts_with(mark)&&name.len()>mark.len(){let v=name[mark.len()..].clone();if v.byte(0)>='A'&&v.byte(0)<='Z'{return v}}
+        if name.ends_with(mark)&&name.len()>mark.len(){let v=name[..name.len()-mark.len()].clone();if v.byte(0)>='A'&&v.byte(0)<='Z'{return v}}
+    }
+    ""
+}
+priv fn named_toggles(found:Vec<Toggle>)->Vec<Toggle>{
+    let active:Vec<Toggle>=[]
+    for option in found{
+        let current=old_config(option.class)
+        let obsolete=for other in found{if current!=""&&other.class==current{break true}}else{false}
+        if !obsolete{active.push(option.clone())}
+    }
+    let result:Vec<Toggle>=[];let keys:Vec<str>=[]
+    for o in active{
+        let count:u64=0
+        for other in active{if other.key==o.key{count+=1}}
+        let key=if count>1{"${config_key(o.class)}_${o.key}"}else{o.key.clone()}
+        let collisions:u64=0
+        for other in active{if other.class==o.class&&other.field==o.field{collisions+=1}}
+        if key==""||key.len()>60||keys.contains(key)||collisions>1||result.len()>=200{continue}
+        let owned=o.clone();owned.key=key.clone();keys.push(key);result.push(owned)
+    }
+    result
+}
+priv fn visible_toggles(ts:Vec<Token>,toggles:Vec<Toggle>)->std.BTreeMap<str,Toggle>{
+    let map=std.BTreeMap.new<str,Toggle>()
+    let pkg=java_package(ts);let imp=imports(ts)
+    for t in toggles{
+        if t.access==""{continue}
+        let full=if t.pkg==""{t.class.clone()}else{"${t.pkg}.${t.class}"}
+        let imported=imp.get_cloned(t.class)
+        let accessible=if imported is .Some(other){other==full}else{t.pkg==pkg}
+        let ambiguous=for other in toggles{if other.class==t.class&&other.field==t.field&&other.pkg!=t.pkg{break true}}else{false}
+        let key=if t.holder{"${t.access}.${t.field}.get()"}else{"${t.access}.${t.field}"}
+        if accessible&&!ambiguous{map.insert(key.clone(),t.clone())}
+        // A fully-qualified name can distinguish local source holders with
+        // identical simple class names. No unqualified fallback is inferred.
+        if t.pkg==pkg&&t.pkg!=""{map.insert("${t.pkg}.$key",t.clone())}
+    }
+    map
+}
+priv fn config_comparison(ts:Vec<Token>,a:u64,b:u64,ctx:Context)->Option<str>{
+    if ctx.sunrise{return .None}
+    let i=a
+    while i<b{
+        if t(ts,i)=="("||t(ts,i)=="["{i=ts[i].pair+1;continue}
+        let x=t(ts,i)
+        if i>a&&(x=="=="||x=="!="||x=="<"||x==">"){
+            let equal=(x=="<"||x==">")&&t(ts,i+1)=="="
+            let start=if equal{i+2}else{i+1};let op=if equal{"$x="}else{x.clone()}
+            let lhs=compact(ts,a,i);let rhs=compact(ts,start,b)
+            let left=ctx.toggles.get_cloned(lhs);let right=ctx.toggles.get_cloned(rhs)
+            let reversed=left is .None
+            if !reversed&&right is .Some(_){return .None}
+            let option=if reversed{right?}else{left?}
+            let other=if reversed{Range{a,b:i}}else{Range{a:start,b}}
+            if option.kind=="range"{
+                let value=config_number(ts,other,!option.fraction)?
+                let read="host.setting_f64(\"${option.key}\").unwrap_or(${number_text(option.default_num)})"
+                let setting=if option.fraction{read}else{"($read as i32)"}
+                let number=if option.fraction{number_text(value)}else{"${value.to_i32()}"}
+                return .Some(if reversed{"$number $op $setting"}else{"$setting $op $number"})
+            }
+            if option.kind=="choice"&&(op=="=="||op=="!="){
+                let name=compact(ts,other.a,other.b)
+                for j in 0..option.options.len(){
+                    if name=="${option.enum_name}.${option.options[j]}"||name=="${option.class}.${option.enum_name}.${option.options[j]}"{
+                        let setting="host.setting_choice(\"${option.key}\")"
+                        return .Some("$setting $op Some($j)")
+                    }
+                }
+            }
+            return .None
+        }
+        i+=1
+    }
+    .None
+}

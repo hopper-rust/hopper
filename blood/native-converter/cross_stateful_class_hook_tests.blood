@@ -1,0 +1,94 @@
+namespace hopper.native_converter
+
+priv fn cross_stateful_calc()->str{"static class Calc { static int adjust(int n){return n*3+1;} }"}
+priv fn cross_stateful_ledger()->str{"static class Ledger { private static int tally=5; static int bump(int n){tally+=Calc.adjust(n);return tally;} static int value(){return tally;} }"}
+priv fn cross_stateful_members()->str{
+    nested_stateful_members().replace("add(n);SLOTS[0]+=n;","int m=Ledger.bump(n);add(m);SLOTS[0]+=m;").replace("ticks+SEEN.size()+SLOTS[0]","ticks+SEEN.size()+SLOTS[0]+Ledger.value()")
+}
+priv fn cross_stateful_source(callback:str="if(client.isPaused()) return; State.tick(2); int n=State.size(); if(n>4) State.tick(n);",members:str="",siblings:str="")->str{
+    let m=if members==""{cross_stateful_members()}else{members}
+    let nested=if siblings==""{"${cross_stateful_calc()} ${cross_stateful_ledger()}"}else{siblings}
+    nested_stateful_source(callback,m,nested)
+}
+
+test "Native cross stateful class hook closes retained Ledger and scalar Calc identity through State"{
+    provide {java_ast.ParserC}{
+        let files=nested_stateful_files(cross_stateful_source())
+        let cache=NativeSourceCache{}
+        assert ensure_native_graph(mut cache,files)
+        let .Some(g)=cache.graph else{assert false;return}
+        let ps=semantic.nested_stateful_hook_proofs(g)
+        assert ps.len()==1u64&&ps[0].used.len()==6u64
+        let c=convert_native_selected(converter.ParsedRequest{files})
+        assert c.converted==6u64&&c.statements==6u64&&c.classes.keeps&&c.classes.files.len()==1u64
+        assert c.classes.methods==7u64&&c.classes.left==0u64
+        let code=c.classes.files[0].1
+        assert code.contains("let m: i32 = Ledger::bump(n);")&&code.contains("Calc::adjust(n)")
+        assert code.contains("super::Kept::new(|| 5)")&&code.contains("Ledger::value()")
+        assert code.contains("pub struct State {}")&&code.contains("pub struct Ledger {}")&&code.contains("pub struct Calc {}")
+        assert (c.hooks.get_cloned("client_tick_post")??[])[0].lines==["if host.is_paused() {","    return;","}","classes::main::State::tick(2);","let n: i32 = classes::main::State::size();","if n > 4 {","    classes::main::State::tick(n);","}"]
+    }
+}
+
+test "Native cross stateful class hook accepts only exact class-qualified scalar calls and reachable siblings"{
+    provide {java_ast.ParserC}{
+        let members=nested_stateful_members().replace("add(n);SLOTS[0]+=n;","int m=Calc.adjust(n);add(m);SLOTS[0]+=m;")
+        let files=nested_stateful_files(cross_stateful_source("State.tick(Calc.adjust(2)); int n=State.size(); if(n>4) State.tick(n);",members,cross_stateful_calc()))
+        let cache=NativeSourceCache{}
+        assert ensure_native_graph(mut cache,files)
+        let .Some(g)=cache.graph else{assert false;return}
+        let ps=semantic.nested_stateful_hook_proofs(g)
+        assert ps.len()==1u64&&ps[0].used.len()==4u64
+        let c=convert_native_selected(converter.ParsedRequest{files})
+        assert c.classes.files.len()==1u64&&c.classes.methods==5u64&&c.converted==4u64
+        assert c.classes.files[0].1.contains("let m: i32 = Calc::adjust(n);")
+        assert (c.hooks.get_cloned("client_tick_post")??[])[0].lines[0]=="classes::main::State::tick(classes::main::Calc::adjust(2));"
+    }
+}
+
+test "Native cross stateful class hook refuses disconnected sibling fields aliases and initialization dependencies"{
+    provide {java_ast.ParserC}{
+        let calc=cross_stateful_calc()
+        let ledger=cross_stateful_ledger()
+        let members=cross_stateful_members()
+        for source in [
+            cross_stateful_source("State.tick(2);",members,"${calc} ${ledger} static class Idle { static int value(){return 1;} }"),
+            cross_stateful_source("State.tick(2);",members.replace("Ledger.value()","Ledger.tally")),
+            cross_stateful_source("State.tick(2);",members,"${calc} ${ledger.replace("tally=5","tally=State.size()")}"),
+            cross_stateful_source("State.tick(2);",members,"${calc} ${ledger.replace("tally=5","tally=Calc.adjust(1)")}"),
+            cross_stateful_source("State.tick(2);",members,"${calc} ${ledger.replace("tally=5;","tally=5; static { tally++; }")}"),
+            cross_stateful_source("State.tick(2);",members.replace("Ledger.bump(n)","other.bump(n)")),
+            cross_stateful_source("State.tick(2);",members.replace("int m=Ledger.bump(n);","Ledger alias=null; int m=alias.bump(n);")),
+            cross_stateful_source("State.tick(2);",members, "${calc} ${ledger} static class calc { static int value(){return 8;} }"),
+            cross_stateful_source("State.tick(2);",members,"${calc} ${ledger.replace("static int value(){return tally;}","static int value(){return State.SEEN.size();}")}"),
+            cross_stateful_source("State.tick(2);",members,"${calc} ${ledger.replace("tally+=Calc.adjust(n)","tally+=Unknown.adjust(n)")}"),
+            cross_stateful_source("State.tick(2);",members,"${calc} ${ledger.replace("static int bump(int n)","static synchronized int bump(int n)")}"),
+            cross_stateful_source("State.tick(2);",members.replace("return last;","return Ledger.text();"),"${calc} ${ledger.replace("private static int tally=5;","private static int tally=5; private static String saved=null; static String text(){return saved;}")}"),
+            cross_stateful_source("State.tick(2);",members.replace("add(m);","Ledger.store(SEEN);add(m);"),"${calc} ${ledger.replace("static int value(){return tally;}","static int value(){return tally;} static void store(List<Integer> ref){ref.add(1);}")}"),
+            cross_stateful_source("State.tick(2); int n=State.size(); foreign(n);")
+        ]{
+            let files=nested_stateful_files(source)
+            let request=converter.ParsedRequest{files:files.clone()}
+            let legacy=converter.convert(files)
+            let cache=NativeSourceCache{}
+            let result=augment_nested_stateful_hooks_cached(legacy,request,mut cache)
+            assert std.json.encode(result)==std.json.encode(legacy)
+        }
+    }
+}
+
+test "Native cross stateful class graph admits acyclic methods across cyclic class references"{
+    provide {java_ast.ParserC}{
+        let members=cross_stateful_members().replace("static void tick(int n)","static int base(int n){return n+4;} static void tick(int n)")
+        let siblings="${cross_stateful_calc()} ${cross_stateful_ledger().replace("Calc.adjust(n)","State.base(Calc.adjust(n))")}"
+        let files=nested_stateful_files(cross_stateful_source("State.tick(State.size()); if(client.isPaused()) return; State.tick(-3);",members,siblings))
+        let cache=NativeSourceCache{}
+        assert ensure_native_graph(mut cache,files)
+        let .Some(g)=cache.graph else{assert false;return}
+        let ps=semantic.nested_stateful_hook_proofs(g)
+        assert ps.len()==1u64&&ps[0].used.len()==7u64
+        let c=convert_native_selected(converter.ParsedRequest{files})
+        assert c.converted==4u64&&c.classes.files.len()==1u64&&c.classes.methods==8u64&&c.classes.keeps
+        assert c.classes.files[0].1.contains("State::base(Calc::adjust(n))")
+    }
+}

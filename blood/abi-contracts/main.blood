@@ -1,0 +1,127 @@
+namespace hopper.abi_contracts
+
+@derive(std.Json)
+pub struct ClassQuery {pub owner:str,pub members:Vec<str>=[]}
+@derive(std.Json)
+pub struct ClassRow {pub owner:str,pub requested_members:Vec<str>,pub class_sha256:Option<str>,pub declared:Option<ClassSignature>}
+@derive(std.Json)
+pub struct JarReport {pub kind:str="jvm_declared_signatures",pub jar_sha256:str,pub classes:Vec<ClassRow>}
+
+fn validate_owner(owner:str)->bool {
+    if owner==""||owner.len()>512||owner.starts_with("/")||owner.ends_with("/")||owner.contains("//"){return false}
+    for b in std.bytes.of_str(owner){if !(ascii_alnum(b)||b==47u8||b==36u8||b==95u8){return false}}
+    true
+}
+fn trusted_digest(data:[u8],want:str)->str fails {AbiError} {
+    let digest=std.enc.hex_str(std.crypto.sha256(data))
+    if digest!=want{fail AbiError{message:"SHA-256 does not match supplied verified input"}}
+    digest
+}
+fn selected(name:str,q:ClassQuery)->bool {q.members.is_empty()||q.members.contains(name)}
+fn filter_class(c:ClassSignature,q:ClassQuery)->ClassSignature {
+    if q.members.is_empty(){return c.clone()}
+    let f:Vec<MemberSignature>=[];let m:Vec<MemberSignature>=[]
+    for field in c.fields{if selected(field.name,q){f.push(field.clone())}}
+    for method in c.methods{if selected(method.name,q){m.push(method.clone())}}
+    ClassSignature{owner:c.owner.clone(),super_name:c.super_name.clone(),interfaces:c.interfaces.clone(),major:c.major,minor:c.minor,access:c.access,fields:f,methods:m}
+}
+pub fn jar_declarations(data:[u8],expected_sha:str,q:Vec<ClassQuery>)->JarReport fails {AbiError,hopper.limits.LimitError,zip.Error} {
+    let digest=trusted_digest(data,expected_sha)?
+    if q.is_empty()||q.len()>256{fail AbiError{message:"Class query count outside 1..256"}}
+    let owners=Set.new<str>()
+    for row in q{
+        if !validate_owner(row.owner)||row.members.len()>128||!owners.insert(row.owner.clone()){fail AbiError{message:"Invalid or duplicate class query"}}
+        let seen=Set.new<str>();for name in row.members{if name==""||name.len()>512||!seen.insert(name.clone()){fail AbiError{message:"Invalid or duplicate requested member"}}}
+    }
+    let limits=hopper.limits.Limits.default();let ar=hopper.limits.open(data,mut limits)?
+    // Only explicitly requested .class entries are decompressed; no class is ever executed.
+    let rows:Vec<ClassRow>=[]
+    for row in q{
+        let path="${row.owner}.class"
+        let index:Option<u64>=.None
+        for i in 0..ar.entries().len(){if ar.entries()[i].path==path{if index is .Some{fail AbiError{message:"Ambiguous duplicate class path"}};index=.Some(i)}}
+        let .Some(i)=index else{rows.push(ClassRow{owner:row.owner.clone(),requested_members:row.members.clone(),class_sha256:.None,declared:.None});continue}
+        let b=hopper.limits.extract(ar,i,mut limits,8u64<<20)?
+        let c=class_signature(b)?;if c.owner!=row.owner{fail AbiError{message:"Class owner does not match exact archive path"}}
+        let h=std.enc.hex_str(std.crypto.sha256(b))
+        let filtered=filter_class(c,row)
+        rows.push(ClassRow{owner:row.owner.clone(),requested_members:row.members.clone(),class_sha256:.Some(h),declared:.Some(filtered)})
+    }
+    limits.check()?
+    JarReport{jar_sha256:digest,classes:rows}
+}
+
+@derive(Eq,std.Json)
+pub struct SurfaceArgument {pub name:str,pub ty:str}
+@derive(Eq,std.Json)
+pub struct SurfaceObservation {
+    pub id:str,pub present:bool,pub hash:Option<str>=.None,pub signature:Option<str>=.None,
+    pub side:Option<str>=.None,pub contract:Option<str>=.None,pub version:Option<u64>=.None,
+    pub args:Vec<SurfaceArgument>=[],pub cancellable:Option<bool>=.None
+}
+@derive(std.Json)
+pub struct SurfaceReport {pub kind:str="signed_surface_exact_ids",pub input_sha256:str,pub schema:u64,pub surface_hash:str,pub observations:Vec<SurfaceObservation>}
+fn opt_text(n:std.json.DocNode,key:str)->Option<str>{if n.get(key) is .Some(v){return v.as_str()};.None}
+fn opt_num(n:std.json.DocNode,key:str)->Option<u64>{if n.get(key) is .Some(v){return v.as_u64()};.None}
+fn opt_bool(n:std.json.DocNode,key:str)->Option<bool>{if n.get(key) is .Some(v){return v.as_bool()};.None}
+fn observe(n:std.json.DocNode,id:str)->SurfaceObservation fails {AbiError} {
+    let args:Vec<SurfaceArgument>=[]
+    if n.get("arguments") is .Some(a){
+        if !a.is_array()||a.len()>256{fail AbiError{message:"Invalid signed surface arguments"}}
+        for i in 0..a.len(){let .Some(v)=a.at(i)else{fail AbiError{message:"Invalid argument"}};let .Some(name)=opt_text(v,"name")else{fail AbiError{message:"Unnamed argument"}};let .Some(ty)=opt_text(v,"type")else{fail AbiError{message:"Missing argument type"}};args.push(SurfaceArgument{name,ty})}
+    }
+    SurfaceObservation{id:id.clone(),present:true,hash:opt_text(n,"hash"),signature:opt_text(n,"signature"),side:opt_text(n,"side"),contract:opt_text(n,"contract"),version:opt_num(n,"version"),args,cancellable:opt_bool(n,"cancellable")}
+}
+fn scan_surface(n:std.json.DocNode,want:Set<str>,mut found:Map<str,SurfaceObservation>) fails {AbiError} {
+    if !n.is_object(){return}
+    if opt_text(n,"id") is .Some(id){
+        if want.contains(id){if found.contains(id){fail AbiError{message:"Ambiguous duplicate requested surface ID"}};let row=observe(n,id)?;let _=found.insert(id,row)}
+    }
+    // Exact published API structure: only declaration children, not docs or string references.
+    for key in ["methods","fields","variants"]{
+        if n.get(key) is .Some(arr)&&arr.is_array(){for i in 0..arr.len(){if arr.at(i)is .Some(item){scan_surface(item,want,mut found)?}}}
+    }
+}
+pub fn signed_surface(data:[u8],expected_sha:str,ids:Vec<str>)->SurfaceReport fails {AbiError,std.json.Bad} {
+    let digest=trusted_digest(data,expected_sha)?;if ids.is_empty()||ids.len()>512{fail AbiError{message:"Surface query count outside 1..512"}}
+    let want=Set.new<str>();for id in ids{if id==""||id.len()>512||!want.insert(id.clone()){fail AbiError{message:"Invalid or duplicate API ID"}}}
+    let doc=std.json.Doc.parse_bytes(data)?;let root=doc.root();let .Some(schema)=opt_num(root,"schema")else{fail AbiError{message:"Missing SDK surface schema"}}
+    if schema!=2u64&&schema!=3u64{fail AbiError{message:"Unknown SDK surface schema"}}
+    let .Some(h)=opt_text(root,"hash")else{fail AbiError{message:"Missing SDK surface hash"}}
+    let found=Map.new<str,SurfaceObservation>()
+    for key in ["hooks","traits","handles","functions","macros","types","parts","capabilities","behaviours"]{
+        let .Some(a)=root.get(key)else{fail AbiError{message:"Missing signed SDK declaration group: $key"}}
+        if !a.is_array(){fail AbiError{message:"Malformed signed SDK declaration group"}}
+        for i in 0..a.len(){if a.at(i)is .Some(item){scan_surface(item,want,mut found)?}}
+    }
+    let rows:Vec<SurfaceObservation>=[]
+    for id in ids{if found.get_cloned(id)is .Some(row){rows.push(row)}else{rows.push(SurfaceObservation{id:id.clone(),present:false})}}
+    SurfaceReport{input_sha256:digest,schema,surface_hash:h,observations:rows}
+}
+
+struct Request {kind:str,path:str,sha:str,query:str}
+fn execute(qreq:Request)->u8 needs {std.sys.Fs,std.sys.Stdio} fails {AbiError,hopper.limits.LimitError,zip.Error,std.sys.IoError,std.Malformed,std.json.Bad} {
+    let qraw=std.sys.Fs.read_regular_bounded_nofollow(qreq.query,1u64<<20)?
+    if qreq.kind=="jar"{
+        let data=std.sys.Fs.read_regular_bounded_nofollow(qreq.path,128u64<<20)?
+        let q=std.json.decode<Vec<ClassQuery>>(qraw.to_str()?)?
+        let r=jar_declarations(data.view_of(),qreq.sha,q)?
+        std.sys.Stdio.write_out("${std.json.encode(r)}\n")?
+    }else if qreq.kind=="surface"{
+        let data=std.sys.Fs.read_regular_bounded_nofollow(qreq.path,20u64<<20)?
+        let ids=std.json.decode<Vec<str>>(qraw.to_str()?)?
+        let r=signed_surface(data.view_of(),qreq.sha,ids)?
+        std.sys.Stdio.write_out("${std.json.encode(r)}\n")?
+    }else{fail AbiError{message:"Expected jar or surface"}}
+    0u8
+}
+pub fn cli_main()->u8 needs {std.sys.Fs,std.sys.Stdio,std.sys.Env} {
+    let .Some(kind)=std.sys.Env.arg(0u64)else{std.sys.Stdio.eprintln("Usage: abi-contracts jar|surface FILE TRUSTED_SHA256 QUERIES.json; or jar-diff|surface-diff OLD_REPORT SHA NEW_REPORT SHA\n");return 2u8}
+    let .Some(path)=std.sys.Env.arg(1u64)else{return 2u8};let .Some(sha)=std.sys.Env.arg(2u64)else{return 2u8};let .Some(query)=std.sys.Env.arg(3u64)else{return 2u8}
+    if kind=="jar-diff"||kind=="surface-diff"{
+        let .Some(right_sha)=std.sys.Env.arg(4u64)else{return 2u8};if std.sys.Env.arg(5u64)is .Some{return 2u8}
+        return compare_files(CompareRequest{kind,left:path,left_sha:sha,right:query,right_sha}) catch {AbiError{message}=>{std.sys.Stdio.eprintln("ABI comparison failed: $message");1u8},_=>{std.sys.Stdio.eprintln("Invalid or unreadable ABI observation report");1u8}}
+    }
+    if std.sys.Env.arg(4u64)is .Some{return 2u8}
+    execute(Request{kind,path,sha,query}) catch { AbiError {message}=>{std.sys.Stdio.eprintln("ABI observation failed: $message");1u8}, hopper.limits.LimitError {message}=>{std.sys.Stdio.eprintln("ABI archive bounds failed: $message");1u8}, _=>{std.sys.Stdio.eprintln("Invalid, unreadable or malformed ABI input");1u8} }
+}

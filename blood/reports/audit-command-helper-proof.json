@@ -1,0 +1,201 @@
+{
+  "pass": true,
+  "converter_sha256": "381558398a6e05ed8c2ce015b40322f52862b12a4300a60da7b56b3bdc694cac",
+  "rows": [
+    {
+      "case": "c004",
+      "raw_unresolved_refused": true,
+      "valid_complete_imports_and_private_helper": true,
+      "original_exact_projection": true,
+      "converted": 4,
+      "statements": 4,
+      "generated_horizon_lines": [
+        "// /a",
+        "if let [\"a\"] = event.command.split_whitespace().collect::<Vec<_>>()[..] {",
+        "    // hello(context):",
+        "    {",
+        "        let _ = host.chat_line(Text::literal(\"Hi\"));",
+        "    }",
+        "    return Flow::Cancel;",
+        "}"
+      ],
+      "generated_sunrise_lines": [
+        "event.commands.push(Command::new(\"a\").executes_client(|host, _invocation| {",
+        "    // hello(context):",
+        "    {",
+        "        let _ = host.chat_line(Text::literal(\"Hi\"));",
+        "    }",
+        "    Some(1)",
+        "}));"
+      ],
+      "runtime": {
+        "actual_emitted_rust_compiled": true,
+        "sunrise_closure_compiled_and_executed": true,
+        "checks": [
+          {
+            "command": "a",
+            "expected": "Hi",
+            "actual": "Hi",
+            "pass_": true
+          },
+          {
+            "command": "a extra",
+            "expected": "none",
+            "actual": "none",
+            "pass_": true
+          },
+          {
+            "command": "not-a",
+            "expected": "none",
+            "actual": "none",
+            "pass_": true
+          }
+        ]
+      }
+    },
+    {
+      "case": "c005",
+      "raw_unresolved_refused": true,
+      "valid_complete_imports_and_private_helper": true,
+      "original_exact_projection": true,
+      "converted": 4,
+      "statements": 4,
+      "generated_horizon_lines": [
+        "// /a",
+        "if let [\"a\"] = event.command.split_whitespace().collect::<Vec<_>>()[..] {",
+        "    // hello(context):",
+        "    {",
+        "        let _ = host.chat_line(Text::literal(\"Hi\"));",
+        "    }",
+        "    return Flow::Cancel;",
+        "}"
+      ],
+      "generated_sunrise_lines": [
+        "event.commands.push(Command::new(\"a\").executes_client(|host, _invocation| {",
+        "    // hello(context):",
+        "    {",
+        "        let _ = host.chat_line(Text::literal(\"Hi\"));",
+        "    }",
+        "    Some(1)",
+        "}));"
+      ],
+      "runtime": {
+        "actual_emitted_rust_compiled": true,
+        "sunrise_closure_compiled_and_executed": true,
+        "checks": [
+          {
+            "command": "a",
+            "expected": "Hi",
+            "actual": "Hi",
+            "pass_": true
+          },
+          {
+            "command": "a extra",
+            "expected": "none",
+            "actual": "none",
+            "pass_": true
+          },
+          {
+            "command": "not-a",
+            "expected": "none",
+            "actual": "none",
+            "pass_": true
+          }
+        ]
+      }
+    },
+    {
+      "case": "c006",
+      "unknown_helper_refused": true
+    },
+    {
+      "case": "c160",
+      "original_converted": 9,
+      "native_converted": 9,
+      "native_raw_converted": 9,
+      "statements": 17,
+      "native_order": [
+        "// /pick help",
+        "// /group right <message:word>",
+        "// /word <message:word>"
+      ],
+      "generated_horizon_lines": [
+        "// /pick help",
+        "if let [\"pick\", \"help\"] = event.command.split_whitespace().collect::<Vec<_>>()[..] {",
+        "    let _ = host.chat_line(Text::literal(\"help\"));",
+        "    return Flow::Cancel;",
+        "}",
+        "// /group right <message:word>",
+        "if let [\"group\", \"right\", _message] = event.command.split_whitespace().collect::<Vec<_>>()[..] {",
+        "    if !_message.is_empty() && _message.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'+')) {",
+        "        let _ = host.chat_line(Text::literal(\"right\"));",
+        "        return Flow::Cancel;",
+        "    }",
+        "}",
+        "// /word <message:word>",
+        "if let [\"word\", _message] = event.command.split_whitespace().collect::<Vec<_>>()[..] {",
+        "    if !_message.is_empty() && _message.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'+')) {",
+        "        let _ = host.chat_line(Text::literal(\"word\"));",
+        "        return Flow::Cancel;",
+        "    }",
+        "}"
+      ],
+      "runtime": {
+        "actual_emitted_rust_compiled": true,
+        "sunrise_closure_compiled_and_executed": false,
+        "checks": [
+          {
+            "command": "pick help",
+            "expected": "help",
+            "actual": "help",
+            "pass_": true
+          },
+          {
+            "command": "pick word",
+            "expected": "none",
+            "actual": "none",
+            "pass_": true
+          },
+          {
+            "command": "group right text",
+            "expected": "right",
+            "actual": "right",
+            "pass_": true
+          },
+          {
+            "command": "group left text",
+            "expected": "none",
+            "actual": "none",
+            "pass_": true
+          },
+          {
+            "command": "group fallback",
+            "expected": "none",
+            "actual": "none",
+            "pass_": true
+          },
+          {
+            "command": "word hello",
+            "expected": "word",
+            "actual": "word",
+            "pass_": true
+          },
+          {
+            "command": "group right bad!",
+            "expected": "none",
+            "actual": "none",
+            "pass_": true
+          },
+          {
+            "command": "tree first label value",
+            "expected": "none",
+            "actual": "none",
+            "pass_": true
+          }
+        ]
+      }
+    }
+  ],
+  "actual_rust_runtime_cases": 14,
+  "boundary": "Actual Blood converter and emitted Rust recording host. Valid source counterpart explicitly imports types and uses nonvirtual closed helper. Raw unresolved helper and unknown call remain TODO. No real Brigadier runtime or game."
+}

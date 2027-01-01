@@ -1,0 +1,60 @@
+namespace converter
+
+// Actual original Translator::graphics contract: a callback's proved Draw
+// role can expose the canonical Rust "graphics" receiver only if that Rust
+// binding is free. The explicit helper receiver remains separately typed.
+priv struct ClassGraphicsReceiver{java:str,rust:str,canonical:bool=false}
+priv fn cgr_matches(name:str,rust:str)->bool{ident(name)&&(ct_snake(name)==rust||variable(name)==rust)}
+priv fn cgr_free(ts:Vec<Token>,r:Range,java:str,rust:str)->bool{
+    if r.a>r.b||r.b>ts.len()||!ident(java)||!ident(rust)||java==""||rust==""{return false}
+    for i in r.a..r.b{
+        let token=t(ts,i)
+        if token!=java&&cgr_matches(token,rust){return false}
+    }
+    true
+}
+priv fn cgr_explicit(ts:Vec<Token>,r:Range,java:str,rust:str)->Option<ClassGraphicsReceiver>{
+    // Preserve an explicit source Graphics parameter's spelling and old
+    // no-escape/no-shadow guarantees; no hook receiver is invented here.
+    if ct_snake(java)!=rust||!cgr_free(ts,r,java,rust){return .None}
+    for i in r.a..r.b{if t(ts,i)==java&&t(ts,i+1)!="."{return .None}}
+    .Some(ClassGraphicsReceiver{java:java.clone(),rust:rust.clone()})
+}
+priv fn cgr_hook(ts:Vec<Token>,l:Listener,shape:Shape)->Option<ClassGraphicsReceiver>{
+    if shape.hook!="render_gui_post"||shape.flow||shape.roles.len()!=l.params.len()||l.params.len()!=2{return .None}
+    let seen:u64=0;let source=""
+    for i in 0..shape.roles.len(){
+        if shape.roles[i]=="draw"{seen+=1;source=l.params[i].clone()}
+    }
+    if seen!=1||source!=l.params[0]||!hud_bridge_name(source)||!hud_bridge_name(l.params[1])||
+        l.params[0]==l.params[1]||name_changed(ts,l.a,l.b,source){return .None}
+    let r=Range{a:l.a,b:l.b}
+    // As in original Hook::graphics, non-drawing role parameters aren't
+    // Rust locals. Only a name actually present in the body can occupy the
+    // canonical binding. A genuine local normalized to "graphics" is a
+    // blocker even if spelled Graphics in Java.
+    if cgr_free(ts,r,source,"graphics"){return .Some(ClassGraphicsReceiver{java:source,rust:"graphics",canonical:true})}
+    // The earlier native explicit-borrow bridge safely admitted a different
+    // Rust alias. Preserve those working scopes without asserting the
+    // original canonical receiver exists in their frame.
+    let explicit=ct_snake(source)
+    if explicit=="graphics"||!cgr_free(ts,r,source,explicit){return .None}
+    .Some(ClassGraphicsReceiver{java:source,rust:explicit})
+}
+priv fn cgr_legacy_hud_registration(ts:Vec<Token>,l:Listener,shape:Shape)->bool{
+    if shape.hook!="render_gui_post"||shape.flow||shape.neo||shape.origin!=""||shape.guard!=""||
+        shape.roles.len()!=2||shape.roles[0]!="draw"||l.params.len()!=2||l.a<5||l.b>=ts.len(){return false}
+    if !hud_bridge_import(ts,"HudRenderCallback","net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback")||
+       !hud_bridge_import(ts,"Minecraft","net.minecraft.client.Minecraft")||
+       !hud_bridge_import(ts,"Font","net.minecraft.client.gui.Font")||
+       !hud_bridge_import(ts,"GuiGraphicsExtractor","net.minecraft.client.gui.GuiGraphicsExtractor"){return false}
+    if t(ts,l.a-1)!="{"||ts[l.a-1].pair!=l.b||t(ts,l.a-2)!="->"||t(ts,l.a-3)!=")"{return false}
+    let paren=ts[l.a-3].pair
+    for i in 0..paren{
+        if compact(ts,i,i+6)!="HudRenderCallback.EVENT.register("||ts[i].braces!=2||ts[i+5].pair!=l.b+1{continue}
+        if !plain_registration(ts,i,l.b+1){continue}
+        let args=split_args(ts,i+6,l.b+1)
+        if args.len()==1&&args[0].a==paren&&args[0].b==l.b+1{return true}
+    }
+    false
+}

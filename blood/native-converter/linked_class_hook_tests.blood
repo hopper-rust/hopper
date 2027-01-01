@@ -1,0 +1,83 @@
+namespace hopper.native_converter
+
+priv fn linked_fixture(body:str="int n = Numbers.twice(3); if (Numbers.positive(n) && client.isPaused()) return;",calc:str="static int plus(int x) { int y = x + 1; return y + 2; }",numbers:str="static int twice(int x) { int y = Calc.plus(x); return y * 2; } static boolean positive(int x) { return x > 0; }",more:str="")->str{
+    "import net.fabricmc.api.ClientModInitializer; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; class Main implements ClientModInitializer { $more static class Calc { $calc } static class Numbers { $numbers } public void onInitializeClient() { ClientTickEvents.END_CLIENT_TICK.register(client -> { $body }); } }"
+}
+test "Native linked class hook closes cross class method IDs and exact module paths"{
+    provide {java_ast.ParserC}{
+        let files:Vec<converter.JavaFile>=[converter.JavaFile{path:"Main.java",text:linked_fixture()}]
+        let cache=NativeSourceCache{}
+        assert ensure_native_graph(mut cache,files)
+        let .Some(g)=cache.graph else{assert false;return}
+        let proofs=semantic.linked_class_hook_proofs(g)
+        assert proofs.len()==1u64 && proofs[0].used.len()==3u64
+        let c=convert_native_selected(converter.ParsedRequest{files})
+        assert c.converted==3u64&&c.statements==3u64
+        assert c.classes.files.len()==1u64&&c.classes.methods==3u64
+        assert c.classes.files[0].0=="main"
+        let code=c.classes.files[0].1
+        assert code.contains("let y = Calc::plus(x);")
+        assert code.contains("pub struct Numbers {}")&&code.contains("pub struct Calc {}")
+        assert (c.hooks.get_cloned("client_tick_post")??[])[0].lines==["let n = classes::main::Numbers::twice(3);","if classes::main::Numbers::positive(n) && host.is_paused() {","    return;","}"]
+    }
+}
+test "Native linked class hook rejects stale storage, foreign calls, collisions and unaccounted spans"{
+    provide {java_ast.ParserC}{
+        let body="int n = Numbers.twice(3); if (Numbers.positive(n) && client.isPaused()) return;"
+        for source in [
+            linked_fixture(body,"static int count; static int plus(int x) { int y = x + count; return y + 2; }"),
+            linked_fixture(body,"static int plus(int x) { return otherUse(x); }"),
+            linked_fixture(body,"static int plus(int x) { int y = x + 1; return y + 2; }","static int twice(int x) { int y = Calc.plus(x); return y * 2; } static boolean positive(int x) { return x > 0; }","static class calc { static boolean yes(int x) { return x > 0; } }"),
+            linked_fixture("int n = Numbers.twice(3); unknown(n);"),
+            linked_fixture(body,"static int plus(int x) { int y = x + 1; return y + 2; }","static int twice(int x) { int y = Calc.plus(x); return y * 2; } static boolean positive(int x) { return x > 0; } static boolean positive(boolean x) { return x; }")
+        ]{
+            let fs:Vec<converter.JavaFile>=[converter.JavaFile{path:"Main.java",text:source.clone()}]
+            let request=converter.ParsedRequest{files:fs.clone()}
+            let legacy=converter.convert(fs)
+            let cache=NativeSourceCache{}
+            let result=augment_linked_class_hooks_cached(legacy,request,mut cache)
+            assert std.json.encode(result)==std.json.encode(legacy)
+        }
+    }
+}
+test "Native typed statement admission matches original kind exclusions and safe bound lookup"{
+    provide {java_ast.ParserC}{
+        let .Ok(project)=java_ast.parse_project([java_ast.SourceFile{path:"Kinds.java",text:"class Kinds {void run(){ // line\n /* block */ while(true){continue;} while(true){break;} int n=0; n++; }}"}]) else{assert false;return}
+        let f=project.files[0]
+        let exclusions=0u64;let admitted=0u64
+        for i in 0..f.nodes.len(){
+            let k=f.nodes[i].kind
+            if k=="line_comment"||k=="block_comment"||k=="continue_statement"||k=="break_statement"{assert !java_ast.cw_can_be_typed(f,i);exclusions+=1}
+            if k=="local_variable_declaration"||k=="expression_statement"||k=="while_statement"{assert java_ast.cw_can_be_typed(f,i);admitted+=1}
+        }
+        assert exclusions==4u64&&admitted==4u64
+        assert !java_ast.cw_can_be_typed(f,f.nodes.len())
+    }
+}
+
+test "Native linked class hook imports proven foreign nested class without a text marker"{
+    provide {java_ast.ParserC}{
+        let files:Vec<converter.JavaFile>=[
+            converter.JavaFile{path:"Main.java",text:"package demo; import demo.Support.Calc; import net.fabricmc.api.ClientModInitializer; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; class Main implements ClientModInitializer { static class Numbers { static int twice(int x){ int y=Calc.plus(x); return y*2; } static boolean positive(int x){return x>0;} } public void onInitializeClient(){ClientTickEvents.END_CLIENT_TICK.register(client -> { int n=Numbers.twice(3); if(Numbers.positive(n)&&client.isPaused()) return; });}}"},
+            converter.JavaFile{path:"Support.java",text:"package demo; public class Support { public static class Calc { public static int plus(int x) { int y=x+1; return y+2; } } }"}
+        ]
+        let c=convert_native_selected(converter.ParsedRequest{files})
+        assert c.converted==3u64&&c.classes.files.len()==2u64&&c.classes.methods==3u64
+        assert c.classes.files[0].0=="main"&&c.classes.files[0].1.contains("use super::support::Calc;")
+        assert c.classes.files[1].0=="support"&&c.classes.files[1].1.contains("pub struct Calc {}")
+    }
+}
+
+test "Native quote end scanner runs through actual core class conversion of escaped literal"{
+    provide {java_ast.ParserC}{
+        let files:Vec<converter.JavaFile>=[converter.JavaFile{path:"Quote.java",text:"class Quote { static String render(int n){ return \"say \\\"\" + n + \"\\\"; é=\" + (n + 1); } }"}]
+        let pure=converter.convert(files)
+        // The lexical class converter cannot establish this quote-sequence
+        // result. Actual native admission uses the AST writer's cw_join,
+        // which in turn must scan a previously rendered format literal.
+        assert pure.classes.files.len()==0u64
+        let c=convert_native_selected(converter.ParsedRequest{files})
+        assert c.classes.files.len()==1u64&&c.classes.methods==1u64&&c.classes.statements==1u64
+        assert c.classes.files[0].1.contains("format!(\"say \\\"{}\\\"; é={}\", n, n + 1)")
+    }
+}

@@ -1,0 +1,240 @@
+namespace hopper.network
+
+// Unlike Rust's legacy slim+FNV cache, this optional native cache stores only a complete,
+// verified, publicly licensed JAR under its authenticated SHA-512 digest. It is never shared.
+@derive(Eq, Show)
+pub struct CachePolicy { directory:str, capacity:u64 }
+@derive(Copy, Eq, Show)
+pub enum CacheResult { Hit, Stored, MissNotStored, Disabled }
+@derive(std.Json)
+pub struct CachedEnvelope { checked:CompatChecked, evidence:RemoteEvidence, cache:str }
+pub const DEFAULT_CACHE_CAP:u64=512u64<<20
+pub const MAX_CACHE_CAP:u64=4u64<<30
+
+pub fn cache_name(digest:str)->Option<str> {
+    if !valid_sha512(digest) {return .None}
+    .Some("${std.text.ascii_lower_str(digest)}.jar")
+}
+fn public_cache_allowed(ready:ReadyRemote)->bool {
+    !ready.private_port && hopper_metadata.license.check(ready.project.license).verdict != .Stop
+}
+pub fn cache_directory(policy:CachePolicy)->str needs {std.sys.Fs} fails {NetworkError} {
+    if policy.capacity==0u64 || policy.capacity>MAX_CACHE_CAP {
+        fail net_error(.InvalidRequest,"Cache capacity must be between 1 byte and 4 GiB")
+    }
+    let st=try {std.sys.Fs.stat(policy.directory)?} catch {
+        _=>fail net_error(.InvalidRequest,"Create a private cache directory first (on Linux, mkdir -m 700)"),
+    }
+    // Do not write into an arbitrary shared directory. The caller must supply a private,
+    // existing directory, and the kernel still applies its normal account permissions.
+    if st.kind != .Dir || (st.mode & 63u16)!=0u16 {
+        fail net_error(.InvalidRequest,"The cache must be an existing private directory, not a link or shared directory")
+    }
+    policy.directory.clone()
+}
+fn expected_digest(ready:ReadyRemote)->str fails {NetworkError} {
+    let .Some(digest)=ready.version.sha512 else {fail net_error(.Integrity,"The version has no SHA-512 digest")}
+    if !valid_sha512(digest){fail net_error(.Integrity,"The version digest is malformed")}
+    std.text.ascii_lower_str(digest)
+}
+fn cache_path(policy:CachePolicy,digest:str)->str needs {std.sys.Fs} fails {NetworkError} {
+    let .Some(name)=cache_name(digest) else {fail net_error(.Integrity,"The cache key is not a SHA-512 digest")}
+    std.path.join(cache_directory(policy)?,name)
+}
+/// A damaged, missing, wrong-sized, or linked cache file is a miss. A successful hit
+/// always recalculates the whole-file digest; metadata is never trusted from the cache.
+pub fn cache_get(policy:CachePolicy,ready:ReadyRemote)->Option<Vec<u8>>
+    needs {std.sys.Fs,ByteDigest} fails {NetworkError} {
+    ensure_policy(ready.project,ready.private_port)?
+    if !public_cache_allowed(ready){return .None}
+    if ready.max_jar==0u64 || ready.max_jar>MAX_FILE{return .None}
+    let digest=expected_digest(ready)?
+    let path=cache_path(policy,digest)?
+    let st:Option<std.sys.Stat>=try std.sys.Fs.stat(path)
+    let .Some(meta)=st else {return .None}
+    if meta.kind!=.File || meta.len>ready.max_jar || meta.len>policy.capacity ||
+        (ready.version.size>0u64 && meta.len!=ready.version.size){return .None}
+    let bytes:Option<std.bytes.Bytes>=try std.sys.Fs.read_regular_bounded_nofollow(path,ready.max_jar)
+    let .Some(bytes)=bytes else {return .None}
+    let owned=std.bytes.Bytes.into_vec(move bytes)
+    if ready.version.size>0u64 && owned.len()!=ready.version.size {return .None}
+    let actual=ByteDigest.sha512(owned)?
+    if !std.text.eq_ignore_ascii_case(digest,actual) {return .None}
+    .Some(owned)
+}
+fn own_cache_file(name:str)->bool {
+    if name.len!=132u64 || !name.ends_with(".jar"){return false}
+    let sha: str = name[..128u64].clone()
+    valid_sha512(sha) && name==std.text.ascii_lower_str(name)
+}
+fn cache_fits(policy:CachePolicy,dir:str,path:str,body_size:u64)->bool needs {std.sys.Fs} {
+    if body_size>policy.capacity{return false}
+    let listing:Option<Vec<std.sys.DirEntry>>=try std.sys.Fs.list(dir)
+    let .Some(entries)=listing else {return false}
+    if entries.len()>10000u64{return false}
+    let used:u64=0
+    for entry in entries {
+        if !own_cache_file(entry.name){continue}
+        let file=std.path.join(dir,entry.name)
+        if file==path {continue}
+        let st:Option<std.sys.Stat>=try std.sys.Fs.stat(file)
+        let .Some(meta)=st else {return false}
+        if meta.kind!=.File {continue}
+        if meta.len>policy.capacity-used{return false}
+        used+=meta.len
+    }
+    body_size<=policy.capacity-used
+}
+/// Cache writes happen only after static analysis and embedded-license checking succeed.
+/// The hash and expected size are independently checked again before the atomic write.
+priv fn cache_put(policy:CachePolicy,ready:ReadyRemote,bytes:Vec<u8>)->bool
+    needs {std.sys.Fs,ByteDigest} fails {NetworkError} {
+    ensure_policy(ready.project,ready.private_port)?
+    if !public_cache_allowed(ready){return false}
+    if bytes.len()>ready.max_jar || ready.max_jar>MAX_FILE ||
+        (ready.version.size>0u64 && bytes.len()!=ready.version.size){return false}
+    let digest=expected_digest(ready)?
+    let actual=ByteDigest.sha512(bytes)?
+    if !std.text.eq_ignore_ascii_case(actual,digest){fail net_error(.Integrity,"Refusing to cache a file with an incorrect SHA-512")}
+    let dir=cache_directory(policy)?
+    let path=cache_path(policy,digest)?
+    let existing:Option<std.sys.Stat>=try std.sys.Fs.stat(path)
+    if existing is .Some(meta) && meta.kind!=.File {return false}
+    if !cache_fits(policy,dir,path,bytes.len()){return false}
+    // At capacity, keep the existing cache and return the result without saving. Never delete
+    // unrelated files or evict data automatically. This preflight is not a cross-process lock.
+    let saved=try std.sys.Fs.write_atomic(path,bytes)
+    saved is .Ok
+}
+pub fn checked_cached(library:hopper.checker.Library,p:RemotePlan,policy:CachePolicy)->CachedEnvelope
+    needs {std.sys.Fs,Transport,ByteDigest} fails {NetworkError} {
+    let result=fetch_cached_plan(library,p,policy,false)?
+    CachedEnvelope{checked:result.fetched.report.checked.clone(),evidence:result.fetched.report.evidence.clone(),cache:result.cache.clone()}
+}
+// Exact one-shot worker target projection for an independently verified
+// known WorkerMapping. This worker only publishes Horizon; no source/slim
+// archive or compatibility envelope is requested. Preserve cache/transport
+// state-machine order, full SystemDigest supplied by caller, and faults.
+// Never probe cache a second time after a miss or change cache capacity.
+pub struct CachedWorkerReport {report:hopper.checker.UpstreamReport,cache:str}
+pub fn checked_cached_worker_report<L:hopper.checker.HorizonLookup>(library:L,ready:ReadyRemote,policy:CachePolicy)->CachedWorkerReport
+    needs {std.sys.Fs,Transport,ByteDigest} fails {NetworkError}{
+    if !public_cache_allowed(ready){
+        // Existing fetch_range_plan(Ready, retain=false) has the same
+        // verified download and policy, followed by scan, without cache.
+        let downloaded=download_prefer_ranges(ready)?
+        let scan=scan_downloaded_horizon(library,ready,downloaded.body)?
+        return CachedWorkerReport{report:hopper.checker.worker_horizon_report(move scan,ready.project.license,ready.private_port),cache:"disabled_by_license"}
+    }
+    let _=cache_directory(policy)?
+    if move cache_get(policy,ready)? is .Some(bytes){
+        let scan=scan_downloaded_horizon(library,ready,bytes)?
+        return CachedWorkerReport{report:hopper.checker.worker_horizon_report(move scan,ready.project.license,ready.private_port),cache:"hit"}
+    }
+    let downloaded=download_prefer_ranges(ready)?
+    let scan=scan_downloaded_horizon(library,ready,downloaded.body)?
+    // Produce actual complete typed report and verify embedded license before
+    // writing cache, exactly as fetched_download in the original path.
+    let report=hopper.checker.worker_horizon_report(move scan,ready.project.license,ready.private_port)
+    let saved=cache_put(policy,ready,downloaded.body)?
+    CachedWorkerReport{report:move report,cache:if saved{"stored"}else{"miss_not_stored"}}
+}
+pub struct CachedFetched {fetched:NativeFetched,cache:str}
+pub fn download_once(library:hopper.checker.Library,ready:ReadyRemote,policy:CachePolicy)->CachedFetched
+    needs {std.sys.Fs,Transport,ByteDigest} fails {NetworkError}{
+    fetch_cached_plan(library,RemotePlan.Ready(ready.clone()),policy,true)?
+}
+pub fn fetch_cached_plan(library:hopper.checker.Library,p:RemotePlan,policy:CachePolicy,retain:bool)->CachedFetched
+    needs {std.sys.Fs,Transport,ByteDigest} fails {NetworkError}{
+    if p is .Stopped {
+        return CachedFetched{fetched:fetch_whole_plan(library,p,false)?,cache:"disabled_by_license"}
+    }
+    let .Ready(ready)=p else {fail net_error(.BadResponse,"Invalid remote plan")}
+    if !public_cache_allowed(ready) {
+        return CachedFetched{fetched:fetch_range_plan(library,p,false)?,cache:"disabled_by_license"}
+    }
+    // Validate once before either using or writing the user-selected directory.
+    let _=cache_directory(policy)?
+    if cache_get(policy,ready)? is .Some(bytes) {
+        let got=Downloaded{body:bytes.clone(),mode:"cache_full_verified",range_bytes:0u64,range_requests:0u64}
+        return CachedFetched{fetched:fetched_download(library,ready,got,retain)?,cache:"hit"}
+    }
+    let downloaded=download_prefer_ranges(ready)?
+    let fetched=fetched_download(library,ready,downloaded,retain)?
+    let saved=cache_put(policy,ready,downloaded.body)?
+    CachedFetched{fetched,cache:if saved{"stored"}else{"miss_not_stored"}}
+}
+
+/// Cache-only worker admission. No transport provider is reachable here.
+/// Just as fetch_cached_plan's verified hit branch, recompute the full
+/// published SHA512 via ByteDigest and perform the actual scanner/embedded
+/// licence/report transformation on those exact bytes. A missing cache entry
+/// is explicitly NOT a successful report; the supervisor may use old one-shot.
+pub fn checked_cache_hit(library:hopper.checker.Library,ready:ReadyRemote,policy:CachePolicy)->Option<CachedEnvelope> needs {std.sys.Fs,ByteDigest} fails {NetworkError}{
+    ensure_policy(ready.project,ready.private_port)?
+    if !public_cache_allowed(ready){return .None}
+    let _=cache_directory(policy)?
+    let .Some(bytes)=cache_get(policy,ready)? else{return .None}
+    let got=Downloaded{body:bytes.clone(),mode:"cache_full_verified",range_bytes:0u64,range_requests:0u64}
+    let fetched=fetched_download(library,ready,got,false)?
+    .Some(CachedEnvelope{checked:fetched.report.checked.clone(),evidence:fetched.report.evidence.clone(),cache:"hit"})
+}
+
+/// Exact owned Horizon worker report on a full-digest-verified cache hit.
+/// The identical bounded scanner input parser and project/embedded license
+/// checks run; actual Horizon classifier shares calls/mixins/judge with full
+/// dual output. Only unused Sunrise materialization is avoided. No Transport
+/// capability or cache bypass.
+pub fn checked_cache_hit_worker_report<L:hopper.checker.HorizonLookup>(library:L,ready:ReadyRemote,policy:CachePolicy)->Option<hopper.checker.UpstreamReport>
+    needs {std.sys.Fs,ByteDigest} fails {NetworkError}{
+    ensure_policy(ready.project,ready.private_port)?
+    if !public_cache_allowed(ready){return .None}
+    let _=cache_directory(policy)?
+    let scan={
+        let .Some(bytes)=cache_get(policy,ready)? else{return .None}
+        // Only the existing verified bytes enter the exact same scanner.
+        // Release the original full JAR before constructing output rows.
+        scan_downloaded_horizon(library,ready,bytes)?
+    }
+    .Some(hopper.checker.worker_horizon_report(move scan,ready.project.license,ready.private_port))
+}
+
+// Exact native-cache-only certified classic random source. All uncertain
+// directory shapes, source mutations, parser/extraction errors and compact
+// payload cap misses go back through the existing full authenticated path;
+// no synthetic refusals or shortened authentication. Linux durable caller
+// keeps the same process/remaining deadline and final report authority.
+pub const CLASSIC_RANDOM_MIN:u64=16u64<<20
+priv fn checked_cache_hit_worker_report_classic_only<L:hopper.checker.HorizonLookup>(library:L,ready:ReadyRemote,policy:CachePolicy)->Option<hopper.checker.UpstreamReport>
+    needs {std.sys.Fs,ByteDigest} fails {NetworkError}{
+    ensure_policy(ready.project,ready.private_port)?
+    if !public_cache_allowed(ready){return .None}
+    if ready.max_jar==0u64||ready.max_jar>MAX_FILE||ready.version.size>ready.max_jar||ready.version.size>policy.capacity{return .None}
+    let digest=expected_digest(ready)?;let path=cache_path(policy,digest)?
+    let candidate:Option<hopper.checker.HorizonJarScan>={
+        let opened=AuthenticatedBlocks.open(path,ready.version.size,ready.max_jar,digest)
+        if move opened is .Some(file){
+            defer AuthenticatedBlocks.close(move file)
+            let cache=std.sync.Mutex.new(AuthBlockCache{})
+            provide {ClassicAuthenticatedSource(file,move cache)} {
+                let scan:Option<hopper.checker.HorizonJarScan>=try hopper.checker.scan_jar_horizon_classic(library,ready.version.size,ready.private_port)
+                move scan
+            }
+        }else{.None}
+    }
+    if move candidate is .Some(scan){
+        if hopper.checker.local_license_conflict(scan.info,ready.project.license) is .Some((_,why)){fail net_error(.License,why)}
+        return .Some(hopper.checker.worker_horizon_report(move scan,ready.project.license,ready.private_port))
+    }
+    .None
+}
+pub fn checked_cache_hit_worker_report_classic<L:hopper.checker.HorizonLookup>(library:L,ready:ReadyRemote,policy:CachePolicy)->Option<hopper.checker.UpstreamReport>
+    needs {std.sys.Fs,ByteDigest} fails {NetworkError}{
+    if ready.version.size>=CLASSIC_RANDOM_MIN{
+        let certified=checked_cache_hit_worker_report_classic_only(library,ready,policy)?
+        if move certified is .Some(report){return .Some(move report)}
+    }
+    // Original full verification is not bypassed on fallback, and exact
+    // original failure formatting remains authoritative for all rare cases.
+    checked_cache_hit_worker_report(library,ready,policy)?
+}

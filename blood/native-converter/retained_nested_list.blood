@@ -1,0 +1,62 @@
+namespace hopper.native_converter
+
+// AST-owned static nested retained classes. Delegate actual method/collection
+// lowering to the existing class writer, require its complete kept output.
+pub fn augment_retained_nested_lists(legacy:converter.Converted,request:converter.ParsedRequest)->converter.Converted needs {java_ast.ParserC}{
+    let cache=NativeSourceCache{}
+    augment_retained_nested_lists_cached(legacy,request,mut cache)
+}
+priv fn augment_retained_nested_lists_cached(legacy:converter.Converted,request:converter.ParsedRequest,mut cache:NativeSourceCache)->converter.Converted needs {java_ast.ParserC}{
+    if legacy.complete||request.event_hooks.len()!=0||request.selected_resources.len()!=0||legacy.resource_fragments.len()!=0||legacy.warnings.len()!=0{return legacy.clone()}
+    let wanted=false
+    for f in request.files{if f.text.contains("static")&&f.text.contains("List")&&f.text.contains("ArrayList"){wanted=true;break}}
+    if !wanted{return legacy.clone()}
+    if !ensure_native_graph(mut cache,request.files){return legacy.clone()}
+    let .Some(g)=cache.graph else{return legacy.clone()}
+    let candidates=semantic.retained_nested_classes(g)
+    if candidates.len()==0{return legacy.clone()}
+    let out=legacy.clone()
+    let admitted:Vec<semantic.NestedListModule>=[]
+    let modules=Set.new<str>()
+    for (name,_) in out.classes.files{modules.insert(name.clone())}
+    for c in candidates{
+        // The actual class emitter checks every method/field. Any remaining
+        // declaration, unsupported expression or partial kept state refuses.
+        let made=converter.convert_classes([converter.JavaFile{path:c.path.clone(),text:c.source.clone()}])
+        if !made.keeps||made.draws||made.left!=0||made.methods!=c.methods.len()||made.files.len()!=1{continue}
+        let (module,code)=made.files[0]
+        if modules.contains(module)||!code.contains("pub struct ${c.name} {}")||code.contains("TODO (Java)")||code.len()>4194304{continue}
+        let valid=true
+        for m in c.methods{if !code.contains("pub fn ${java_ast.class_variable(m.name)}("){valid=false;break}}
+        if !valid{continue}
+        modules.insert(module.clone())
+        admitted.push(semantic.NestedListModule{class:c.clone(),module:module.clone()})
+        out.classes.files.push((module.clone(),code.clone()))
+        out.classes.keeps=true
+        out.classes.methods+=made.methods;out.classes.statements+=made.statements
+    }
+    if admitted.len()==0{return legacy.clone()}
+    let proofs=semantic.retained_nested_hooks(g,admitted)
+    for p in proofs{
+        let blocks=out.hooks.get_cloned(p.hook)??[]
+        let chosen:Option<u64>=.None;let duplicate=false
+        for i in 0..blocks.len(){
+            if blocks[i].file==p.file&&blocks[i].lines==p.before&&direct_inert_block(blocks[i]){
+                if chosen is .Some(_){duplicate=true;break};chosen=.Some(i)
+            }
+        }
+        if duplicate||out.statements<p.old_statements{continue}
+        let .Some(i)=chosen else{continue}
+        let matching=0u64
+        for q in proofs{if q.hook==p.hook&&q.file==p.file&&q.before==p.before{matching+=1}}
+        if matching!=1{continue}
+        if out.sunrise.get_cloned(p.hook) is .Some(sun){
+            if sun.len()!=blocks.len()||sun[i].file!=p.file||sun[i].lines!=p.before{continue}
+            sun[i].lines=p.lines.clone();out.sunrise.insert(p.hook.clone(),sun)
+        }
+        blocks[i].lines=p.lines.clone();out.hooks.insert(p.hook.clone(),blocks)
+        out.statements=out.statements-p.old_statements+p.statements
+        out.converted+=p.statements
+    }
+    out
+}

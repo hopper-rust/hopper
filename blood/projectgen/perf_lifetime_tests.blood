@@ -1,0 +1,36 @@
+namespace projectgen
+
+test "project lifetime transfer preserves exact text and archive bytes" {
+    let large="mapping note ∆\n".repeat(8192u64)
+    let expected=text_file("PORTING.md",large)
+    let actual=text_file_owned("PORTING.md",move large)
+    assert actual.path==expected.path&&actual.bytes==expected.bytes
+    assert text_file_owned("inline.txt","hello").bytes==text_file("inline.txt","hello").bytes
+    assert text_file_owned("empty.txt","").bytes.len()==0u64
+    let project=Project{id:"demo",files:[text_file("Cargo.toml","[package]\n"),move actual,text_file_owned("README.md","hello ∆\n"),File{path:"assets/raw.bin",bytes:[0u8,255u8,42u8]}]}
+    let borrowed=upstream_project_zip(project)?
+    let owned=upstream_project_zip_owned(move project)?
+    // The two packers share exact default DEFLATE, CRC, order and metadata,
+    // so compare complete ZIP bytes, not only decompressed contents.
+    assert borrowed==owned
+    let ar=zip.Archive.from_bytes(owned)?
+    assert ar.entries().len()==4u64
+    assert ar.bytes("demo/assets/raw.bin",zip.Options{})?==[0u8,255u8,42u8]
+}
+
+test "project lifetime owned packer preserves path collision and byte-limit refusal" {
+    let invalid_path=Project{id:"demo",files:[text_file("../outside","bad")]}
+    let a:Option<Vec<u8>>=try upstream_project_zip(invalid_path)
+    let b:Option<Vec<u8>>=try upstream_project_zip_owned(move invalid_path)
+    assert a is .None&&b is .None
+    let collision=Project{id:"demo",files:[text_file("README.md","first"),text_file("readme.md","second")]}
+    let x:Option<Vec<u8>>=try upstream_project_zip(collision)
+    let y:Option<Vec<u8>>=try upstream_project_zip_owned(move collision)
+    assert x is .None&&y is .None
+    // A one-byte member crossing the exact 64 MiB running total refuses
+    // before compression without allocating a huge synthetic fixture.
+    let ar=zip.Archive.new();let names=Set.new<str>();let total=64u64<<20
+    let refused:Option<()>=try up_zip_member(mut ar,mut names,mut total,"demo",text_file("one.txt","x"))
+    assert refused is .None
+    assert ar.entries().len()==0u64
+}

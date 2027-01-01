@@ -1,0 +1,58 @@
+namespace hopper.apps.mapping_pack_verify
+
+// Diagnostic entry uses exactly the production independently admitted loader;
+// no override, no unchecked marker, no modified production worker behavior.
+fn equivalent(lib:hopper.checker.Library,pack:hopper.checker.WorkerMapping,r:hopper.checker.Ref){
+    let a=hopper.checker.HorizonLookup.horizon_find(pack,r.class,r.member)
+    let b=lib.find_indices(r.class,r.member)
+    assert a==b
+    let actual=hopper.checker.HorizonLookup.horizon_mixin(pack,r.class,r.member)
+    let old=lib.find_mixin(r.class,r.member,.Horizon)
+    assert actual.len()==old.len()
+    for i in 0u64..actual.len(){assert hopper.checker.HorizonLookup.horizon_id(pack,actual[i])==old[i].id}
+}
+fn run(dir:str,expected:str,admission_only:bool)->u8 needs{std.sys.Fs,std.sys.Stdio} fails{hopper.checker.LibraryError,std.sys.IoError}{
+    let pack=hopper.checker.WorkerMapping.load_immutable_snapshot(dir,expected)?
+    std.sys.Stdio.write_out(if pack.is_packed(){"packed\n"}else{"full\n"})?
+    if admission_only{return 0u8}
+    if !pack.is_packed(){return 2u8}
+    let full=hopper.checker.Library.load_immutable_snapshot(dir,expected)?
+    let count=0u64
+    for i in 0u64..full.entries.len(){
+        let e=full.entries[i]
+        let r=hopper.checker.Ref{class:e.from.class.clone(),member:e.from.member.clone()}
+        assert hopper.checker.HorizonLookup.horizon_id(pack,i)==e.id
+        assert hopper.checker.HorizonLookup.horizon_row(pack,i,r,"call")==hopper.checker.row(e,r,"call",.Horizon)
+        for key in e.keys(){equivalent(full,pack,key);count+=1u64}
+    }
+    let known=full.known_classes()
+    for class in known{
+        assert hopper.checker.HorizonLookup.horizon_known(pack,class)
+        equivalent(full,pack,hopper.checker.Ref{class:class.clone()})
+        equivalent(full,pack,hopper.checker.Ref{class:class.clone(),member:.Some("__hopper_missing_probe_member__")})
+        equivalent(full,pack,hopper.checker.Ref{class:class.clone(),member:.Some("")})
+    }
+    let unknown="__hopper_unknown_probe_class__"
+    assert !hopper.checker.HorizonLookup.horizon_known(pack,unknown)
+    equivalent(full,pack,hopper.checker.Ref{class:unknown.clone()})
+    equivalent(full,pack,hopper.checker.Ref{class:unknown,member:.Some("__hopper_missing_probe_member__")})
+    let selected:Option<hopper.checker.Ref>=.None
+    for e in full.entries{
+        if e.from.member is .Some(m){selected=.Some(hopper.checker.Ref{class:e.from.class.clone(),member:.Some(m.clone())});break}
+    }
+    let .Some(r)=selected else{return 3u8}
+    let .Some((entries,classes,hits,allocs,bytes,copies))=pack.static_probe(r.class,r.member) else{return 3u8}
+    assert entries==full.entries.len()&&classes==known.len()&&hits==16384u64
+    std.sys.Stdio.write_out("entries=$entries known=$classes source_keys=$count lookup_hits=$hits heap_allocs=$allocs heap_bytes=$bytes buffer_copies=$copies\n")?
+    if allocs==0u64&&bytes==0u64&&copies==0u64{0u8}else{4u8}
+}
+pub fn main()->u8 needs{std.sys.Fs,std.sys.Stdio,std.sys.Env}{
+    let .Some(dir)=std.sys.Env.arg(0u64) else{return 2u8}
+    let .Some(expected)=std.sys.Env.arg(1u64) else{return 2u8}
+    let extra=std.sys.Env.arg(2u64)
+    if std.sys.Env.arg(3u64) is .Some || (extra is .Some(x)&&x!="--admission-only"){return 2u8}
+    try {run(dir,expected,extra is .Some)?} catch{
+        hopper.checker.LibraryError{path,message}=>{std.sys.Stdio.eprintln("$path: $message");1u8},
+        _=>{std.sys.Stdio.eprintln("Cannot verify mapping pack");1u8},
+    }
+}

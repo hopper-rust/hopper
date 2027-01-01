@@ -1,0 +1,304 @@
+namespace hopper.network
+
+@derive(std.Json)
+pub struct PlanJson {
+    stopped: bool,
+    project: hopper.modrinth.Project,
+    version: Option<hopper.modrinth.Version>,
+    private_port: bool,
+    reason: Option<str>,
+}
+@derive(std.Json)
+pub struct CheckJson {
+    project: hopper.modrinth.Project,
+    version: Option<hopper.modrinth.Version>,
+    license: hopper.checker.LicenseJson,
+    scan: Option<hopper.checker.JarInfo>,
+    classification: Option<hopper.checker.ClassificationJson>,
+    verdict: str,
+    summary: str,
+    private_port: bool,
+    sha512_verified: bool,
+    port_verified: bool,
+    note: str,
+}
+fn out<T: std.Json>(v:T) needs { std.sys.Stdio } fails { NetworkError } {
+    try { std.sys.Stdio.write_out("${std.json.encode(v)}\n")? } catch {
+        _ => fail net_error(.Transport,"Could not write the remote transport report"),
+    }
+}
+fn usage() needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("hopper-network --resolve TARGET [GAME|-] [--private]")
+    std.sys.Stdio.eprintln("hopper-network --check-remote LIBRARY TARGET [GAME|-] [--private]")
+    std.sys.Stdio.eprintln("hopper-network --check-remote-compat LIBRARY TARGET [GAME|-] [--private]")
+    std.sys.Stdio.eprintln("hopper-network --check-remote-range LIBRARY TARGET [GAME|-] [--private]")
+    std.sys.Stdio.eprintln("hopper-network --fetch-remote-index LIBRARY TARGET [GAME|-] [--private]")
+    std.sys.Stdio.eprintln("hopper-network --fetch-remote-cache-index CACHE_DIR LIBRARY TARGET [GAME|-] [--private]")
+    std.sys.Stdio.eprintln("hopper-network --check-remote-cache CACHE_DIR LIBRARY TARGET [GAME|-] [--private]")
+    std.sys.Stdio.eprintln("hopper-network --export-remote PRIVATE_DIR FILE.zip LIBRARY TARGET horizon|sunrise BUILD_DATE GAME|- [VERIFIED_SOURCE_SPDX TARGET_GAME]")
+    std.sys.Stdio.eprintln("hopper-network --export-local PRIVATE_DIR FILE.zip LIBRARY ORIGINAL.jar TRUSTED_JAR_SHA512 SOURCE.zip TRUSTED_SOURCE_SHA512 CAPTURE.json TRUSTED_CAPTURE_SHA512 horizon|sunrise BUILD_DATE GAME")
+    std.sys.Stdio.eprintln("hopper-network --source-fit-index LIBRARY TARGET VERIFIED_SOURCE_SPDX TARGET_GAME")
+    std.sys.Stdio.eprintln("hopper-network --source-fit-local-index LIBRARY JAR VERIFIED_SOURCE_SPDX TARGET_GAME")
+    std.sys.Stdio.eprintln("hopper-network --resource-local-index LIBRARY JAR SPDX horizon|sunrise BUILD_DATE")
+    std.sys.Stdio.eprintln("hopper-network --resource-index LIBRARY TARGET horizon|sunrise BUILD_DATE [GAME]")
+    std.sys.Stdio.eprintln("hopper-network --git-refs TARGET VERIFIED_SOURCE_SPDX")
+    std.sys.Stdio.eprintln("hopper-network --source-index TARGET VERIFIED_SOURCE_SPDX fabric|neoforge [branch|tag REF]")
+    std.sys.Stdio.eprintln("The system HTTPS transport is explicit and requires curl 8.4+ and sha512sum.")
+}
+fn args_game(start:u64) -> (Option<str>,bool) needs { std.sys.Env } fails { NetworkError } {
+    let game: Option<str> = .None
+    let private = false
+    if std.sys.Env.arg(start) is .Some(a) {
+        if a == "--private" { private = true }
+        else if a != "-" { game = .Some(a.clone()) }
+        if std.sys.Env.arg(start+1u64) is .Some(extra) {
+            if extra != "--private" || private { fail net_error(.InvalidRequest,"Unexpected remote option") }
+            private = true
+        }
+    }
+    if std.sys.Env.arg(start+2u64) is .Some { fail net_error(.InvalidRequest,"Unexpected extra remote option") }
+    (game,private)
+}
+pub fn is_network_command(arg:str)->bool {
+    arg == "--resolve" || arg == "--check-remote" || arg == "--check-remote-range" || arg == "--check-remote-compat" || arg == "--fetch-remote-index" || arg=="--fetch-remote-cache-index" || arg == "--check-remote-cache" || arg == "--export-remote" || arg == "--export-local" || arg == "--source-fit-index" || arg == "--source-fit-local-index" || arg == "--resource-index" || arg == "--resource-local-index" || arg == "--git-refs" || arg == "--source-index"
+}
+pub fn run_cli(mode:str)->u8 needs { std.sys.Env,std.sys.Stdio,std.sys.Fs,std.sys.Process } {
+    try {
+        provide { SystemCurl, SystemDigest } { run_network_cli(mode)? }
+    } catch {
+        NetworkError { message,.. } => { std.sys.Stdio.eprintln(message); 1u8 },
+    }
+}
+pub fn plan_json(p:RemotePlan)->PlanJson {
+    match p {
+        .Stopped { project,reason } => PlanJson {stopped:true,project:project.clone(),version:.None,private_port:false,reason:.Some(reason.clone())},
+        .Ready(ready) => PlanJson {stopped:false,project:ready.project.clone(),version:.Some(ready.version.clone()),private_port:ready.private_port,reason:.None},
+    }
+}
+pub fn checked_json(library: hopper.checker.Library, p:RemotePlan) -> CheckJson
+    needs { Transport } fails { NetworkError } {
+    match p {
+        .Stopped {project,reason} => CheckJson {
+            project:project.clone(),version:.None,license:hopper.checker.license_wire(hopper_metadata.license.check(project.license)),
+            scan:.None,classification:.None,verdict:"cant_port",summary:reason.clone(),private_port:false,
+            sha512_verified:false,port_verified:false,note:"The project license stopped the check before any version or JAR request.",
+        },
+        .Ready(ready) => {
+            let result = scan_remote(library,ready)?
+            check_from_scan(ready,result)
+        },
+    }
+}
+priv fn check_from_scan(ready:ReadyRemote,result:hopper.checker.JarScan)->CheckJson {
+    let v=result.classification.verdict
+    CheckJson {project:ready.project.clone(),version:.Some(ready.version.clone()),
+        license:hopper.checker.license_wire(hopper_metadata.license.check(ready.project.license)),
+        scan:.Some(result.info.clone()),classification:.Some(hopper.checker.classification_wire(result.classification)),
+        verdict:hopper.checker.overall_text(v.overall),summary:v.summary.clone(),private_port:ready.private_port,
+        sha512_verified:true,port_verified:false,
+        note:"The downloaded JAR digest was checked and its code was statically analyzed. No generated port was tested in Minecraft."}
+}
+fn run_network_cli(mode:str)->u8 needs { std.sys.Env,std.sys.Stdio,std.sys.Fs,Transport,ByteDigest } fails { NetworkError } {
+    if mode == "--resolve" {
+        let .Some(target) = std.sys.Env.arg(1u64) else { usage(); return 2u8 }
+        let (game,private) = args_game(2u64)?
+        out(plan_json(resolve(target,game,MAX_FILE,private)?))?
+        return 0u8
+    }
+    if mode == "--export-remote" {
+        let .Some(dir)=std.sys.Env.arg(1u64) else {usage();return 2u8}
+        let .Some(filename)=std.sys.Env.arg(2u64) else {usage();return 2u8}
+        let .Some(root)=std.sys.Env.arg(3u64) else {usage();return 2u8}
+        let .Some(target)=std.sys.Env.arg(4u64) else {usage();return 2u8}
+        let .Some(target_name)=std.sys.Env.arg(5u64) else {usage();return 2u8}
+        let .Some(date)=std.sys.Env.arg(6u64) else {usage();return 2u8}
+        let .Some(game)=std.sys.Env.arg(7u64) else {usage();return 2u8}
+        let target_game=match target_name {"horizon"=>hopper.source.original.Target.Horizon,"sunrise"=>hopper.source.original.Target.Sunrise,_=>fail net_error(.InvalidRequest,"Expected horizon or sunrise")}
+        if !valid_date(date){fail net_error(.InvalidRequest,"Expected a YYYY-MM-DD build date")}
+        let source:Option<SourceFitRequest>=.None
+        if std.sys.Env.arg(8u64) is .Some(spdx){
+            if hopper_metadata.license.check(spdx).verdict is .Stop{fail net_error(.License,"An independently verified source license permitting a public port is required")}
+            let .Some(source_game)=std.sys.Env.arg(9u64) else {usage();return 2u8}
+            source=.Some(SourceFitRequest{verified_source_license:spdx.clone(),target_game:source_game.clone(),max:MAX_FILE})
+        }
+        if std.sys.Env.arg(10u64) is .Some {fail net_error(.InvalidRequest,"Unexpected extra analysis export argument")}
+        let _=export_destination(dir,filename)?
+        let p=resolve(target,if game=="-"{.None}else{.Some(game.clone())},MAX_FILE,false)?
+        let .Ready(ready)=p else {fail net_error(.License,"The mod's license does not allow an analysis export")}
+        let library=try {hopper.checker.load_library(root)?} catch {
+            hopper.checker.LibraryError{path,message}=>fail net_error(.InvalidRequest,"$path: $message"),
+        }
+        out(export_remote(library,ready,ExportRequest{resources:ResourcePolicy{target:target_game,build_date:date},source},dir,filename)?)?
+        return 0u8
+    }
+    if mode == "--export-local" {
+        let .Some(dir)=std.sys.Env.arg(1u64) else {usage();return 2u8}
+        let .Some(filename)=std.sys.Env.arg(2u64) else {usage();return 2u8}
+        let .Some(root)=std.sys.Env.arg(3u64) else {usage();return 2u8}
+        let .Some(jar)=std.sys.Env.arg(4u64) else {usage();return 2u8}
+        let .Some(jar_hash)=std.sys.Env.arg(5u64) else {usage();return 2u8}
+        let .Some(source)=std.sys.Env.arg(6u64) else {usage();return 2u8}
+        let .Some(source_hash)=std.sys.Env.arg(7u64) else {usage();return 2u8}
+        let .Some(capture)=std.sys.Env.arg(8u64) else {usage();return 2u8}
+        let .Some(capture_hash)=std.sys.Env.arg(9u64) else {usage();return 2u8}
+        let .Some(target)=std.sys.Env.arg(10u64) else {usage();return 2u8}
+        let .Some(date)=std.sys.Env.arg(11u64) else {usage();return 2u8}
+        let .Some(game)=std.sys.Env.arg(12u64) else {usage();return 2u8}
+        if std.sys.Env.arg(13u64) is .Some {fail net_error(.InvalidRequest,"Unexpected extra local export argument")}
+        let target_game=match target {"horizon"=>hopper.source.original.Target.Horizon,"sunrise"=>hopper.source.original.Target.Sunrise,_=>fail net_error(.InvalidRequest,"Expected horizon or sunrise")}
+        let library=try {hopper.checker.load_library(root)?} catch {hopper.checker.LibraryError{path,message}=>fail net_error(.InvalidRequest,"$path: $message")}
+        out(export_trusted_local(library,jar,jar_hash,source,source_hash,capture,capture_hash,ResourcePolicy{target:target_game,build_date:date},game,dir,filename)?)?
+        return 0u8
+    }
+    if mode == "--resource-local-index" {
+        let .Some(root)=std.sys.Env.arg(1u64) else {usage();return 2u8}
+        let .Some(jar)=std.sys.Env.arg(2u64) else {usage();return 2u8}
+        let .Some(spdx)=std.sys.Env.arg(3u64) else {usage();return 2u8}
+        let .Some(target)=std.sys.Env.arg(4u64) else {usage();return 2u8}
+        let .Some(date)=std.sys.Env.arg(5u64) else {usage();return 2u8}
+        if hopper_metadata.license.check(spdx).verdict is .Stop{fail net_error(.License,"A private or restricted mod cannot export original resource bytes")}
+        let library=try {hopper.checker.load_library(root)?} catch {
+            hopper.checker.LibraryError{path,message}=>fail net_error(.InvalidRequest,"$path: $message"),
+        }
+        let game=match target {"horizon"=>hopper.source.original.Target.Horizon,"sunrise"=>hopper.source.original.Target.Sunrise,_=>fail net_error(.InvalidRequest,"Expected horizon or sunrise")}
+        let result=local_original_bundle(library,jar,spdx,ResourcePolicy{target:game,build_date:date})?
+        let paths:Vec<ResourcePathJson>=[]
+        let bytes:u64=0
+        if result is .Some(bundle){
+            for e in bundle.entries{paths.push(ResourcePathJson{path:e.path.clone(),size:e.bytes.len()})}
+            bytes=bundle.byte_count
+        }
+        out(ResourceIndexJson{paths,byte_count:bytes,manifest:.None,origin_verified:false})?
+        return 0u8
+    }
+    if mode == "--source-fit-local-index" {
+        let .Some(root)=std.sys.Env.arg(1u64) else{usage();return 2u8}
+        let .Some(path)=std.sys.Env.arg(2u64) else{usage();return 2u8}
+        let .Some(spdx)=std.sys.Env.arg(3u64) else{usage();return 2u8}
+        let .Some(game)=std.sys.Env.arg(4u64) else{usage();return 2u8}
+        if std.sys.Env.arg(5u64) is .Some{fail net_error(.InvalidRequest,"Unexpected extra local source-fit option")}
+        if hopper_metadata.license.check(spdx).verdict is .Stop{fail net_error(.License,"An independently verified source license permitting a public port is required")}
+        let bytes=try{std.sys.Fs.read_regular_bounded_nofollow(path,MAX_FILE)?}catch{_=>fail net_error(.InvalidRequest,"Cannot read a bounded regular local JAR")}
+        let library=try {hopper.checker.load_library(root)?} catch {
+            hopper.checker.LibraryError{path,message}=>fail net_error(.InvalidRequest,"$path: $message"),
+        }
+        let sources=fitted_sources_local(library,bytes.view_of(),SourceFitRequest{target_game:game,verified_source_license:spdx,max:MAX_FILE})?
+        let paths:Vec<str>=[];for f in sources.files{paths.push(f.path.clone())}
+        out(SourceFitJson{source_url:sources.source_url.clone(),ref_value:sources.ref_value.clone(),game:sources.game.clone(),class_count:sources.class_count,paths})?
+        return 0u8
+    }
+    if mode == "--source-fit-index" || mode == "--resource-index" {
+        let .Some(root)=std.sys.Env.arg(1u64) else {usage();return 2u8}
+        let .Some(target)=std.sys.Env.arg(2u64) else {usage();return 2u8}
+        let .Some(option)=std.sys.Env.arg(3u64) else {usage();return 2u8}
+        let .Some(extra)=std.sys.Env.arg(4u64) else {usage();return 2u8}
+        let library=try {hopper.checker.load_library(root)?} catch {
+            hopper.checker.LibraryError {path,message}=>fail net_error(.InvalidRequest,"$path: $message"),
+        }
+        if mode=="--source-fit-index" {
+            if hopper_metadata.license.check(option).verdict is .Stop{fail net_error(.License,"An independently verified source license permitting a public port is required")}
+            let p=resolve(target,.None,MAX_FILE,false)?
+            let .Ready(ready)=p else {fail net_error(.License,"The mod's license does not permit public source selection")}
+            let sources=fitted_sources(library,ready,SourceFitRequest{target_game:extra,verified_source_license:option,max:MAX_FILE})?
+            let paths:Vec<str>=[]
+            for f in sources.files{paths.push(f.path.clone())}
+            out(SourceFitJson{source_url:sources.source_url.clone(),ref_value:sources.ref_value.clone(),game:sources.game.clone(),class_count:sources.class_count,paths})?
+        } else {
+            let target_game=match option {"horizon"=>hopper.source.original.Target.Horizon,"sunrise"=>hopper.source.original.Target.Sunrise,_=>fail net_error(.InvalidRequest,"Expected horizon or sunrise")}
+            let p=resolve(target,std.sys.Env.arg(5u64),MAX_FILE,false)?
+            let .Ready(ready)=p else {fail net_error(.License,"The mod's license does not permit public resource extraction")}
+            let resources=original_bundle(library,ready,ResourcePolicy{target:target_game,build_date:extra})?
+            let paths:Vec<ResourcePathJson>=[]
+            let manifest:Option<str>=.None
+            let bytes:u64=0
+            if resources is .Some(bundle){
+                for e in bundle.entries{paths.push(ResourcePathJson{path:e.path.clone(),size:e.bytes.len()})}
+                manifest=bundle.manifest.clone()
+                bytes=bundle.byte_count
+            }
+            out(ResourceIndexJson{paths,byte_count:bytes,manifest,origin_verified:true})?
+        }
+        return 0u8
+    }
+    if mode == "--check-remote-cache" || mode=="--fetch-remote-cache-index" {
+        let .Some(dir)=std.sys.Env.arg(1u64) else {usage();return 2u8}
+        let .Some(root)=std.sys.Env.arg(2u64) else {usage();return 2u8}
+        let .Some(target)=std.sys.Env.arg(3u64) else {usage();return 2u8}
+        let (game,private)=args_game(4u64)?
+        let p=resolve(target,game,MAX_FILE,private)?
+        let library=if p is .Stopped {hopper.checker.Library.new([])} else {
+            try {hopper.checker.load_library(root)?} catch {
+                hopper.checker.LibraryError {path,message}=>fail net_error(.InvalidRequest,"$path: $message"),
+            }
+        }
+        let policy=CachePolicy{directory:dir,capacity:DEFAULT_CACHE_CAP}
+        if mode=="--fetch-remote-cache-index"{
+            let result=if p is .Ready(ready){download_once(library,ready,policy)?}else{fetch_cached_plan(library,p,policy,true)?}
+            out(FetchedCacheIndex{fetched:FetchedIndex.of(result.fetched),cache:result.cache.clone()})?
+        }else{out(checked_cached(library,p,policy)?)?}
+        return 0u8
+    }
+    if mode == "--check-remote" || mode == "--check-remote-compat" || mode == "--check-remote-range" || mode=="--fetch-remote-index" {
+        let .Some(root) = std.sys.Env.arg(1u64) else { usage(); return 2u8 }
+        let .Some(target) = std.sys.Env.arg(2u64) else { usage(); return 2u8 }
+        let (game,private) = args_game(3u64)?
+        let p = resolve(target,game,MAX_FILE,private)?
+        // A license refusal must not open the library or retrieve the file.
+        let library = if p is .Stopped { hopper.checker.Library.new([]) } else {
+            try { hopper.checker.load_library(root)? } catch {
+                hopper.checker.LibraryError { path,message } => fail net_error(.InvalidRequest,"$path: $message"),
+            }
+        }
+        if mode=="--fetch-remote-index"{out(FetchedIndex.of(fetch_range_plan(library,p,true)?))?}
+        else if mode == "--check-remote-range" {out(checked_ranged(library,p)?)?}
+        else if mode == "--check-remote-compat" {out(checked_compat(library,p)?)?}
+        else {out(checked_json(library,p)?)?}
+        return 0u8
+    }
+    let .Some(target) = std.sys.Env.arg(1u64) else { usage(); return 2u8 }
+    let .Some(source_license) = std.sys.Env.arg(2u64) else { usage(); return 2u8 }
+    // The asserted repository license is distinct from the Modrinth project license.
+    // Refuse before network I/O if this asserted license does not permit source reading.
+    if hopper_metadata.license.check(source_license).verdict is .Stop {
+        fail net_error(.License,"An independently verified source license permitting a public port is required")
+    }
+    if mode == "--git-refs" && std.sys.Env.arg(3u64) is .Some {
+        fail net_error(.InvalidRequest,"Unexpected extra Git refs argument")
+    }
+    let p = resolve(target,.None,MAX_FILE,false)?
+    let .Ready(ready) = p else { fail net_error(.License,"The Modrinth license does not allow a public source port") }
+    if mode == "--git-refs" {
+        out(github_refs(ready,source_license)?)?
+        return 0u8
+    }
+    if mode != "--source-index" { usage(); return 2u8 }
+    let .Some(loader_arg) = std.sys.Env.arg(3u64) else { usage(); return 2u8 }
+    let loader = match loader_arg {
+        "fabric" => hopper_metadata.meta.Loader.Fabric,
+        "neoforge" => hopper_metadata.meta.Loader.NeoForge,
+        _ => fail net_error(.InvalidRequest,"Expected fabric or neoforge"),
+    }
+    let ref_value: Option<hopper.modrinth.Ref> = .None
+    if std.sys.Env.arg(4u64) is .Some(kind) {
+        if kind != "branch" && kind != "tag" { fail net_error(.InvalidRequest,"Expected branch or tag") }
+        let .Some(name) = std.sys.Env.arg(5u64) else { usage(); return 2u8 }
+        ref_value = .Some(hopper.modrinth.Ref { name,tag:kind=="tag" })
+    }
+    if std.sys.Env.arg(6u64) is .Some { fail net_error(.InvalidRequest,"Unexpected extra source index argument") }
+    let files = source_files(ready,SourceSelection { ref_value,loader,verified_source_license:source_license,max:MAX_FILE })?
+    let paths: Vec<str> = []
+    for file in files { paths.push(file.path.clone()) }
+    // The CLI reports paths only, never a repository's complete source body.
+    out(paths)?
+    0u8
+}
+@derive(std.Json)
+pub struct FetchedCacheIndex {fetched:FetchedIndex,cache:str}
+
+
+@derive(std.Json)
+pub struct SourceFitJson {source_url:str,ref_value:Option<hopper.modrinth.Ref>,game:str,class_count:u64,paths:Vec<str>}
+@derive(std.Json)
+pub struct ResourcePathJson {path:str,size:u64}
+@derive(std.Json)
+pub struct ResourceIndexJson {paths:Vec<ResourcePathJson>,byte_count:u64,manifest:Option<str>,origin_verified:bool}

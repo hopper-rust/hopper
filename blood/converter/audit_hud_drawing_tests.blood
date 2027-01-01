@@ -1,0 +1,83 @@
+namespace converter
+
+priv fn drawing_fixture(body:str,extra:str="")->str{
+    ct_cat([r#"import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+class Main implements ClientModInitializer {
+ private static final Minecraft MC = Minecraft.getInstance();
+ static class Panel {
+    static void draw(GuiGraphicsExtractor g, Font font, int x) { g.fill(x, 0, x + 5, 9, -1); g.text(font, "a", x, 0, -1); }
+    static int size(Font font, String text) { return text.length() * 6; }
+ }
+ "#,extra.clone(),r#"
+ public void onInitializeClient() { HudElementRegistry.addLast(Identifier.parse("a:b"), (graphics, delta) -> { "#,body.clone()," }); } }"])
+}
+priv fn draw_hook(c:Converted)->str{
+    let blocks=c.hooks.get_cloned("render_gui_post")??[]
+    if blocks.len()!=1{return ""}
+    std.text.join(blocks[0].lines,"\n")
+}
+test "audit HUD owned nested static Graphics Font class and direct Text effects"{
+    let src=drawing_fixture(r#"Panel.draw(graphics, MC.font, 3); graphics.text(MC.font, Component.literal("x"), 1, 2, -1);"#)
+    let c=convert([JavaFile{path:"Test.java",text:src.clone()}])
+    assert c.classes.draws&&c.classes.methods==2u64&&c.classes.statements==3u64&&c.classes.files.len()==1u64
+    let (_,cls)=c.classes.files[0]
+    assert cls.contains("pub fn draw(g: &mut super::Graphics<'_>, font: super::Font, x: i32)")
+    assert cls.contains("g.fill(x, 0, i32::wrapping_add(x, 5), 9, -1)")
+    assert cls.contains("g.text(mod_api::Text::literal(\"a\"), x, 0, -1, true)")
+    assert cls.contains("text.encode_utf16().count() as i32")
+    assert c.converted==2u64&&c.statements==2u64
+    let hook=draw_hook(c)
+    assert hook.contains("classes::test::Panel::draw(graphics, classes::Font, 3)")
+    assert hook.contains("graphics.text(mod_api::Text::literal(\"x\"), 1, 2, -1, true)")
+    assert !hook.contains("TODO")&&!c.sunrise.contains("render_gui_post")
+}
+test "audit HUD balanced pose stack and local width conditions"{
+    let a=convert([JavaFile{path:"Test.java",text:drawing_fixture("graphics.pose().pushMatrix(); graphics.pose().scale(2, 2); int x = 5; graphics.centeredText(MC.font, \"a\", x, 2, -1); graphics.pose().popMatrix();")}])
+    assert a.converted==5u64&&a.statements==5u64
+    let first=draw_hook(a)
+    assert first.contains("graphics.push();")&&first.contains("graphics.scale(2.0, 2.0);")&&first.contains("let x: i32 = 5;")&&first.contains("graphics.centered_text(mod_api::Text::literal(\"a\"), x, 2, -1);")&&first.contains("graphics.pop();")
+    let b=convert([JavaFile{path:"Test.java",text:drawing_fixture("int w = MC.font.width(\"abc\"); if (w > 5) { Panel.draw(graphics, MC.font, w); }")}])
+    assert b.converted==3u64&&b.statements==3u64
+    let second=draw_hook(b)
+    assert second.contains("let w: i32 = {")&&second.contains("graphics.width(&mod_api::Text::literal(\"abc\"))")&&second.contains("if w > 5 {")&&second.contains("classes::test::Panel::draw(graphics, classes::Font, w);")
+}
+test "audit HUD shared unknown effects and incomplete pose remain inert"{
+    for body in [
+        "graphics.pose().pushMatrix(); graphics.pose().scale(2, 2); other.run(); graphics.pose().popMatrix();",
+        "graphics.pose().pushMatrix(); graphics.text(MC.font, \"x\", 1, 2, -1);",
+        "graphics.pose().popMatrix(); graphics.text(MC.font, \"x\", 1, 2, -1);",
+        "int width = graphics.guiWidth(); int left = width / 2 - this.unknown(); Panel.draw(graphics, MC.font, 3);",
+        "unknown(graphics); graphics.text(MC.font, \"x\", 1, 2, -1);",
+        "Panel.draw(graphics, other.font, 3); graphics.text(MC.font, \"x\", 1, 2, -1);",
+        "Panel.draw(graphics, MC.font, unknown()); graphics.text(MC.font, \"x\", 1, 2, -1);",
+        "Panel.draw(graphics, MC.font, 3); graphics = other; graphics.text(MC.font, \"x\", 1, 2, -1);"
+    ]{
+        let c=convert([JavaFile{path:"Test.java",text:drawing_fixture(body)}])
+        assert c.converted==0u64
+        assert !draw_hook(c).contains("classes::Graphics")
+    }
+}
+test "audit HUD type ownership and class collision stay inert" {
+    let src=drawing_fixture("Panel.draw(graphics, MC.font, 3);")
+    let variants:Vec<str>=[
+        src.replace("import net.minecraft.client.gui.Font;", "import other.Font;"),
+        src.replace("import net.minecraft.resources.Identifier;", "import other.Identifier;"),
+        src.replace("static class Panel {", "class Panel {"),
+        src.replace("static class Panel {", "static class Panel { static int outside = 0;"),
+        src.replace("g.fill(x, 0, x + 5, 9, -1);", "unknown(g);"),
+        src.replace("static int size(Font font, String text)", "static int draw(Font font, String text)")
+    ]
+    for variant in variants{
+        let c=convert([JavaFile{path:"Test.java",text:variant.clone()}])
+        assert c.converted==0u64&&!draw_hook(c).contains("classes::Graphics")
+    }
+    let other=convert([JavaFile{path:"Test.java",text:src},JavaFile{path:"Other.java",text:"class Other { static void bad(){ Main.Panel.draw(unknown, font, 1); } }"}])
+    assert other.converted==0u64
+    assert !draw_hook(other).contains("classes::Graphics")
+}

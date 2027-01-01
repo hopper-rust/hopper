@@ -1,0 +1,34 @@
+namespace hopper.cli
+
+test "published native port local identity binds full SHA512 and exact size" {
+    let d="ab".repeat(64u64)
+    let v=std.json.Value.parse("{\"files\":[{\"size\":7,\"hashes\":{\"sha512\":\"$d\"}}]}")?
+    assert publication_describes_bytes(v,d,7u64)
+    assert !publication_describes_bytes(v,d,8u64)
+    assert !publication_describes_bytes(v,"cd".repeat(64u64),7u64)
+    assert !publication_describes_bytes(std.json.Value.parse("{}")?,d,7u64)
+}
+test "published native port generator view omits raw empty directory only" {
+    let z=zip.Archive.new()
+    z.put("fabric.mod.json","{}",.Deflated)?
+    z.put("assets/demo/textures/",[],.Stored)?
+    z.put("assets/demo/lang/en_us.json","{\"hello\":\"world\"}",.Deflated)?
+    let data=z.to_bytes()
+    let clean=zip.Archive.from_bytes(published_generator_view(data)?)?
+    assert clean.find("assets/demo/textures/") is .None
+    let .Some(old)=z.find("assets/demo/lang/en_us.json") else{assert false;return}
+    let .Some(new)=clean.find("assets/demo/lang/en_us.json") else{assert false;return}
+    assert z.entries()[old].raw_compressed==clean.entries()[new].raw_compressed
+    assert z.entries()[old].crc32==clean.entries()[new].crc32
+    assert published_generator_view(clean.to_bytes())?==clean.to_bytes()
+}
+test "published native port exact independently computed external manifest suffix" {
+    let p=fixture_project_pin();let digest="a".repeat(128u64)
+    let plain="id = \"test_mod\"\nlicense = \"MIT\"\n[native]\ngame = \"${p.game}\"\nhorizon = \"${p.commit}\"\nmixins = \"${p.mixins}\"\n"
+    let external="\n[[jar]]\nid = \"test_mod\"\nversion = \"1.0\"\nsha512 = \"$digest\"\n"
+    assert local_project_manifest_ok("$plain$external","test_mod",p,"MIT",false,.Some(external.clone()))
+    assert !local_project_manifest_ok(plain,"test_mod",p,"MIT",false,.Some(external.clone()))
+    assert !local_project_manifest_ok("$plain$external","test_mod",p,"MIT",false)
+    assert !local_project_manifest_ok("$plain$external".replace(digest,"b".repeat(128u64)),"test_mod",p,"MIT",false,.Some(external.clone()))
+    assert !local_project_manifest_ok("$plain${external}take = [\"assets/other\"]\n","test_mod",p,"MIT",false,.Some(external.clone()))
+}

@@ -1,0 +1,71 @@
+namespace converter
+
+test "Imported ARGB scalar class writer handles typed overloads and nested expressions"{
+    let files:Vec<JavaFile>=[
+        JavaFile{path:"Demo.java",text:"import net.minecraft.util.ARGB; class Demo{ static int f(int a,int c){return ARGB.red(ARGB.color(a,c)+1)/2;} static int g(float a){return ARGB.white(a/2.0f);} static int h(short r,byte g){return ARGB.color(r,g,0);} }"},
+        JavaFile{path:"Witness.java",text:"class Witness {static int twice(int n){return n*2;}}"}]
+    let result=convert(files).classes
+    assert result.methods==4&&result.left==0
+    let code=dict_code_for_static_test(result,"demo")
+    assert code.contains(">> 16")&&code.contains("0xFFFFFF")&&code.contains("f32::floor")&&code.contains("r as i32")
+}
+priv fn dict_code_for_static_test(c:Classes,name:str)->str{
+    for (module,code) in c.files{if module==name{return code.clone()}}
+    ""
+}
+test "Literal static String format works in dependent portable classes"{
+    let files:Vec<JavaFile>=[
+        JavaFile{path:"Demo.java",text:r#"class Demo{public static String f(String s,int n,boolean ready){return String.format("{%s}: %d/%03d, %s%%",s,n,n,ready);} }"#},
+        JavaFile{path:"Witness.java",text:r#"class Witness{static String f(String s,int n){return Demo.f(s,n,true).trim();}}"#}]
+    let result=convert(files).classes
+    assert result.methods==2&&result.left==0
+    let code=dict_code_for_static_test(result,"demo")
+    assert code.contains("format!(\"{{{}}}: {}/{:03}, {}%\", s, n, n, ready)")
+    assert dict_code_for_static_test(result,"witness").contains("Demo::f(")
+}
+test "Static class provider guards fake imports, shadow declarations and wildcard ambiguity"{
+    let cases:Vec<str>=[
+        "import other.ARGB; class Demo{static int f(int x){return ARGB.red(x);}static int safe(int x){return x+1;}}",
+        "class Demo{static int f(int x){return ARGB.red(x);}static int safe(int x){return x+1;}}",
+        "import other.ARGB; import net.minecraft.util.ARGB; class Demo{static int f(int x){return ARGB.red(x);}static int safe(int x){return x+1;}}",
+        "import net.minecraft.util.ARGB; class Demo{static int ARGB;static int f(int x){return ARGB.red(x);}static int safe(int x){return x+1;}}",
+        "import net.minecraft.util.ARGB; class Demo{static Holder<Integer> ARGB;static int f(int x){return ARGB.red(x);}static int safe(int x){return x+1;}}",
+        "import net.minecraft.util.ARGB; class Demo{static Object[] ARGB;static int f(int x){return ARGB.red(x);}static int safe(int x){return x+1;}}",
+        "class Demo{static Holder<Integer> String;static boolean f(int x){return String.format(\"%d\",x).isEmpty();}static int safe(int x){return x+1;}}",
+        "import net.minecraft.util.ARGB; class Demo{static Object first, ARGB;static int f(int x){return ARGB.red(x);}static int safe(int x){return x+1;}}",
+        "import other.String; class Demo{static boolean f(int x){return String.format(\"%d\",x).isEmpty();}static int safe(int x){return x+1;}}",
+        "import other.*; class Demo{static boolean f(int x){return String.format(\"%d\",x).isEmpty();}static int safe(int x){return x+1;}}",
+        "import static other.Outer.*; class Demo{static boolean f(int x){return String.format(\"%d\",x).isEmpty();}static int safe(int x){return x+1;}}"
+    ]
+    for source in cases{
+        let c=convert([JavaFile{path:"Demo.java",text:source.clone()},JavaFile{path:"Witness.java",text:"class Witness {}"}]).classes
+        let code=dict_code_for_static_test(c,"demo")
+        assert code.contains("pub fn safe(")&&!code.contains("pub fn f(")
+    }
+    for extra in ["class String extends Unknown { }", "interface ARGB { }"]{
+        let c=convert([JavaFile{path:"Demo.java",text:"import net.minecraft.util.ARGB;class Demo{ static boolean f(int x){return String.format(\"%d\",x).isEmpty()||ARGB.red(x)==1;} static int safe(int x){return x+1;} }"},JavaFile{path:"Witness.java",text:extra.clone()}]).classes
+        assert !dict_code_for_static_test(c,"demo").contains("pub fn f(")
+    }
+}
+test "Literal class format refuses dynamic format, nullable arguments and malformed conversions"{
+    let source=r#"class Demo{
+        static String dynamic(String s){return String.format(s,1);}
+        static String decimal(double d){return String.format("%.1f",d);}
+        static String locale(){return String.format(Locale.ROOT,"%d",1);}
+        static String malformed(int n){return String.format("%00d",n);}
+        static String wrong(int n){return String.format("%s %s",n);}
+        static String extra(int n){return String.format("%s",n,n);}
+        static String nullable(String s){if(s==null)return "";return String.format("%s",s);}
+        static String nullValue(){return String.format("%s",null);}
+        static int safe(int x){return x+1;}
+    }"#
+    let c=convert([JavaFile{path:"Demo.java",text:source},JavaFile{path:"Witness.java",text:"class Witness{}"}]).classes
+    assert c.methods==1&&c.left>=8
+    let code=dict_code_for_static_test(c,"demo")
+    assert code.contains("pub fn safe(")&&!code.contains("format!(")
+}
+test "Extended static class rules participate in previous native choice guard"{
+    let a:Vec<JavaFile>=[JavaFile{path:"Demo.java",text:"import net.minecraft.util.ARGB; class Demo{static int f(int x){return ARGB.red(x);}}"}]
+    let b:Vec<JavaFile>=[JavaFile{path:"Demo.java",text:"class Demo{static String f(int x){return String.format(\"%d\",x);}}"}]
+    assert class_needs_extended_values(a)&&class_needs_extended_values(b)
+}

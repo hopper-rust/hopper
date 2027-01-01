@@ -1,0 +1,175 @@
+namespace converter
+
+// Java enhanced for over an array reads one element at each index, not a
+// snapshot of all values and not a borrow held across body mutation.
+priv struct LiveCollectionLoop {element:str,java:str,kind:str,body:Range,at:u64}
+priv fn owned_live_header(ts:Vec<Token>,a:u64,b:u64)->Option<LiveCollectionLoop>{
+    if b<=a+7u64||t(ts,a)!="for"||t(ts,a+1u64)!="("||t(ts,a+4u64)!=":"||!ident(t(ts,a+3u64))||!ident(t(ts,a+5u64)){return .None}
+    let close=ts[a+1u64].pair
+    if close!=a+6u64||close+1u64>=b{return .None}
+    let kind=match t(ts,a+2u64){"int"=>"int_array","String"=>"string_list",_=>""}
+    if kind==""{return .None}
+    .Some(LiveCollectionLoop{element:t(ts,a+3u64),java:t(ts,a+5u64),kind,body:flow_body_range(ts,close+1u64,b),at:a})
+}
+// Closed integer RHS: element copy, decimal int, same owned array constant
+// index, or bounded +,-,* expressions. Rendering uses the existing typed
+// wrapping arithmetic path, never a Rust unchecked arithmetic guess.
+priv fn live_array_rhs_shape(ts:Vec<Token>,r:Range,f:CollectionLocal,element:str,depth:u64)->bool{
+    if depth>12u64||r.a>=r.b||r.b-r.a>64u64{return false}
+    if decimal_integer(ts,r) is .Some(n){return n.kind=="int"}
+    if r.b==r.a+1u64{return t(ts,r.a)==element}
+    if r.b==r.a+4u64&&t(ts,r.a)==f.java&&array_index(ts,r.a,f) is .Some(_){return true}
+    if t(ts,r.a)=="("&&ts[r.a].pair==r.b-1u64{return live_array_rhs_shape(ts,Range{a:r.a+1u64,b:r.b-1u64},f,element,depth+1u64)}
+    let i=r.a+1u64
+    while i+1u64<r.b{
+        let prior=t(ts,i-1u64);let v=t(ts,i)
+        if v=="("||v=="["{i=ts[i].pair+1u64;continue}
+        if (v=="+"||v=="-"||v=="*")&&prior!="+"&&prior!="-"&&prior!="*"&&prior!="("{
+            if live_array_rhs_shape(ts,Range{a:r.a,b:i},f,element,depth+1u64)&&live_array_rhs_shape(ts,Range{a:i+1u64,b:r.b},f,element,depth+1u64){return true}
+        }
+        i+=1u64
+    }
+    false
+}
+// Within the array span, owner references are allowed only in a complete
+// immediate assignment to a proven in-bounds slot (including checked
+// same-array reads on its RHS). No owner passed, captured or rebound.
+priv fn live_array_body_mutation(ts:Vec<Token>,span:LiveCollectionLoop,f:CollectionLocal)->Option<bool>{
+    if span.body.b-span.body.a>512u64||span.element==f.java{return .None}
+    let changed=false;let at=span.body.a
+    while at<span.body.b{
+        let end=stmt_end(ts,at,span.body.b,0u64)
+        if end<=at||end>span.body.b{return .None}
+        let refs=false
+        for i in at..end{if t(ts,i)==f.java{refs=true}}
+        if refs{
+            if t(ts,at)!=f.java||end<=at+6u64||array_index(ts,at,f) is .None||t(ts,at+4u64)!="="||t(ts,end-1u64)!=";"||
+                !live_array_rhs_shape(ts,Range{a:at+5u64,b:end-1u64},f,span.element,0u64){return .None}
+            changed=true
+        }
+        at=end
+    }
+    .Some(changed)
+}
+// The list is exactly an owned ArrayList with bounded literal additions.
+// set is nonstructural; Java's enhanced iterator fetches the current value
+// later at that index. A fixed index is admitted only against the actual
+// direct additions preceding this loop, never all later additions.
+priv fn live_list_length_before(ts:Vec<Token>,limit:u64,f:CollectionLocal)->Option<u64>{
+    let at=f.decl.b+1u64;let count=0u64
+    while at<limit{
+        let end=stmt_end(ts,at,limit,0u64)
+        if end<=at||end>limit{return .None}
+        if t(ts,at)==f.java&&end==at+7u64&&compact(ts,at+1u64,at+4u64)==".add("&&t(ts,at+5u64)==")"&&t(ts,at+6u64)==";"{
+            if literal(ts,Range{a:at+4u64,b:at+5u64}) is .None{return .None}
+            count+=1u64
+        }
+        at=end
+    }
+    .Some(count)
+}
+priv fn live_list_set_args(ts:Vec<Token>,a:u64,b:u64,f:CollectionLocal,length:u64)->Option<(str,Range)>{
+    if b<=a+6u64||t(ts,a)!=f.java||compact(ts,a+1u64,a+4u64)!=".set("||ts[a+3u64].pair!=b-1u64{return .None}
+    let args=split_args(ts,a+4u64,b-1u64)
+    if args.len()!=2u64{return .None}
+    let n=decimal_integer(ts,args[0])?
+    if n.kind!="int"||n.value<0i64||n.value.to_u64()>=length{return .None}
+    .Some((n.text.clone(),args[1]))
+}
+priv fn live_list_body_mutation(ts:Vec<Token>,span:LiveCollectionLoop,f:CollectionLocal)->Option<bool>{
+    if span.body.b-span.body.a>512u64||span.element==f.java{return .None}
+    let length=live_list_length_before(ts,span.at,f)?
+    let at=span.body.a;let changed=false
+    while at<span.body.b{
+        let end=stmt_end(ts,at,span.body.b,0u64)
+        if end<=at||end>span.body.b{return .None}
+        let references=false
+        for i in at..end{if t(ts,i)==f.java{references=true}}
+        if references{
+            if t(ts,end-1u64)!=";"{return .None}
+            let (_,value)=live_list_set_args(ts,at,end-1u64,f,length)?
+            if literal(ts,value) is .None&&!(value.b==value.a+1u64&&t(ts,value.a)==span.element){return .None}
+            changed=true
+        }
+        at=end
+    }
+    .Some(changed)
+}
+priv fn live_list_set_stmt(ts:Vec<Token>,a:u64,b:u64,f:CollectionLocal,ctx:Context)->Option<str>{
+    if f.kind!="string_list"||ctx.loop_depth==0u64||!f.mutable_value{return .None}
+    // This branch is reached only for a collection whose every occurrence
+    // passed owned_live_ranges. Revalidate its closed setter and type; that
+    // proof's length is stricter than this conservative total-add bound.
+    let (index,value)=live_list_set_args(ts,a,b,f,f.length)?
+    if literal(ts,value) is .Some(s){return .Some("${f.rust}[$index] = $s.to_string();")}
+    let local=hlocal(ts,value,ctx)?
+    if local.kind!="String"||!local.owned{return .None}
+    .Some("${f.rust}[$index] = ${local.rust}.clone();")
+}
+priv fn owned_live_ranges(ts:Vec<Token>,start:u64,limit:u64,f:CollectionLocal)->Vec<LiveCollectionLoop>{
+    let loops:Vec<LiveCollectionLoop>=[]
+    let at=start
+    while at<limit{
+        let end=stmt_end(ts,at,limit,0u64)
+        if end<=at{break}
+        if owned_live_header(ts,at,end) is .Some(span)&&span.java==f.java&&span.kind==f.kind{
+            if ((f.kind=="int_array"&&live_array_body_mutation(ts,span,f)==.Some(true))||(f.kind=="string_list"&&live_list_body_mutation(ts,span,f)==.Some(true)))&&loops.len()<16u64{loops.push(span.clone())}
+        }
+        at=end
+    }
+    loops
+}
+priv fn owned_live_index_name(ts:Vec<Token>,a:u64,ctx:Context)->Option<str>{
+    // Never shadow a source spelling (even a different Java spelling which
+    // maps to the same Rust name), or any known binding in the scope.
+    let base="_hopper_array_index_$a";let name=base.clone()
+    for _ in 0u64..16u64{
+        let hit=false
+        for token in ts{if ident(token.text)&&variable(token.text)==name{hit=true;break}}
+        if !hit&&flow_name_free(ctx,name,name){
+            for local in ctx.hook_locals{if local.rust==name{hit=true}}
+            if !hit{return .Some(name.clone())}
+        }
+        name.push("_")
+    }
+    .None
+}
+priv fn owned_live_collection_for(s:str,ts:Vec<Token>,a:u64,b:u64,ctx:Context,depth:u64,tail:bool)->Option<Output>{
+    let span=owned_live_header(ts,a,b)?
+    let name=span.element;let rust=variable(name);let r=span.body
+    if !flow_name_free(ctx,name,rust)||flow_name_changed(ts,r.a,r.b,name){return .None}
+    for local in ctx.hook_locals{if local.java==name||local.rust==rust{return .None}}
+    let collection=span.java
+    for f in ctx.collections{
+        if f.java!=collection||f.kind!=span.kind||f.decl.b>=a{continue}
+        let live=false
+        if f.kind=="int_array"{
+            live=live_array_body_mutation(ts,span,f)?
+            if live&&!f.mutable_value{return .None}
+        }else{
+            // set does not change ArrayList modCount; structural writes
+            // (add, remove) and all other owner references remain refused.
+            live=live_list_body_mutation(ts,span,f)?
+            if live&&!f.mutable_value{return .None}
+        }
+        // Additional outer arithmetic must pass the existing fixed bound
+        // proof (list additions outside loops give a conservative length).
+        if !flow_safe_updates(ts,a,r,ctx,.Some(f.length),""){return .None}
+        let scope=if f.kind=="int_array"{loop_scope(ctx,name,rust)}else{loop_scope(ctx,"","")}
+        if f.kind=="string_list"{
+            scope.hook_locals.push(HookLocal{java:name.clone(),rust:rust.clone(),kind:"String",owned:true,whole:.None,at:a+3u64,read_again:true})
+        }
+        let inside=statement(s,ts,ts[a+1u64].pair+1u64,b,scope,depth+1u64,tail)
+        if inside.seen!=inside.done||inside.unsafe_flow{return .None}
+        let out=Output{seen:1u64,done:1u64}
+        if live{
+            let index=owned_live_index_name(ts,a,scope)?
+            out.lines.push("for $index in 0..${f.rust}.len() {")
+            out.lines.push(if f.kind=="int_array"{"    let $rust = ${f.rust}[$index];"}else{"    let $rust = ${f.rust}[$index].clone();"})
+        }else if f.kind=="int_array"{out.lines.push("for $rust in ${f.rust}.iter().copied() {")}
+        else{out.lines.push("for $rust in ${f.rust}.iter().cloned() {")}
+        append_lines(mut out,inside,"    ");out.lines.push("}")
+        return .Some(out)
+    }
+    .None
+}

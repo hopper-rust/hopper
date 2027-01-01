@@ -1,0 +1,331 @@
+namespace semantic
+
+// A standalone supplied class, all of whose admitted field uses are resolved
+// graph identities. The writer never clones or substitutes an escaping Java
+// list/array reference; only scalar snapshots and proved element projections
+// can leave a retained field. Initializers must be independent literals/fresh
+// empty collections. No external code is executed to infer field shape.
+pub struct StatefulClassEmission{pub module:str,pub code:str,pub methods:u64,pub statements:u64,pub keeps:bool}
+priv struct StatefulMethodProof{id:u64,used:Vec<u64>}
+priv struct StatefulClassProof{emission:StatefulClassEmission,info:java_ast.CWClass,name:str,methods:Vec<StatefulMethodProof>,body:str,owner:u64}
+priv struct StatefulTarget{owner:u64,name:str,info:java_ast.CWClass}
+priv struct StatefulClassPlan{class:ClassInfo,fields:Vec<StatefulLayout>,info:java_ast.CWClass,module:str,name:str,keeps:bool}
+priv struct StatefulLayout{
+    field:FieldInfo,mode:str,ty:java_ast.CWType,path:str,definition:str,length:u64=0
+}
+priv fn s_layout(fields:Vec<StatefulLayout>,id:u64)->Option<StatefulLayout>{
+    for f in fields{if f.field.id==id{return .Some(f.clone())}}
+    .None
+}
+priv fn s_member_ident(s:str)->bool{
+    if s==""||s=="_"{return false}
+    for i in 0..s.len(){let b=s.byte(i);if !(b>='a'&&b<='z'||b>='A'&&b<='Z'||b=='_'||i>0&&b>='0'&&b<='9'){return false}}
+    true
+}
+priv fn s_scalar_type(t:TypeInfo)->Option<java_ast.CWType>{
+    if !t.primitive||t.dimensions!=0||t.class_id is .Some(_){return .None}
+    if t.canonical=="int"{return .Some(java_ast.cw_int())}
+    if t.canonical=="boolean"{return .Some(java_ast.cw_bool())}
+    .None
+}
+priv fn s_literal(g:SemanticGraph,r:Ref,kind:str)->Option<str>{
+    if kind=="int"{return .Some("${i32_literal(g,r,0u64)?}")}
+    if kind=="boolean"&&one_of(["true","false"],ast_kind(g.files,r)){return .Some(ast_text(g.files,r))}
+    .None
+}
+priv fn s_kept(f:FieldInfo,ty:java_ast.CWType,name:str,init:str,mode:str,length:u64=0)->StatefulLayout{
+    let rust=ty.desc.rust
+    StatefulLayout{field:f.clone(),mode:mode.clone(),ty:ty.clone(),path:"Self::$name()",length,
+        definition:"pub fn $name() -> &'static super::Kept<$rust> {\n    static KEPT: super::Kept<$rust> = super::Kept::new(|| $init);\n    &KEPT\n}"}
+}
+priv fn s_array_values(g:SemanticGraph,f:FieldInfo)->Option<Vec<str>>{
+    let init=f.initializer?
+    let item=if ast_kind(g.files,init)=="array_creation_expression"{
+        if named(g,init,"type")!=f.ty.canonical{return .None}
+        ast_field(g.files,init,"value")?
+    }else{init}
+    if ast_kind(g.files,item)!="array_initializer"{return .None}
+    let values:Vec<str>=[]
+    for e in ast_named(g.files,item){
+        if values.len()>=4096u64{return .None}
+        values.push(s_literal(g,e,f.ty.canonical)?)
+    }
+    .Some(values)
+}
+// The lexical generic shape alone is insufficient: a same-spelled
+// imported/user Integer or an incompatible explicit constructor argument
+// would not be the standard boxed Java primitive.
+priv fn s_integer_generic(g:SemanticGraph,r:Ref,owner:u64,diamond:bool)->bool{
+    if ast_kind(g.files,r)!="generic_type"{return false}
+    for child in ast_named(g.files,r){
+        if ast_kind(g.files,child)!="type_arguments"{continue}
+        let arguments=ast_named(g.files,child)
+        if arguments.len()==0{return diamond}
+        if arguments.len()!=1{return false}
+        let ty=resolve_type(g,r.file,.Some(owner),ast_text(g.files,arguments[0]))
+        return ty.class_id is .None&&ty.dimensions==0&&ty.canonical=="java.lang.Integer"
+    }
+    false
+}
+priv fn s_field(g:SemanticGraph,c:ClassInfo,f:FieldInfo,uses:Vec<FieldUse>)->Option<StatefulLayout>{
+    if f.owner!=c.id||!f.modifiers.contains("static")||f.modifiers.contains("volatile")||f.modifiers.contains("transient")||f.annotations.len()!=0{return .None}
+    let final_=f.modifiers.contains("final")
+    let private_=f.modifiers.contains("private")
+    let name=java_ast.class_variable(f.name)
+    if !s_member_ident(name){return .None}
+    if s_scalar_type(f.ty) is .Some(t){
+        let init=if f.initializer is .Some(r){s_literal(g,r,f.ty.canonical)?}else{t.desc.zero?}
+        if final_{
+            let rust=java_ast.class_shout(f.name)
+            if f.initializer is .None||!s_member_ident(rust){return .None}
+            return .Some(StatefulLayout{field:f.clone(),mode:"constant",ty:t.clone(),path:"Self::$rust",
+                definition:"pub const $rust: ${t.desc.rust} = $init;"})
+        }
+        return .Some(s_kept(f,t,name,init,"scalar"))
+    }
+    if f.ty.class_id is .None&&f.ty.dimensions==0&&f.ty.canonical=="java.lang.String"&&!final_{
+        if f.initializer is .Some(r)&&ast_kind(g.files,r)!="null_literal"{return .None}
+        return .Some(s_kept(f,java_ast.cw_maybe(java_ast.cw_str()),name,"None","nullable"))
+    }
+    if f.ty.dimensions==1&&f.ty.primitive&&one_of(["int","boolean"],f.ty.canonical)&&final_{
+        // Do not silently freeze a public array reference. A non-private,
+        // package-local array is admissible only in this package-local class
+        // and single-source graph with no escaped reference.
+        if !private_&&(c.modifiers.contains("public")||f.modifiers.contains("public")||f.modifiers.contains("protected")){return .None}
+        let item=if f.ty.canonical=="int"{java_ast.cw_int()}else{java_ast.cw_bool()}
+        let t=java_ast.cw_container("Array",item)?
+        let values=s_array_values(g,f)?
+        let mutating=false
+        for use in uses{if use.field==f.id&&one_of(["element_write","element_read_write"],use.access){mutating=true;break}}
+        if mutating{
+            if !private_{return .None}
+            return .Some(s_kept(f,t,name,"vec![${std.text.join(values,", ")}]","array",values.len()))
+        }
+        let rust=java_ast.class_shout(f.name)
+        .Some(StatefulLayout{field:f.clone(),mode:"const-array",ty:t.clone(),path:"Self::$rust",length:values.len(),
+            definition:"pub const $rust: &'static [${item.desc.rust}] = &[${std.text.join(values,", ")}];"})
+    }else{
+        if !private_||!final_||f.ty.class_id is .Some(_)||f.ty.dimensions!=0||!one_of(["java.util.List","java.util.ArrayList"],f.ty.canonical){return .None}
+        let file=g.files[c.at.file]
+        let written=ast_field(g.files,f.declaration,"type")?
+        if !s_integer_generic(g,written,c.id,false){return .None}
+        let t=java_ast.cw_owned_type(file,written.node)?
+        if t.desc.tag!="List"||t.items.len()!=1u64||t.items[0].desc.tag!="Int"{return .None}
+        let init=f.initializer?
+        if ast_kind(g.files,init)!="object_creation_expression"||args_of(g,init).len()!=0{return .None}
+        let ty=resolve_type(g,init.file,.Some(c.id),named(g,init,"type"))
+        if ty.canonical!="java.util.ArrayList"||ty.class_id is .Some(_)||!s_integer_generic(g,ast_field(g.files,init,"type")?,c.id,true){return .None}
+        for n in ast_named(g.files,init){if ast_kind(g.files,n)=="class_body"{return .None}}
+        .Some(s_kept(f,t,name,"Vec::new()","list"))
+    }
+}
+priv fn s_field_binding(g:SemanticGraph,u:FieldUse,fields:Vec<StatefulLayout>)->Option<java_ast.CWStateField>{
+    let f=s_layout(fields,u.field)?
+    if u.caller is .None{return .None}
+    if f.mode=="list"{
+        let parent=ast_parent(g.files,u.at)?
+        if ast_kind(g.files,parent)!="method_invocation"||ast_field(g.files,parent,"object")!=.Some(u.at)||!one_of(["size","isEmpty","add","clear"],named(g,parent,"name")){return .None}
+    }else if f.mode=="array"||f.mode=="const-array"{
+        let parent=ast_parent(g.files,u.at)?
+        let kind=ast_kind(g.files,parent)
+        if kind=="array_access"&&ast_field(g.files,parent,"array")==.Some(u.at){
+            let index=i32_literal(g,ast_field(g.files,parent,"index")?,0u64)?
+            if index<0i64||index.to_u64()>=f.length{return .None}
+        }else if kind!="field_access"||ast_field(g.files,parent,"object")!=.Some(u.at)||named(g,parent,"field")!="length"{return .None}
+        if f.mode=="const-array"&&u.access!="read"{return .None}
+        if f.mode=="array"&&!one_of(["read","element_write","element_read_write"],u.access){return .None}
+    }else if f.mode=="constant"{
+        if u.access!="read"{return .None}
+    }else{
+        if !one_of(["read","write","read_write"],u.access)||f.mode=="nullable"&&u.access=="read_write"{return .None}
+    }
+    .Some(java_ast.CWStateField{node:u.at.node,id:f.field.id,mode:f.mode.clone(),path:f.path.clone(),ty:f.ty.clone()})
+}
+priv fn s_method_signature(info:java_ast.CWClass,at:u64)->Option<java_ast.CWSignature>{
+    for m in info.methods{if m.node==at{return .Some(m.clone())}}
+    .None
+}
+// A cross-file class call is admitted only through the exact explicitly
+// imported simple class identity and public method, under a public top-level
+// carrier with a public static nested declaration. Java same-package/private
+// or wildcard inference must not accidentally grant foreign visibility.
+priv fn s_foreign_class_call(g:SemanticGraph,r:Ref,m:MethodInfo)->bool{
+    if r.file==m.at.file{return true}
+    let c=g.classes[m.owner]
+    let .Some(outer)=c.parent else{return false}
+    let carrier=g.classes[outer]
+    if carrier.parent is .Some(_)||!carrier.modifiers.contains("public")||
+        !c.modifiers.contains("public")||!c.modifiers.contains("static")||!m.modifiers.contains("public"){return false}
+    let .Some(receiver)=object_of(g,r) else{return false}
+    if ast_kind(g.files,receiver)!="identifier"||ast_text(g.files,receiver)!=c.name{return false}
+    let matches=0u64
+    for i in g.file_infos[r.file].imports{
+        if i.static_||i.wildcard||i.name!=c.name{continue}
+        if i.full!=c.qualified{return false}
+        matches+=1
+    }
+    matches==1u64
+}
+
+priv fn s_write(g:SemanticGraph,fields:Vec<StatefulLayout>,info:java_ast.CWClass,m:MethodInfo,uses:Vec<FieldUse>,calls:Vec<CallInfo>,targets:Vec<StatefulTarget>)->Option<java_ast.CWMethodEmission>{
+    let body=m.body?
+    let file=g.files[body.file]
+    let method=s_method_signature(info,m.at.node)?
+    for n in java_ast.class_all_nodes(file,body.node){
+        let r=Ref{file:body.file,node:n}
+        let k=ast_kind(g.files,r)
+        if one_of(["object_creation_expression","array_creation_expression","lambda_expression","method_reference","class_body","synchronized_statement","try_statement","throw_statement","while_statement","do_statement","for_statement","enhanced_for_statement","switch_expression","switch_statement","break_statement","continue_statement"],k){return .None}
+        // There is no proven local array element dataflow in this retained
+        // class route. Locals are only scalar values; an array access must
+        // resolve to one of the fixed, checked retained-array identities.
+        if k=="local_variable_declaration"{
+            let type=resolve_type(g,r.file,.Some(m.owner),named(g,r,"type"))
+            if type.dimensions!=0u64||type.class_id is .Some(_)||
+                !(type.primitive&&one_of(["int","boolean"],type.canonical)||type.canonical=="java.lang.String"){return .None}
+        }
+        if k=="array_access"{
+            let .Some(owner)=ast_field(g.files,r,"array") else{return .None}
+            let .Some(id)=resolved_field(g,owner) else{return .None}
+            let .Some(slot)=s_layout(fields,id) else{return .None}
+            if slot.mode!="array"&&slot.mode!="const-array"{return .None}
+        }
+        // Java division and remainder have exceptional MIN/-1 behavior; this
+        // initial retained scalar proof covers addition/subtraction/multiplication.
+        if (k=="binary_expression"||k=="assignment_expression")&&one_of(["/","%","/=","%="],named(g,r,"operator")){return .None}
+    }
+    let bound_fields:Vec<java_ast.CWStateField>=[]
+    for u in uses{if u.caller==.Some(m.id){bound_fields.push(s_field_binding(g,u,fields)?)}}
+    let bound_calls:Vec<java_ast.CWStateCall>=[]
+    let owned_calls:Vec<java_ast.CWBoundCall>=[]
+    for call in calls{
+        if call.caller!=.Some(m.id){continue}
+        if call.kind!="method_invocation"{return .None}
+        let r=call.at
+        if object_of(g,r) is .Some(o)&&resolved_field(g,o) is .Some(field){
+            let f=s_layout(fields,field)?
+            let name=named(g,r,"name")
+            let args=args_of(g,r)
+            if f.mode!="list"||!one_of(["size","isEmpty","add","clear"],name){return .None}
+            if name=="add"&&args.len()!=1u64||name!="add"&&args.len()!=0u64{return .None}
+            if name=="add"||name=="clear"{
+                let parent=ast_parent(g.files,r)?
+                if ast_kind(g.files,parent)!="expression_statement"{return .None}
+            }
+            bound_calls.push(java_ast.CWStateCall{node:r.node,id:field,name,path:f.path.clone()})
+            continue
+        }
+        let target=call.method?
+        let to=g.methods[target]
+        if call.proof!="static method"||!one_of(["class","static context"],call.receiver_kind){return .None}
+        let (signature,path)=if to.owner==m.owner{
+            let m=s_method_signature(info,to.at.node)?
+            (m.clone(),"Self::${m.rust}")
+        }else{
+            // A foreign static class is admissible only through its exact
+            // resolved class receiver and prevalidated method signature.
+            // No instance evaluation, null/borrowed String or collection
+            // reference is erased at a cross-class call.
+            if call.receiver_kind!="class"||!s_foreign_class_call(g,r,to){return .None}
+            let found:Option<StatefulTarget>=.None
+            for cand in targets{if cand.owner==to.owner{found=.Some(cand.clone());break}}
+            let dest=found?
+            let signature=s_method_signature(dest.info,to.at.node)?
+            if signature.gives is .Some(t)&&t.desc.tag!="Int"&&t.desc.tag!="Bool"{return .None}
+            (signature.clone(),"${dest.name}::${signature.rust}")
+        }
+        owned_calls.push(java_ast.CWBoundCall{node:r.node,path,method:signature,item:target})
+    }
+    // The exact method declarations, retained field occurrences and call
+    // proofs are now closed under the class's supplied source.
+    let .Ok(result)=java_ast.cw_stateful_method(file,info,method,bound_fields,bound_calls,owned_calls) else{return .None}
+    for bound in owned_calls{if !result.used.contains(bound.item){return .None}}
+    .Some(result)
+}
+
+priv fn s_prepare_class(g:SemanticGraph,c:ClassInfo,uses:Vec<FieldUse>,allow_pure:bool=false)->Option<StatefulClassPlan>{
+    if c.kind!="class_declaration"||c.open||c.mixin||c.main||c.superclass!=""||c.interfaces.len()!=0||c.annotations.len()!=0||(!allow_pure&&c.fields.len()==0)||c.fields.len()>32u64||c.methods.len()==0||c.methods.len()>32u64{return .None}
+    let file=g.files[c.at.file]
+    for r in ast_named(g.files,c.body){if !one_of(["field_declaration","method_declaration","line_comment","block_comment"],ast_kind(g.files,r)){return .None}}
+    let fields:Vec<StatefulLayout>=[]
+    let accessor_names=Set.new<str>()
+    let keeps=false
+    for id in c.fields{
+        let f=s_field(g,c,g.fields[id],uses)?
+        let name=if f.mode=="constant"||f.mode=="const-array"{java_ast.class_shout(f.field.name)}else{java_ast.class_variable(f.field.name)}
+        if !s_member_ident(name)||accessor_names.contains(name){return .None}
+        accessor_names.insert(name.clone())
+        if f.mode!="constant"&&f.mode!="const-array"{keeps=true}
+        fields.push(f)
+    }
+    if !keeps&&!allow_pure{return .None}
+    for u in uses{
+        // No retained field occurrence may belong to the installer, an
+        // enclosing class, a field initializer, or another omitted method.
+        let owns_field=c.fields.contains(u.field)
+        let owns_caller=if u.caller is .Some(caller){c.methods.contains(caller)}else{false}
+        if !owns_field&&!owns_caller{continue}
+        if !owns_field||!owns_caller{return .None}
+        let _=s_field_binding(g,u,fields)?
+    }
+    let .Ok(methods)=java_ast.cw_collect_methods(file,c.body.node) else{return .None}
+    if methods.len()!=c.methods.len(){return .None}
+    let signatures:Vec<java_ast.CWSignature>=[]
+    let nullable=false
+    for f in fields{if f.mode=="nullable"{nullable=true}}
+    for method in methods{
+        if !method.static_||method.constructor||accessor_names.contains(method.rust){return .None}
+        let sig=method.clone()
+        for p in sig.params{if p.desc.tag!="Int"&&p.desc.tag!="Bool"{return .None}}
+        if sig.gives is .Some(t){
+            if t.desc.tag=="Str"&&nullable{sig.gives=.Some(java_ast.cw_maybe(java_ast.cw_str()))}
+            else if t.desc.tag!="Int"&&t.desc.tag!="Bool"{return .None}
+        }
+        signatures.push(sig)
+    }
+    let info=java_ast.CWClass{name:c.name.clone(),methods:signatures}
+    let module=java_ast.cw_module_name(file.path)?
+    let name=java_ast.cw_original_class_name(c.name)?
+    .Some(StatefulClassPlan{class:c.clone(),fields,info,module,name,keeps})
+}
+
+priv fn s_render_class(g:SemanticGraph,p:StatefulClassPlan,calls:Vec<CallInfo>,uses:Vec<FieldUse>,targets:Vec<StatefulTarget>)->Option<StatefulClassProof>{
+    let c=p.class
+    let file=g.files[c.at.file]
+    let fields=p.fields
+    let info=p.info
+    let module=p.module
+    let name=p.name
+    let keeps=p.keeps
+    let defs:Vec<str>=[]
+    for fixed in [true,false]{
+        for f in fields{if (f.mode=="constant"||f.mode=="const-array")==fixed{defs.push(java_ast.cw_indent(f.definition))}}
+    }
+    let statement_count=0u64;let works=false
+    let proofs:Vec<StatefulMethodProof>=[]
+    for sig in info.methods{
+        let id:Option<u64>=.None
+        for mid in c.methods{if g.methods[mid].at.node==sig.node{id=.Some(mid);break}}
+        let method=g.methods[id?]
+        if !method.signature_ok||method.annotations.len()!=0||!method.modifiers.contains("static")||method.modifiers.contains("synchronized")||method.modifiers.contains("native"){return .None}
+        let e=s_write(g,fields,info,method,uses,calls,targets)?
+        defs.push(java_ast.cw_indent(e.code));statement_count+=e.statements;works=works||e.works
+        proofs.push(StatefulMethodProof{id:method.id,used:e.used.clone()})
+    }
+    if !works{return .None}
+    let body="#[derive(Debug, Clone)]\npub struct $name {}\n\nimpl $name {\n${std.text.join(defs,"\n\n")}\n}\n"
+    if body.len()>=java_ast.ORIGINAL_MAX_CODE{return .None}
+    let emission=StatefulClassEmission{module:module.clone(),code:"//! Converted from ${file.path} by Hopper's rules: check it.\n\n$body",methods:info.methods.len(),statements:statement_count,keeps}
+    .Some(StatefulClassProof{emission,info:info.clone(),name:name.clone(),methods:proofs,body,owner:c.id})
+}
+
+priv fn s_build_class(g:SemanticGraph,c:ClassInfo,calls:Vec<CallInfo>,uses:Vec<FieldUse>)->Option<StatefulClassProof>{
+    let plan=s_prepare_class(g,c,uses)?
+    s_render_class(g,plan,calls,uses,[])
+}
+
+pub fn standalone_stateful_class(g:SemanticGraph)->Option<StatefulClassEmission>{
+    if !g.complete_sources||g.files.len()!=1u64||g.classes.len()!=1u64{return .None}
+    let c=g.classes[0]
+    if c.parent is .Some(_){return .None}
+    .Some(s_build_class(g,c,collect_calls(g),collect_field_uses(g))?.emission)
+}

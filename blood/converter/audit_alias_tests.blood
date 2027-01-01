@@ -1,0 +1,45 @@
+namespace converter
+test "audit aliases original and valid imported role compound declaration" {
+    for src in ["\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;\nclass Deep {\n    static final KeyMapping KEY = new KeyMapping(\"key.deep.key\", GLFW.GLFW_KEY_K, \"deep\");\n    void init() { ClientTickEvents.END_CLIENT_TICK.register(client -> { LocalPlayer player = client.player;\n         ClientLevel level = client.level, last = level;\n         LocalPlayer other = client.player;\n         if (player == null || level == null) return;\n         player.sendSystemMessage(Component.literal(\"a\"));\n         player.connection.sendCommand(\"spawn\");\n         level.disconnect();\n         other = null; }); }\n}","import net.minecraft.client.player.LocalPlayer;\nimport net.minecraft.client.multiplayer.ClientLevel;\nimport net.minecraft.network.chat.Component;\nimport net.minecraft.client.KeyMapping;\nimport org.lwjgl.glfw.GLFW;\n\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;\nclass Deep {\n    static final KeyMapping KEY = new KeyMapping(\"key.deep.key\", GLFW.GLFW_KEY_K, \"deep\");\n    void init() { ClientTickEvents.END_CLIENT_TICK.register(client -> { LocalPlayer player = client.player;\n         ClientLevel level = client.level, last = level;\n         LocalPlayer other = client.player;\n         if (player == null || level == null) return;\n         player.sendSystemMessage(Component.literal(\"a\"));\n         player.connection.sendCommand(\"spawn\");\n         level.disconnect();\n         other = null; }); }\n}"]{
+        let c=convert([JavaFile{path:"Test.java",text:src.clone()}])
+        let lines=std.text.join(tick_lines(c),"\n")
+        assert c.converted>=5u64
+        assert lines.contains("if host.local_player().is_none() || host.local_player().and_then(|p| p.entity().level(host)).is_none()")
+        assert lines.contains("host.chat_line(Text::literal(\"a\"))")
+        assert lines.contains("host.send_chat(&format!(\"/{}\", \"spawn\"))")
+        assert lines.contains("// TODO (Java): ClientLevel level = client.level, last = level;")
+        assert lines.contains("// TODO (Java): LocalPlayer other = client.player;")
+        assert lines.contains("// TODO (Java): level.disconnect();")&&lines.contains("// TODO (Java): other = null;")
+        assert !lines.contains("host.disconnect")
+    }
+}
+test "audit aliases multiple immutable roles and same group aliases" {
+    let c=state_test("","LocalPlayer p=client.player, q=p; LocalPlayer r=client.player; ClientLevel level=client.level,last=level; if(p==null||q==null||last==null)return; q.sendSystemMessage(Component.literal(\"q\")); r.connection.sendCommand(\"spawn\");")
+    let lines=std.text.join(tick_lines(c),"\n")
+    assert c.converted==7u64&&c.statements==7u64
+    assert lines.contains("host.chat_line(Text::literal(\"q\"))")&&lines.contains("host.send_chat(&format!(\"/{}\", \"spawn\"))")
+    assert lines.contains("p.entity().level(host)")&&!lines.contains("// TODO")
+}
+test "audit aliases unknown effect and mutable/conflicting roles stay inert" {
+    let c=state_test("","LocalPlayer p=client.player; ClientLevel level=client.level,last=level; if(p==null||level==null)return; p.sendSystemMessage(Component.literal(\"before\")); level.disconnect(); p.sendSystemMessage(Component.literal(\"after\"));")
+    let lines=std.text.join(tick_lines(c),"\n")
+    assert lines.contains("host.chat_line(Text::literal(\"before\"))")&&lines.contains("// TODO (Java): level.disconnect();")
+    assert !lines.contains("host.chat_line(Text::literal(\"after\"))")&&lines.contains("// TODO (Java): p.sendSystemMessage(Component.literal(\"after\"));")
+    for body in [
+        "LocalPlayer p=client.player,q=p; q=null; q.sendSystemMessage(Component.literal(\"bad\"));",
+        "LocalPlayer p=client.player,q=p; unknown(q); p.sendSystemMessage(Component.literal(\"bad\"));",
+        "LocalPlayer p=client.player; p=null; p.sendSystemMessage(Component.literal(\"bad\"));"
+    ]{
+        let bad=state_test("",body)
+        assert bad.converted==0u64
+    }
+    let shadow=expr_tick("LocalPlayer p=client.player; p.sendSystemMessage(Component.literal(\"bad\"));","import custom.LocalPlayer;")
+    assert shadow.converted==0u64
+}
+test "audit aliases earlier unknown effect prevents role cutoff projection" {
+    let c=state_test("","LocalPlayer p=client.player; ClientLevel level=client.level,last=level; unknown(); if(p==null||level==null)return; p.sendSystemMessage(Component.literal(\"unsafe\")); level.disconnect();")
+    assert !std.text.join(tick_lines(c),"\n").contains("host.chat_line")
+    let malformed=lex("ClientLevel l=client.level,;")??assert false
+    let ctx=Context{shape:Shape{hook:"client_tick_post",roles:[]},client:"client"}
+    assert role_alias_group(malformed,0u64,malformed.len(),ctx).is_none()
+}

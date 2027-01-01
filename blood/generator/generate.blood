@@ -1,0 +1,75 @@
+namespace generator
+
+@derive(Eq, Show)
+pub struct Invalid { message: str }
+pub struct File { path: str, bytes: Vec<u8> }
+pub struct Project { id: str, files: Vec<File> }
+
+pub fn text_file(path: str, text: str) -> File {
+    File { path: path.clone(), bytes: std.bytes.of_str(text) }
+}
+
+pub fn horizon_id(original:str)->str {projectgen.horizon_id(original)}
+priv fn key_id(lang_key:str)->str {projectgen.key_id(lang_key)}
+pub fn assign_key_ids(keys:[str],mut assigned:Map<str,str>) {projectgen.assign_key_ids(keys,mut assigned)}
+pub fn toml_str(s:str)->str {projectgen.toml_str(s)}
+pub fn comment_line(s:str)->str {projectgen.comment_line(s)}
+
+pub fn valid_id(id: str) -> bool {
+    if id.len() == 0 || id.len() > 64 || id == "minecraft" || id == "horizon" || id == "c" { return false }
+    for i in 0..id.len() {
+        let b = id.byte(i)
+        if !(std.text.is_ascii_lower(b) || std.text.is_ascii_digit(b) || b == 95) { return false }
+    }
+    true
+}
+
+pub fn valid_path(path: str) -> bool {
+    if path.len() == 0 || path.len() > 512 { return false }
+    for p in path.split("/") {
+        if p == "" || p == "." || p == ".." { return false }
+        for i in 0..p.len() {
+            let b = p.byte(i)
+            if !(std.text.is_ascii_alnum(b) || b == 95 || b == 45 || b == 46) { return false }
+        }
+    }
+    true
+}
+
+pub fn make_manifest(id: str, name: str, description: str, license: str, credits: str, side: str) -> str fails { Invalid } {
+    if !valid_id(id) || name.trim() == "" || name.len() > 256 || !(side == "client" || side == "server" || side == "both") {
+        fail Invalid { message: "Invalid id, name or installation side" }
+    }
+    let out = "id = ${toml_str(id)}\nname = ${toml_str(name)}\nversion = \"0.1.0\"\ndescription = ${toml_str(description)}\nauthors = []\n"
+    out.push("license = ${toml_str(license)}\ncredits = ${toml_str(credits)}\napi = \"0.2\"\nside = ${toml_str(side)}\ncapabilities = [\"registries\"]\n")
+    out
+}
+
+pub fn cargo_toml(id: str, name: str, license: str, target: str, logs: bool) -> str fails { Invalid } {
+    if !valid_id(id) || !(target == "horizon" || target == "sunrise") { fail Invalid { message: "Invalid target or id" } }
+    let pkg = ""
+    for i in 0..id.len() {
+        let b = id.byte(i)
+        pkg.push_scalar(if b == 95 { 45u32 } else { b.to_u32() })
+    }
+    let out = "[package]\nname = \"mod-${pkg}\"\nversion = \"0.1.0\"\nedition = \"2024\"\nlicense = ${toml_str(license)}\npublish = false\ndescription = ${toml_str(name)}\n\n[dependencies]\n${target}-mod-api = { path = \".${target}/sdk/api/crates/${target}-mod-api\" }\n"
+    if logs { out.push("log = \"0.4\"\n") }
+    out
+}
+
+pub fn commit_valid(commit: str) -> bool {
+    if commit.len() != 40 { return false }
+    for i in 0..commit.len() {
+        let b = commit.byte(i)
+        if !(std.text.is_ascii_digit(b) || (b >= 97 && b <= 102)) { return false }
+    }
+    true
+}
+
+pub fn native_manifest(id: str,name: str,license: str,target: str,game: str,commit: str,mixins: str) -> str fails {Invalid} {
+    if !(target == "horizon" || target == "sunrise") || game == "" || !commit_valid(commit) || !commit_valid(mixins) {
+        fail Invalid { message: "Invalid exact game/build/mixins pin" }
+    }
+    let head = make_manifest(id,name,"Incomplete native starter; logic has not been ported.",license,"Started with Hopper; not ready to install.","both")?
+    "${head}\n[native]\ngame = ${toml_str(game)}\n${target} = ${toml_str(commit)}\nmixins = ${toml_str(mixins)}\n"
+}

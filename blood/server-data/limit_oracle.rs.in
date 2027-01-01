@@ -1,0 +1,14 @@
+
+// Adapter inside the unmodified upstream module's lexical scope to access its deterministic test seam.
+pub fn replay(raw: serde_json::Value, state: bool) -> serde_json::Value {
+    let l = Limiter::default();
+    let start = Instant::now();
+    let mut result = Vec::new();
+    for e in raw.as_array().unwrap() {
+        let who = e["client"].as_str().unwrap();
+        let now = start + Duration::from_nanos(e["now_ns"].as_u64().unwrap());
+        result.push(l.allow_at(who, now));
+    }
+    if state { serde_json::json!({"allowed":result,"count":l.seen.lock().unwrap().len()}) }
+    else { serde_json::json!(result) }
+}

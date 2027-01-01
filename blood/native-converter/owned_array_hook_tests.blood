@@ -1,0 +1,81 @@
+namespace hopper.native_converter
+
+priv fn array_hook_source(body:str,keys:bool=false)->str{
+    let extra=if keys{"static final KeyMapping KEY = new KeyMapping(\"key.a.go\", GLFW.GLFW_KEY_N, \"a\");"}else{""}
+    "package demo; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; class Main { $extra void init(){ClientTickEvents.END_CLIENT_TICK.register(client -> { $body });} }"
+}
+priv fn array_hook_convert(source:str)->converter.Converted needs {java_ast.ParserC}{
+    convert_native_selected(converter.ParsedRequest{files:[converter.JavaFile{path:"Main.java",text:source.clone()}]})
+}
+test "Native owned array admits original dynamic local index grouped TODO and correct mutable Vec"{
+    provide {java_ast.ParserC}{
+        let source=array_hook_source("int n = 1; int[] items = new int[3]; items[n] = 1;",true)
+        let c=array_hook_convert(source)
+        assert c.statements==3u64&&c.converted==3u64
+        assert c.key_defaults.get_cloned("key.a.go")==.Some("key.keyboard.n")
+        assert (c.hooks.get_cloned("client_tick_post")??[])[0].lines==["let n = 1;","let mut items = vec![0; 3];","items[n as usize] = 1;"]
+    }
+}
+test "Native owned array proves dynamic length and read modification and bool element"{
+    provide {java_ast.ParserC}{
+        let c=array_hook_convert(array_hook_source("int size=3; int n=1; int[] items=new int[size]; items[n]=4; items[n]+=2; items[n]++; if(items[n]==7 && client.isPaused()) return;"))
+        assert c.converted==8u64&&c.statements==8u64
+        let lines=(c.hooks.get_cloned("client_tick_post")??[])[0].lines
+        assert lines.contains("let mut items = vec![0; size as usize];")&&lines.contains("items[n as usize] += 2;")&&lines.contains("items[n as usize] += 1;")
+        let b=array_hook_convert(array_hook_source("int n=1; boolean[] flags=new boolean[2]; flags[n]=true; if(flags[n] && client.isPaused()) return;"))
+        assert b.converted==5u64
+        let out=(b.hooks.get_cloned("client_tick_post")??[])[0].lines
+        assert out.contains("let mut flags = vec![false; 2];")&&out.contains("flags[n as usize] = true;")
+    }
+}
+test "Native owned array merges equal scalar facts from both branches and preserves array reads"{
+    provide {java_ast.ParserC}{
+        let s=array_hook_source("int n=0; if(client.isPaused()){n=1;}else{n=1;} int[] items=new int[]{2,3}; items[n]+=4; if(items[n]==7 && client.isPaused()) return;")
+        let c=array_hook_convert(s)
+        assert c.converted==8u64
+        let lines=(c.hooks.get_cloned("client_tick_post")??[])[0].lines
+        assert lines.contains("let mut items = vec![2, 3];")&&lines.contains("items[n as usize] += 4;")
+    }
+}
+test "Native owned array transaction refuses escapes rebinding unchecked or conflicting bounds"{
+    provide {java_ast.ParserC}{
+        for body in [
+            "int n=1; int[] a=new int[3]; consume(a); a[n]=1;",
+            "int n=1; int[] a=new int[3]; int[] b=a; b[n]=1;",
+            "int n=1; int[] a=new int[3]; a=new int[4]; a[n]=1;",
+            "int n=4; int[] a=new int[3]; a[n]=1;",
+            "int n=-1; int[] a=new int[3]; a[n]=1;",
+            "int n=0; int[] a=new int[0]; a[n]=1;",
+            "int n=0; if(client.isPaused())n=1; int[] a=new int[3]; a[n]=1;",
+            "int n=1; int[] a=new int[3]; a[n++]=1;",
+            "int n=1; int[] a=new int[3]; other.run(()->a[n]=1);",
+            "int n=1; int[] a=new int[3]; while(n<3){a[n]=1;n++;}",
+            "int n=4097; int[] a=new int[n]; a[0]=1;",
+            "int n=2147483647; n++; int[] a=new int[3]; a[n]=1;",
+            "int n=-(-2147483648); int[] a=new int[3]; a[0]=n;",
+        ]{
+            let fs:Vec<converter.JavaFile>=[converter.JavaFile{path:"Main.java",text:array_hook_source(body)}]
+            let request=converter.ParsedRequest{files:fs.clone()}
+            let before=converter.convert(fs)
+            let cache=NativeSourceCache{}
+            let after=augment_owned_arrays_cached(before,request,mut cache)
+            assert std.json.encode(after)==std.json.encode(before)
+        }
+    }
+}
+
+test "Native owned array covers independent arrays changed index and branch-mutated cells"{
+    provide {java_ast.ParserC}{
+        for body in [
+            "int n=0; int[] items=new int[3]; items[n]=2; n=2; items[n]=4;",
+            "int n=1; int[] a=new int[]{1,2}; int[] b=new int[]{3,4}; a[n]=b[n];",
+            "int size=3; int[] items=new int[size]; int n=items.length-1; items[n]=6;",
+            "int n=1; int[] items=new int[3]; if(client.isPaused()) {items[n]=0;}else{items[n]=7;} if(items[n]>3 && client.isPaused()) return;"
+        ]{
+            let c=array_hook_convert(array_hook_source(body))
+            assert c.converted>0u64&&c.converted==c.statements
+            let block=(c.hooks.get_cloned("client_tick_post")??[])[0]
+            assert !has_todo(block)
+        }
+    }
+}

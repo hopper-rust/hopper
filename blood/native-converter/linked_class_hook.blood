@@ -1,0 +1,29 @@
+namespace hopper.native_converter
+
+// The proof closes all method and class identities before commit. Only an
+// empty class projection is admitted by this new route: no existing otherwise
+// valid module is ever replaced with a different implementation.
+priv fn augment_linked_class_hooks_cached(legacy:converter.Converted,request:converter.ParsedRequest,mut cache:NativeSourceCache)->converter.Converted needs {java_ast.ParserC}{
+    if request.event_hooks.len()!=0||request.selected_resources.len()!=0||legacy.complete||legacy.kept!=0||legacy.variables.len()!=0||legacy.settings.len()!=0||legacy.keys.len()!=0||
+        legacy.key_defaults.keys_cloned().len()!=0||legacy.key_ids.keys_cloned().len()!=0||legacy.warnings.len()!=0||legacy.classes.draws||legacy.classes.keeps||legacy.classes.left!=0||
+        legacy.resource_fragments.len()!=0||legacy.hooks.keys_cloned().len()!=1||legacy.sunrise.keys_cloned().len()!=0||legacy.classes.files.len()!=0||
+        legacy.classes.methods!=0||legacy.classes.statements!=0{return legacy.clone()}
+    let hook=legacy.hooks.keys_cloned()[0]
+    let blocks=legacy.hooks.get_cloned(hook)??[]
+    if blocks.len()!=1||!has_todo(blocks[0]){return legacy.clone()}
+    let wanted=false
+    for f in request.files{if f.text.contains("static")&&f.text.contains("class "){wanted=true;break}}
+    if !wanted||!ensure_native_graph(mut cache,request.files){return legacy.clone()}
+    let .Some(g)=cache.graph else{return legacy.clone()}
+    let proofs=semantic.linked_class_hook_proofs(g)
+    if proofs.len()!=1{return legacy.clone()}
+    let p=proofs[0]
+    let b=blocks[0]
+    if p.file!=b.file||p.hook!=hook{return legacy.clone()}
+    let .Some(tx)=typed_span_transaction(legacy,b,p.steps) else{return legacy.clone()}
+    let out=legacy.clone()
+    out.classes.files=p.modules.clone();out.classes.methods=p.methods;out.classes.statements=p.statements
+    out.hooks.insert(hook.clone(),[converter.Block{file:b.file.clone(),lines:tx.lines.clone()}])
+    out.statements=tx.count;out.converted=tx.count
+    out
+}

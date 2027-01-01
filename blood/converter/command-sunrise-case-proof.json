@@ -1,0 +1,273 @@
+{
+  "fixtures": {
+    "typed": {
+      "horizon_output_unchanged": true,
+      "sunrise_active_usage": "event.commands.push(Command::new(\"safe <wide:long>\").executes_client(|host, invocation| {",
+      "sunrise_omitted_roots": [
+        "Wide",
+        "root"
+      ],
+      "queries": [
+        {
+          "input": "Wide 2147483648",
+          "ok": true,
+          "literals": [
+            "Wide"
+          ],
+          "args": [
+            [
+              "value",
+              "long",
+              "2147483648"
+            ]
+          ],
+          "messages": [
+            "wide=2147483648"
+          ]
+        },
+        {
+          "input": "wide 2147483648",
+          "ok": false,
+          "literals": [],
+          "args": [],
+          "messages": []
+        },
+        {
+          "input": "Wide -9223372036854775808",
+          "ok": true,
+          "literals": [
+            "Wide"
+          ],
+          "args": [
+            [
+              "value",
+              "long",
+              "-9223372036854775808"
+            ]
+          ],
+          "messages": [
+            "wide=-9223372036854775808"
+          ]
+        },
+        {
+          "input": "root List",
+          "ok": true,
+          "literals": [
+            "root",
+            "List"
+          ],
+          "args": [],
+          "messages": [
+            "literal"
+          ]
+        },
+        {
+          "input": "root list",
+          "ok": true,
+          "literals": [
+            "root"
+          ],
+          "args": [
+            [
+              "msg",
+              "str",
+              "list"
+            ]
+          ],
+          "messages": [
+            "fallback=list"
+          ]
+        },
+        {
+          "input": "root List extra",
+          "ok": false,
+          "literals": [],
+          "args": [],
+          "messages": []
+        },
+        {
+          "input": "root \"List\"",
+          "ok": true,
+          "literals": [
+            "root"
+          ],
+          "args": [
+            [
+              "msg",
+              "str",
+              "List"
+            ]
+          ],
+          "messages": [
+            "fallback=List"
+          ]
+        },
+        {
+          "input": "root \"with spaces\"",
+          "ok": true,
+          "literals": [
+            "root"
+          ],
+          "args": [
+            [
+              "msg",
+              "str",
+              "with spaces"
+            ]
+          ],
+          "messages": [
+            "fallback=with spaces"
+          ]
+        },
+        {
+          "input": "root",
+          "ok": false,
+          "literals": [],
+          "args": [],
+          "messages": []
+        },
+        {
+          "input": "safe 9223372036854775807",
+          "ok": true,
+          "literals": [
+            "safe"
+          ],
+          "args": [
+            [
+              "Wide",
+              "long",
+              "9223372036854775807"
+            ]
+          ],
+          "messages": [
+            "safe=9223372036854775807"
+          ]
+        },
+        {
+          "input": "safe -1",
+          "ok": true,
+          "literals": [
+            "safe"
+          ],
+          "args": [
+            [
+              "Wide",
+              "long",
+              "-1"
+            ]
+          ],
+          "messages": [
+            "safe=-1"
+          ]
+        }
+      ]
+    },
+    "legacy": {
+      "horizon_output_unchanged": true,
+      "sunrise_active_usage": "event.commands.push(Command::new(\"plain\").executes_client(|host, _invocation| {",
+      "sunrise_omitted_roots": [
+        "Legacy",
+        "local"
+      ],
+      "queries": [
+        {
+          "input": "Legacy lower",
+          "ok": true,
+          "literals": [
+            "Legacy",
+            "lower"
+          ],
+          "args": [],
+          "messages": [
+            "legacy"
+          ]
+        },
+        {
+          "input": "legacy lower",
+          "ok": false,
+          "literals": [],
+          "args": [],
+          "messages": []
+        },
+        {
+          "input": "local UP",
+          "ok": true,
+          "literals": [
+            "local",
+            "UP"
+          ],
+          "args": [],
+          "messages": [
+            "up"
+          ]
+        },
+        {
+          "input": "local up",
+          "ok": false,
+          "literals": [],
+          "args": [],
+          "messages": []
+        },
+        {
+          "input": "local down",
+          "ok": true,
+          "literals": [
+            "local",
+            "down"
+          ],
+          "args": [],
+          "messages": [
+            "down"
+          ]
+        },
+        {
+          "input": "local",
+          "ok": false,
+          "literals": [],
+          "args": [],
+          "messages": []
+        },
+        {
+          "input": "local UP extra",
+          "ok": false,
+          "literals": [],
+          "args": [],
+          "messages": []
+        },
+        {
+          "input": "plain",
+          "ok": true,
+          "literals": [
+            "plain"
+          ],
+          "args": [],
+          "messages": [
+            "plain"
+          ]
+        },
+        {
+          "input": "Plain",
+          "ok": false,
+          "literals": [],
+          "args": [],
+          "messages": []
+        }
+      ]
+    }
+  },
+  "actual_brigadier_queries": 20,
+  "native_runtime_checks_per_target": 20,
+  "sdk": {
+    "horizon": {
+      "actual_source_typecheck": "passed both fixtures",
+      "actual_command_word_predicate": "word: &str, first: bool) -> bool {\n    let word = match first {\n        true => word.strip_prefix('/').unwrap_or(word),\n        false => word,\n    };\n    !word.is_empty()\n        && word\n            .chars()\n            .all(|c| c.is_ascii_alphanumeric() || \"_-\".contains(c))\n}",
+      "mapping_sha256": "e13730252ab3cdb42b91135ee919e940143ff7155f86822a41c4ce8a0afc6ee9"
+    },
+    "sunrise": {
+      "actual_source_typecheck": "passed both fixtures",
+      "actual_command_word_predicate": "word: &str, first: bool) -> bool {\n    let word = match first {\n        true => word.strip_prefix('/').unwrap_or(word),\n        false => word,\n    };\n    !word.is_empty()\n        && word\n            .chars()\n            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || \"_-\".contains(c))\n}",
+      "mapping_sha256": "b95df4235c3ea6797904c4b5aa187aba9beb37f04e31ff684681c94d7e729881"
+    }
+  },
+  "scope": "Actual official JVM Brigadier and native emitted Rust with recorded typed invocations; Sunrise whole-root refusal and independent lowercase registration. Actual official SDK source typechecks and exact registration grammar inspected; not game dispatcher runtime."
+}

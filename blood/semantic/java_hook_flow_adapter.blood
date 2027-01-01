@@ -1,0 +1,42 @@
+namespace semantic
+
+// Single-return methods with already proven receiver identity and only
+// side-effect-free actual arguments can be transparently inlined. No arbitrary
+// virtual method, static initializer, or argument side effect is erased.
+// The rest of the direct typed/class writer remains the original fallback gap.
+priv fn original_hook_own_value(g:SemanticGraph,r:Ref,env:EmitEnv,depth:u64)->Option<Value>{
+    if depth>=20u64||env.stack.len()>=12u64{return .None}
+    let resolved=resolve_call(g,r);let id=resolved.method?
+    if env.stack.contains(id){return .None}
+    let method=g.methods[id];let body=method.body?
+    if method.return_text=="void"||!helper_safe(g,method,resolved.proof,resolved.receiver_kind){return .None}
+    let file=g.files[body.file]
+    let value=java_ast.java_hook_own_return(file,body.node,24u64-depth)?
+    let changed=java_ast.java_reassigned(file,java_ast.original_walk(file,body.node))
+    let args=args_of(g,r);let values:Vec<Value>=[]
+    if args.len()!=method.params.len(){return .None}
+    for i in 0u64..args.len(){
+        if changed.contains(method.params[i].name){return .None}
+        // Repeated or unused arguments follow Java evaluation semantics only
+        // if the value is a literal, or an already evaluated immutable slot.
+        let k=ast_kind(g.files,args[i])
+        if !one_of(["identifier","string_literal","decimal_integer_literal","true","false"],k){return .None}
+        let v=value_of(g,args[i],env,depth+1u64)?
+        if !one_of(["bool","int","string","client","draw"],v.kind){return .None}
+        if v.kind=="string"&&(!v.code.starts_with("\"")||!v.code.ends_with("\"")){return .None}
+        if v.kind=="int"{let n:Option<i64>=try std.num.parse_i64(v.code);if n is .None{return .None}}
+        if v.kind=="bool"&&v.code!="true"&&v.code!="false"{return .None}
+        values.push(v.clone())
+    }
+    let stack=env.stack.clone();stack.push(id)
+    let nested=bind_method(g,method,values,env.hook,stack,"")?
+    nested.keys=env.keys.clone(); nested.active_labels=env.active_labels.clone()
+    let result=value_of(g,Ref{file:body.file,node:value},nested,depth+1u64)?
+    // Require the actual declared return type, avoiding narrowing and
+    // arbitrary class or text identity behavior. Java String reference
+    // equality is not lowered as Rust content equality by this route.
+    if !one_of(["bool","int","string"],result.kind)||!role_type(method.return_type,result.kind){return .None}
+    if result.kind=="string"&&(!result.code.starts_with("\"")||!result.code.ends_with("\"")||java_ast.java_hook_is_moved(file,value,java_ast.JavaHookFacts{})){return .None}
+    if file.nodes[value].kind=="binary_expression"{return .Some(Value{kind:result.kind.clone(),code:"(${result.code})"})}
+    .Some(result)
+}

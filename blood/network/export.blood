@@ -1,0 +1,211 @@
+namespace hopper.network
+
+// A private analysis artifact, not a Hopper-generated mod. Resources are included for
+// inspection only; generated game projects must still reference the original JAR.
+pub const EXPORT_TOTAL_CAP:u64=96u64<<20
+pub const EXPORT_ENTRY_CAP:u64=8192u64
+pub const EXPORT_PATH_CAP:u64=512u64
+@derive(Eq,Show)
+pub struct ExportRequest { resources:ResourcePolicy, source:Option<SourceFitRequest>=.None }
+pub struct PreparedExport {
+    report:CompatEnvelope,
+    resources:Option<ResourceBundle>,
+    source:Option<SelectedSource>,
+    jar_notices:Vec<ResourceEntry>,
+    project_license:str,
+    source_license:Option<str>,
+    digest:str,
+    target:hopper.source.original.Target,
+    build_date:str,
+    local_origin:Option<LocalOrigin>=.None,
+}
+@derive(std.Json)
+pub struct ExportSummary {
+    path:str, bytes:u64, entries:u64, source_files:u64, resource_files:u64,
+    sha512_verified:bool, source_license_asserted:Option<str>, modrinth_sha512:str,
+    port_verified:bool, staging_removed:bool, directory_synced:bool,
+}
+fn export_policy(ready:ReadyRemote,request:ExportRequest) fails {NetworkError} {
+    if ready.private_port || hopper_metadata.license.check(ready.project.license).verdict is .Stop {
+        fail net_error(.License,"Only a publicly licensed, non-private mod can create an analysis export")
+    }
+    if !valid_date(request.resources.build_date)||request.resources.max_total==0u64||request.resources.max_total>RESOURCE_TOTAL_CAP||
+        request.resources.max_file==0u64||request.resources.max_file>RESOURCE_FILE_CAP{
+        fail net_error(.InvalidRequest,"Invalid resource export budget or target build date")
+    }
+    if request.source is .Some(source) {
+        source_policy(ready,source.verified_source_license)?
+        if source.max==0u64||source.max>MAX_FILE||source.target_game=="" {fail net_error(.InvalidRequest,"Invalid source export request")}
+        let .Some(url)=ready.project.source_url else {fail net_error(.InvalidRequest,"The project has no source repository URL")}
+        if hopper.modrinth.github_repo(url) is .None {fail net_error(.InvalidRequest,"Hopper reads source code from GitHub only, for now")}
+    }
+}
+/// Resolve beforehand through `resolve`; this function does one bounded, verified JAR
+/// acquisition and one report scan, and reuses its results for resource/source selection.
+/// Source reading is opt-in with a separately verified license supplied by the caller.
+pub fn prepare_remote_export(library:hopper.checker.Library,ready:ReadyRemote,request:ExportRequest)->PreparedExport
+    needs {Transport,ByteDigest} fails {NetworkError} {
+    export_policy(ready,request)?
+    let got=download_prefer_ranges(ready)?
+    let scan=scan_downloaded(library,ready,got.body)?
+    let classes=if scan.info.only_files && request.source is .None {[]}else{jar_classes(got.body,ready)?}
+    let report=compatibility(check_from_scan(ready,scan),got.mode,got.range_bytes,got.range_requests)
+    let resources=collect_original(got.body,scan,ready,request.resources,classes)?
+    let notices=license_notices(got.body,false)?
+    let source:Option<SelectedSource>=.None
+    let source_license:Option<str>=.None
+    if request.source is .Some(policy) {
+        source_license=.Some(policy.verified_source_license.clone())
+        source=.Some(fitted_sources_from_scan(ready,policy,scan,classes)?)
+    }
+    PreparedExport{report,resources,source,jar_notices:notices,project_license:ready.project.license.clone(),source_license,
+        digest:expected_digest(ready)?,target:request.resources.target,build_date:request.resources.build_date.clone()}
+}
+
+// Deliberately portable ASCII export paths, preventing traversal, DOS device names,
+// alternate data streams, trailing dot/space aliases and case-insensitive collisions.
+fn portable_segment(s:str)->bool {
+    if s==""||s=="."||s==".."||s.len>240u64||s.ends_with(".")||s.ends_with(" "){return false}
+    let bytes:[u8]=s
+    for b in bytes {
+        if b<32u8||b>=127u8||b==34u8||b==42u8||b==58u8||b==60u8||b==62u8||b==63u8||b==92u8||b==124u8||b==47u8{return false}
+    }
+    let base=std.text.ascii_upper_str(s.split(".")[0])
+    if base=="CON"||base=="PRN"||base=="AUX"||base=="NUL"||base=="CLOCK$"||base.ends_with(" "){return false}
+    if base.len==4u64 && (base.starts_with("COM")||base.starts_with("LPT")) && base.byte(3u64)>=49u8 && base.byte(3u64)<=57u8{return false}
+    true
+}
+pub fn portable_export_path(path:str)->bool {
+    if path==""||path.len>EXPORT_PATH_CAP{return false}
+    for segment in path.split("/"){if !portable_segment(segment){return false}}
+    true
+}
+struct ArchiveWriter {archive:zip.Archive,files:Set<str>,dirs:Set<str>,used:u64,count:u64}
+fn ArchiveWriter.new()->ArchiveWriter {ArchiveWriter{archive:zip.Archive.new(),files:Set.new<str>(),dirs:Set.new<str>(),used:0u64,count:0u64}}
+fn ArchiveWriter.add(mut w:ArchiveWriter,path:str,body:[u8]) fails {NetworkError} {
+    if !portable_export_path(path){fail net_error(.BadResponse,"Not a portable ZIP member path: $path")}
+    let key=std.text.ascii_lower_str(path)
+    if w.files.contains_str(key)||w.dirs.contains_str(key){fail net_error(.BadResponse,"Duplicate or conflicting ZIP member path: $path")}
+    let raw:[u8]=key
+    for i in 0u64..raw.len(){
+        if raw[i]==47u8{
+            let parent=key[..i].clone()
+            if w.files.contains_str(parent){fail net_error(.BadResponse,"ZIP file/directory collision: $path")}
+            let _=w.dirs.insert(parent)
+        }
+    }
+    if w.count>=EXPORT_ENTRY_CAP||body.len()>EXPORT_TOTAL_CAP-w.used{fail net_error(.TooLarge,"Analysis export exceeded its combined byte or entry cap")}
+    try {w.archive.put(path,body,.Stored)?} catch {_=>fail net_error(.BadResponse,"Cannot add a member to an analysis export")}
+    let _=w.files.insert(key)
+    w.used+=body.len()
+    w.count+=1u64
+}
+@derive(std.Json)
+pub struct ExportIndex {
+    target:str,build_date:str,project_license:str,source_license_asserted:Option<str>,sha512:str,
+    resource_selection:Option<hopper.source.original.Original>,resources:Vec<ResourcePathJson>,
+    source:Option<SourceFitJson>,jar_notices:Vec<str>,source_notices:Vec<str>,
+    note:str,
+}
+pub struct PackedExport {bytes:Vec<u8>,entries:u64,source_files:u64,resource_files:u64}
+/// Pack into one bounded archive; never extract untrusted archive paths to the filesystem.
+/// A malformed, ambiguous or oversized path refuses the entire publication.
+pub fn pack_export(prepared:PreparedExport)->PackedExport fails {NetworkError} {
+    let w=ArchiveWriter.new()
+    w.add("report.json",std.json.encode(prepared.report))?
+    let selection:Option<hopper.source.original.Original>=.None
+    let resources:Vec<ResourcePathJson>=[]
+    let source:Option<SourceFitJson>=.None
+    let jar_notices:Vec<str>=[]
+    let source_notices:Vec<str>=[]
+    if prepared.resources is .Some(bundle){
+        selection=.Some(bundle.selection.clone())
+        for item in bundle.entries {
+            w.add("resources/${item.path}",item.bytes)?
+            resources.push(ResourcePathJson{path:item.path.clone(),size:item.bytes.len()})
+        }
+        if bundle.manifest is .Some(manifest){w.add("original-jar.toml",manifest)?}
+        if bundle.readme is .Some(readme){w.add("original-files.md",readme)?}
+    }
+    for notice in prepared.jar_notices {w.add("licenses/jar/${notice.path}",notice.bytes)?;jar_notices.push(notice.path.clone())}
+    if prepared.source is .Some(selected){
+        let paths:Vec<str>=[]
+        for file in selected.files {
+            w.add("sources/${file.path}",file.text)?
+            paths.push(file.path.clone())
+        }
+        for notice in selected.notices{w.add("licenses/source/${notice.path}",notice.bytes)?;source_notices.push(notice.path.clone())}
+        source=.Some(SourceFitJson{source_url:selected.source_url.clone(),ref_value:selected.ref_value.clone(),game:selected.game.clone(),class_count:selected.class_count,paths})
+    }
+    let source_count=if source is .Some(index){index.paths.len()}else{0u64}
+    let resource_count=resources.len()
+    let local_note=if prepared.local_origin is .Some(o) {"Private offline analysis only; caller supplied independently trusted JAR, source ZIP and metadata capture digests. Source SHA-512: ${o.source_sha512}; capture SHA-512: ${o.capture_sha512}. No remote lookup or publication verification. No installed or tested port."}else{"Private analysis only. This is not an installable mod. The original JAR manifest is an external reference, not permission to redistribute the selected files. The source license is independently asserted by the caller."}
+    let index=ExportIndex{target:prepared.target.id(),build_date:prepared.build_date.clone(),project_license:prepared.project_license.clone(),
+        source_license_asserted:prepared.source_license.clone(),sha512:prepared.digest.clone(),resource_selection:selection,resources,source,jar_notices,source_notices,
+        note:local_note}
+    w.add("index.json",std.json.encode(index))?
+    if prepared.local_origin is .Some(o) {
+        w.add("README.txt","Hopper trusted-local offline analysis export\n\nNot an installable mod or tested port.\nOriginal JAR SHA-512: ${prepared.digest}\nSource ZIP SHA-512: ${o.source_sha512}\nCaptured metadata SHA-512: ${o.capture_sha512}\nCaller-supplied canonical project: ${o.modrinth_url}\nCaller-supplied canonical repository: ${o.source_url}\nAll three local bytes match independently supplied digests. No network or independent live publication/ref verification was performed. No external-JAR manifest is emitted. Source and resources are for private inspection only.\n")?
+    }else{
+    w.add("README.txt","Hopper native analysis export\n\nNot an installable mod or tested port.\nThe report is a static analysis of the SHA-512 verified Modrinth JAR.\nThe original-jar.toml fragment references the original JAR, not the extracted copies.\nThe resource and source copies are for local analysis; do not publish this archive.\nReview licenses and attribution before redistributing any derived work.\nRoot license/notice files are retained when present; this is not a legal audit.\nGitHub source selection depends on the caller's independently verified source license.\n")?
+    }
+    let bytes=w.archive.to_bytes()
+    // Allow bounded central/local ZIP headers in addition to the exact member budget.
+    if bytes.len()>EXPORT_TOTAL_CAP+(16u64<<20){fail net_error(.TooLarge,"Analysis ZIP overhead exceeded its cap")}
+    PackedExport{bytes,entries:w.count,source_files:source_count,resource_files:resource_count}
+}
+/// Require an existing private directory and a leaf file name. Never replace an existing
+/// destination. The fully written, synced 0600 staging file is published by hard link.
+/// Hard-link support on the destination filesystem is required. No directory extraction.
+pub fn export_destination(directory:str,filename:str)->str needs {std.sys.Fs} fails {NetworkError} {
+    if !portable_segment(filename)||!filename.ends_with(".zip"){fail net_error(.InvalidRequest,"Expected a portable .zip output filename, not a path")}
+    let st=try {std.sys.Fs.lstat(directory)?} catch {_=>fail net_error(.InvalidRequest,"Create an existing private output directory first (mkdir -m 700)")}
+    if st.kind!=.Dir||(st.mode&63u16)!=0u16{fail net_error(.InvalidRequest,"The output directory must be private and not a symbolic link")}
+    let dir=try {std.sys.Fs.resolve(directory)?} catch {_=>fail net_error(.InvalidRequest,"Cannot resolve the output directory")}
+    let check=try {std.sys.Fs.lstat(dir)?} catch {_=>fail net_error(.InvalidRequest,"Cannot inspect the resolved output directory")}
+    if check.kind!=.Dir||check.inode!=st.inode||check.dev!=st.dev||(check.mode&63u16)!=0u16{fail net_error(.InvalidRequest,"The output directory changed during validation")}
+    let path=std.path.join(dir,filename)
+    let existing:Option<std.sys.Stat>=try std.sys.Fs.lstat(path)
+    if existing is .Some{fail net_error(.InvalidRequest,"The analysis export destination already exists")}
+    path
+}
+pub struct PublishedExport{path:str,staging_removed:bool,directory_synced:bool}
+fn remove_stage(path:str)->bool needs {std.sys.Fs} {
+    try {std.sys.Fs.remove(path)?;true}catch{std.sys.IoError {..}=>false}
+}
+pub fn publish_export(directory:str,filename:str,packed:PackedExport)->str needs {std.sys.Fs} fails {NetworkError} {
+    publish_export_status(directory,filename,packed)?.path
+}
+pub fn publish_export_status(directory:str,filename:str,packed:PackedExport)->PublishedExport needs {std.sys.Fs} fails {NetworkError} {
+    let path=export_destination(directory,filename)?
+    let stage="${path}.hopper-partial"
+    let fd=try {std.sys.Fs.open_mode_os(std.path.OsPath.from_str(stage),.CreateNew,384u32)?} catch {_=>fail net_error(.Transport,"Unable to exclusively create the private export staging file")}
+    let result=try std.sys.Fs.write_all(fd,packed.bytes)
+    let synced=try std.sys.Fs.sync(fd,.Stable)
+    let closed=try std.sys.Fs.close(move fd)
+    if result is .Err||synced is .Err||closed is .Err {
+        let removed=remove_stage(stage)
+        fail net_error(.Transport,if removed{"Unable to write and sync the complete analysis export"}else{"Unable to write and sync the complete analysis export; private staging cleanup failed"})
+    }
+    let linked=try std.sys.Fs.link_os(std.path.OsPath.from_str(stage),std.path.OsPath.from_str(path))
+    if linked is .Err {
+        let removed=remove_stage(stage)
+        fail net_error(.Transport,if removed{"Unable to atomically publish the export without replacing a file"}else{"Unable to publish the export; private staging cleanup failed"})
+    }
+    // After the successful no-replace link the destination already contains the complete
+    // archive. Removing the staging link and syncing the parent are best-effort cleanup.
+    let staging_removed=remove_stage(stage)
+    let directory_synced=try {std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(directory))?;true}catch{std.sys.IoError {..}=>false}
+    PublishedExport{path,staging_removed,directory_synced}
+}
+pub fn export_remote(library:hopper.checker.Library,ready:ReadyRemote,request:ExportRequest,directory:str,filename:str)->ExportSummary
+    needs {std.sys.Fs,Transport,ByteDigest} fails {NetworkError} {
+    let _=export_destination(directory,filename)?
+    let prepared=prepare_remote_export(library,ready,request)?
+    let digest=prepared.digest.clone()
+    let asserted=prepared.source_license.clone()
+    let packed=pack_export(prepared)?
+    let published=publish_export_status(directory,filename,packed)?
+    ExportSummary{path:published.path.clone(),bytes:packed.bytes.len(),entries:packed.entries,source_files:packed.source_files,resource_files:packed.resource_files,
+        sha512_verified:true,source_license_asserted:asserted,modrinth_sha512:digest,port_verified:false,staging_removed:published.staging_removed,directory_synced:published.directory_synced}
+}

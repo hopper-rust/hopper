@@ -1,0 +1,67 @@
+namespace hopper.server
+
+// Fixed trusted public files are loaded once before the listener binds.
+// No route constructs a filesystem path, and a later edit cannot change an
+// already-versioned response. A restart adopts the new complete snapshot.
+struct SiteSnapshot {
+    pages:Map<str,str>,style:Vec<u8>,logo:Vec<u8>,og:Vec<u8>,security:Vec<u8>,builds:str,original:Option<OriginalPages>=.None
+}
+fn SiteSnapshot.load(root:str,road:hopper.server_data.Page,web:WebAssets,mode:BrowserMode,original_layout:bool=false,pack:Option<EmbeddedSite>=.None)->SiteSnapshot
+    needs {std.sys.Fs} fails {std.sys.IoError,std.Malformed,InvalidWeb,std.json.Bad}{
+    let dir=std.path.join(root,"server/static")
+    let nav=read_page(dir,"nav.html",pack)?
+    let footer=read_page(dir,"footer.html",pack)?
+    let pages=Map.new<str,str>()
+    let original:Option<OriginalPages>=.None
+    if original_layout{original=.Some(OriginalPages.load(dir,road,web,nav,footer,pack)?)}else{for (name,file) in [("check","index.html"),("docs","docs.html"),("auto-porter","auto-porter.html"),("library","library.html"),("survey","survey.html"),("roadmap","roadmap.html"),("not-found","not-found.html")]{
+        let body=read_page(dir,file,pack)?
+        let layout=render_layout(PageTemplate{body,nav:nav.clone(),footer:footer.clone(),current:name.clone()},road,web,mode)
+        pages.insert(name.clone(),layout)
+    }}
+    let css=site_read(pack,std.path.join(dir,"site.css"),"server/static/site.css",2097152u64)?
+    let og=site_read(pack,std.path.join(root,"assets/og.png"),"assets/og.png",8388608u64)?
+    // Refuse a trusted checkout edited concurrently during startup rather than
+    // serving bytes under a version token belonging to a different snapshot.
+    if version_of([css.clone()])!=web.style_version||version_of([og.clone()])!=web.image_version{
+        fail InvalidWeb{message:"Public asset changed during startup"}
+    }
+    let logo=site_read(pack,std.path.join(root,"assets/logo.png"),"assets/logo.png",8388608u64)?
+    let security=site_read(pack,std.path.join(dir,"security.txt"),"server/static/security.txt",1048576u64)?
+    SiteSnapshot{pages,style:css.into_vec(),logo:logo.into_vec(),og:og.into_vec(),security:security.into_vec(),builds:sorted_json(builds_json())?,original}
+}
+fn page(site:SiteSnapshot,current:str)->http.Response{
+    if site.original is .Some(p){return match current{
+        "check"=>original_check_page(p),"docs"=>original_docs_page(p),"auto-porter"=>original_auto_porter_page(p),"library"=>original_library_page(p),"survey"=>original_survey_page(p),"roadmap"=>original_roadmap_page(p),_=>original_not_found(p,"/")
+    }}
+    let body=site.pages.get_cloned_str(current)??""
+    http.Response.text(if current=="not-found"{404u16}else{200u16},body).with_content_type("text/html; charset=utf-8")
+}
+fn not_found_page(site:SiteSnapshot,path:str)->http.Response{
+    if site.original is .Some(p){return original_not_found(p,path)}
+    if path.starts_with("/api/"){return api_error(404u16,"there is nothing at this address")}
+    page(site,"not-found")
+}
+
+// Rust's serde_json::json! map serialization uses lexicographic object key
+// ordering. Match those public map response bytes while preserving list order
+// and leaving the original struct-ordered /api/library/full unchanged.
+fn sorted_value(v:std.json.Value)->str{
+    if v is .Object{keys,..}{
+        let ordered:Vec<str>=[]
+        for i in 0u64..keys.len(){ordered.push(keys[i].clone())}
+        ordered.sort()
+        let encoded:Vec<str>=[]
+        for k in ordered{
+            let child=v.get(k)??.Null
+            encoded.push("${std.json.encode(k)}:${sorted_value(child)}")
+        }
+        return "{${std.text.join(encoded,",")}}"
+    }
+    if v is .List{items}{
+        let encoded:Vec<str>=[]
+        for i in 0u64..items.len(){encoded.push(sorted_value(items[i]))}
+        return "[${std.text.join(encoded,",")}]"
+    }
+    v.encode()
+}
+fn sorted_json(text:str)->str fails {std.json.Bad}{sorted_value(std.json.Value.parse(text)?)}

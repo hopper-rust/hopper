@@ -1,0 +1,1107 @@
+{
+  "scope": "Actual native/default and unchanged original folder CLI; compiled JVM Fabric API registration stubs and stock Kept generated Rust callback, repeated state and host call order",
+  "native_sha256": "82c1d2f11be265889431b1c543add3a2175c73a6ed55d70a602383127edd5f12",
+  "prior_sha256": "b942f535847eb88c37f9108d6b558e589dcbbf2eff318db449e4adc23602d6b2",
+  "rust_sha256": "6722de96b24568c3d0709608435b9d4792c3a55eb05ed0711add8d0c0bec6cb4",
+  "kept_source_sha256": "fa6f92d022b5c885ba4a40697f6905361328c934ec6b8b1b8464690aff1ee8c7",
+  "rows": [
+    {
+      "case": "mixed_retained_end_tick",
+      "source": "import net.fabricmc.api.ClientModInitializer;\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport java.util.List; import java.util.ArrayList; class Main implements ClientModInitializer {\n\nstatic class State {\nprivate static int ticks;\nprivate static String last=null;\nprivate static final List<Integer> SEEN=new ArrayList<>();\nprivate static final int[] SLOTS={1,2};\nstatic void add(int n){ticks+=n;SEEN.add(n);SEEN.add(SEEN.size());last=\"a\"+n;}\nstatic void tick(int n){add(n);SLOTS[0]+=n;}\nstatic int size(){return ticks+SEEN.size()+SLOTS[0];}\nstatic String shown(){if(last==null)return \"none\";return last;}\n\n}\n@Override public void onInitializeClient() {\n\nClientTickEvents.END_CLIENT_TICK.register(client -> { if (client.isPaused()) return; State.tick(2); int n=State.size(); if(n>4) State.tick(n); });\n}\n}\n",
+      "positive": true,
+      "prior_converted": 2,
+      "native_converted": 6,
+      "original_converted": 6,
+      "prior_classes": 0,
+      "native_classes": 1,
+      "original_classes": 1,
+      "exact_original_report": false,
+      "unchanged_prior": false,
+      "native_class_files": [
+        [
+          "main",
+          "//! Converted from Main.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct State {}\n\nimpl State {\n    pub fn ticks() -> &'static super::Kept<i32> {\n        static KEPT: super::Kept<i32> = super::Kept::new(|| 0);\n        &KEPT\n    }\n\n    pub fn last() -> &'static super::Kept<Option<String>> {\n        static KEPT: super::Kept<Option<String>> = super::Kept::new(|| None);\n        &KEPT\n    }\n\n    pub fn seen() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| Vec::new());\n        &KEPT\n    }\n\n    pub fn slots() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| vec![1, 2]);\n        &KEPT\n    }\n\n    pub fn add(n: i32) {\n        Self::ticks().set(Self::ticks().get().wrapping_add(n));\n        Self::seen().change(|all| all.push(n));\n        {\n            let a = Self::seen().read().len() as i32;\n            Self::seen().change(|all| all.push(a));\n        }\n        Self::last().set(Some(format!(\"a{}\", n)));\n    }\n\n    pub fn tick(n: i32) {\n        Self::add(n);\n        {\n            let value = Self::slots().read()[0].wrapping_add(n);\n            Self::slots().change(|all| all[0] = value);\n        }\n    }\n\n    pub fn size() -> i32 {\n        Self::ticks().get().wrapping_add(Self::seen().read().len() as i32).wrapping_add(Self::slots().read()[0])\n    }\n\n    pub fn shown() -> Option<String> {\n        if Self::last().get().is_none() {\n            return Some(\"none\".to_string());\n        }\n        Self::last().get()\n    }\n}\n"
+        ]
+      ],
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "if host.is_paused() {",
+              "    return;",
+              "}",
+              "classes::main::State::tick(2);",
+              "let n: i32 = classes::main::State::size();",
+              "if n > 4 {",
+              "    classes::main::State::tick(n);",
+              "}"
+            ]
+          }
+        ]
+      },
+      "original_class_files": [
+        [
+          "main",
+          "//! Converted from Main.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct State {}\n\nimpl State {\n    pub fn ticks() -> &'static super::Kept<i32> {\n        static KEPT: super::Kept<i32> = super::Kept::new(|| 0);\n        &KEPT\n    }\n\n    pub fn last() -> &'static super::Kept<Option<String>> {\n        static KEPT: super::Kept<Option<String>> = super::Kept::new(|| None);\n        &KEPT\n    }\n\n    pub fn seen() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| Vec::new());\n        &KEPT\n    }\n\n    pub fn slots() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| vec![1, 2]);\n        &KEPT\n    }\n\n    pub fn add(n: i32) {\n        Self::ticks().set(Self::ticks().get() + n);\n        Self::seen().change(|all| all.push(n));\n        {\n            let a = Self::seen().read().len() as i32;\n            Self::seen().change(|all| all.push(a));\n        }\n        Self::last().set(Some(format!(\"a{}\", n)));\n    }\n\n    pub fn tick(n: i32) {\n        Self::add(n);\n        {\n            let (at, value) = (0, Self::slots().read()[0] + n);\n            Self::slots().change(|all| all[at] = value);\n        }\n    }\n\n    pub fn size() -> i32 {\n        Self::ticks().get() + Self::seen().read().len() as i32 + Self::slots().read()[0]\n    }\n\n    pub fn shown() -> Option<String> {\n        if Self::last().get().is_none() {\n            return Some(\"none\".to_string());\n        }\n        Self::last().get()\n    }\n}\n"
+        ]
+      ],
+      "original_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "if host.is_paused() {",
+              "    return;",
+              "}",
+              "classes::main::State::tick(2);",
+              "let n = ((classes::main::State::ticks().get() + classes::main::State::seen().read().len() as i32) + classes::main::State::slots().read()[0]);",
+              "if n > 4 {",
+              "    classes::main::State::tick(n);",
+              "}"
+            ]
+          }
+        ]
+      },
+      "jvm": {
+        "ok": true,
+        "returncode": 0,
+        "lines": 5002,
+        "stdout_sha256": "75c641439d00c5a08239d09cbd22ed7ea96871b9f5a8a0056f3cc9184faad88c",
+        "first": [
+          "-1|false|0|0|1|none|0|empty|1,2",
+          "0|true|1|0|1|none|0|empty|1,2",
+          "1|false|1|9|23|a7|4|3|10,2"
+        ],
+        "last": [
+          "4998|true|1|2130820520|-33318311|a2|7944|7943|2130820521,2",
+          "4999|false|1|2130820522|-33318305|a2|7946|7945|2130820523,2",
+          "5000|false|1|2130820524|-33318299|a2|7948|7947|2130820525,2"
+        ],
+        "error": null
+      },
+      "native_debug": {
+        "ok": true,
+        "returncode": 0,
+        "lines": 5002,
+        "stdout_sha256": "75c641439d00c5a08239d09cbd22ed7ea96871b9f5a8a0056f3cc9184faad88c",
+        "first": [
+          "-1|false|0|0|1|none|0|empty|1,2",
+          "0|true|1|0|1|none|0|empty|1,2",
+          "1|false|1|9|23|a7|4|3|10,2"
+        ],
+        "last": [
+          "4998|true|1|2130820520|-33318311|a2|7944|7943|2130820521,2",
+          "4999|false|1|2130820522|-33318305|a2|7946|7945|2130820523,2",
+          "5000|false|1|2130820524|-33318299|a2|7948|7947|2130820525,2"
+        ],
+        "error": null
+      },
+      "original_release": {
+        "ok": true,
+        "returncode": 0,
+        "lines": 5002,
+        "stdout_sha256": "75c641439d00c5a08239d09cbd22ed7ea96871b9f5a8a0056f3cc9184faad88c",
+        "first": [
+          "-1|false|0|0|1|none|0|empty|1,2",
+          "0|true|1|0|1|none|0|empty|1,2",
+          "1|false|1|9|23|a7|4|3|10,2"
+        ],
+        "last": [
+          "4998|true|1|2130820520|-33318311|a2|7944|7943|2130820521,2",
+          "4999|false|1|2130820522|-33318305|a2|7946|7945|2130820523,2",
+          "5000|false|1|2130820524|-33318299|a2|7948|7947|2130820525,2"
+        ],
+        "error": null
+      },
+      "original_debug": {
+        "ok": false,
+        "returncode": 101,
+        "lines": 23,
+        "stdout_sha256": "64af6a60ea4a970b43e018d82ace6ae2aabb5da7bbb509dc982d6469d53d1545",
+        "first": [
+          "-1|false|0|0|1|none|0|empty|1,2",
+          "0|true|1|0|1|none|0|empty|1,2",
+          "1|false|1|9|23|a7|4|3|10,2"
+        ],
+        "last": [
+          "19|false|1|236756928|473513921|a157837973|64|63|236756929,2",
+          "20|false|1|710270857|1420541783|a473513927|68|67|710270858,2",
+          "21|true|1|710270857|1420541783|a473513927|68|67|710270858,2"
+        ],
+        "error": "\nthread 'main' (136) panicked at /tmp/tmpogetx1bq/classes/main.rs:46:9:\nattempt to add with overflow\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n"
+      },
+      "native_jvm_equal": true,
+      "original_release_jvm_equal": true
+    },
+    {
+      "case": "nullable_bool_const_array_start_tick",
+      "source": "import net.fabricmc.api.ClientModInitializer;\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport java.util.List; import java.util.ArrayList; class Main implements ClientModInitializer {\n\nstatic class State {\nprivate static int ticks; private static boolean on=true;\nprivate static String last=null; private static final List<Integer> SEEN=new ArrayList<>();\nprivate static final int[] SLOTS={1,2};\nstatic void tick(int n){if(n>0){on=!on;last=\"yes\"+n;}else{last=null;}ticks+=n;SEEN.add(n);}\nstatic int size(){return ticks+SLOTS[1]+SEEN.size();}\nstatic boolean ready(){return on;}\nstatic String shown(){if(last==null)return \"none\";return last;}\n\n}\n@Override public void onInitializeClient() {\n\nClientTickEvents.START_CLIENT_TICK.register(client -> { int n=State.size(); if(State.ready() && client.isPaused()) return; State.tick(n); });\n}\n}\n",
+      "positive": true,
+      "prior_converted": 0,
+      "native_converted": 4,
+      "original_converted": 4,
+      "prior_classes": 0,
+      "native_classes": 1,
+      "original_classes": 1,
+      "exact_original_report": false,
+      "unchanged_prior": false,
+      "native_class_files": [
+        [
+          "main",
+          "//! Converted from Main.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct State {}\n\nimpl State {\n    pub const SLOTS: &'static [i32] = &[1, 2];\n\n    pub fn ticks() -> &'static super::Kept<i32> {\n        static KEPT: super::Kept<i32> = super::Kept::new(|| 0);\n        &KEPT\n    }\n\n    pub fn on() -> &'static super::Kept<bool> {\n        static KEPT: super::Kept<bool> = super::Kept::new(|| true);\n        &KEPT\n    }\n\n    pub fn last() -> &'static super::Kept<Option<String>> {\n        static KEPT: super::Kept<Option<String>> = super::Kept::new(|| None);\n        &KEPT\n    }\n\n    pub fn seen() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| Vec::new());\n        &KEPT\n    }\n\n    pub fn tick(n: i32) {\n        if n > 0 {\n            Self::on().set(!Self::on().get());\n            Self::last().set(Some(format!(\"yes{}\", n)));\n        } else {\n            Self::last().set(None);\n        }\n        Self::ticks().set(Self::ticks().get().wrapping_add(n));\n        Self::seen().change(|all| all.push(n));\n    }\n\n    pub fn size() -> i32 {\n        Self::ticks().get().wrapping_add(Self::SLOTS[1]).wrapping_add(Self::seen().read().len() as i32)\n    }\n\n    pub fn ready() -> bool {\n        Self::on().get()\n    }\n\n    pub fn shown() -> Option<String> {\n        if Self::last().get().is_none() {\n            return Some(\"none\".to_string());\n        }\n        Self::last().get()\n    }\n}\n"
+        ]
+      ],
+      "native_hooks": {
+        "client_tick_pre": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "let n: i32 = classes::main::State::size();",
+              "if classes::main::State::ready() && host.is_paused() {",
+              "    return;",
+              "}",
+              "classes::main::State::tick(n);"
+            ]
+          }
+        ]
+      },
+      "original_class_files": [
+        [
+          "main",
+          "//! Converted from Main.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct State {}\n\nimpl State {\n    pub const SLOTS: &'static [i32] = &[1, 2];\n\n    pub fn ticks() -> &'static super::Kept<i32> {\n        static KEPT: super::Kept<i32> = super::Kept::new(|| 0);\n        &KEPT\n    }\n\n    pub fn on() -> &'static super::Kept<bool> {\n        static KEPT: super::Kept<bool> = super::Kept::new(|| true);\n        &KEPT\n    }\n\n    pub fn last() -> &'static super::Kept<Option<String>> {\n        static KEPT: super::Kept<Option<String>> = super::Kept::new(|| None);\n        &KEPT\n    }\n\n    pub fn seen() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| Vec::new());\n        &KEPT\n    }\n\n    pub fn tick(n: i32) {\n        if n > 0 {\n            Self::on().set(!Self::on().get());\n            Self::last().set(Some(format!(\"yes{}\", n)));\n        } else {\n            Self::last().set(None);\n        }\n        Self::ticks().set(Self::ticks().get() + n);\n        Self::seen().change(|all| all.push(n));\n    }\n\n    pub fn size() -> i32 {\n        Self::ticks().get() + Self::SLOTS[1] + Self::seen().read().len() as i32\n    }\n\n    pub fn ready() -> bool {\n        Self::on().get()\n    }\n\n    pub fn shown() -> Option<String> {\n        if Self::last().get().is_none() {\n            return Some(\"none\".to_string());\n        }\n        Self::last().get()\n    }\n}\n"
+        ]
+      ],
+      "original_hooks": {
+        "client_tick_pre": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "let n = ((classes::main::State::ticks().get() + classes::main::State::SLOTS[1]) + (classes::main::State::seen().read().len() as i32));",
+              "if classes::main::State::ready() && host.is_paused() {",
+              "    return;",
+              "}",
+              "classes::main::State::tick(n);"
+            ]
+          }
+        ]
+      },
+      "jvm": {
+        "ok": true,
+        "returncode": 0,
+        "lines": 5002,
+        "stdout_sha256": "dd2096569f64b876b6cdbead0cd5239df91421563e909a33e93c31ad0cf2fefd",
+        "first": [
+          "-1|false|0|0|2|none|0|empty|1,2|true",
+          "0|true|1|0|2|none|0|empty|1,2|true",
+          "1|false|1|2|5|yes2|1|2|1,2|false"
+        ],
+        "last": [
+          "4998|true|0|-4996|-1|none|4993|-1|1,2|false",
+          "4999|false|0|-4997|-1|none|4994|-1|1,2|false",
+          "5000|false|0|-4998|-1|none|4995|-1|1,2|false"
+        ],
+        "error": null
+      },
+      "native_debug": {
+        "ok": true,
+        "returncode": 0,
+        "lines": 5002,
+        "stdout_sha256": "dd2096569f64b876b6cdbead0cd5239df91421563e909a33e93c31ad0cf2fefd",
+        "first": [
+          "-1|false|0|0|2|none|0|empty|1,2|true",
+          "0|true|1|0|2|none|0|empty|1,2|true",
+          "1|false|1|2|5|yes2|1|2|1,2|false"
+        ],
+        "last": [
+          "4998|true|0|-4996|-1|none|4993|-1|1,2|false",
+          "4999|false|0|-4997|-1|none|4994|-1|1,2|false",
+          "5000|false|0|-4998|-1|none|4995|-1|1,2|false"
+        ],
+        "error": null
+      },
+      "original_release": {
+        "ok": true,
+        "returncode": 0,
+        "lines": 5002,
+        "stdout_sha256": "dd2096569f64b876b6cdbead0cd5239df91421563e909a33e93c31ad0cf2fefd",
+        "first": [
+          "-1|false|0|0|2|none|0|empty|1,2|true",
+          "0|true|1|0|2|none|0|empty|1,2|true",
+          "1|false|1|2|5|yes2|1|2|1,2|false"
+        ],
+        "last": [
+          "4998|true|0|-4996|-1|none|4993|-1|1,2|false",
+          "4999|false|0|-4997|-1|none|4994|-1|1,2|false",
+          "5000|false|0|-4998|-1|none|4995|-1|1,2|false"
+        ],
+        "error": null
+      },
+      "original_debug": {
+        "ok": false,
+        "returncode": 101,
+        "lines": 35,
+        "stdout_sha256": "dfd18f1b3b38c8728b2e5d71f3a62c99f17161a1db178e287bac8e534f139ad5",
+        "first": [
+          "-1|false|0|0|2|none|0|empty|1,2|true",
+          "0|true|1|0|2|none|0|empty|1,2|true",
+          "1|false|1|2|5|yes2|1|2|1,2|false"
+        ],
+        "last": [
+          "31|false|1|402653154|402653183|yes201326591|27|201326591|1,2|false",
+          "32|false|0|805306337|805306367|yes402653183|28|402653183|1,2|true",
+          "33|false|1|1610612704|1610612735|yes805306367|29|805306367|1,2|false"
+        ],
+        "error": "\nthread 'main' (267) panicked at /tmp/tmpc3oswwwv/classes/main.rs:36:27:\nattempt to add with overflow\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n"
+      },
+      "native_jvm_equal": true,
+      "original_release_jvm_equal": true
+    },
+    {
+      "case": "nested_static_arguments_order",
+      "source": "import net.fabricmc.api.ClientModInitializer;\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport java.util.List; import java.util.ArrayList; class Main implements ClientModInitializer {\n\nstatic class State {\nprivate static int ticks;\nprivate static String last=null;\nprivate static final List<Integer> SEEN=new ArrayList<>();\nprivate static final int[] SLOTS={1,2};\nstatic void add(int n){ticks+=n;record(n);last=\"a\"+n;}\nstatic void record(int n){SEEN.add(n);SEEN.add(SEEN.size());} static void tick(int n){add(n);SLOTS[0]+=n;}\nstatic int size(){return ticks+SEEN.size()+SLOTS[0];}\nstatic String shown(){if(last==null)return \"none\";return last;}\n\n}\n@Override public void onInitializeClient() {\n\nClientTickEvents.END_CLIENT_TICK.register(client -> { State.tick(State.size()); State.tick(1); if(client.isPaused()) return; State.tick(-3); });\n}\n}\n",
+      "positive": true,
+      "prior_converted": 2,
+      "native_converted": 5,
+      "original_converted": 5,
+      "prior_classes": 0,
+      "native_classes": 1,
+      "original_classes": 1,
+      "exact_original_report": false,
+      "unchanged_prior": false,
+      "native_class_files": [
+        [
+          "main",
+          "//! Converted from Main.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct State {}\n\nimpl State {\n    pub fn ticks() -> &'static super::Kept<i32> {\n        static KEPT: super::Kept<i32> = super::Kept::new(|| 0);\n        &KEPT\n    }\n\n    pub fn last() -> &'static super::Kept<Option<String>> {\n        static KEPT: super::Kept<Option<String>> = super::Kept::new(|| None);\n        &KEPT\n    }\n\n    pub fn seen() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| Vec::new());\n        &KEPT\n    }\n\n    pub fn slots() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| vec![1, 2]);\n        &KEPT\n    }\n\n    pub fn add(n: i32) {\n        Self::ticks().set(Self::ticks().get().wrapping_add(n));\n        Self::record(n);\n        Self::last().set(Some(format!(\"a{}\", n)));\n    }\n\n    pub fn record(n: i32) {\n        Self::seen().change(|all| all.push(n));\n        {\n            let a = Self::seen().read().len() as i32;\n            Self::seen().change(|all| all.push(a));\n        }\n    }\n\n    pub fn tick(n: i32) {\n        Self::add(n);\n        {\n            let value = Self::slots().read()[0].wrapping_add(n);\n            Self::slots().change(|all| all[0] = value);\n        }\n    }\n\n    pub fn size() -> i32 {\n        Self::ticks().get().wrapping_add(Self::seen().read().len() as i32).wrapping_add(Self::slots().read()[0])\n    }\n\n    pub fn shown() -> Option<String> {\n        if Self::last().get().is_none() {\n            return Some(\"none\".to_string());\n        }\n        Self::last().get()\n    }\n}\n"
+        ]
+      ],
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "classes::main::State::tick(classes::main::State::size());",
+              "classes::main::State::tick(1);",
+              "if host.is_paused() {",
+              "    return;",
+              "}",
+              "classes::main::State::tick(-3);"
+            ]
+          }
+        ]
+      },
+      "original_class_files": [
+        [
+          "main",
+          "//! Converted from Main.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct State {}\n\nimpl State {\n    pub fn ticks() -> &'static super::Kept<i32> {\n        static KEPT: super::Kept<i32> = super::Kept::new(|| 0);\n        &KEPT\n    }\n\n    pub fn last() -> &'static super::Kept<Option<String>> {\n        static KEPT: super::Kept<Option<String>> = super::Kept::new(|| None);\n        &KEPT\n    }\n\n    pub fn seen() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| Vec::new());\n        &KEPT\n    }\n\n    pub fn slots() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| vec![1, 2]);\n        &KEPT\n    }\n\n    pub fn add(n: i32) {\n        Self::ticks().set(Self::ticks().get() + n);\n        Self::record(n);\n        Self::last().set(Some(format!(\"a{}\", n)));\n    }\n\n    pub fn record(n: i32) {\n        Self::seen().change(|all| all.push(n));\n        {\n            let a = Self::seen().read().len() as i32;\n            Self::seen().change(|all| all.push(a));\n        }\n    }\n\n    pub fn tick(n: i32) {\n        Self::add(n);\n        {\n            let (at, value) = (0, Self::slots().read()[0] + n);\n            Self::slots().change(|all| all[at] = value);\n        }\n    }\n\n    pub fn size() -> i32 {\n        Self::ticks().get() + Self::seen().read().len() as i32 + Self::slots().read()[0]\n    }\n\n    pub fn shown() -> Option<String> {\n        if Self::last().get().is_none() {\n            return Some(\"none\".to_string());\n        }\n        Self::last().get()\n    }\n}\n"
+        ]
+      ],
+      "original_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "classes::main::State::tick(classes::main::State::size());",
+              "classes::main::State::tick(1);",
+              "if host.is_paused() {",
+              "    return;",
+              "}",
+              "classes::main::State::tick(-3);"
+            ]
+          }
+        ]
+      },
+      "jvm": {
+        "ok": true,
+        "returncode": 0,
+        "lines": 5002,
+        "stdout_sha256": "c1998eabaebf49085370832f03a208bf531b883a235df6e61d16e33bbbba54fe",
+        "first": [
+          "-1|false|0|0|1|none|0|empty|1,2",
+          "0|true|1|2|9|a1|4|3|3,2",
+          "1|false|1|9|29|a-3|10|9|10,2"
+        ],
+        "last": [
+          "4998|true|1|572503500|1145034905|a1|27904|27903|572503501,2",
+          "4999|false|1|1717538403|-859862579|a-3|27910|27909|1717538404,2",
+          "5000|false|1|857675822|1715379561|a-3|27916|27915|857675823,2"
+        ],
+        "error": null
+      },
+      "native_debug": {
+        "ok": true,
+        "returncode": 0,
+        "lines": 5002,
+        "stdout_sha256": "c1998eabaebf49085370832f03a208bf531b883a235df6e61d16e33bbbba54fe",
+        "first": [
+          "-1|false|0|0|1|none|0|empty|1,2",
+          "0|true|1|2|9|a1|4|3|3,2",
+          "1|false|1|9|29|a-3|10|9|10,2"
+        ],
+        "last": [
+          "4998|true|1|572503500|1145034905|a1|27904|27903|572503501,2",
+          "4999|false|1|1717538403|-859862579|a-3|27910|27909|1717538404,2",
+          "5000|false|1|857675822|1715379561|a-3|27916|27915|857675823,2"
+        ],
+        "error": null
+      },
+      "original_release": {
+        "ok": true,
+        "returncode": 0,
+        "lines": 5002,
+        "stdout_sha256": "c1998eabaebf49085370832f03a208bf531b883a235df6e61d16e33bbbba54fe",
+        "first": [
+          "-1|false|0|0|1|none|0|empty|1,2",
+          "0|true|1|2|9|a1|4|3|3,2",
+          "1|false|1|9|29|a-3|10|9|10,2"
+        ],
+        "last": [
+          "4998|true|1|572503500|1145034905|a1|27904|27903|572503501,2",
+          "4999|false|1|1717538403|-859862579|a-3|27910|27909|1717538404,2",
+          "5000|false|1|857675822|1715379561|a-3|27916|27915|857675823,2"
+        ],
+        "error": null
+      },
+      "original_debug": {
+        "ok": false,
+        "returncode": 101,
+        "lines": 19,
+        "stdout_sha256": "0025384c9a6293f6b454101fed4486e808a956f9c1a2eefc81f4c329d74381f8",
+        "first": [
+          "-1|false|0|0|1|none|0|empty|1,2",
+          "0|true|1|2|9|a1|4|3|3,2",
+          "1|false|1|9|29|a-3|10|9|10,2"
+        ],
+        "last": [
+          "15|false|1|71757636|143515361|a-3|88|87|71757637,2",
+          "16|false|1|215272995|430546085|a-3|94|93|215272996,2",
+          "17|false|1|645819078|1291638257|a-3|100|99|645819079,2"
+        ],
+        "error": "\nthread 'main' (396) panicked at /tmp/tmp3yy07455/classes/main.rs:50:9:\nattempt to add with overflow\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n"
+      },
+      "native_jvm_equal": true,
+      "original_release_jvm_equal": true
+    },
+    {
+      "case": "direct_outer_field",
+      "source": "import net.fabricmc.api.ClientModInitializer;\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport java.util.List; import java.util.ArrayList; class Main implements ClientModInitializer {\n\nstatic class State {\nprivate static int ticks;\nprivate static String last=null;\nprivate static final List<Integer> SEEN=new ArrayList<>();\nprivate static final int[] SLOTS={1,2};\nstatic void add(int n){ticks+=n;SEEN.add(n);SEEN.add(SEEN.size());last=\"a\"+n;}\nstatic void tick(int n){add(n);SLOTS[0]+=n;}\nstatic int size(){return ticks+SEEN.size()+SLOTS[0];}\nstatic String shown(){if(last==null)return \"none\";return last;}\n\n}\n@Override public void onInitializeClient() {\n\nClientTickEvents.END_CLIENT_TICK.register(client -> { State.ticks++; State.tick(2); });\n}\n}\n",
+      "positive": false,
+      "prior_converted": 0,
+      "native_converted": 0,
+      "original_converted": 4,
+      "prior_classes": 0,
+      "native_classes": 0,
+      "original_classes": 0,
+      "exact_original_report": false,
+      "unchanged_prior": true,
+      "native_class_files": [],
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// TODO (Java): State.ticks++;",
+              "// TODO (Java): State.tick(2);"
+            ]
+          }
+        ]
+      },
+      "original_class_files": [],
+      "original_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "TICKS.fetch_add(1, Relaxed);",
+              "// State.tick(2):",
+              "{",
+              "    // add(n):",
+              "    {",
+              "        let n = 2;",
+              "        TICKS.fetch_add(n, Relaxed);",
+              "        // TODO (Java): SEEN.add(n);",
+              "        // TODO (Java): SEEN.add(SEEN.size());",
+              "        // TODO (Java): last=\"a\"+n;",
+              "    }",
+              "    // TODO (Java): SLOTS[0]+=n;",
+              "}"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case": "unknown_callback",
+      "source": "import net.fabricmc.api.ClientModInitializer;\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport java.util.List; import java.util.ArrayList; class Main implements ClientModInitializer {\n\nstatic class State {\nprivate static int ticks;\nprivate static String last=null;\nprivate static final List<Integer> SEEN=new ArrayList<>();\nprivate static final int[] SLOTS={1,2};\nstatic void add(int n){ticks+=n;SEEN.add(n);SEEN.add(SEEN.size());last=\"a\"+n;}\nstatic void tick(int n){add(n);SLOTS[0]+=n;}\nstatic int size(){return ticks+SEEN.size()+SLOTS[0];}\nstatic String shown(){if(last==null)return \"none\";return last;}\n\n}\n@Override public void onInitializeClient() {\n\nClientTickEvents.END_CLIENT_TICK.register(client -> { State.tick(2); unknown(State.size()); });\n}\n}\n",
+      "positive": false,
+      "prior_converted": 0,
+      "native_converted": 0,
+      "original_converted": 3,
+      "prior_classes": 0,
+      "native_classes": 0,
+      "original_classes": 0,
+      "exact_original_report": false,
+      "unchanged_prior": true,
+      "native_class_files": [],
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// TODO (Java): State.tick(2);",
+              "// TODO (Java): unknown(State.size());"
+            ]
+          }
+        ]
+      },
+      "original_class_files": [],
+      "original_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// State.tick(2):",
+              "{",
+              "    // add(n):",
+              "    {",
+              "        let n = 2;",
+              "        TICKS.fetch_add(n, Relaxed);",
+              "        // TODO (Java): SEEN.add(n);",
+              "        // TODO (Java): SEEN.add(SEEN.size());",
+              "        // TODO (Java): last=\"a\"+n;",
+              "    }",
+              "    // TODO (Java): SLOTS[0]+=n;",
+              "}",
+              "// TODO (Java): unknown(State.size());"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case": "instance_qualified_static",
+      "source": "import net.fabricmc.api.ClientModInitializer;\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport java.util.List; import java.util.ArrayList; class Main implements ClientModInitializer {\n\nstatic class State {\nprivate static int ticks;\nprivate static String last=null;\nprivate static final List<Integer> SEEN=new ArrayList<>();\nprivate static final int[] SLOTS={1,2};\nstatic void add(int n){ticks+=n;SEEN.add(n);SEEN.add(SEEN.size());last=\"a\"+n;}\nstatic void tick(int n){add(n);SLOTS[0]+=n;}\nstatic int size(){return ticks+SEEN.size()+SLOTS[0];}\nstatic String shown(){if(last==null)return \"none\";return last;}\n\n}\n@Override public void onInitializeClient() {\n\nClientTickEvents.END_CLIENT_TICK.register(client -> { State state=null; state.tick(2); });\n}\n}\n",
+      "positive": false,
+      "prior_converted": 0,
+      "native_converted": 0,
+      "original_converted": 0,
+      "prior_classes": 0,
+      "native_classes": 0,
+      "original_classes": 1,
+      "exact_original_report": false,
+      "unchanged_prior": true,
+      "native_class_files": [],
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// TODO (Java): State state=null;",
+              "// TODO (Java): state.tick(2);"
+            ]
+          }
+        ]
+      },
+      "original_class_files": [
+        [
+          "main",
+          "//! Converted from Main.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct State {}\n\nimpl State {\n    pub fn ticks() -> &'static super::Kept<i32> {\n        static KEPT: super::Kept<i32> = super::Kept::new(|| 0);\n        &KEPT\n    }\n\n    pub fn last() -> &'static super::Kept<Option<String>> {\n        static KEPT: super::Kept<Option<String>> = super::Kept::new(|| None);\n        &KEPT\n    }\n\n    pub fn seen() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| Vec::new());\n        &KEPT\n    }\n\n    pub fn slots() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| vec![1, 2]);\n        &KEPT\n    }\n\n    pub fn add(n: i32) {\n        Self::ticks().set(Self::ticks().get() + n);\n        Self::seen().change(|all| all.push(n));\n        {\n            let a = Self::seen().read().len() as i32;\n            Self::seen().change(|all| all.push(a));\n        }\n        Self::last().set(Some(format!(\"a{}\", n)));\n    }\n\n    pub fn tick(n: i32) {\n        Self::add(n);\n        {\n            let (at, value) = (0, Self::slots().read()[0] + n);\n            Self::slots().change(|all| all[at] = value);\n        }\n    }\n\n    pub fn size() -> i32 {\n        Self::ticks().get() + Self::seen().read().len() as i32 + Self::slots().read()[0]\n    }\n\n    pub fn shown() -> Option<String> {\n        if Self::last().get().is_none() {\n            return Some(\"none\".to_string());\n        }\n        Self::last().get()\n    }\n}\n"
+        ]
+      ],
+      "original_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// TODO (Java): State state=null;",
+              "// TODO (Java): state.tick(2);"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case": "list_alias",
+      "source": "import net.fabricmc.api.ClientModInitializer;\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport java.util.List; import java.util.ArrayList; class Main implements ClientModInitializer {\n\nstatic class State {\nprivate static int ticks;\nprivate static String last=null;\nprivate static final List<Integer> SEEN=new ArrayList<>();\nprivate static final int[] SLOTS={1,2};\nstatic void add(int n){ticks+=n;SEEN.add(n);SEEN.add(SEEN.size());last=\"a\"+n;}\nstatic void tick(int n){add(n);SLOTS[0]+=n;}\nstatic int size(){return ticks+SEEN.size()+SLOTS[0];}\nstatic String shown(){if(last==null)return \"none\";return last;}\nstatic void alias(){List<Integer> copy=SEEN;copy.add(2);}\n}\n@Override public void onInitializeClient() {\n\nClientTickEvents.END_CLIENT_TICK.register(client -> { State.tick(2); });\n}\n}\n",
+      "positive": false,
+      "prior_converted": 0,
+      "native_converted": 0,
+      "original_converted": 3,
+      "prior_classes": 0,
+      "native_classes": 0,
+      "original_classes": 0,
+      "exact_original_report": false,
+      "unchanged_prior": true,
+      "native_class_files": [],
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// TODO (Java): State.tick(2);"
+            ]
+          }
+        ]
+      },
+      "original_class_files": [],
+      "original_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// State.tick(2):",
+              "{",
+              "    // add(n):",
+              "    {",
+              "        let n = 2;",
+              "        TICKS.fetch_add(n, Relaxed);",
+              "        // TODO (Java): SEEN.add(n);",
+              "        // TODO (Java): SEEN.add(SEEN.size());",
+              "        // TODO (Java): last=\"a\"+n;",
+              "    }",
+              "    // TODO (Java): SLOTS[0]+=n;",
+              "}"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case": "external_escape",
+      "source": "import net.fabricmc.api.ClientModInitializer;\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport java.util.List; import java.util.ArrayList; class Main implements ClientModInitializer {\n\nstatic class State {\nprivate static int ticks;\nprivate static String last=null;\nprivate static final List<Integer> SEEN=new ArrayList<>();\nprivate static final int[] SLOTS={1,2};\nstatic void add(int n){ticks+=n;SEEN.add(n);SEEN.add(SEEN.size());last=\"a\"+n;}\nstatic void tick(int n){add(n);SLOTS[0]+=n;}\nstatic int size(){return ticks+SEEN.size()+SLOTS[0];}\nstatic String shown(){if(last==null)return \"none\";return last;}\nstatic void escape(){foreign(SEEN);}\n}\n@Override public void onInitializeClient() {\n\nClientTickEvents.END_CLIENT_TICK.register(client -> { State.tick(2); });\n}\n}\n",
+      "positive": false,
+      "prior_converted": 0,
+      "native_converted": 0,
+      "original_converted": 3,
+      "prior_classes": 0,
+      "native_classes": 0,
+      "original_classes": 0,
+      "exact_original_report": false,
+      "unchanged_prior": true,
+      "native_class_files": [],
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// TODO (Java): State.tick(2);"
+            ]
+          }
+        ]
+      },
+      "original_class_files": [],
+      "original_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// State.tick(2):",
+              "{",
+              "    // add(n):",
+              "    {",
+              "        let n = 2;",
+              "        TICKS.fetch_add(n, Relaxed);",
+              "        // TODO (Java): SEEN.add(n);",
+              "        // TODO (Java): SEEN.add(SEEN.size());",
+              "        // TODO (Java): last=\"a\"+n;",
+              "    }",
+              "    // TODO (Java): SLOTS[0]+=n;",
+              "}"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case": "uncertain_array_index",
+      "source": "import net.fabricmc.api.ClientModInitializer;\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport java.util.List; import java.util.ArrayList; class Main implements ClientModInitializer {\n\nstatic class State {\nprivate static int ticks;\nprivate static String last=null;\nprivate static final List<Integer> SEEN=new ArrayList<>();\nprivate static final int[] SLOTS={1,2};\nstatic void add(int n){ticks+=n;SEEN.add(n);SEEN.add(SEEN.size());last=\"a\"+n;}\nstatic void tick(int n){add(n);SLOTS[0]+=n;}\nstatic int size(){return ticks+SEEN.size()+SLOTS[0];}\nstatic String shown(){if(last==null)return \"none\";return last;}\nstatic void uncertain(int n){SLOTS[n]=n;}\n}\n@Override public void onInitializeClient() {\n\nClientTickEvents.END_CLIENT_TICK.register(client -> { State.tick(2); });\n}\n}\n",
+      "positive": false,
+      "prior_converted": 0,
+      "native_converted": 0,
+      "original_converted": 3,
+      "prior_classes": 0,
+      "native_classes": 0,
+      "original_classes": 0,
+      "exact_original_report": false,
+      "unchanged_prior": true,
+      "native_class_files": [],
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// TODO (Java): State.tick(2);"
+            ]
+          }
+        ]
+      },
+      "original_class_files": [],
+      "original_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// State.tick(2):",
+              "{",
+              "    // add(n):",
+              "    {",
+              "        let n = 2;",
+              "        TICKS.fetch_add(n, Relaxed);",
+              "        // TODO (Java): SEEN.add(n);",
+              "        // TODO (Java): SEEN.add(SEEN.size());",
+              "        // TODO (Java): last=\"a\"+n;",
+              "    }",
+              "    // TODO (Java): SLOTS[0]+=n;",
+              "}"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case": "unproved_local_array",
+      "source": "import net.fabricmc.api.ClientModInitializer;\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport java.util.List; import java.util.ArrayList; class Main implements ClientModInitializer {\n\nstatic class State {\nprivate static int ticks;\nprivate static String last=null;\nprivate static final List<Integer> SEEN=new ArrayList<>();\nprivate static final int[] SLOTS={1,2};\nstatic void add(int n){ticks+=n;SEEN.add(n);SEEN.add(SEEN.size());last=\"a\"+n;}\nstatic void tick(int n){add(n);SLOTS[0]+=n;}\nstatic int size(){return ticks+SEEN.size()+SLOTS[0];}\nstatic String shown(){if(last==null)return \"none\";return last;}\nstatic void local(int n){int[] a={1,2};a[n]=n;}\n}\n@Override public void onInitializeClient() {\n\nClientTickEvents.END_CLIENT_TICK.register(client -> { State.tick(2); });\n}\n}\n",
+      "positive": false,
+      "prior_converted": 0,
+      "native_converted": 0,
+      "original_converted": 3,
+      "prior_classes": 0,
+      "native_classes": 0,
+      "original_classes": 1,
+      "exact_original_report": false,
+      "unchanged_prior": true,
+      "native_class_files": [],
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// TODO (Java): State.tick(2);"
+            ]
+          }
+        ]
+      },
+      "original_class_files": [
+        [
+          "main",
+          "//! Converted from Main.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct State {}\n\nimpl State {\n    pub fn local(n: i32) {\n        let mut a = vec![1, 2];\n        a[n as usize] = n;\n    }\n\n    // Still to port from the Java class:\n    // TODO (Java): `add` (no rule for `ticks`)\n    // TODO (Java): `tick` (no rule for `add()`)\n    // TODO (Java): `size` (no rule for `ticks`)\n    // TODO (Java): `shown` (no rule for `last`)\n}\n"
+        ]
+      ],
+      "original_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// State.tick(2):",
+              "{",
+              "    // add(n):",
+              "    {",
+              "        let n = 2;",
+              "        TICKS.fetch_add(n, Relaxed);",
+              "        // TODO (Java): SEEN.add(n);",
+              "        // TODO (Java): SEEN.add(SEEN.size());",
+              "        // TODO (Java): last=\"a\"+n;",
+              "    }",
+              "    // TODO (Java): SLOTS[0]+=n;",
+              "}"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case": "string_reference_identity",
+      "source": "import net.fabricmc.api.ClientModInitializer;\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport java.util.List; import java.util.ArrayList; class Main implements ClientModInitializer {\n\nstatic class State {\nprivate static int ticks;\nprivate static String last=null;\nprivate static final List<Integer> SEEN=new ArrayList<>();\nprivate static final int[] SLOTS={1,2};\nstatic void add(int n){ticks+=n;SEEN.add(n);SEEN.add(SEEN.size());last=\"a\"+n;}\nstatic void tick(int n){add(n);SLOTS[0]+=n;}\nstatic int size(){return ticks+SEEN.size()+SLOTS[0];}\nstatic String shown(){if(last==null)return \"none\";return last;}\nstatic boolean eq(){return last==\"a2\";}\n}\n@Override public void onInitializeClient() {\n\nClientTickEvents.END_CLIENT_TICK.register(client -> { State.tick(2); });\n}\n}\n",
+      "positive": false,
+      "prior_converted": 0,
+      "native_converted": 0,
+      "original_converted": 3,
+      "prior_classes": 0,
+      "native_classes": 0,
+      "original_classes": 0,
+      "exact_original_report": false,
+      "unchanged_prior": true,
+      "native_class_files": [],
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// TODO (Java): State.tick(2);"
+            ]
+          }
+        ]
+      },
+      "original_class_files": [],
+      "original_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// State.tick(2):",
+              "{",
+              "    // add(n):",
+              "    {",
+              "        let n = 2;",
+              "        TICKS.fetch_add(n, Relaxed);",
+              "        // TODO (Java): SEEN.add(n);",
+              "        // TODO (Java): SEEN.add(SEEN.size());",
+              "        // TODO (Java): last=\"a\"+n;",
+              "    }",
+              "    // TODO (Java): SLOTS[0]+=n;",
+              "}"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case": "wrong_generic_constructor",
+      "source": "import net.fabricmc.api.ClientModInitializer;\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport java.util.List; import java.util.ArrayList; class Main implements ClientModInitializer {\n\nstatic class State {\nprivate static int ticks;\nprivate static String last=null;\nprivate static final List<Integer> SEEN=new ArrayList<String>();\nprivate static final int[] SLOTS={1,2};\nstatic void add(int n){ticks+=n;SEEN.add(n);SEEN.add(SEEN.size());last=\"a\"+n;}\nstatic void tick(int n){add(n);SLOTS[0]+=n;}\nstatic int size(){return ticks+SEEN.size()+SLOTS[0];}\nstatic String shown(){if(last==null)return \"none\";return last;}\n\n}\n@Override public void onInitializeClient() {\n\nClientTickEvents.END_CLIENT_TICK.register(client -> { State.tick(2); });\n}\n}\n",
+      "positive": false,
+      "prior_converted": 0,
+      "native_converted": 0,
+      "original_converted": 3,
+      "prior_classes": 0,
+      "native_classes": 0,
+      "original_classes": 0,
+      "exact_original_report": false,
+      "unchanged_prior": true,
+      "native_class_files": [],
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// TODO (Java): State.tick(2);"
+            ]
+          }
+        ]
+      },
+      "original_class_files": [],
+      "original_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// State.tick(2):",
+              "{",
+              "    // add(n):",
+              "    {",
+              "        let n = 2;",
+              "        TICKS.fetch_add(n, Relaxed);",
+              "        // TODO (Java): SEEN.add(n);",
+              "        // TODO (Java): SEEN.add(SEEN.size());",
+              "        // TODO (Java): last=\"a\"+n;",
+              "    }",
+              "    // TODO (Java): SLOTS[0]+=n;",
+              "}"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case": "outer_initializer",
+      "source": "import net.fabricmc.api.ClientModInitializer;\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport java.util.List; import java.util.ArrayList; class Main implements ClientModInitializer {\nint x=State.size();\nstatic class State {\nprivate static int ticks;\nprivate static String last=null;\nprivate static final List<Integer> SEEN=new ArrayList<>();\nprivate static final int[] SLOTS={1,2};\nstatic void add(int n){ticks+=n;SEEN.add(n);SEEN.add(SEEN.size());last=\"a\"+n;}\nstatic void tick(int n){add(n);SLOTS[0]+=n;}\nstatic int size(){return ticks+SEEN.size()+SLOTS[0];}\nstatic String shown(){if(last==null)return \"none\";return last;}\n\n}\n@Override public void onInitializeClient() {\n\nClientTickEvents.END_CLIENT_TICK.register(client -> { State.tick(2); });\n}\n}\n",
+      "positive": false,
+      "prior_converted": 0,
+      "native_converted": 0,
+      "original_converted": 3,
+      "prior_classes": 0,
+      "native_classes": 0,
+      "original_classes": 0,
+      "exact_original_report": false,
+      "unchanged_prior": true,
+      "native_class_files": [],
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// TODO (Java): State.tick(2);"
+            ]
+          }
+        ]
+      },
+      "original_class_files": [],
+      "original_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// State.tick(2):",
+              "{",
+              "    // add(n):",
+              "    {",
+              "        let n = 2;",
+              "        TICKS.fetch_add(n, Relaxed);",
+              "        // TODO (Java): SEEN.add(n);",
+              "        // TODO (Java): SEEN.add(SEEN.size());",
+              "        // TODO (Java): last=\"a\"+n;",
+              "    }",
+              "    // TODO (Java): SLOTS[0]+=n;",
+              "}"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case": "outer_static_initializer",
+      "source": "import net.fabricmc.api.ClientModInitializer;\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport java.util.List; import java.util.ArrayList; class Main implements ClientModInitializer {\nstatic {State.tick(1);}\nstatic class State {\nprivate static int ticks;\nprivate static String last=null;\nprivate static final List<Integer> SEEN=new ArrayList<>();\nprivate static final int[] SLOTS={1,2};\nstatic void add(int n){ticks+=n;SEEN.add(n);SEEN.add(SEEN.size());last=\"a\"+n;}\nstatic void tick(int n){add(n);SLOTS[0]+=n;}\nstatic int size(){return ticks+SEEN.size()+SLOTS[0];}\nstatic String shown(){if(last==null)return \"none\";return last;}\n\n}\n@Override public void onInitializeClient() {\n\nClientTickEvents.END_CLIENT_TICK.register(client -> { State.tick(2); });\n}\n}\n",
+      "positive": false,
+      "prior_converted": 0,
+      "native_converted": 0,
+      "original_converted": 0,
+      "prior_classes": 0,
+      "native_classes": 0,
+      "original_classes": 1,
+      "exact_original_report": false,
+      "unchanged_prior": true,
+      "native_class_files": [],
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// TODO (Java): State.tick(2);"
+            ]
+          }
+        ]
+      },
+      "original_class_files": [
+        [
+          "main",
+          "//! Converted from Main.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct State {}\n\nimpl State {\n    pub fn ticks() -> &'static super::Kept<i32> {\n        static KEPT: super::Kept<i32> = super::Kept::new(|| 0);\n        &KEPT\n    }\n\n    pub fn last() -> &'static super::Kept<Option<String>> {\n        static KEPT: super::Kept<Option<String>> = super::Kept::new(|| None);\n        &KEPT\n    }\n\n    pub fn seen() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| Vec::new());\n        &KEPT\n    }\n\n    pub fn slots() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| vec![1, 2]);\n        &KEPT\n    }\n\n    pub fn add(n: i32) {\n        Self::ticks().set(Self::ticks().get() + n);\n        Self::seen().change(|all| all.push(n));\n        {\n            let a = Self::seen().read().len() as i32;\n            Self::seen().change(|all| all.push(a));\n        }\n        Self::last().set(Some(format!(\"a{}\", n)));\n    }\n\n    pub fn tick(n: i32) {\n        Self::add(n);\n        {\n            let (at, value) = (0, Self::slots().read()[0] + n);\n            Self::slots().change(|all| all[at] = value);\n        }\n    }\n\n    pub fn size() -> i32 {\n        Self::ticks().get() + Self::seen().read().len() as i32 + Self::slots().read()[0]\n    }\n\n    pub fn shown() -> Option<String> {\n        if Self::last().get().is_none() {\n            return Some(\"none\".to_string());\n        }\n        Self::last().get()\n    }\n}\n"
+        ]
+      ],
+      "original_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// TODO (Java): State.tick(2);"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case": "alternate_method",
+      "source": "import net.fabricmc.api.ClientModInitializer;\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport java.util.List; import java.util.ArrayList; class Main implements ClientModInitializer {\nvoid other(){State.tick(1);}\nstatic class State {\nprivate static int ticks;\nprivate static String last=null;\nprivate static final List<Integer> SEEN=new ArrayList<>();\nprivate static final int[] SLOTS={1,2};\nstatic void add(int n){ticks+=n;SEEN.add(n);SEEN.add(SEEN.size());last=\"a\"+n;}\nstatic void tick(int n){add(n);SLOTS[0]+=n;}\nstatic int size(){return ticks+SEEN.size()+SLOTS[0];}\nstatic String shown(){if(last==null)return \"none\";return last;}\n\n}\n@Override public void onInitializeClient() {\n\nClientTickEvents.END_CLIENT_TICK.register(client -> { State.tick(2); });\n}\n}\n",
+      "positive": false,
+      "prior_converted": 0,
+      "native_converted": 0,
+      "original_converted": 0,
+      "prior_classes": 0,
+      "native_classes": 0,
+      "original_classes": 1,
+      "exact_original_report": false,
+      "unchanged_prior": true,
+      "native_class_files": [],
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// TODO (Java): State.tick(2);"
+            ]
+          }
+        ]
+      },
+      "original_class_files": [
+        [
+          "main",
+          "//! Converted from Main.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Main {}\n\nimpl Main {\n    pub fn new() -> Self {\n        Self {}\n    }\n\n    pub fn other(&self) {\n        State::tick(1);\n    }\n\n    // Still to port from the Java class:\n    // TODO (Java): `onInitializeClient` (no rule for `ClientTickEvents`)\n}\n\n#[derive(Debug, Clone)]\npub struct State {}\n\nimpl State {\n    pub fn ticks() -> &'static super::Kept<i32> {\n        static KEPT: super::Kept<i32> = super::Kept::new(|| 0);\n        &KEPT\n    }\n\n    pub fn last() -> &'static super::Kept<Option<String>> {\n        static KEPT: super::Kept<Option<String>> = super::Kept::new(|| None);\n        &KEPT\n    }\n\n    pub fn seen() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| Vec::new());\n        &KEPT\n    }\n\n    pub fn slots() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| vec![1, 2]);\n        &KEPT\n    }\n\n    pub fn add(n: i32) {\n        Self::ticks().set(Self::ticks().get() + n);\n        Self::seen().change(|all| all.push(n));\n        {\n            let a = Self::seen().read().len() as i32;\n            Self::seen().change(|all| all.push(a));\n        }\n        Self::last().set(Some(format!(\"a{}\", n)));\n    }\n\n    pub fn tick(n: i32) {\n        Self::add(n);\n        {\n            let (at, value) = (0, Self::slots().read()[0] + n);\n            Self::slots().change(|all| all[at] = value);\n        }\n    }\n\n    pub fn size() -> i32 {\n        Self::ticks().get() + Self::seen().read().len() as i32 + Self::slots().read()[0]\n    }\n\n    pub fn shown() -> Option<String> {\n        if Self::last().get().is_none() {\n            return Some(\"none\".to_string());\n        }\n        Self::last().get()\n    }\n}\n"
+        ]
+      ],
+      "original_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// TODO (Java): State.tick(2);"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case": "pre_registration_state_write",
+      "source": "import net.fabricmc.api.ClientModInitializer;\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport java.util.List; import java.util.ArrayList; class Main implements ClientModInitializer {\n\nstatic class State {\nprivate static int ticks;\nprivate static String last=null;\nprivate static final List<Integer> SEEN=new ArrayList<>();\nprivate static final int[] SLOTS={1,2};\nstatic void add(int n){ticks+=n;SEEN.add(n);SEEN.add(SEEN.size());last=\"a\"+n;}\nstatic void tick(int n){add(n);SLOTS[0]+=n;}\nstatic int size(){return ticks+SEEN.size()+SLOTS[0];}\nstatic String shown(){if(last==null)return \"none\";return last;}\n\n}\n@Override public void onInitializeClient() {\nState.tick(1);\nClientTickEvents.END_CLIENT_TICK.register(client -> { State.tick(2); });\n}\n}\n",
+      "positive": false,
+      "prior_converted": 0,
+      "native_converted": 0,
+      "original_converted": 0,
+      "prior_classes": 0,
+      "native_classes": 0,
+      "original_classes": 1,
+      "exact_original_report": false,
+      "unchanged_prior": true,
+      "native_class_files": [],
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// TODO (Java): State.tick(2);"
+            ]
+          }
+        ]
+      },
+      "original_class_files": [
+        [
+          "main",
+          "//! Converted from Main.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct State {}\n\nimpl State {\n    pub fn ticks() -> &'static super::Kept<i32> {\n        static KEPT: super::Kept<i32> = super::Kept::new(|| 0);\n        &KEPT\n    }\n\n    pub fn last() -> &'static super::Kept<Option<String>> {\n        static KEPT: super::Kept<Option<String>> = super::Kept::new(|| None);\n        &KEPT\n    }\n\n    pub fn seen() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| Vec::new());\n        &KEPT\n    }\n\n    pub fn slots() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| vec![1, 2]);\n        &KEPT\n    }\n\n    pub fn add(n: i32) {\n        Self::ticks().set(Self::ticks().get() + n);\n        Self::seen().change(|all| all.push(n));\n        {\n            let a = Self::seen().read().len() as i32;\n            Self::seen().change(|all| all.push(a));\n        }\n        Self::last().set(Some(format!(\"a{}\", n)));\n    }\n\n    pub fn tick(n: i32) {\n        Self::add(n);\n        {\n            let (at, value) = (0, Self::slots().read()[0] + n);\n            Self::slots().change(|all| all[at] = value);\n        }\n    }\n\n    pub fn size() -> i32 {\n        Self::ticks().get() + Self::seen().read().len() as i32 + Self::slots().read()[0]\n    }\n\n    pub fn shown() -> Option<String> {\n        if Self::last().get().is_none() {\n            return Some(\"none\".to_string());\n        }\n        Self::last().get()\n    }\n}\n"
+        ]
+      ],
+      "original_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// TODO (Java): State.tick(2);"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case": "unresolved_imports",
+      "source": "import net.fabricmc.api.ClientModInitializer;\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nclass Main implements ClientModInitializer {\n\nstatic class State {\nprivate static int ticks;\nprivate static String last=null;\nprivate static final List<Integer> SEEN=new ArrayList<>();\nprivate static final int[] SLOTS={1,2};\nstatic void add(int n){ticks+=n;SEEN.add(n);SEEN.add(SEEN.size());last=\"a\"+n;}\nstatic void tick(int n){add(n);SLOTS[0]+=n;}\nstatic int size(){return ticks+SEEN.size()+SLOTS[0];}\nstatic String shown(){if(last==null)return \"none\";return last;}\n\n}\n@Override public void onInitializeClient() {\n\nClientTickEvents.END_CLIENT_TICK.register(client -> { State.tick(2); });\n}\n}\n",
+      "positive": false,
+      "prior_converted": 0,
+      "native_converted": 0,
+      "original_converted": 3,
+      "prior_classes": 0,
+      "native_classes": 0,
+      "original_classes": 0,
+      "exact_original_report": false,
+      "unchanged_prior": true,
+      "native_class_files": [],
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// TODO (Java): State.tick(2);"
+            ]
+          }
+        ]
+      },
+      "original_class_files": [],
+      "original_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// State.tick(2):",
+              "{",
+              "    // add(n):",
+              "    {",
+              "        let n = 2;",
+              "        TICKS.fetch_add(n, Relaxed);",
+              "        // TODO (Java): SEEN.add(n);",
+              "        // TODO (Java): SEEN.add(SEEN.size());",
+              "        // TODO (Java): last=\"a\"+n;",
+              "    }",
+              "    // TODO (Java): SLOTS[0]+=n;",
+              "}"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case": "unchecked_division",
+      "source": "import net.fabricmc.api.ClientModInitializer;\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport java.util.List; import java.util.ArrayList; class Main implements ClientModInitializer {\n\nstatic class State {\nprivate static int ticks;\nprivate static String last=null;\nprivate static final List<Integer> SEEN=new ArrayList<>();\nprivate static final int[] SLOTS={1,2};\nstatic void add(int n){ticks+=n;SEEN.add(n);SEEN.add(SEEN.size());last=\"a\"+n;}\nstatic void tick(int n){add(n);SLOTS[0]+=n;}\nstatic int size(){return ticks+SEEN.size()+SLOTS[0];}\nstatic String shown(){if(last==null)return \"none\";return last;}\n\n}\n@Override public void onInitializeClient() {\n\nClientTickEvents.END_CLIENT_TICK.register(client -> { State.tick(2); int n=State.size()/2; State.tick(n); });\n}\n}\n",
+      "positive": false,
+      "prior_converted": 0,
+      "native_converted": 0,
+      "original_converted": 3,
+      "prior_classes": 0,
+      "native_classes": 0,
+      "original_classes": 1,
+      "exact_original_report": false,
+      "unchanged_prior": true,
+      "native_class_files": [],
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// TODO (Java): State.tick(2);",
+              "// TODO (Java): int n=State.size()/2;",
+              "// TODO (Java): State.tick(n);"
+            ]
+          }
+        ]
+      },
+      "original_class_files": [
+        [
+          "main",
+          "//! Converted from Main.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct State {}\n\nimpl State {\n    pub fn ticks() -> &'static super::Kept<i32> {\n        static KEPT: super::Kept<i32> = super::Kept::new(|| 0);\n        &KEPT\n    }\n\n    pub fn last() -> &'static super::Kept<Option<String>> {\n        static KEPT: super::Kept<Option<String>> = super::Kept::new(|| None);\n        &KEPT\n    }\n\n    pub fn seen() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| Vec::new());\n        &KEPT\n    }\n\n    pub fn slots() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| vec![1, 2]);\n        &KEPT\n    }\n\n    pub fn add(n: i32) {\n        Self::ticks().set(Self::ticks().get() + n);\n        Self::seen().change(|all| all.push(n));\n        {\n            let a = Self::seen().read().len() as i32;\n            Self::seen().change(|all| all.push(a));\n        }\n        Self::last().set(Some(format!(\"a{}\", n)));\n    }\n\n    pub fn tick(n: i32) {\n        Self::add(n);\n        {\n            let (at, value) = (0, Self::slots().read()[0] + n);\n            Self::slots().change(|all| all[at] = value);\n        }\n    }\n\n    pub fn size() -> i32 {\n        Self::ticks().get() + Self::seen().read().len() as i32 + Self::slots().read()[0]\n    }\n\n    pub fn shown() -> Option<String> {\n        if Self::last().get().is_none() {\n            return Some(\"none\".to_string());\n        }\n        Self::last().get()\n    }\n}\n"
+        ]
+      ],
+      "original_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "classes::main::State::tick(2);",
+              "let n = ((classes::main::State::ticks().get() + classes::main::State::seen().read().len() as i32) + classes::main::State::slots().read()[0]) / 2;",
+              "classes::main::State::tick(n);"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case": "synchronized_method",
+      "source": "import net.fabricmc.api.ClientModInitializer;\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport java.util.List; import java.util.ArrayList; class Main implements ClientModInitializer {\n\nstatic class State {\nprivate static int ticks;\nprivate static String last=null;\nprivate static final List<Integer> SEEN=new ArrayList<>();\nprivate static final int[] SLOTS={1,2};\nstatic void add(int n){ticks+=n;SEEN.add(n);SEEN.add(SEEN.size());last=\"a\"+n;}\nstatic synchronized void tick(int n){add(n);SLOTS[0]+=n;}\nstatic int size(){return ticks+SEEN.size()+SLOTS[0];}\nstatic String shown(){if(last==null)return \"none\";return last;}\n\n}\n@Override public void onInitializeClient() {\n\nClientTickEvents.END_CLIENT_TICK.register(client -> { State.tick(2); });\n}\n}\n",
+      "positive": false,
+      "prior_converted": 0,
+      "native_converted": 0,
+      "original_converted": 3,
+      "prior_classes": 0,
+      "native_classes": 0,
+      "original_classes": 0,
+      "exact_original_report": false,
+      "unchanged_prior": true,
+      "native_class_files": [],
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// TODO (Java): State.tick(2);"
+            ]
+          }
+        ]
+      },
+      "original_class_files": [],
+      "original_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// State.tick(2):",
+              "{",
+              "    // add(n):",
+              "    {",
+              "        let n = 2;",
+              "        TICKS.fetch_add(n, Relaxed);",
+              "        // TODO (Java): SEEN.add(n);",
+              "        // TODO (Java): SEEN.add(SEEN.size());",
+              "        // TODO (Java): last=\"a\"+n;",
+              "    }",
+              "    // TODO (Java): SLOTS[0]+=n;",
+              "}"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

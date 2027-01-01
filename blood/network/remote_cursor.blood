@@ -1,0 +1,38 @@
+namespace hopper.network
+
+// Stateful seek/read operations over the actual Transport-backed range reader.
+// Unlike read_at (exact bounded reads), read returns the currently available
+// short chunk and advances position. This mirrors Rust's Read/Seek contract.
+// None of these partial reads assert full-file integrity; download_ranges must
+// still reconstruct and independently verify the full published digest.
+pub fn RangeReader.position(r:RangeReader)->u64{r.remote.position()}
+pub fn RangeReader.seek(mut r:RangeReader,to:hopper.source.remote.Seek)->u64 fails {NetworkError}{
+    r.remote.seek(to) catch {_=>fail net_error(.InvalidRequest,"before the start of the file")}
+}
+pub fn RangeReader.next_part(mut r:RangeReader)->bool needs {Transport} fails {NetworkError}{
+    if r.remote.failed(){fail net_error(.Transport,"The range reader has already failed")}
+    let .Some(wanted)=r.remote.request() else{return false}
+    let n=wanted.end-wanted.start
+    let cap=r.ready.max_jar*2u64
+    if r.requests>=512u64||r.transferred>cap||n>cap-r.transferred{
+        let _=try r.remote.supply(wanted,.None)
+        fail net_error(.TooLarge,"The cumulative range-transfer budget is exhausted")
+    }
+    r.requests+=1u64
+    let fetched=try read_range(r.ready,wanted.start,wanted.end)
+    match move fetched{
+        .Ok(part)=>{
+            r.transferred+=part.len()
+            r.remote.supply(wanted,.Some(move part)) catch {_=>fail net_error(.BadResponse,"The returned range does not fill the remote cache")}
+        },
+        .Err(e)=>{let _=try r.remote.supply(wanted,.None);fail e},
+    }
+    true
+}
+pub fn RangeReader.read(mut r:RangeReader,max:u64)->Vec<u8> needs {Transport} fails {NetworkError}{
+    if r.remote.failed(){fail net_error(.Transport,"The range reader has already failed")}
+    // A zero-sized caller buffer requires no network request.
+    if max==0u64||r.remote.position()>=r.remote.size(){return []}
+    let _=r.next_part()?
+    r.remote.read_cached(max) catch {_=>fail net_error(.BadResponse,"The remote range cache cannot satisfy the read")}
+}

@@ -1,0 +1,25 @@
+namespace hopper.server
+
+// The original Cache::once is a per-key async mutex. Keep the native worker
+// admission explicitly FIFO per report key, not a race to reinsert into a set.
+// Requests waiting on distinct keys never block one another. A canceled
+// waiting task releases its ticket; only short queue operations hold the map.
+struct FlightQueue {next:u64,waiting:Map<str,Vec<u64>>}
+fn FlightQueue.new()->FlightQueue{FlightQueue{next:0u64,waiting:Map.new<str,Vec<u64>>()}}
+fn FlightQueue.once(mut q:FlightQueue,key:str)->Option<u64>{
+    if q.next==std.u64.MAX{return .None}
+    q.next+=1u64
+    let list=q.waiting.get_cloned_str(key)??[]
+    list.push(q.next)
+    q.waiting.insert(key.clone(),list)
+    .Some(q.next)
+}
+fn FlightQueue.ready(q:FlightQueue,key:str,ticket:u64)->bool{
+    if q.waiting.get_view_str(key) is .Some(list){return list.len()>0u64&&list[0]==ticket}
+    false
+}
+fn FlightQueue.release(mut q:FlightQueue,key:str,ticket:u64){
+    let .Some(list)=q.waiting.get_cloned_str(key) else{return}
+    for i in 0u64..list.len(){if list[i]==ticket{let _=list.try_remove(i);break}}
+    if list.len()==0u64{let _=q.waiting.remove(key)}else{q.waiting.insert(key.clone(),list)}
+}

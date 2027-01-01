@@ -1,0 +1,47 @@
+namespace hopper.limits
+
+@derive(Eq,Show,Copy,std.Json)
+pub enum CountedSeek {Start(u64),End(i64),Current(i64)}
+
+pub struct CountedCursor {size:u64,at:u64=0}
+
+/// Native bounded in-memory Read+Seek adapter. The caller supplies the same
+/// immutable byte slice on each read; no I/O happens in the adapter itself.
+/// The existing bounded ZIP decoder does not use this as an unbounded stream.
+pub fn CountedCursor.new(size:u64)->CountedCursor {CountedCursor{size}}
+pub fn CountedCursor.stream_position(c:CountedCursor)->u64 {c.at}
+pub fn Limits.error(l:Limits)->LimitError {
+    if l.passed is .Some(what) {LimitError{message:"this jar is more than Hopper reads: $what"}}
+    else{LimitError{message:""}}
+}
+priv fn offset(base:u64,delta:i64)->Option<u64> {
+    if delta>=0 {
+        let add=delta.to_u64()
+        if add>std.u64.MAX-base {return .None}
+        .Some(base+add)
+    }else{
+        let sub=(-(delta+1)).to_u64()+1
+        if sub>base {return .None}
+        .Some(base-sub)
+    }
+}
+pub fn CountedCursor.seek(mut c:CountedCursor,to:CountedSeek)->u64 fails {LimitError} {
+    let next:Option<u64>=match to{.Start(n)=>.Some(n),.End(n)=>offset(c.size,n),.Current(n)=>offset(c.at,n)}
+    if next is .Some(n){c.at=n;return n}
+    fail LimitError{message:"invalid seek to a negative or overflowing position"}
+}
+/// Return at most the requested bytes and charge their *actual* count.
+/// Seek beyond EOF is allowed and reads there are empty. Header-field and
+/// sticky budget errors are checked before further bytes are accessed.
+pub fn CountedCursor.read(mut c:CountedCursor,mut limits:Limits,data:[u8],max:u64)->Vec<u8> fails {LimitError} {
+    if data.len()!=c.size {fail LimitError{message:"counted cursor backing length changed"}}
+    limits.check()?
+    if !limits.check_field(max) {fail limits.error()}
+    let n=if c.at>=c.size{0u64}else{std.num.min<u64>(max,c.size-c.at)}
+    let start=c.at
+    c.at+=n
+    let bytes:Vec<u8>=if n==0 {[]}else{data[start..start+n].to_vec()}
+    if limits.opening {limits.end_record(bytes)}
+    if !limits.read(n){fail limits.error()}
+    bytes
+}

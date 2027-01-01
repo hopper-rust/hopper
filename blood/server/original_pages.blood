@@ -1,0 +1,36 @@
+namespace hopper.server
+
+// The stock original page contract, with the preview-specific notice kept in
+// render_layout rather than merged into the original shared template. This
+// route set is opt-in, localhost-only and unavailable with live/fixture or
+// experimental browser backends; normal preview routes remain labelled.
+struct OriginalPages {check:str,docs:str,auto_porter:str,library:str,survey:str,roadmap:str,not_found:str}
+fn original_layout(t:PageTemplate,web:WebAssets)->str{
+    let nav=std.text.replace(t.nav,"data-page=\"${t.current}\"","data-page=\"${t.current}\" aria-current=\"page\"")
+    let page=std.text.replace(std.text.replace(t.body,"<!--NAV-->",nav),"<!--FOOTER-->",t.footer)
+    let page=std.text.replace(page,"href=\"/site.css\"","href=\"/site.css?v=${web.style_version}\"")
+    if t.current!="not-found"{page=insert_preview(page,preview_tags(t.body,t.current,web.image_version))}
+    if t.current=="check"{page=versioned(page,web.checker_version)}
+    page
+}
+fn OriginalPages.load(dir:str,road:hopper.server_data.Page,web:WebAssets,nav:str,footer:str,pack:Option<EmbeddedSite>=.None)->OriginalPages needs {std.sys.Fs} fails {std.sys.IoError,std.Malformed}{
+    let check=original_layout(PageTemplate{body:read_page(dir,"index.html",pack)?,nav:nav.clone(),footer:footer.clone(),current:"check"},web)
+    let docs=original_layout(PageTemplate{body:read_page(dir,"docs.html",pack)?,nav:nav.clone(),footer:footer.clone(),current:"docs"},web)
+    let auto_porter=original_layout(PageTemplate{body:read_page(dir,"auto-porter.html",pack)?,nav:nav.clone(),footer:footer.clone(),current:"auto-porter"},web)
+    let library=original_layout(PageTemplate{body:read_page(dir,"library.html",pack)?,nav:nav.clone(),footer:footer.clone(),current:"library"},web)
+    let survey=original_layout(PageTemplate{body:read_page(dir,"survey.html",pack)?,nav:nav.clone(),footer:footer.clone(),current:"survey"},web)
+    let roadmap=original_layout(PageTemplate{body:road.fill(read_page(dir,"roadmap.html",pack)?),nav:nav.clone(),footer:footer.clone(),current:"roadmap"},web)
+    let not_found=original_layout(PageTemplate{body:read_page(dir,"not-found.html",pack)?,nav:nav.clone(),footer:footer.clone(),current:"not-found"},web)
+    OriginalPages{check,docs,auto_porter,library,survey,roadmap,not_found}
+}
+fn original_html(body:str)->http.Response{http.Response.text(200u16,body.clone()).with_content_type("text/html; charset=utf-8")}
+fn original_check_page(p:OriginalPages)->http.Response{original_html(p.check)}
+fn original_docs_page(p:OriginalPages)->http.Response{original_html(p.docs)}
+fn original_auto_porter_page(p:OriginalPages)->http.Response{original_html(p.auto_porter)}
+fn original_library_page(p:OriginalPages)->http.Response{original_html(p.library)}
+fn original_survey_page(p:OriginalPages)->http.Response{original_html(p.survey)}
+fn original_roadmap_page(p:OriginalPages)->http.Response{original_html(p.roadmap)}
+fn original_not_found(p:OriginalPages,path:str)->http.Response{
+    if path.starts_with("/api/"){return api_error(404u16,"there is nothing at this address")}
+    http.Response.text(404u16,p.not_found.clone()).with_content_type("text/html; charset=utf-8")
+}

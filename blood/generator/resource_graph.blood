@@ -1,0 +1,161 @@
+namespace generator
+
+// Explicit registry context from actual declared Horizon content files. Mere model
+// existence is not evidence of a custom registered item or block.
+struct ResourceContext {
+    paths:Set<str>,items:Set<str>,blocks:Set<str>,item_limits:Map<str,u64>,english:Set<str>,tag_edges:Map<str,Vec<str>>
+}
+priv fn new_resource_context(paths:Set<str>)->ResourceContext {
+    ResourceContext{paths:paths.clone(),items:Set.new<str>(),blocks:Set.new<str>(),item_limits:Map.new(),english:Set.new<str>(),tag_edges:Map.new()}
+}
+priv fn flat_stem(path:str,prefix:str)->Option<str> {
+    if !path.starts_with(prefix) || !path.ends_with(".json") || path.len()<=prefix.len()+5 {return .None}
+    let stem=path[prefix.len()..path.len()-5]
+    if stem.contains("/") || stem=="" {return .None}
+    for b in std.bytes.of_str(stem) {if !std.text.is_ascii_lower(b) && !std.text.is_ascii_digit(b) && b!=95u8 && b!=45u8 {return .None}}
+    .Some(stem.clone())
+}
+priv fn item_template(name:str)->bool {
+    // Inert item templates only; no guessed Java registration or custom behavior.
+    for n in ["minecraft:stick","minecraft:paper","minecraft:iron_ingot","minecraft:gold_ingot","minecraft:copper_ingot","minecraft:diamond","minecraft:emerald","minecraft:flint","minecraft:clay_ball","minecraft:coal","minecraft:charcoal"] {if n==name {return true}}
+    false
+}
+priv fn block_template(name:str)->bool {
+    // Known single-state, ordinary cube templates. Stateful/interactive replicas need
+    // explicit additional schema and reference verification, not a guessed cube.
+    for n in ["minecraft:stone","minecraft:cobblestone","minecraft:smooth_stone","minecraft:bricks","minecraft:calcite","minecraft:amethyst_block","minecraft:glass"] {if n==name {return true}}
+    false
+}
+priv fn valid_item_declaration(data:[u8])->bool {
+    let .Some(doc)=strict_object(data) else {return false}
+    let root=doc.root()
+    if !fields_ok(root,["template","max_stack_size","rarity","without_mod"]) || !item_template(node_str(root,"template")) {return false}
+    if root.get("max_stack_size") is .Some(n) && !(n.as_u64() is .Some(v) && v>=1 && v<=99) {return false}
+    if root.get("rarity") is .Some(n) {let v=n.as_str()??"";if !(v=="common" || v=="uncommon" || v=="rare" || v=="epic") {return false}}
+    if root.get("without_mod") is .Some(n) && !(n.as_str() is .Some(v) && target_vanilla_item(v)) {return false}
+    true
+}
+priv fn bounded_number(node:std.json.DocNode,lo:f64,hi:f64)->bool {
+    node.as_f64() is .Some(v) && std.f64.is_finite(v) && v>=lo && v<=hi
+}
+priv fn valid_block_declaration(data:[u8])->bool {
+    let .Some(doc)=strict_object(data) else {return false}
+    let root=doc.root()
+    if !fields_ok(root,["template","properties","item","without_mod"]) || !block_template(node_str(root,"template")) {return false}
+    // Current supported block subset is an ordinary block with its own item and self-drop.
+    if root.get("item") is .Some(n) && n.as_bool()!=.Some(true) {return false}
+    if root.get("without_mod") is .Some(n) && !(n.as_str() is .Some(v) && target_vanilla_block(v)) {return false}
+    if root.get("properties") is .Some(p) {
+        if !fields_ok(p,["hardness","explosion_resistance","light","requires_tool","friction","map_color","occludes"]) {return false}
+        if p.get("hardness") is .Some(n) && !bounded_number(n,-1.0,10_000.0) {return false}
+        if p.get("explosion_resistance") is .Some(n) && !bounded_number(n,0.0,1_000_000.0) {return false}
+        if p.get("friction") is .Some(n) && !bounded_number(n,0.0,1.0) {return false}
+        if p.get("light") is .Some(n) && !(n.as_u64() is .Some(v) && v<=15) {return false}
+        if p.get("map_color") is .Some(n) && !(n.as_u64() is .Some(v) && v<=61) {return false}
+        for name in ["requires_tool","occludes"] {if p.get(name) is .Some(v) && !v.is_bool() {return false}}
+    }
+    true
+}
+priv fn reg_id(ctx:ResourceContext,kind:str,value:str)->bool {
+    if kind=="item" {target_vanilla_item(value)||ctx.items.contains(value)}else{target_vanilla_block(value)||ctx.blocks.contains(value)}
+}
+priv fn tag_path(kind:str,value:str)->Option<str> {
+    if !value.starts_with("#") {return .None}
+    let raw=value[1..].clone();let segments=raw.split(":")
+    if segments.len()!=2 || segments[0]=="" || segments[1]=="" {return .None}
+    let path="data/${segments[0]}/tags/$kind/${segments[1]}.json"
+    if !content_path(path) {return .None}
+    .Some(path)
+}
+priv fn valid_tag_ref(ctx:ResourceContext,kind:str,value:str)->bool {
+    if tag_path(kind,value) is .Some(path) && ctx.paths.contains(path) {return true}
+    if kind=="item" {target_vanilla_tag(value)}else{target_vanilla_block_tag(value)}
+}
+priv fn tag_spec(id:str,path:str)->Option<(str,str)> {
+    let p=path.split("/")
+    if p.len()<5 || p[0]!="data" || !(p[1]==id || p[1]=="minecraft" || p[1]=="c") || p[2]!="tags" || !(p[3]=="item" || p[3]=="block") || !path.ends_with(".json") {return .None}
+    let prefix="data/${p[1]}/tags/${p[3]}/"
+    if path.len()<=prefix.len()+5 {return .None}
+    .Some((p[3].clone(),"#${p[1]}:${path[prefix.len()..path.len()-5]}"))
+}
+// Validate even shared tag additions; never carry replace=true or unknown registry refs.
+// Return the concrete local-file dependency edges for cycle checks.
+priv fn tag_edges(id:str,path:str,data:[u8],ctx:ResourceContext)->Option<Vec<str>> {
+    let (kind,own_tag)=tag_spec(id,path)?
+    let doc=strict_object(data)?;let root=doc.root()
+    if !fields_ok(root,["replace","values"]) {return .None}
+    if root.get("replace") is .Some(replace) && replace.as_bool()!=.Some(false) {return .None}
+    let values=root.get("values")?
+    if !values.is_array() || values.len()==0 || values.len()>4096 {return .None}
+    let seen=Set.new<str>();let edges:Vec<str>=[]
+    for i in 0..values.len() {
+        let n=values.at(i)?
+        let value=""
+        if n.as_str() is .Some(v) {value=v.clone()}
+        else {
+            if !fields_ok(n,["id","required"]) {return .None}
+            value=node_str(n,"id")
+            if n.get("required") is .Some(r) && !r.is_bool() {return .None}
+            // Optional unknown external content is outside this closed-world port.
+        }
+        if value=="" || !seen.insert(value.clone()) || value==own_tag {return .None}
+        if value.starts_with("#") {
+            if !valid_tag_ref(ctx,kind,value) {return .None}
+            if tag_path(kind,value) is .Some(ref) && ctx.paths.contains(ref) {edges.push(ref.clone())}
+        }else if !reg_id(ctx,kind,value) {return .None}
+    }
+    .Some(edges)
+}
+priv fn tag_acyclic(path:str,graph:Map<str,Vec<str>>,mut active:Set<str>,mut done:Set<str>,depth:u64)->bool {
+    if done.contains(path) {return true}
+    if depth>64 || !active.insert(path.clone()) {return false}
+    let .Some(edges)=graph.lookup_str(path) else {return false}
+    for edge in edges {if !tag_acyclic(edge,graph,mut active,mut done,depth+1) {return false}}
+    active.remove(path)
+    done.insert(path.clone())
+    true
+}
+priv fn registry_dependencies(id:str,ctx:ResourceContext)->bool {
+    for item in ctx.items.items_view() {
+        let p=item[id.len()+1..]
+        if !ctx.paths.contains("assets/$id/items/$p.json") {return false}
+        if ctx.blocks.contains(item) {
+            if !ctx.english.contains("block.$id.$p") {return false}
+        } else if !ctx.english.contains("item.$id.$p") {return false}
+    }
+    for block in ctx.blocks.items_view() {
+        let p=block[id.len()+1..]
+        if !ctx.paths.contains("assets/$id/blockstates/$p.json") || !ctx.paths.contains("data/$id/loot_table/blocks/$p.json") {return false}
+    }
+    true
+}
+priv fn context_from_files(id:str,files:[File],paths:Set<str>)->ResourceContext fails {Invalid} {
+    let ctx=new_resource_context(paths)
+    for f in files {
+        if f.path.starts_with("data/$id/horizon/item/") {
+            let stem=flat_stem(f.path,"data/$id/horizon/item/")??""
+            if stem=="" || !valid_item_declaration(f.bytes) || !ctx.items.insert("$id:$stem") {fail Invalid{message:"Unsupported explicit Horizon item declaration: ${f.path}"}}
+            let doc=match strict_object(f.bytes) {.Some(v)=>v.clone(),.None=>fail Invalid{message:"Invalid item declaration"}}
+            let limit=if doc.root().get("max_stack_size") is .Some(n) {n.as_u64()??64u64}else{64u64}
+            ctx.item_limits.insert("$id:$stem",limit)
+        }
+        if f.path.starts_with("data/$id/horizon/block/") {
+            let stem=flat_stem(f.path,"data/$id/horizon/block/")??""
+            if stem=="" || !valid_block_declaration(f.bytes) || !ctx.blocks.insert("$id:$stem") || !ctx.items.insert("$id:$stem") {fail Invalid{message:"Unsupported explicit Horizon block declaration or duplicate item: ${f.path}"}}
+            ctx.item_limits.insert("$id:$stem",64u64)
+        }
+        if f.path=="assets/$id/lang/en_us.json" {
+            if strict_object(f.bytes) is .Some(doc) {let root=doc.root();let fields=root.fields();while fields.next(root) is .Some(field) {if root.get(field.key_str()) is .Some(n) && n.is_str() {ctx.english.insert(field.key_str().clone())}}}
+        }
+    }
+    for f in files {
+        if tag_spec(id,f.path) is .Some {
+            let edges=match tag_edges(id,f.path,f.bytes,ctx) {.Some(v)=>v.clone(),.None=>fail Invalid{message:"Unsupported or unresolved item/block tag: ${f.path}"}}
+            ctx.tag_edges.insert(f.path.clone(),edges)
+        }
+    }
+    let active=Set.new<str>();let done=Set.new<str>()
+    for p in ctx.tag_edges.keys_view() {if !tag_acyclic(p,ctx.tag_edges,mut active,mut done,0u64) {fail Invalid{message:"Cyclic or over-deep local tag graph: $p"}}}
+    if !registry_dependencies(id,ctx) {fail Invalid{message:"Explicit Horizon declaration lacks its own item definition, blockstate, simple loot or English name"}}
+    ctx
+}

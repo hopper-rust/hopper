@@ -1,0 +1,42 @@
+namespace hopper.server
+
+layer FailedCacheOwner(keep_child:bool):CacheOwnerWriter needs {std.sys.Fs}{
+    fn write(path:str) fails {std.sys.IoError}{
+        std.sys.write_text(path,"partial")?
+        if keep_child{std.sys.write_text(std.path.join(std.path.parent(path)??"","keep.txt"),"keep")?}
+        fail std.sys.io(.Denied,path)
+    }
+}
+test "cache marker failed write rolls back only marker and empty directory" {
+    provide {std.sys.MemFs}{
+        let root="/new/cache"
+        let gen="aaaaaaaaaaaaaaaa"
+        provide {FailedCacheOwner(false)}{
+            let c=Cache.open_with_owner(.Some(root.clone()),gen,0i64)
+            assert !c.disk_enabled()
+            assert !(std.sys.Fs.exists("${root}/${gen}")??true)
+        }
+        let retry=Cache.open(.Some(root.clone()),gen,0i64)
+        assert retry.disk_enabled()
+        let second="bbbbbbbbbbbbbbbb"
+        provide {FailedCacheOwner(true)}{
+            let c=Cache.open_with_owner(.Some(root.clone()),second,0i64)
+            assert !c.disk_enabled()
+            assert std.sys.Fs.read_text("${root}/${second}/keep.txt")?=="keep"
+            assert !(std.sys.Fs.exists("${root}/${second}/.hopper-cache")??true)
+        }
+        // Failed marker publication could not prune another owned generation.
+        assert std.sys.Fs.exists("${root}/${gen}/.hopper-cache")??false
+    }
+}
+test "original pages response paths and shared layout omit preview-only notice" {
+    let web=WebAssets{style_version:"one",image_version:"two",checker_version:"three",js:[],wasm:[],worker:""}
+    let markup="<title>Check</title></head><body><!--NAV--><!--FOOTER--><a href=\"/site.css\">x</a>\"/web/check-worker.js\"</body>"
+    let check=original_layout(PageTemplate{body:markup,nav:"<a data-page=\"check\">check</a>",footer:"footer",current:"check"},web)
+    assert check.contains("data-page=\"check\" aria-current=\"page\"")&&check.contains("/site.css?v=one")&&check.contains("/web/check-worker.js?v=three")
+    assert !check.contains("Experimental local Blood server")
+    let p=OriginalPages{check,docs:"docs",auto_porter:"port",library:"library",survey:"survey",roadmap:"roadmap",not_found:"404"}
+    assert original_check_page(p).status==200u16&&original_docs_page(p).status==200u16&&original_auto_porter_page(p).status==200u16
+    assert original_library_page(p).status==200u16&&original_survey_page(p).status==200u16&&original_roadmap_page(p).status==200u16
+    assert original_not_found(p,"/bad").status==404u16&&original_not_found(p,"/api/bad").status==404u16
+}

@@ -1,0 +1,125 @@
+namespace converter
+
+test "strict counted loops and range inclusive/decreasing emit exact Rust" {
+    let c=state_test("","int n=0;for(int i=0;i<3;i++){n++;}client.player.sendSystemMessage(Component.literal(\"x\"+n));")
+    assert tick_lines(c)==["let mut n = 0;","for i in 0..3 {","    n += 1;","}","let _ = host.chat_line(Text::literal(format!(\"{}{}\", \"x\", n)));"]
+    assert c.converted==5
+    let d=state_test("","int n=0;for(int i=3;i>0;i--){n++;}")
+    assert tick_lines(d)==["let mut n = 0;","for i in (0 + 1..=3).rev() {","    n += 1;","}"]
+    assert d.converted==4
+    let e=state_test("","int n=0;for(int i=0;i<=3;i++){n++;}")
+    assert tick_lines(e)[1]=="for i in 0..=3 {"
+}
+test "counted loop continues, breaks and preserves known host effect" {
+    let c=state_test("","int n=0;for(int i=0;i<5;i++){if(i==1)continue;if(i>3)break;n++;}client.player.sendSystemMessage(Component.literal(\"x\"+n));")
+    assert tick_lines(c)==["let mut n = 0;","for i in 0..5 {","    if i == 1 {","        continue;","    }","    if i > 3 {","        break;","    }","    n += 1;","}","let _ = host.chat_line(Text::literal(format!(\"{}{}\", \"x\", n)));"]
+    assert c.converted==9
+}
+test "counted loop with host effects and known return stays executable" {
+    let c=state_test("","for(int i=0;i<3;i++){client.player.sendSystemMessage(Component.literal(\"x\"+i));}")
+    assert tick_lines(c)[0]=="for i in 0..3 {" && c.converted==3
+    let d=state_test("","for(int i=0;i<3;i++){if(i==1)return;} client.setScreen(null);")
+    assert tick_lines(d).contains("        return;")&&tick_lines(d).contains("host.close_screen();")
+}
+test "unproved loop iterations, nonprogress and budget stay inactive" {
+    for code in [
+        "int n=0;for(int i=0;i<=2147483647;i++){n++;}",
+        "int n=0;for(int i=0;i<1000001;i++){n++;}",
+        "int n=0;for(int i=0;i<3;i++){i--;n++;}",
+        "for(int i=0;i<unknown();i++){client.setScreen(null);}",
+        "for(int i=0;i<3;i++){unknown(); client.setScreen(null);}"
+    ]{
+       let c=state_test("",code)
+       for line in tick_lines(c){assert !line.trim().starts_with("for ")}
+    }
+}
+test "monotone ordinary while with known host effect and terminal update" {
+    let c=state_test("","int n=3;while(n>0){client.player.sendSystemMessage(Component.literal(\"x\"+n));n--;}")
+    assert tick_lines(c)==["let mut n = 3;","while n > 0 {","    let _ = host.chat_line(Text::literal(format!(\"{}{}\", \"x\", n)));","    n -= 1;","}"]
+    assert c.converted==4
+    let d=state_test("","int n=2;while(n>0){if(n==1)continue;n--;}")
+    assert d.converted==0
+}
+test "constant true loop requires proven terminal exit" {
+    let c=state_test("","int n=0;while(true){n++;break;}")
+    assert tick_lines(c)==["let mut n = 0;","loop {","    n += 1;","    break;","}"]&&c.converted==4
+    let d=state_test("","while(true){if(KEY.consumeClick())break;}")
+    assert d.converted==0
+}
+test "key consumption exact condition, break and partial unknown exit safety" {
+    let c=state_test("","while(KEY.consumeClick()){break;}")
+    assert tick_lines(c)==["while host.consume_click(ID, \"go\") {","    break;","}"]
+    let d=state_test("","while(KEY.consumeClick() || client.player!=null){client.setScreen(new MyScreen());}")
+    assert d.converted==0
+    let e=state_test("","while(KEY.consumeClick()){unknown();break;}")
+    assert e.converted==0
+    let f=state_test("","while(KEY.consumeClick()){unknown();return;}")
+    assert f.converted==2
+}
+test "do loop proven initial state and terminal update with explicit postcheck" {
+    let c=state_test("","int n=0;do{n++;}while(n<3);")
+    assert tick_lines(c)==["let mut n = 0;","loop {","    n += 1;","    if !(n < 3) {","        break;","    }","}"]&&c.converted==3
+    let d=state_test("","int n=0;do{n++;}while(false);client.setScreen(null);")
+    assert tick_lines(d).contains("    if !false {")&&tick_lines(d).contains("host.close_screen();")
+    let e=state_test("","int n=0;do{n++;continue;}while(n<3);")
+    assert e.converted==0
+}
+test "enhanced fixed int array iteration and ownership-safe mutation" {
+    let c=state_test("","int[] items=new int[3];items[1]=2;int n=0;for(int i:items){if(i>0)n++;}")
+    assert c.converted==6 && tick_lines(c)==["let mut items = vec![0; 3];","items[1] = 2;","let mut n = 0;","for i in items.iter().copied() {","    if i > 0 {","        n += 1;","    }","}"]
+    let d=state_test("","int[] items=new int[3];for(int i:items){items[0]=i;}")
+    assert d.converted==3u64&&d.statements==3u64
+    let live=tick_lines(d)
+    assert live[0]=="let mut items = vec![0; 3];"
+    assert live[1].starts_with("for _hopper_array_index_")&&live[1].ends_with(" in 0..items.len() {")
+    assert live[2].starts_with("    let i = items[_hopper_array_index_")
+    assert live[3]=="    items[0] = i;"
+}
+test "integer arrow and nonfallthrough colon switch lower to match" {
+    let c=state_test("","int n=2;int count=0;switch(n){case 1,2->count++;default->count--;}")
+    assert tick_lines(c)==["let n = 2;","let mut count = 0;","match n {","    1 | 2 => {","        count += 1;","    }","    _ => {","        count -= 1;","    }","}"]
+    assert c.converted==4
+    let d=state_test("","int n=2;int count=0;switch(n){case 1:case 2:count++;break;default:count--;}")
+    assert tick_lines(d)==tick_lines(c)&&d.converted==5
+}
+test "switch fallthrough, nested break, duplicate labels and exceptions remain inert" {
+    for code in [
+      "int n=2;switch(n){case 1:client.setScreen(null);case 2:client.setScreen(null);break;}",
+      "int n=2;switch(n){case 1:if(n>0)break;break;default:break;}",
+      "int n=2;switch(n){case 1->client.setScreen(null);case 1->client.setScreen(null);}",
+      "try{client.setScreen(null);}catch(Exception e){client.setScreen(null);}client.setScreen(null);"
+    ]{
+       let c=state_test("",code)
+       for line in tick_lines(c){assert !line.trim().starts_with("match ")&&!line.trim().starts_with("host.close_screen()")}
+    }
+}
+test "nested lexical block locals, flattened else if and boolean return answer" {
+    let c=state_test("","{int n=1;client.player.sendSystemMessage(Component.literal(\"x\"+n));}{int n=2;client.player.sendSystemMessage(Component.literal(\"x\"+n));}")
+    assert tick_lines(c)==["{","    let n = 1;","    let _ = host.chat_line(Text::literal(format!(\"{}{}\", \"x\", n)));","}","{","    let n = 2;","    let _ = host.chat_line(Text::literal(format!(\"{}{}\", \"x\", n)));","}"]
+    let d=state_test("","int n=2;if(n>3)client.setScreen(null);else if(n>1)client.setScreen(null);else return;")
+    assert tick_lines(d).contains("} else if n > 1 {")
+    let e=event_test(r#"import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents; class Main {void init(){ClientReceiveMessageEvents.ALLOW_GAME.register((message,overlay)->!overlay);}}"#)
+    assert (e.hooks.get_cloned("client_chat_received")??[])[0].lines==["if event.system {","    return if !event.overlay { Flow::Continue } else { Flow::Cancel };","}"]
+}
+test "scope-local unknown mutation fails closed and proved overflow wraps" {
+    let c=state_test("","{int n=1;n=unknown();client.player.sendSystemMessage(Component.literal(\"x\"+n));}")
+    assert c.converted==0
+    let d=state_test("","{int n=2147483647;n++;}")
+    assert d.converted==2u64&&tick_lines(d).contains("    n = i32::wrapping_add(n, 1);")
+}
+test "bitwise mutation of loop index or independent increments use wrapping proof only" {
+    let a=state_test("","for(int i=0;i<3;i++){i|=1;}")
+    assert a.converted==3u64&&tick_lines(a).contains("    while i < 3 {")
+    let b=state_test("","int n=0;for(int i=0;i<3;i++){n|=2147483647;n++;}")
+    assert b.converted==5u64&&tick_lines(b).contains("    n = i32::wrapping_add(n, 1);")
+    let c=state_test("","int n=0;n|=2147483647;for(int i=0;i<3;i++){n++;}")
+    assert c.converted==5u64&&tick_lines(c).contains("    n = i32::wrapping_add(n, 1);")
+    let d=state_test("","for(int i=0;i<3;i++){i&=0;}")
+    assert d.converted==0u64
+}
+test "literal-backed immutable local endpoints are reevaluated identically" {
+    let c=state_test("","int limit=3;int n=0;for(int i=0;i<limit;i++){n++;}")
+    assert tick_lines(c).contains("for i in 0..limit {")&&c.converted==5
+    let d=state_test("","int limit=3;int n=0;for(int i=0;i<limit;i++){limit--;n++;}")
+    assert d.converted==6u64&&tick_lines(d).contains("    while i < limit {")
+}

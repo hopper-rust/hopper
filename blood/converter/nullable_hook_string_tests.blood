@@ -1,0 +1,59 @@
+namespace converter
+
+priv fn nullable_hook_fixture(code:str)->Converted{
+    event_test("import java.util.Map; import java.util.HashMap; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.network.chat.Component; class Main {void init(){ClientTickEvents.END_CLIENT_TICK.register(client->{${code}});}}")
+}
+test "nullable hook String actual missing Map lookup and original guarded ternary"{
+    let missing=nullable_hook_fixture(r#"Map<String,String> a=new HashMap<>();String b=a.get("b");String show=b!=null?b:"none";client.player.sendSystemMessage(Component.literal(show));"#)
+    assert missing.converted==4u64&&missing.statements==4u64
+    let lines=tick_lines(missing)
+    assert lines.contains(r#"let b: Option<String> = a.get("b").cloned();"#)
+    assert lines.contains(r#"let show = if b.is_some() { b.as_deref().unwrap() } else { "none" };"#)
+    let present=nullable_hook_fixture(r#"Map<String,String> a=new HashMap<>();a.put("b","yes");String b=a.get("b");client.player.sendSystemMessage(Component.literal(b!=null?b:"none"));"#)
+    assert present.converted==4u64&&present.statements==4u64
+    assert tick_lines(present).contains(r#"let b: Option<String> = Some(a["b"].clone());"#)
+}
+test "nullable hook String proven then else and early return source dominance"{
+    let c=nullable_hook_fixture(r#"String b=client.isPaused()?"🔥":null;if(b==null)return;client.player.sendSystemMessage(Component.literal(b+"/"+b.length()));"#)
+    assert c.converted==4u64&&c.statements==4u64
+    let lines=tick_lines(c)
+    assert lines.contains(r#"let b: Option<String> = if host.is_paused() { Some("🔥".to_string()) } else { None::<String> };"#)
+    assert lines.contains("if b.is_none() {")&&lines.contains("    return;")
+    let d=nullable_hook_fixture(r#"String b=client.isPaused()?null:"yes";if(null!=b){client.player.sendSystemMessage(Component.literal(b));}else{client.player.sendSystemMessage(Component.literal("none"));}"#)
+    assert d.converted==4u64&&d.statements==4u64
+    assert tick_lines(d).contains("if b.is_some() {")&&tick_lines(d).contains("    let _ = host.chat_line(Text::literal(b.as_deref().unwrap()));")
+}
+test "nullable hook String condition short circuit and UTF16 known present reads"{
+    let c=nullable_hook_fixture(r#"String b=client.isPaused()?"":null;if(b!=null&&b.isEmpty())client.player.sendSystemMessage(Component.literal("empty"));if(null==b||b.length()==0)client.player.sendSystemMessage(Component.literal("empty-or-none"));"#)
+    assert c.converted==5u64&&c.statements==5u64
+    let lines=std.text.join(tick_lines(c),"\n")
+    assert lines.contains("b.is_some() && b.as_deref().unwrap().is_empty()")
+    assert lines.contains("b.is_none() ||")&&lines.contains("encode_utf16().count()")
+}
+test "nullable hook String known absent literal and immutable original condition"{
+    let c=nullable_hook_fixture(r#"String b=null;if(b==null)client.player.sendSystemMessage(Component.literal("none"));String v="ok";if(v!=null)client.player.sendSystemMessage(Component.literal(v));"#)
+    assert c.converted==6u64&&c.statements==6u64
+    let lines=tick_lines(c)
+    assert lines.contains("let b: Option<String> = None::<String>;")&&lines.contains(r#"let v: Option<String> = Some("ok".to_string());"#)
+}
+test "nullable hook String refuses unsafe null uses aliases capture identity and mutation"{
+    for code in [
+        r#"String b=client.isPaused()?"x":null;client.player.sendSystemMessage(Component.literal(b));"#,
+        r#"String b=client.isPaused()?"x":null;if(b!=null)client.player.sendSystemMessage(Component.literal(b));client.player.sendSystemMessage(Component.literal(b));"#,
+        r#"String b=client.isPaused()?"x":null;if(b!=null||b.isEmpty())client.player.sendSystemMessage(Component.literal("x"));"#,
+        r#"String b=client.isPaused()?"x":null;if(b==null&&b.isEmpty())client.player.sendSystemMessage(Component.literal("x"));"#,
+        r#"String b=client.isPaused()?"x":null;if(b!=null){String alias=b;client.player.sendSystemMessage(Component.literal(alias));}"#,
+        r#"String b=client.isPaused()?"x":null;if(b==null)return;String alias=(b);client.player.sendSystemMessage(Component.literal(alias));"#,
+        r#"String b=client.isPaused()?"x":null;if(b!=null){other.run(()->client.player.sendSystemMessage(Component.literal(b)));}"#,
+        r#"String b=client.isPaused()?"x":null;if(b!=null&&b=="x")client.player.sendSystemMessage(Component.literal("identity"));"#,
+        r#"String b=null;b="x";if(b!=null)client.player.sendSystemMessage(Component.literal(b));"#,
+        r#"String b=unknown();if(b!=null)client.player.sendSystemMessage(Component.literal(b));"#,
+        r#"Map<String,String> m=new HashMap<>();String b=m.get("x");client.player.sendSystemMessage(Component.literal(b));"#,
+        r#"Map<String,Integer> m=new HashMap<>();int b=m.get("x");client.player.sendSystemMessage(Component.literal(""+b));"#,
+        r#"String b=null;if(b!=null)unknown(b);"#,
+        r#"String b=client.isPaused()?"a":null;if(b!=null){client.player.sendSystemMessage(Component.literal(b));}else{client.player.sendSystemMessage(Component.literal(b));}"#
+    ]{
+        let c=nullable_hook_fixture(code);let lines=std.text.join(tick_lines(c),"\n")
+        assert !lines.contains("let b: Option<String>")&&!lines.contains("b.as_deref().unwrap()")
+    }
+}

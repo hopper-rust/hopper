@@ -1,0 +1,56 @@
+namespace hopper.native_converter
+
+// The failed original simple if/return has a conditional-continuation
+// diagnostic not present in its source text. Account for it only when it
+// immediately follows the exact failed AST step, that step proved a real
+// early return, and the complete remaining body will also be typed. The
+// shared transaction still checks every span and counter.
+priv fn nested_stateful_transaction(legacy:converter.Converted,b:converter.Block,p:semantic.NestedStatefulHookProof)->Option<TypedSpanTransaction>{
+    let steps=p.steps.clone()
+    let at=0u64
+    let marker="// TODO: the code below must only run when the Java above doesn't leave first."
+    for i in 0..steps.len(){
+        let step=steps[i]
+        if closed_at(b.lines,at,step.before){
+            at+=step.before.len()
+            if p.barriers.contains(i)&&at<b.lines.len()&&b.lines[at]==marker{
+                steps[i].before.push(marker.clone())
+                at+=1
+            }
+        }else if closed_at(b.lines,at,step.after){at+=step.after.len()}
+        else{return .None}
+    }
+    if at!=b.lines.len(){return .None}
+    typed_span_transaction(legacy,b,steps)
+}
+
+// Whole-hook and whole-retained-class transaction. Refusal leaves the
+// complete legacy report unchanged; this route must never split one Java
+// field identity between a kept class and an independent hook atomic.
+priv fn augment_nested_stateful_hooks_cached(legacy:converter.Converted,request:converter.ParsedRequest,mut cache:NativeSourceCache)->converter.Converted needs {java_ast.ParserC}{
+    if request.files.len()==0||request.files.len()>4u64||request.event_hooks.len()!=0||request.selected_resources.len()!=0||
+        (request.source_loader!=""&&request.source_loader!="Fabric"&&request.source_loader!="fabric")||
+        legacy.complete||legacy.kept!=0||legacy.variables.len()!=0||legacy.settings.len()!=0||legacy.keys.len()!=0||
+        legacy.key_defaults.keys_cloned().len()!=0||legacy.key_ids.keys_cloned().len()!=0||legacy.warnings.len()!=0||
+        legacy.classes.draws||legacy.classes.keeps||legacy.classes.left!=0||legacy.classes.files.len()!=0||
+        legacy.classes.methods!=0||legacy.classes.statements!=0||legacy.resource_fragments.len()!=0||
+        legacy.hooks.keys_cloned().len()!=1||legacy.sunrise.keys_cloned().len()!=0{return legacy.clone()}
+    let hook=legacy.hooks.keys_cloned()[0]
+    let blocks=legacy.hooks.get_cloned(hook)??[]
+    if blocks.len()!=1||!has_todo(blocks[0]){return legacy.clone()}
+    let wanted=false
+    for f in request.files{if f.text.contains("static")&&f.text.contains("class "){wanted=true;break}}
+    if !wanted||!ensure_native_graph(mut cache,request.files){return legacy.clone()}
+    let .Some(g)=cache.graph else{return legacy.clone()}
+    let proofs=semantic.nested_stateful_hook_proofs(g)
+    if proofs.len()!=1{return legacy.clone()}
+    let p=proofs[0];let b=blocks[0]
+    if p.file!=b.file||p.hook!=hook{return legacy.clone()}
+    let .Some(tx)=nested_stateful_transaction(legacy,b,p) else{return legacy.clone()}
+    let out=legacy.clone()
+    out.classes.files=p.modules.clone()
+    out.classes.keeps=p.keeps;out.classes.methods=p.methods;out.classes.statements=p.statements
+    out.hooks.insert(hook.clone(),[converter.Block{file:b.file.clone(),lines:tx.lines.clone()}])
+    out.statements=tx.count;out.converted=tx.count
+    out
+}

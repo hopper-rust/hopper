@@ -1,0 +1,68 @@
+namespace hopper.native_converter
+
+priv fn config_alias_config()->str{
+    "package demo; import me.shedaniel.autoconfig.AutoConfig; import me.shedaniel.autoconfig.ConfigData; import me.shedaniel.autoconfig.annotation.Config; import me.shedaniel.autoconfig.annotation.ConfigEntry; @Config(name=\"demo\") public class ModConfig implements ConfigData { public boolean hideCrosshair=true; @ConfigEntry.BoundedDiscrete(min=1,max=20) public int size=5; public int unbounded=3; public Mode mode=Mode.RIGHT; @ConfigEntry.Gui.Excluded public boolean secret; public transient boolean now; public static boolean shared; @ConfigEntry.Gui.CollapsibleObject public Hud hud=new Hud(); public enum Mode { LEFT, RIGHT, IN_THE_MIDDLE; } public static class Hud { public boolean shown; private boolean big=false; public boolean isBig(){return big;} } public static ModConfig get(){return AutoConfig.getConfigHolder(ModConfig.class).getConfig();} public static void save(){AutoConfig.getConfigHolder(ModConfig.class).save();} }"
+}
+priv fn config_alias_main(body:str="ModConfig c = ModConfig.get(); if (c.hideCrosshair) { c.hideCrosshair = false; } c.hud.shown = !c.hud.shown; ModConfig.save();")->str{
+    "package demo; import net.fabricmc.api.ClientModInitializer; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import me.shedaniel.autoconfig.AutoConfig; import me.shedaniel.autoconfig.serializer.GsonConfigSerializer; import org.slf4j.Logger; class Main implements ClientModInitializer {static ModConfig config; static final Logger LOG=null; public void onInitializeClient(){AutoConfig.register(ModConfig.class,GsonConfigSerializer::new); ClientTickEvents.END_CLIENT_TICK.register(client -> { $body });}}"
+}
+priv fn config_alias_files(m:str="",c:str="")->Vec<converter.JavaFile>{
+    [converter.JavaFile{path:"Main.java",text:if m==""{config_alias_main()}else{m.clone()}},converter.JavaFile{path:"ModConfig.java",text:if c==""{config_alias_config()}else{c.clone()}}]
+}
+test "Native exact owned config alias and nested toggle capture reads writes and saves only on Horizon"{
+    provide {java_ast.ParserC}{
+        let files=config_alias_files()
+        let cache=NativeSourceCache{}
+        assert ensure_native_graph(mut cache,files)
+        let .Some(g)=cache.graph else{assert false;return}
+        let p=semantic.config_alias_proofs(g)
+        assert p.len()==1u64
+        assert p[0].statements==5u64
+        let result=convert_native_selected(converter.ParsedRequest{files})
+        assert result.converted==5u64&&result.statements==5u64&&result.settings.len()==5u64&&!result.complete
+        assert (result.hooks.get_cloned("client_tick_post")??[])[0].lines==["if host.setting_bool(\"hide_crosshair\").unwrap_or(true) {","    host.set_setting(ID, \"hide_crosshair\", \"false\");","}","host.set_setting(ID, \"shown\", if !host.setting_bool(\"shown\").unwrap_or(false) { \"true\" } else { \"false\" });"]
+        assert (result.sunrise.get_cloned("client_tick_post")??[])[0].lines==["// TODO (Java): if (c.hideCrosshair) { c.hideCrosshair = false; }","// TODO (Java): c.hud.shown = !c.hud.shown;","// TODO (Java): ModConfig.save();"]
+    }
+}
+test "Native owned config alias rejects shadowed unknown serializer aliased nested ownership and observable saves"{
+    provide {java_ast.ParserC}{
+        let m=config_alias_main();let c=config_alias_config()
+        for files in [
+            config_alias_files(m.replace("import me.shedaniel.autoconfig.AutoConfig;","import fake.AutoConfig;"),c),
+            config_alias_files(m.replace("GsonConfigSerializer::new","CustomSerializer::new"),c),
+            config_alias_files(m,c.replace("import me.shedaniel.autoconfig.ConfigData;","import fake.ConfigData;")),
+            config_alias_files(m,c.replace("public boolean hideCrosshair","public static AutoConfig AutoConfig; public boolean hideCrosshair")),
+            config_alias_files(m,c.replace("AutoConfig.getConfigHolder(ModConfig.class).save();","unknown(); AutoConfig.getConfigHolder(ModConfig.class).save();")),
+            config_alias_files(m,c.replace("public Hud hud=new Hud();","public Hud hud=new Hud(); public Hud other=new Hud();")),
+            config_alias_files(m,c.replace("public Hud hud=new Hud();","public Hud hud=null;")),
+            config_alias_files(m,c.replace("Gui.CollapsibleObject","Gui.Excluded")),
+            config_alias_files(m,c.replace("public Hud hud","public transient Hud hud")),
+            config_alias_files(m,c.replace("LEFT, RIGHT, IN_THE_MIDDLE;","LEFT, RIGHT, IN_THE_MIDDLE; static { unknown(); }")),
+            config_alias_files(config_alias_main("ModConfig c=ModConfig.get(); if(c.hideCrosshair){c.hud.shown=false;} ModConfig.save();"),c),
+            config_alias_files(config_alias_main("ModConfig c=ModConfig.get(); c=other(); c.hud.shown=false; ModConfig.save();"),c),
+            config_alias_files(config_alias_main("ModConfig c=ModConfig.get(); foreign(c); c.hud.shown=false; ModConfig.save();"),c),
+            config_alias_files(config_alias_main("ModConfig c=ModConfig.get(); c.hud.shown=false; other.save();"),c),
+            config_alias_files(config_alias_main("ModConfig c=ModConfig.get(); c.hud.shown=false; ModConfig.save(); foreign();"),c),
+            config_alias_files(m,c.replace("public boolean shown;","private boolean shown;")),
+            config_alias_files(m,c.replace("static class Hud","static class Hud extends Unknown"))
+        ]{
+            let request=converter.ParsedRequest{files:files.clone()}
+            let legacy=converter.convert(files)
+            let cache=NativeSourceCache{}
+            let result=augment_config_alias_hooks_cached(legacy,request,mut cache)
+            assert std.json.encode(result)==std.json.encode(legacy)
+        }
+    }
+}
+test "Native config alias handles source-keyed nested conditions and root toggles"{
+    provide {java_ast.ParserC}{
+        for body in [
+            "ModConfig options=ModConfig.get(); if(!options.hud.shown){options.hideCrosshair=true;} options.hud.shown = !options.hud.shown; ModConfig.save();",
+            "ModConfig c=ModConfig.get(); if(c.hud.shown){c.hud.shown=false;} c.hideCrosshair=!c.hideCrosshair; ModConfig.save();"
+        ]{
+            let c=convert_native_selected(converter.ParsedRequest{files:config_alias_files(config_alias_main(body))})
+            assert c.converted==5u64&&c.statements==5u64&&c.settings.len()==5u64
+            assert (c.sunrise.get_cloned("client_tick_post")??[])[0].lines.len()==3u64
+        }
+    }
+}

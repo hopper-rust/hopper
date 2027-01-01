@@ -1,0 +1,232 @@
+namespace java_ast
+
+// Faithful declaration-level inventory of upstream Own::new/add/members and
+// classes::first_look. This is a first look, not a complete translated class.
+// The order is the original LIFO class traversal, not sorted source order.
+@derive(std.Json,Eq)
+pub struct DeclaredField {pub java:str,pub declaration:u64,pub own:u64,pub ty:u64}
+@derive(std.Json,Eq)
+pub struct OriginalClass {
+    pub file:u64,pub node:u64,pub outer:Option<u64>,pub name:str,pub written:str,
+    pub interface:bool,pub main:bool,pub mixin:bool,pub extends:bool,pub open:bool,
+    pub declared:Vec<DeclaredField>,pub constants:Vec<str>
+}
+@derive(std.Json,Eq)
+pub struct RecordPart {pub name:str,pub ty:u64}
+@derive(std.Json,Eq)
+pub struct LayoutField {
+    pub java:str,pub rust:str,pub fixed:bool,pub of_class:bool,pub value:Option<u64>,
+    pub type_error:str,pub nullable:bool,pub constant:bool
+}
+@derive(std.Json,Eq)
+pub struct EnumValue {pub java:str,pub rust:str,pub arguments:Vec<u64>}
+@derive(std.Json,Eq)
+pub struct OriginalLayout {
+    pub shape:str,pub record:bool,pub whole:bool,pub plain:bool,
+    pub fields:Vec<LayoutField>,pub values:Vec<EnumValue>,pub components:Vec<RecordPart>
+}
+@derive(std.Json,Eq)
+pub struct ClassLayout {pub class:OriginalClass,pub layout:OriginalLayout}
+priv fn of_kind(file:AstFile,node:u64,kind:str)->bool{file.nodes[node].kind==kind}
+priv fn field_text(file:AstFile,node:u64,name:str)->str{
+    if child_by_field(file,node,name) is .Some(n){source_text(file,n)}else{""}
+}
+priv fn named_field_children(file:AstFile,node:u64,field:str)->Vec<u64>{
+    if child_by_field(file,node,field) is .Some(n){named_children(file,n)}else{[]}
+}
+priv fn class_field_children(file:AstFile,node:u64,field:str)->Vec<u64>{
+    if child_by_field(file,node,field) is .Some(n){class_children(file,n)}else{[]}
+}
+priv fn modifiers(file:AstFile,node:u64)->Vec<u64>{
+    if file.nodes[node].children.len()==0{return []}
+    let m=file.nodes[node].children[0]
+    if of_kind(file,m,"modifiers"){named_children(file,m)}else{[]}
+}
+priv fn class_marked(file:AstFile,node:u64)->bool{
+    for a in modifiers(file,node){
+        if own_simple(field_text(file,a,"name"))=="Mod"{return true}
+        let txt=source_text(file,a)
+        if txt=="@Mixin(Minecraft.class)"||txt=="@Mixin(Hud.class)"||txt=="@Mixin(Gui.class)"{return true}
+    }
+    false
+}
+priv fn class_mixin(file:AstFile,node:u64)->bool{
+    for a in modifiers(file,node){
+        if (of_kind(file,a,"annotation")||of_kind(file,a,"marker_annotation"))&&own_simple(field_text(file,a,"name"))=="Mixin"{return true}
+    }
+    false
+}
+pub fn original_extended(files:[AstFile])->Vec<str>{
+    let out=Set.new<str>()
+    for f in files{
+        for n in original_walk(f,f.root){
+            if of_kind(f,n,"superclass"){
+                let children=named_children(f,n)
+                if children.len()>0{out.insert(own_simple(source_text(f,children[0])))}
+            }
+            if of_kind(f,n,"object_creation_expression"){
+                for c in named_children(f,n){
+                    if of_kind(f,c,"class_body"){out.insert(own_simple(field_text(f,n,"type")));break}
+                }
+            }
+        }
+    }
+    let names:Vec<str>=[]
+    for name in out.items_view(){names.push(name.clone())}
+    names.sort()
+    names
+}
+priv fn fields_from(file:AstFile,members:Vec<u64>,mut fields:Vec<DeclaredField>){
+    let map=std.BTreeMap.new<str,DeclaredField>()
+    for field in fields{map.insert(field.java.clone(),field.clone())}
+    for member in members{
+        let kind=file.nodes[member].kind
+        if !(kind=="field_declaration"||kind=="constant_declaration"){continue}
+        let .Some(ty)=child_by_field(file,member,"type") else{continue}
+        for own in named_children(file,member){
+            let .Some(n)=child_by_field(file,own,"name") else{continue}
+            let name=source_text(file,n)
+            map.insert(name.clone(),DeclaredField{java:name.clone(),declaration:member,own,ty})
+        }
+    }
+    let out:Vec<DeclaredField>=[]
+    for name in map.keys_cloned(){if map.get_cloned(name) is .Some(entry){out.push(entry)}}
+    fields=move out
+}
+pub fn original_classes(files:[AstFile])->Vec<OriginalClass>{
+    let extended=Set.new<str>()
+    for name in original_extended(files){extended.insert(name.clone())}
+    let out:Vec<OriginalClass>=[]
+    for i in 0..files.len(){
+        let f=files[i]
+        let top=named_children(f,f.root)
+        let package_name=""
+        for n in top{
+            if of_kind(f,n,"package_declaration"){
+                let parts=named_children(f,n)
+                if parts.len()>0{package_name=source_text(f,parts[parts.len()-1])}
+                break
+            }
+        }
+        let found:Vec<(u64,Option<u64>)>=[]
+        for n in top{found.push((n,.None))}
+        while found.len()>0{
+            let p=found.pop()??(f.root,.None)
+            let n=p.0
+            let k=f.nodes[n].kind
+            if k=="enum_body_declarations"{
+                if p.1 is .Some(c){
+                    let declared=out[c].declared.clone()
+                    fields_from(f,named_children(f,n),mut declared)
+                    out[c].declared=move declared
+                }
+                continue
+            }
+            if k!="class_declaration"&&k!="record_declaration"&&k!="enum_declaration"&&k!="interface_declaration"{continue}
+            let .Some(name)=child_by_field(f,n,"name") else{continue}
+            let .Some(body)=child_by_field(f,n,"body") else{continue}
+            let written=source_text(f,name)
+            let within=if p.1 is .Some(c){out[c].name.clone()}else{package_name.clone()}
+            let full=if within==""{written.clone()}else{"$within.$written"}
+            let interface=k=="interface_declaration"
+            let mixin=class_mixin(f,n)
+            let loaded=field_text(f,n,"interfaces").contains("ModInitializer")
+            let open=interface||(own_is(f,n,"abstract")&&!mixin)||extended.contains(written)
+            let members=named_children(f,body)
+            let declared:Vec<DeclaredField>=[]
+            fields_from(f,members,mut declared)
+            let constants:Vec<str>=[]
+            for m in members{
+                if of_kind(f,m,"enum_constant"){
+                    if child_by_field(f,m,"name") is .Some(v){constants.push(source_text(f,v))}
+                }
+            }
+            let c=out.len()
+            out.push(OriginalClass{file:i,node:n,outer:p.1,name:full,written:written.clone(),interface,main:loaded||class_marked(f,n),mixin,
+                extends:interface||child_by_field(f,n,"superclass") is .Some(_),open,declared:move declared,constants})
+            for child in members{found.push((child,.Some(c)))}
+        }
+    }
+    out
+}
+pub fn class_components(file:AstFile,node:u64)->Vec<RecordPart>{
+    let out:Vec<RecordPart>=[]
+    if !of_kind(file,node,"record_declaration"){return out}
+    for p in class_field_children(file,node,"parameters"){
+        if child_by_field(file,p,"name") is .Some(n)&&child_by_field(file,p,"type") is .Some(ty){
+            out.push(RecordPart{name:source_text(file,n),ty})
+        }
+    }
+    out
+}
+pub fn class_first_look(files:[AstFile],classes:Vec<OriginalClass>,id:u64,skip:bool)->Option<OriginalLayout>{
+    if id>=classes.len(){return .None}
+    let c=classes[id]
+    let f=files[c.file]
+    let n=c.node
+    let kind=f.nodes[n].kind
+    let record=kind=="record_declaration"
+    let generic=false
+    for child in class_children(f,n){if of_kind(f,child,"type_parameters"){generic=true;break}}
+    let inside=kind=="class_declaration"&&(if c.outer is .Some(outer){!classes[outer].interface}else{false})&&!own_is(f,n,"static")
+    let body=class_field_children(f,n,"body")
+    let members:Vec<u64>=[]
+    for child in body{members.push(child)}
+    for child in body{
+        if of_kind(f,child,"enum_body_declarations"){for member in class_children(f,child){members.push(member)}}
+    }
+    let blocks=false
+    let plain=true
+    for member in members{
+        let k=f.nodes[member].kind
+        if k=="block"{blocks=true}
+        if k=="constructor_declaration"||k=="compact_constructor_declaration"{plain=false}
+    }
+    let super_class=child_by_field(f,n,"superclass") is .Some(_)
+    let shape=if skip||generic{"Statics"}else if kind=="class_declaration"&&(inside||c.open||blocks){"Object"}else if kind=="enum_declaration"{"Enum"}else if record{"Value"}else if kind=="class_declaration"&&!super_class{"Value"}else if kind=="class_declaration"{"Object"}else{"Statics"}
+    let declarations=c.declared.clone()
+    declarations.sort_by {a,b=>f.nodes[a.own].start.cmp(f.nodes[b.own].start)}
+    let fields:Vec<LayoutField>=[]
+    for d in declarations{
+        let of_class=c.interface||own_is(f,d.declaration,"static")
+        let fixed=c.interface||own_is(f,d.declaration,"final")
+        if !of_class&&!fixed{shape=if kind=="class_declaration"&&shape!="Statics"{"Object"}else{"Statics"}}
+        fields.push(LayoutField{java:d.java.clone(),rust:if of_class{class_shout(d.java)}else{class_variable(d.java)},fixed,of_class,value:child_by_field(f,d.own,"value"),type_error:d.java.clone(),nullable:false,constant:false})
+    }
+    let components=class_components(f,n)
+    for part in components{
+        fields.push(LayoutField{java:part.name.clone(),rust:class_variable(part.name),fixed:true,of_class:false,value:.None,type_error:part.name.clone(),nullable:false,constant:false})
+    }
+    let names=Set.new<str>()
+    let collision=false
+    for field in fields{
+        let name=if field.of_class{"s:${field.rust}"}else{"i:${field.rust}"}
+        if names.contains(name){collision=true}
+        names.insert(name)
+    }
+    if collision{
+        shape="Statics"
+        for i in 0..fields.len(){fields[i].fixed=false}
+    }
+    let values:Vec<EnumValue>=[]
+    for v in body{
+        if !of_kind(f,v,"enum_constant"){continue}
+        let name=field_text(f,v,"name")
+        let rust=class_pascal(name)
+        let good=rust.len()>0&&rust.byte(0)>=65u8&&rust.byte(0)<=90u8&&rust!="Self"
+        for i in 0..rust.len(){if rust.byte(i)>=128u8{good=false}}
+        for x in values{if x.rust==rust{good=false;break}}
+        if !good||child_by_field(f,v,"body") is .Some(_){shape="Statics"}
+        values.push(EnumValue{java:name,rust,arguments:class_field_children(f,v,"arguments")})
+    }
+    if values.len()==0&&shape=="Enum"{shape="Statics"}
+    .Some(OriginalLayout{shape,record,whole:!inside&&!blocks&&!super_class,plain,fields,values,components})
+}
+pub fn original_layouts(files:[AstFile],skip:bool)->Vec<ClassLayout>{
+    let classes=original_classes(files)
+    let out:Vec<ClassLayout>=[]
+    for i in 0..classes.len(){
+        if class_first_look(files,classes,i,skip) is .Some(layout){out.push(ClassLayout{class:classes[i].clone(),layout})}
+    }
+    out
+}

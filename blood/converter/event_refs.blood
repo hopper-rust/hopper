@@ -1,0 +1,182 @@
+namespace converter
+
+// Exact lexical top-level ownership only. No inheritance, dynamic receiver, reflection,
+// overloaded same-arity methods, captured object expressions or unknown source is inferred.
+priv struct EventFile { index:u64, file:JavaFile, ts:Vec<Token>, keys:std.BTreeMap<str,str>, toggles:std.BTreeMap<str,Toggle> }
+priv struct ClassSite { name:str, full:str, pkg:str, a:u64, b:u64 }
+priv struct MethodSite { listener:Listener, types:Vec<str>, name:str, private_method:bool=false, public_method:bool=false, static_method:bool=false }
+priv struct EventListener { source:u64, listener:Listener, types:Vec<str>=[], method_name:str="", private_method:bool=false }
+priv struct EventSeen { hook:str, guard:str, source:u64, a:u64, b:u64 }
+priv struct GuardRecord { hook:str, a:u64, b:u64, kept:bool }
+priv fn class_sites(ts:Vec<Token>)->Vec<ClassSite>{
+    let result:Vec<ClassSite>=[]
+    let pkg=java_package(ts)
+    for i in 0..ts.len(){
+        if ts[i].braces!=0||(t(ts,i)!="class"&&t(ts,i)!="interface"&&t(ts,i)!="enum"&&t(ts,i)!="record")||!ident(t(ts,i+1)){continue}
+        if i>0&&t(ts,i-1)=="."{continue}
+        let j=i+2
+        while j<ts.len()&&t(ts,j)!="{"&&t(ts,j)!=";"{j+=1}
+        if t(ts,j)!="{"{continue}
+        let name=t(ts,i+1)
+        let full=if pkg==""{name.clone()}else{"$pkg.$name"}
+        result.push(ClassSite{name,full,pkg:pkg.clone(),a:j+1,b:ts[j].pair})
+    }
+    result
+}
+priv fn enclosing_class(ts:Vec<Token>,at:u64)->Option<ClassSite>{
+    let found:Option<ClassSite>=.None
+    for c in class_sites(ts){if at>=c.a&&at<c.b{if found is .Some(_){return .None};found=.Some(c.clone())}}
+    found
+}
+priv fn method_at(ts:Vec<Token>,site:ClassSite,name:str,arity:Option<u64>)->Option<MethodSite>{
+    let found:Option<MethodSite>=.None
+    for i in site.a..site.b{
+        if i==0||ts[i].braces!=1||t(ts,i)!=name||t(ts,i+1)!="("||t(ts,i-1)=="."||t(ts,i-1)=="new"{continue}
+        let close=ts[i+1].pair
+        if t(ts,close+1)!="{"||close+1>=site.b{continue}
+        if t(ts,i-1)!="void"&&t(ts,i-1)!="boolean"&&t(ts,i-1)!="int"&&(arity is .Some(_)||!ident(t(ts,i-1))){continue}
+        let ranges=split_args(ts,i+2,close)
+        if arity is .Some(n){if ranges.len()!=n{continue}}
+        let params:Vec<str>=[];let types:Vec<str>=[]
+        for r in ranges{
+            let start=if t(ts,r.a)=="final"{r.a+1}else{r.a}
+            if r.b<=start+1||!ident(t(ts,r.b-1)){return .None}
+            let type_name=compact(ts,start,r.b-1)
+            if type_name.contains("<")||type_name.contains("[")||type_name.contains("...")||type_name.contains("@"){return .None}
+            if params.contains(t(ts,r.b-1)){return .None}
+            params.push(t(ts,r.b-1));types.push(type_name)
+        }
+        let start=i-1
+        while start>site.a&&t(ts,start-1)!=";"&&t(ts,start-1)!="{"&&t(ts,start-1)!="}"{start-=1}
+        let private_method=false;let public_method=false;let static_method=false
+        for j in start..i{
+            if t(ts,j)=="private"{private_method=true}
+            if t(ts,j)=="public"{public_method=true}
+            if t(ts,j)=="static"{static_method=true}
+            if t(ts,j)=="native"||t(ts,j)=="abstract"||t(ts,j)=="synchronized"{return .None}
+        }
+        if found is .Some(_){return .None}
+        found=.Some(MethodSite{listener:Listener{params,a:close+2,b:ts[close+1].pair},types,name:name.clone(),private_method,public_method,static_method})
+    }
+    found
+}
+priv fn event_source(sources:Vec<EventFile>,index:u64)->Option<EventFile>{
+    for f in sources{if f.index==index{return .Some(f.clone())}}
+    .None
+}
+priv fn event_listener(sources:Vec<EventFile>,origin:EventFile,r:Range,arity:Option<u64>)->Option<EventListener>{
+    if lambda(origin.ts,r.a,r.b) is .Some(l){
+        if arity is .Some(n){if l.params.len()!=n{return .None}}
+        let types:Vec<str>=[]
+        if t(origin.ts,r.a)=="("{for p in split_args(origin.ts,r.a+1,origin.ts[r.a].pair){
+            let start=if t(origin.ts,p.a)=="final"{p.a+1}else{p.a}
+            if p.b>start+1{types.push(compact(origin.ts,start,p.b-1))}else{types.push("")}
+        }}
+        return .Some(EventListener{source:origin.index,listener:l,types})
+    }
+    if r.b<r.a+3||t(origin.ts,r.b-2)!="::"||!ident(t(origin.ts,r.b-1)){return .None}
+    let receiver=compact(origin.ts,r.a,r.b-2)
+    if receiver!="this"&&!receiver.contains("."){
+        for i in 1..origin.ts.len(){
+            if t(origin.ts,i)==receiver&&ident(t(origin.ts,i-1))&&t(origin.ts,i-1)!="class"&&t(origin.ts,i-1)!="import"&&t(origin.ts,i+1)!="."{return .None}
+        }
+    }
+    let name=t(origin.ts,r.b-1)
+    if receiver=="this"{
+        let site=enclosing_class(origin.ts,r.a)?
+        let m=method_at(origin.ts,site,name,arity)?
+        if m.static_method{return .None}
+        return .Some(EventListener{source:origin.index,listener:m.listener.clone(),types:m.types.clone(),method_name:name,private_method:m.private_method})
+    }
+    let imported=imports(origin.ts);let pkg=java_package(origin.ts)
+    let full=if receiver.contains("."){receiver.clone()}else{imported.get_cloned(receiver)??if pkg==""{receiver.clone()}else{"$pkg.$receiver"}}
+    let chosen:Option<EventListener>=.None
+    for src in sources{
+        for site in class_sites(src.ts){
+            if site.full!=full{continue}
+            if chosen is .Some(_){return .None}
+            let m=method_at(src.ts,site,name,arity)?
+            if !m.static_method{return .None}
+            let local=enclosing_class(origin.ts,r.a)
+            let same=if src.index==origin.index&&local is .Some(c){c.full==site.full}else{false}
+            if !same&&!m.public_method{return .None}
+            chosen=.Some(EventListener{source:src.index,listener:m.listener.clone(),types:m.types.clone(),method_name:name.clone(),private_method:same&&m.private_method})
+        }
+    }
+    chosen
+}
+priv fn resolved_event_type(sources:Vec<EventFile>,r:EventListener)->str{
+    if r.types.len()!=1||r.types[0]==""{return ""}
+    let source=event_source(sources,r.source)
+    if source is .Some(s){return resolve_type(imports(s.ts),r.types[0])}
+    ""
+}
+priv fn record_library_body(mut out:Converted,src:EventFile,shape:Shape,l:Listener){
+    let lines:Vec<str>=[]
+    let at=l.a;let count:u64=0
+    while at<l.b{
+        let end=stmt_end(src.ts,at,l.b,0)
+        if end<=at{break}
+        for line in raw(src.file.text,src.ts,at,end).lines(){if line.trim()!=""{lines.push("// TODO (Java): ${line.trim()}")}}
+        if t(src.ts,at)!="return"&&may_leave(src.ts,at,end){lines.push("// TODO: the code below must only run when the Java above doesn't leave first.")}
+        count+=1;at=end
+    }
+    out.kept+=count
+    emit_block(mut out,shape.hook,src.file.path,lines)
+    emit_sunrise(mut out,shape.hook,src.file.path,lines)
+}
+priv fn record_resolved(mut out:Converted,sources:Vec<EventFile>,shape:Shape,resolved:EventListener,bindings:Vec<OwnBinding>,mut seen:Vec<EventSeen>){
+    let src=event_source(sources,resolved.source)
+    if src is .None{return}
+    let source=match src{.Some(value)=>value,.None=>return}
+    let l=resolved.listener
+    for prev in seen{
+        if prev.hook==shape.hook&&prev.guard==shape.guard&&prev.source==resolved.source&&prev.a==l.a&&prev.b==l.b{return}
+    }
+    seen.push(EventSeen{hook:shape.hook.clone(),guard:shape.guard.clone(),source:resolved.source,a:l.a,b:l.b})
+    if shape.kept{record_library_body(mut out,source,shape,l);return}
+    let sh=shape.clone()
+    sh.state_fields=own_binding_fields(bindings,resolved.source,l,sh.hook)
+    if out.warnings.len()==0{sh.key_helpers=key_class_helper_plans(source,sources,sh,l)}
+
+    record(mut out,source.file,source.ts,sh,l,source.keys,source.toggles)
+}
+priv fn ref_start(ts:Vec<Token>,i:u64)->u64{
+    let a=i
+    while a>=2&&t(ts,a-1)=="."&&ident(t(ts,a-2)){a-=2}
+    a
+}
+priv fn class_full(ts:Vec<Token>,i:u64,imp:std.BTreeMap<str,str>)->(u64,str){
+    let a=ref_start(ts,i)
+    let name=if a<i{compact(ts,a,i+1)}else{t(ts,i)}
+    let full=if a<i{name.clone()}else{imp.get_cloned(name)??name.clone()}
+    if (full.starts_with("net.fabricmc.")||full.starts_with("net.neoforged."))&&receiver_shadowed(ts,name){return (a,"")}
+    (a,full)
+}
+priv fn explicit_static_event(ts:Vec<Token>,field:str)->Option<str>{
+    let found:Option<str>=.None
+    if name_changed(ts,0,ts.len(),field){return .None}
+    for i in 0..ts.len(){
+        if ts[i].braces!=0||t(ts,i)!="import"||t(ts,i+1)!="static"{continue}
+        let end=i+2
+        while end<ts.len()&&t(ts,end)!=";"{end+=1}
+        if end<=i+3||t(ts,end-1)!=field||t(ts,end-2)!="."{continue}
+        let full=compact(ts,i+2,end-2)
+        if found is .Some(_){return .None}
+        found=.Some(full)
+    }
+    found
+}
+
+priv fn event_hud_shape(ts:Vec<Token>,name:str,args:Vec<Range>,imp:std.BTreeMap<str,str>)->Option<Shape>{
+    if name=="addLast"&&args.len()==2{return .Some(Shape{hook:"render_gui_post",roles:["draw","other"]})}
+    if name=="addFirst"&&args.len()==2{return .Some(Shape{hook:"gui_layer_pre",roles:["draw","other"],flow:true,guard:"event.layer.ends_with(\"crosshair\")"})}
+    if (name!="attachElementBefore"&&name!="attachElementAfter")||args.len()!=3{return .None}
+    let layer=compact(ts,args[0].a,args[0].b)
+    let owner="net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements"
+    let valid=(layer.starts_with("VanillaHudElements.")&&(imp.get_cloned("VanillaHudElements")??"")==owner)||layer.starts_with("$owner.")||(ident(layer)&&explicit_static_event(ts,layer)==.Some(owner))
+    if !valid{return .None}
+    let key=last_part(layer,".")
+    let h=hud_layer(key,false)?;let s=hud_layer(key,true)?
+    .Some(Shape{hook:if name=="attachElementBefore"{"gui_layer_pre"}else{"gui_layer_post"},roles:["draw","other"],flow:name=="attachElementBefore",guard:"event.layer.ends_with(\"$h\")",sun_guard:"event.layer.ends_with(\"$s\")"})
+}

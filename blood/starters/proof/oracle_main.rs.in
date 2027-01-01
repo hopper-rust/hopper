@@ -1,0 +1,36 @@
+// Independent oracle: all declarations above are exact pinned upstream example.
+// Only the main driver is replaced to expose fixture inputs, conversion projection,
+// build selection and the actual unchanged original project() output.
+fn projection(c: &convert::Converted) -> serde_json::Value {
+    use serde_json::json;
+    let blocks=|m:&std::collections::BTreeMap<String,Vec<convert::Block>>|m.iter().map(|(k,v)|(k.clone(),v.iter().map(|b|json!({"file":b.file,"lines":b.lines})).collect::<Vec<_>>())).collect::<std::collections::BTreeMap<_,_>>();
+    let settings=c.settings.iter().map(|s|{
+      let kind=match &s.kind{convert::SettingKind::Toggle(v)=>json!({"Toggle":v}),convert::SettingKind::Range{min,max,step,default}=>json!({"Range":{"min":min,"max":max,"step":step,"default":default}}),convert::SettingKind::Choice{options,default}=>json!({"Choice":{"options":options,"default":default}})};
+      json!({"key":s.key,"label":s.label,"lang":s.lang,"kind":kind,"java":s.java})
+    }).collect::<Vec<_>>();
+    json!({"classes":{"files":c.classes.files,"keeps":c.classes.keeps,"draws":c.classes.draws,"statements":c.classes.statements,"methods":c.classes.methods,"left":c.classes.left},"hooks":blocks(&c.hooks),"sunrise":blocks(&c.sunrise),"key_defaults":c.key_defaults,"keys":c.keys,"key_ids":c.key_ids,"variables":c.variables,"settings":settings,"statements":c.statements,"converted":c.converted,"kept":c.kept,"warnings":[],"resource_fragments":[],"complete":false})
+}
+fn main(){
+    use serde_json::json;
+    let args=std::env::args().skip(1).collect::<Vec<_>>(); assert_eq!(args.len(),2);
+    let out=Path::new(&args[0]); assert!(!out.exists()); let library=Library::load(Path::new(&args[1])).unwrap();
+    let mods=mods(&library);let fixture_dir=out.join("fixtures");std::fs::create_dir_all(&fixture_dir).unwrap();let req_dir=out.join("requests");std::fs::create_dir(&req_dir).unwrap();
+    let mut inventory=vec![];let mut builds=vec![];let mut requests=vec![];
+    for m in &mods {
+      let jar=zip(&m.jar);std::fs::write(fixture_dir.join(format!("{}.jar",m.id)),&jar).unwrap();
+      let converted=m.java.map(|text| {std::fs::write(fixture_dir.join(format!("{}.java",m.id)),text).unwrap();projection(&convert::convert(&library,&[JavaFile{path:"src/client/java/demo/Main.java".into(),text:text.into()}],&generate::key_id))});
+      if let Some(c)=&converted{std::fs::write(fixture_dir.join(format!("{}.converted.json",m.id)),serde_json::to_vec_pretty(c).unwrap()).unwrap();}
+      inventory.push(json!({"id":m.id,"files":m.jar.iter().map(|(path,b)|json!({"path":path,"size":b.len()})).collect::<Vec<_>>(),"java":m.java.is_some(),"hooks":m.hooks}));
+    }
+    for target in Target::ALL{let all=builds::all(target);let wanted=|(i,b):&(usize,&Build)|all[i+1..].iter().all(|later|later.game!=b.game);
+      for (_,build) in all.iter().enumerate().filter(wanted){let folder=format!("{}-{}",target.id(),build.short()); builds.push(json!({"target":target.id(),"commit":build.commit,"game":build.game,"folder":folder}));
+       for m in &mods {
+         let converted=m.java.map(|text|projection(&convert::convert(&library,&[JavaFile{path:"src/client/java/demo/Main.java".into(),text:text.into()}],&generate::key_id)));
+         let req=json!({"target":target.id(),"build":build.commit,"title":m.id,"url":"","license":"MIT","converted":converted,"converted_from":m.java.map(|_|"https://example.com/made-up"),"unconverted":null,"source_code":null,"sha512":"0a".repeat(64),"private":false});
+         let filename=format!("{}-{}.json",folder,m.id);std::fs::write(req_dir.join(&filename),serde_json::to_vec_pretty(&req).unwrap()).unwrap();requests.push(json!({"folder":folder,"id":m.id,"request":filename}));
+         project(&library,m,build,&out.join("projects").join(&folder));
+       }
+      }
+    }
+    std::fs::write(out.join("manifest.json"),serde_json::to_vec_pretty(&json!({"fixtures":inventory,"builds":builds,"requests":requests})).unwrap()).unwrap();
+}

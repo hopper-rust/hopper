@@ -1,0 +1,150 @@
+namespace generator
+
+// Reusable recursive reconciliation of independently classified typed source
+// and graph arenas, including local declaration identities and ordered else
+// branches. It compares exact AST refs and resolved fields/locals, traverses
+// every node exactly once, and rejects any unrecognised or residual operation.
+struct WindowLocalMap {source:u64,graph:u64}
+struct WindowArenaProof {
+    source_statements:Set<u64>,graph_statements:Set<u64>,
+    source_expressions:Set<u64>,graph_expressions:Set<u64>
+}
+priv fn window_field_id(id:Option<u64>,source_field:u64,state:semantic.StateVariable)->Option<u64> fails {Invalid} {
+    if id is .Some(value) {
+        if value!=source_field {fail Invalid{message:"Unexpected independent source field identity in typed local profile"}}
+        return .Some(state.field_id)
+    }
+    .None
+}
+priv fn window_local_id(id:Option<u64>,mapping:[WindowLocalMap])->Option<u64> fails {Invalid} {
+    if id is .Some(value) {
+        for pair in mapping {if pair.source==value {return .Some(pair.graph)}}
+        fail Invalid{message:"Unresolved independent local declaration identity"}
+    }
+    .None
+}
+priv fn window_expr(source:java_coverage.GeneralCallback,ir:semantic.TypedCallback,source_field:u64,state:semantic.StateVariable,mapping:[WindowLocalMap],sid:u64,gid:u64,mut proof:WindowArenaProof,depth:u64) fails {Invalid} {
+    if depth>32 || sid>=source.expressions.len() || gid>=ir.expressions.len() || !proof.source_expressions.insert(sid) || !proof.graph_expressions.insert(gid) {fail Invalid{message:"Missing, duplicate or cyclic typed local expression"}}
+    let a=source.expressions[sid];let b=ir.expressions[gid]
+    if a.id!=sid || a.at.file!=b.at.file || a.at.node!=b.at.node || a.ty!=b.ty || a.op!=b.op || a.args.len()!=b.args.len() || window_field_id(a.field_id,source_field,state)?!=b.field_id || (a.integer??0i64)!=b.integer || (a.boolean??false)!=b.boolean || (a.text??"")!=b.text {fail Invalid{message:"Independent source and semantic graph typed expression differ at AST node ${a.at.node}"}}
+    if a.op=="player_absent" {
+        if a.local_id is .Some || b.binding_id is .None {fail Invalid{message:"Exact player absence expression must bind the registered client parameter"}}
+        for pair in mapping {if b.binding_id==.Some(pair.graph) {fail Invalid{message:"Player absence expression incorrectly resolves a declared local"}}}
+    }else if window_local_id(a.local_id,mapping)?!=b.binding_id {fail Invalid{message:"Source/graph local binding identity differs at AST node ${a.at.node}"}}
+    for i in 0..a.args.len() {window_expr(source,ir,source_field,state,mapping,a.args[i],b.args[i],mut proof,depth+1)?}
+}
+priv fn window_sequence(source:java_coverage.GeneralCallback,ir:semantic.TypedCallback,source_field:u64,state:semantic.StateVariable,mapping:[WindowLocalMap],source_ids:[u64],graph_ids:[u64],mut proof:WindowArenaProof,depth:u64) fails {Invalid} {
+    if depth>16 || source_ids.len()!=graph_ids.len() {fail Invalid{message:"Source/graph typed statement tree shape mismatch"}}
+    for i in 0..source_ids.len() {
+        let sid=source_ids[i];let gid=graph_ids[i]
+        if sid>=source.statements.len() || gid>=ir.statements.len() || !proof.source_statements.insert(sid) || !proof.graph_statements.insert(gid) {fail Invalid{message:"Missing, duplicate or cyclic typed local statement"}}
+        let a=source.statements[sid];let b=ir.statements[gid]
+        if a.id!=sid || a.at.file!=b.at.file || a.at.node!=b.at.node || a.op!=b.op || window_field_id(a.field_id,source_field,state)?!=b.field_id || window_local_id(a.local_id,mapping)?!=b.binding_id || a.body.len()!=b.body.len() || a.otherwise.len()!=b.otherwise.len() {fail Invalid{message:"Independent source and semantic graph typed statement differ at AST node ${a.at.node}"}}
+        if a.expr is .Some(se) {
+            let .Some(ge)=b.expr else {fail Invalid{message:"Graph omitted certified typed statement expression"}}
+            window_expr(source,ir,source_field,state,mapping,se,ge,mut proof,0)?
+        }else if b.expr is .Some {fail Invalid{message:"Graph inserted unaccounted typed statement expression"}}
+        window_sequence(source,ir,source_field,state,mapping,a.body,b.body,mut proof,depth+1)?
+        window_sequence(source,ir,source_field,state,mapping,a.otherwise,b.otherwise,mut proof,depth+1)?
+    }
+}
+priv fn window_local_map(cert:java_coverage.WindowTickCertificate,source:java_coverage.GeneralCallback,ir:semantic.TypedCallback,owner_method:u64)->Vec<WindowLocalMap> fails {Invalid} {
+    if source.locals.len()!=2 || ir.locals.len()!=2 {fail Invalid{message:"Exact typed local profile requires two independently resolved local declarations"}}
+    let mapping:Vec<WindowLocalMap>=[]
+    let seen=Set.new<u64>()
+    for local in source.locals {
+        if local.scope>=source.scopes.len() {fail Invalid{message:"Unknown independently classified local scope"}}
+        let scope=source.scopes[local.scope]
+        if scope.at.file!=0 || local.declaration.file!=0 || local.declaration.node>=cert.coverage.claims.len() || scope.at.node>=cert.coverage.claims.len() {fail Invalid{message:"Local declaration/scope is outside exact source claim inventory"}}
+        let decl_claim=cert.coverage.claims[local.declaration.node]
+        let scope_claim=cert.coverage.claims[scope.at.node]
+        if decl_claim.file!=0 || decl_claim.node!=local.declaration.node || decl_claim.kind!="variable_declarator" || scope_claim.file!=0 || scope_claim.node!=scope.at.node || scope_claim.kind!="block" {fail Invalid{message:"Local declaration/scope AST claims differ"}}
+        let source_statement_count=0u64
+        for stmt in source.statements {if stmt.at==local.statement && stmt.op=="local_decl" && stmt.local_id==.Some(local.id) && stmt.expr==.Some(local.initializer) {source_statement_count+=1}}
+        if source_statement_count!=1 {fail Invalid{message:"Local declared initializer does not match independent source statement"}}
+        let count=0u64
+        for typed in ir.locals {
+            if typed.declaration.file==local.declaration.file && typed.declaration.node==local.declaration.node {
+                if typed.name!=local.name || typed.ty!=local.ty || typed.scope.file!=scope.at.file || typed.scope.node!=scope.at.node || typed.owner_method!=owner_method || typed.visible_start!=decl_claim.start || typed.visible_end!=scope_claim.end || !seen.insert(typed.binding_id) {fail Invalid{message:"Typed local declaration identity, scope or type differs from independent Java source"}}
+                mapping.push(WindowLocalMap{source:local.id,graph:typed.binding_id});count+=1
+            }
+        }
+        if count!=1 {fail Invalid{message:"Missing or ambiguous typed local declaration"}}
+    }
+    mapping
+}
+priv fn window_graph_lines(cert:java_coverage.WindowTickCertificate,graph:semantic.SemanticEmit)->(Vec<str>,str) fails {Invalid} {
+    let count=cert.messages.len()+7u64
+    if graph.source_game!=cert.source_game || graph.recognized!=1 || graph.emitted!=1 || graph.statements!=count || graph.converted!=count || graph.kept!=0 || graph.gaps.len()!=0 || graph.keys.len()!=0 || graph.key_defaults.keys_cloned().len()!=0 || graph.key_ids.keys_cloned().len()!=0 || graph.key_bindings.len()!=0 || graph.hud_bindings.len()!=0 || graph.callback_bindings.len()!=1 || graph.state_variables.len()!=1 || graph.typed_callbacks.len()!=1 || graph.variables.len()!=1 || graph.hooks.keys_cloned()!=["client_tick_post"] || graph.sunrise.keys_cloned().len()!=0 {fail Invalid{message:"Semantic graph does not prove exactly one complete typed local/boolean callback"}}
+    if cert.fields.len()!=1 || cert.coverage.files.len()!=1 || !cert.coverage.source_complete || cert.coverage.claims.len()!=cert.coverage.files[0].nodes || cert.coverage.files[0].path!=cert.source_path {fail Invalid{message:"Incomplete independent typed local source inventory"}}
+    let field=cert.fields[0];let state=graph.state_variables[0];let ir=graph.typed_callbacks[0];let bind=graph.callback_bindings[0];let source=cert.callback
+    if field.id!=cert.field_id || field.node!=cert.field_node || field.owner!=cert.class_name || field.name!=cert.field_name || field.type_name!="int" || field.initial!=0 || !field.is_static || state.owner!=field.owner || state.field_name!=field.name || state.declaration.file!=field.file || state.declaration.node!=field.declarator || state.ty!="i32" || state.initial!=field.initial || !safe_counter_symbol(state.rust_name) {fail Invalid{message:"Typed graph static state does not match exact independent private static Java int declaration"}}
+    if bind.installer_owner!=cert.class_name || bind.installer_name!="onInitializeClient" || bind.callback_file!=cert.source_path || bind.callback_method is .Some || bind.callback_owner!="" || bind.callback_name!="" || bind.hook!="client_tick_post" || bind.roles!=["client"] || bind.registration.file!=cert.registration.file || bind.registration.node!=cert.registration.node || ir.registration!=bind.registration || ir.body.file!=cert.body.file || ir.body.node!=cert.body.node || ir.hook!=bind.hook || ir.callback_file!=cert.source_path || ir.callback_method is .Some || ir.state_fields!=[state.field_id] || source.state_fields!=[cert.field_id] || ir.statements.len()!=count || ir.expressions.len()>256 {fail Invalid{message:"Typed graph local callback registration/body/state scope differs from certified source"}}
+    // The strict shape has one static read after the guard and mutually
+    // exclusive then/else stores. Check the independent ordered field effects
+    // in addition to recursively matching every graph expression/statement.
+    if source.roots.len()!=4 || source.effects.len()!=3 {fail Invalid{message:"Unexpected independently classified static field effect inventory"}}
+    for i in 0..3u64 {
+        let effect=source.effects[i]
+        if effect.field_id!=cert.field_id || effect.access!=(if i==0 {"read"}else{"write"}) || effect.guards.len()!=(if i==0 {1u64}else{2u64}) || effect.guards[0].statement!=.Some(source.roots[0]) || effect.guards[0].condition!="normal_continuation" {fail Invalid{message:"Typed local field effect differs from exact guarded read/conditional write order"}}
+        if i!=0 {
+            if effect.guards[1].statement!=.Some(source.roots[3]) || effect.guards[1].condition!=(if i==1 {"then"}else{"else"}) {fail Invalid{message:"Typed static field write not under exact ordered branch"}}
+        }
+    }
+    let mapping=window_local_map(cert,source,ir,bind.installer_method)?
+    let proof=WindowArenaProof{source_statements:Set.new<u64>(),graph_statements:Set.new<u64>(),source_expressions:Set.new<u64>(),graph_expressions:Set.new<u64>()}
+    window_sequence(source,ir,cert.field_id,state,mapping,source.roots,ir.roots,mut proof,0)?
+    if proof.source_statements.len()!=source.statements.len() || proof.graph_statements.len()!=ir.statements.len() || proof.source_expressions.len()!=source.expressions.len() || proof.graph_expressions.len()!=ir.expressions.len() {fail Invalid{message:"Unaccounted typed local/boolean statement or expression"}}
+    let parts=cert.class_name.split(".");let cls=parts[parts.len()-1]
+    let symbol=state.rust_name
+    let declaration="/// `$cls.${cert.field_name}` in the original.\nstatic $symbol: AtomicI32 = AtomicI32::new(0);"
+    if state.rust_declaration!=declaration || graph.variables!=[(symbol.clone(),declaration.clone())] {fail Invalid{message:"Typed static state declaration differs from exact certified int32 type"}}
+    let .Some(next_id)=window_local_id(.Some(cert.next_local_id),mapping)? else {fail Invalid{message:"Unresolved typed next int local"}}
+    let .Some(reached_id)=window_local_id(.Some(cert.reached_local_id),mapping)? else {fail Invalid{message:"Unresolved typed reached boolean local"}}
+    let next_name="local_$next_id";let reached_name="local_$reached_id"
+    let next_mut=if ir.locals[0].binding_id==next_id {ir.locals[0].mutable_}else{ir.locals[1].mutable_}
+    let reached_mut=if ir.locals[0].binding_id==reached_id {ir.locals[0].mutable_}else{ir.locals[1].mutable_}
+    let blocks=graph.hooks.get_cloned("client_tick_post")??[]
+    if blocks.len()!=1 || blocks[0].file!=cert.source_path {fail Invalid{message:"Typed graph local callback source file mismatch"}}
+    let body=blocks[0].lines.clone()
+    let expected:Vec<str>=["if host.local_player().is_none() {","    return;","}",
+        "let ${if next_mut {"mut "}else{""}}$next_name: i32 = (($symbol.load(Relaxed)) as i32).wrapping_add(1);",
+        "let ${if reached_mut {"mut "}else{""}}$reached_name: bool = ($next_name >= ${cert.low}) && ($next_name <= ${cert.high});",
+        "if $reached_name {"]
+    for message in cert.messages {expected.push("    let _ = host.chat_line(Text::literal(${toml_str(message)}));")}
+    expected.push("    $symbol.store(0, Relaxed);")
+    expected.push("} else {")
+    expected.push("    $symbol.store($next_name, Relaxed);")
+    expected.push("}")
+    if body!=expected {fail Invalid{message:"Actual graph Rust local/boolean body differs from certified wrapping/short-circuit/else operations"}}
+    (body,state.rust_declaration.clone())
+}
+priv fn window_source_rust(target:AutoportTarget,lines:[str],declaration:str)->str {
+    let code="// Automatically emitted from fully certified Java static i32 local/boolean client-tick source via the local typed semantic graph.\nuse mod_api::{ClientHost, ClientTickPostEvent, Hooks, Text};\nuse std::sync::atomic::{AtomicI32, Ordering::Relaxed};\n\n$declaration\n\n#[derive(Default)]\nstruct AutoportMod;\n\n#[mod_api::${target.target}_mod]\nimpl Hooks for AutoportMod {\n    fn client_tick_post(&self, host: &mut dyn ClientHost, _event: &mut ClientTickPostEvent) {\n"
+    for line in lines {code.push("        $line\n")}
+    code.push("    }\n}\n");code
+}
+priv fn prepare_complete_window(target:AutoportTarget,ex:zip.Archive,original:zip.Archive,source:zip.Archive,mut exl:hopper.limits.Limits,mut jl:hopper.limits.Limits,mut sl:hopper.limits.Limits,root:std.json.DocNode,p:CertifiedCodeInputs,cert:java_coverage.WindowTickCertificate,text:str)->AutoportPackage needs {java_ast.ParserC} fails {Invalid,hopper.limits.LimitError,zip.Error,std.Malformed} {
+    if cert.source_game!=target.game || cert.event!="END_CLIENT_TICK" || cert.callback_arity!=1 || cert.initial!=0 || cert.reset!=0 || cert.low<1 || cert.high<cert.low || cert.high>2147483647 || cert.messages.len()==0 || cert.messages.len()>16 || !cert.coverage.source_complete || cert.coverage.files.len()!=1 || cert.coverage.files[0].path!=cert.source_path || cert.coverage.files[0].sha256!=std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(text))) {fail Invalid{message:"Incomplete independent typed local/boolean Java source coverage"}}
+    let report=doc_checked(export_member(ex,"report.json",mut exl,4*1024*1024)?,4*1024*1024)?
+    check_autoport_scan(report.root(),target,false)?
+    let class_file="${cert.class_path}.class"
+    certify_window_class(export_member(original,class_file,mut jl,1_048_576)?,cert.class_path,cert.field_name,cert.initial,cert.low,cert.high,cert.reset,cert.messages)?
+    let identity=verify_certified_code_inventory(target,ex,original,source,mut exl,mut jl,mut sl,root,p,cert.class_name,[class_file],[cert.source_path.clone()])?
+    exl.check()?;jl.check()?;sl.check()?
+    let files:Vec<java_ast.SourceFile>=[java_ast.SourceFile{path:cert.source_path.clone(),text:text.clone()}]
+    let graph=match semantic.emit_sources_for_game(files,target.game) {
+        .Ok(v)=>v.clone(),
+        .Err(e)=>fail Invalid{message:"Native typed Java semantic graph failed: $e"}
+    }
+    let (body,declaration)=window_graph_lines(cert,graph)?
+    let certificate=AutoportCertificate{schema:1,target:target.target.clone(),game:target.game.clone(),sdk:target.sdk.clone(),mixins:target.mixins.clone(),original_jar_sha512:p.jar_digest.clone(),source_archive_sha512:p.source_digest.clone(),modrinth_url:p.mod_url.clone(),source_url:p.source_url.clone(),source_files:[cert.source_path.clone()],source_class:cert.class_name.clone(),certification:"strict_fabric_static_i32_local_window_guarded_literal_chat_v1",source_bytecode_verified:true,converter_statements:graph.statements,converter_converted:graph.converted,converter_kept:graph.kept,converter_generic_complete:graph.complete,missing:[],complete:true,sdk_compilation_verified:false}
+    let credits="Certified whole-source Java typed local/boolean window port of ${identity.name} ${identity.version}, ${p.mod_url}. Original MIT notices retained."
+    let manifest=autoport_manifest(target,identity.id,identity.name,identity.version,identity.authors,credits)?.replace("Automatically converted certified guarded client-tick chat source.","Automatically converted certified typed local/boolean window source.")
+    let cargo=cargo_toml(identity.id,identity.name,"MIT",target.target,false)?.replace("version = \"0.1.0\"","version = ${toml_str(identity.version)}").replace("publish = false","publish = false\nbuild = false")
+    let provenance="Verified original JAR SHA-512: ${p.jar_digest}\nIndependently supplied source ZIP SHA-512: ${p.source_digest}\nSource URL: ${p.source_url}\nReported tree ref: ${p.ref_name}\nComplete source typed expression and statement arenas and actual JVM static state, local slots, short-circuit branches, verifier frames and ordered else store certified. Semantic graph state/local declarations, exact AST nodes, expression and statement tree order are independently reconciled. Actual graph body implements Java signed int32 wrapping local addition, inclusive window ${cert.low}..${cert.high}, null-player guard, ordered literal chat/reset on true or exact next-state store on false. This typed graph handles a shape the older generic Blood converter leaves incomplete and deliberately uses wrapping addition rather than historical Rust debug-overflow behavior. The signed target native libraries remain process-static with sequential client dispatch. Stock SDK compilation and gameplay are separate; no arbitrary concurrent or hot-reload equivalence.\nOriginal Fabric metadata (not loaded by native SDK):\n${std.bytes.to_str(identity.metadata)?}\n"
+    provenance.push(local_analysis_provenance(report.root(),root,p.source_digest)?)
+    let readme="# Certified static i32 local/boolean window source port\n\nIndependent complete Java source and original JVM control flow, local types, ordered literal chat/reset and else store certified; actual typed graph emits ordinary Rust with Java wrapping addition and short-circuit boolean semantics. The older generic converter is not used as a completeness proof for this shape. This raw source candidate requires the stock pinned SDK build and API-use evidence before installation. Sequential client callback and process-static scope only; no native binary or gameplay claim.\n"
+    let members:Vec<File>=[text_file("${target.target}-mod.toml",manifest),text_file("Cargo.toml",cargo),text_file("src/lib.rs",window_source_rust(target,body,declaration)),File{path:"LICENSE",bytes:identity.license.clone()},File{path:"NOTICE-Source-MIT.txt",bytes:identity.source_license.clone()},text_file("NOTICE-Hopper.txt",HOPPER_NOTICE),text_file("NOTICE-Port.txt",provenance),text_file("NOTICE-AUTOPORT.json",std.json.encode(certificate)),text_file("README.md",readme)]
+    AutoportPackage{bytes:zip_stored(members)?,certificate}
+}

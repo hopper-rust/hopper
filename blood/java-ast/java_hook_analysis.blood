@@ -1,0 +1,88 @@
+namespace java_ast
+
+// Direct original hook AST predicates over the normalized parser arena. The
+// caller must provide actual original_walk preorder node IDs, not token guesses.
+pub fn java_reassigned(file:AstFile,nodes:[u64])->Vec<str>{
+    let changed=std.BTreeSet.new<str>()
+    for id in nodes{
+        if id>=file.nodes.len(){continue}
+        let n=file.nodes[id]
+        if n.kind=="assignment_expression"{
+            if child_by_field(file,id,"left") is .Some(left)&&file.nodes[left].kind=="identifier"{changed.insert(source_text(file,left))}
+        }else if n.kind=="update_expression"{
+            for child in java_named(file,id){if file.nodes[child].kind=="identifier"{changed.insert(source_text(file,child));break}}
+        }
+    }
+    changed.to_vec_cloned()
+}
+pub fn java_is_plain(file:AstFile,node:u64)->bool{
+    if node>=file.nodes.len(){return false}
+    for id in original_walk(file,node){
+        let n=file.nodes[id]
+        if !n.named{continue}
+        let k=n.kind
+        if !(k.ends_with("_literal")||k=="true"||k=="false"||k=="this"||k=="identifier"||k=="field_access"||k=="string_fragment"||k=="escape_sequence"||k=="parenthesized_expression"||k=="unary_expression"||k=="binary_expression"||k=="ternary_expression"){return false}
+    }
+    true
+}
+pub fn java_can_leave(file:AstFile,node:u64)->bool{
+    if node>=file.nodes.len(){return false}
+    let stack:Vec<(u64,bool)>=[(node,false)]
+    while stack.len()>0{
+        let (id,own)=stack.pop()??(node,false)
+        let k=file.nodes[id].kind
+        if k=="return_statement"||k=="throw_statement"||(!own&&(k=="break_statement"||k=="continue_statement")){return true}
+        if k=="lambda_expression"||k=="class_body"{continue}
+        let next=own||k.starts_with("switch")||k.ends_with("for_statement")||k=="while_statement"||k=="do_statement"
+        for c in named_children(file,id){stack.push((c,next))}
+    }
+    false
+}
+pub fn java_can_be_typed(file:AstFile,node:u64)->bool{
+    if node>=file.nodes.len(){return false}
+    let k=file.nodes[node].kind
+    k!="line_comment"&&k!="block_comment"&&k!="break_statement"&&k!="continue_statement"
+}
+// Same scope accounting as convert/java/kinds.rs::read_again: declaration
+// identifiers and assignment LHS nodes aren't reads; loops count repeated
+// references to a variable declared outside. Arena IDs replace Node::id only.
+pub fn java_read_again(file:AstFile,nodes:[u64])->Vec<str>{
+    let loops:Vec<u64>=[]
+    let written=Set.new<u64>()
+    let declared=std.BTreeMap.new<str,u64>()
+    let once=Set.new<str>()
+    let again=std.BTreeSet.new<str>()
+    for id in nodes{
+        if id>=file.nodes.len(){continue}
+        let n=file.nodes[id]
+        while loops.len()>0&&n.start>=loops[loops.len()-1]{let _=try loops.pop()}
+        match n.kind{
+            "while_statement"|"do_statement"|"for_statement"|"enhanced_for_statement"=>{loops.push(n.end)},
+            "variable_declarator"=>{if child_by_field(file,id,"name") is .Some(a){written.insert(a);declared.insert(source_text(file,a),loops.len())}},
+            "assignment_expression"=>{if child_by_field(file,id,"left") is .Some(a){written.insert(a)}},
+            "identifier"=>{
+                if !written.contains(id){let name=source_text(file,id);let outside=declared.get_cloned(name)??0u64
+                    if loops.len()>outside||once.contains(name){again.insert(name.clone())}else{once.insert(name.clone())}
+                }
+            },
+            _=>{},
+        }
+    }
+    again.to_vec_cloned()
+}
+@derive(Copy,Eq,Show)
+pub enum JavaKind { Fraction, String, Text }
+pub fn java_kind_of_type(ty:str)->Option<JavaKind>{
+    match own_simple(ty){"float"|"double"|"Float"|"Double"=>.Some(.Fraction),"String"=>.Some(.String),"Component"|"MutableComponent"|"Text"|"MutableText"=>.Some(.Text),_=>.None}
+}
+// Strictly the original string escape predicate; callers retain their own
+// complete Java/Rust literal validation, including rejecting malformed tokens.
+pub fn java_is_same_literal(literal:str)->bool{
+    if literal.starts_with("\"\"\""){return false}
+    let escape=false
+    for c in literal.chars(){
+        if escape{if c!=110u32&&c!=116u32&&c!=114u32&&c!=92u32&&c!=34u32&&c!=39u32{return false};escape=false}
+        else if c==92u32{escape=true}
+    }
+    true
+}

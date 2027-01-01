@@ -1,0 +1,81 @@
+namespace converter
+
+// Optional text-only source resource selection, deliberately separate from Java translation.
+// No filesystem access, archive creation, parsing, execution, or resource rewriting.
+@derive(std.Json, Eq)
+pub struct SourceFragment {pub path:str,pub text:str}
+@derive(std.Json, Eq)
+pub struct SelectedFragment {pub source_path:str,pub path:str,pub text:str}
+priv fn safe_fragment_path(path:str)->bool{
+    if path==""||path.len()>4096||path.starts_with("/")||path.contains("\\")||path.contains(":"){return false}
+    for part in path.split("/"){
+        if part==""||part=="."||part==".."{return false}
+        if part.ends_with(".")||part.ends_with(" "){return false}
+        let first=lower_ascii(part.split(".")[0])
+        if first=="con"||first=="prn"||first=="aux"||first=="nul"||first=="com1"||first=="com2"||first=="com3"||first=="com4"||first=="com5"||first=="com6"||first=="com7"||first=="com8"||first=="com9"||first=="lpt1"||first=="lpt2"||first=="lpt3"||first=="lpt4"||first=="lpt5"||first=="lpt6"||first=="lpt7"||first=="lpt8"||first=="lpt9"{return false}
+        for c in byte_vec(part){if !(alpha(c)||digit(c)||c=='_'||c=='-'||c=='.'){return false}}
+    }
+    true
+}
+priv fn fragment_place(f:SourceFragment)->Option<Place>{
+    if !safe_fragment_path(f.path)||f.text.len()>1048576{return .None}
+    let parts=f.path.split("/")
+    let root_index:Option<u64>=.None
+    for i in 0..parts.len(){
+        if parts[i]=="resources"&&i+1<parts.len(){
+            if root_index is .Some(_){return .None}
+            root_index=.Some(i)
+        }
+    }
+    let at=root_index?
+    let logical:Vec<str>=[]
+    for i in at+1..parts.len(){logical.push(parts[i].clone())}
+    let path=std.text.join(logical,"/")
+    let supported=for suffix in [".json",".toml",".properties",".lang",".mcmeta",".txt",".yaml",".yml"]{if path.ends_with(suffix){break true}}else{false}
+    if !supported{return .None}
+    let leading:Vec<str>=[]
+    for i in 0..at{leading.push(parts[i].clone())}
+    let root=std.text.join(leading,"/")
+    let place=Place{class:path,root:root.clone()}
+    let j=leading.len()
+    while j>0{
+        j-=1
+        if span(leading[j]) is .Some(v){
+            let earlier:Vec<str>=[]
+            for i in 0..j{earlier.push(leading[i].clone())}
+            place.folder="${std.text.join(earlier,"/")}/${v.name}";place.vers=.Some(v.span.clone());break
+        }
+    }
+    .Some(place)
+}
+/// Select one supplied text fragment per logical resource path with the same version
+/// and loader ranking. Content is preserved exactly; invalid paths/unknown formats and
+/// unavailable versions are omitted. Missing game/loader context is not guessed.
+pub fn select_fragments(files:Vec<SourceFragment>,game:str,loader:str)->Vec<SelectedFragment>{
+    let v=version(game)
+    if v is .None||files.len()>4096||(loader!="fabric"&&loader!="neoforge"){return []}
+    let ver=match v{.Some(value)=>value,.None=>return []}
+    let places:Vec<Place>=[];let index:Vec<u64>=[]
+    let total:u64=0
+    for i in 0..files.len(){
+        total+=files[i].text.len()
+        if total>16777216{return []}
+        if fragment_place(files[i]) is .Some(place){places.push(place.clone());index.push(i)}
+    }
+    let best=std.BTreeMap.new<str,u64>()
+    for i in 0..places.len(){
+        let place=places[i]
+        if !chosen(place,places,ver){continue}
+        if best.get_cloned(place.class) is .Some(old){
+            if better(rank(place,ver,loader),rank(places[old],ver,loader)){best.insert(place.class.clone(),i)}
+        }else{best.insert(place.class.clone(),i)}
+    }
+    let result:Vec<SelectedFragment>=[]
+    for i in 0..places.len(){
+        if best.get_cloned(places[i].class)==.Some(i){
+            let f=files[index[i]]
+            result.push(SelectedFragment{source_path:f.path.clone(),path:places[i].class.clone(),text:f.text.clone()})
+        }
+    }
+    result
+}

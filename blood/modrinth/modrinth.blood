@@ -1,0 +1,345 @@
+namespace hopper.modrinth
+
+// Pure Modrinth project and version processing. No request is sent by this package.
+// The original HTTP client remains authoritative for transport and file hashing.
+const API: str = "https://api.modrinth.com/v2"
+pub const IN_PARTS: u64 = 16u64 << 20
+pub const MAX_REFS: u64 = 8u64 << 20
+
+@derive(Eq, Show, std.Json)
+pub struct Project {
+    slug: str, title: str, icon_url: Option<str>, license: str, source_url: Option<str>,
+}
+@derive(Eq, Show, std.Json)
+pub struct Version {
+    id: str, number: str, file_name: str, file_url: str, size: u64,
+    sha512: Option<str>, games: Vec<str>,
+}
+@derive(Eq, Show)
+pub struct Ready { project: Project, version: Version }
+@derive(Eq, Show)
+pub struct Error { message: str }
+
+// Caller supplies the verdict from the existing license checker; no alternate SPDX parser here.
+@derive(Copy, Eq, Show)
+pub enum LicenseVerdict { Ok, Careful, Stop }
+@derive(Eq, Show)
+pub struct LicenseDecision { verdict: LicenseVerdict, private_allowed: bool, reason: str }
+@derive(Eq, Show)
+pub struct Stopped { project: Project, reason: str }
+@derive(Eq, Show)
+pub enum Resolution {
+    Stopped(Stopped),
+    AwaitVersions { project: Project, url: str, game: Option<str>, private: bool },
+}
+@derive(Eq, Show, std.Json)
+pub struct Request { slug: str, project_url: str, game: Option<str> }
+
+fn missing(message: str) -> Error { Error { message: message.clone() } }
+fn child(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? .Null }
+fn text(v: std.json.Value, key: str) -> Option<str> { child(v, key).as_str() }
+
+pub fn list(v: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if v.is_array() {
+        for i in 0u64..v.len() { out.push(v.at(i) ?? .Null) }
+    }
+    out
+}
+fn strings(v: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in list(v) { if x.as_str() is .Some(s) { out.push(s.clone()) } }
+    out
+}
+fn permitted_token(s: str, max: u64) -> bool {
+    if s.len == 0u64 || s.len > max { return false }
+    let bytes: [u8] = s
+    for c in bytes {
+        if !std.text.is_ascii_alnum(c) && c != 45u8 && c != 95u8 && c != 46u8 { return false }
+    }
+    true
+}
+fn trim_trailing(s: str, ending: u8) -> str {
+    let n = s.len
+    let bytes: [u8] = s
+    while n > 0u64 && bytes[n - 1u64] == ending { n -= 1u64 }
+    s[0u64..n].clone()
+}
+pub fn slug(target: str) -> Option<str> {
+    let t = trim_trailing(target.trim(), 47u8)
+    let s = t.clone()
+    if (try std.text.split_once(t, "modrinth.com/")) is .Ok(parts) {
+        let rest = std.text.split(parts.after, "/")
+        if rest.len() < 2u64 { return .None }
+        s = rest[1].clone()
+    }
+    let query = std.text.find(s, "?") ?? s.len
+    let hash = std.text.find(s, "#") ?? s.len
+    let end = std.num.min<u64>(query, hash)
+    let token = s[0u64..end].clone()
+    if permitted_token(token, 64u64) { .Some(token) } else { .None }
+}
+pub fn game_ok(game: str) -> bool { permitted_token(game, 32u64) }
+
+pub fn project_url(s: str) -> str { "$API/project/$s" }
+pub fn file_url(sha512: str) -> str { "$API/version_file/$sha512?algorithm=sha512" }
+pub fn versions_url(p: Project, game: Option<str>) -> str {
+    let url = "$API/project/${p.slug}/version?loaders=%5B%22fabric%22,%22neoforge%22%5D&include_changelog=false"
+    if game is .Some(g) { url.push("&game_versions=%5B%22$g%22%5D") }
+    url
+}
+pub fn request(target: str, game: Option<str>) -> Request fails { Error } {
+    let .Some(s) = slug(target) else { fail missing("that isn't a Modrinth link or project name") }
+    if game is .Some(g) && !game_ok(g) { fail missing("that isn't a Minecraft version") }
+    Request { slug: s.clone(), project_url: project_url(s), game: game.clone() }
+}
+fn one_line(s: str) -> str {
+    let out = ""
+    for c in s.chars() {
+        if c < 32u32 || (127u32 <= c && c <= 159u32) { out.push(" ") } else { out.push_char(c) }
+    }
+    out
+}
+pub fn read_project(p: std.json.Value, asked: str) -> Project fails { Error } {
+    let typ = text(p, "project_type") ?? "project"
+    if typ != "mod" { fail missing("$asked is a $typ, not a mod") }
+    let s = text(p, "slug") ?? asked.clone()
+    Project {
+        slug: s.clone(),
+        title: one_line(text(p, "title") ?? s.clone()),
+        icon_url: text(p, "icon_url"),
+        license: text(child(p, "license"), "id") ?? "",
+        source_url: text(p, "source_url"),
+    }
+}
+pub fn games_of(v: std.json.Value) -> Vec<str> { strings(child(v, "game_versions")) }
+pub fn has_loader(v: std.json.Value, loader: str) -> bool {
+    strings(child(v, "loaders")).contains(loader)
+}
+
+// Rust u32::from_str permits a leading plus but rejects negative signs and overflow.
+fn release_number(s: str) -> Option<u32> {
+    let start: u64 = if s.starts_with("+") { 1u64 } else { 0u64 }
+    if start == s.len { return .None }
+    let n: u64 = 0u64
+    let b: [u8] = s
+    for i in start..b.len() {
+        let c = b[i]
+        if c < 48u8 || c > 57u8 { return .None }
+        n = n * 10u64 + (c - 48u8).to_u64()
+        if n > 4294967295u64 { return .None }
+    }
+    .Some(n.to_u32())
+}
+fn release(s: str) -> Option<Vec<u32>> {
+    let nums: Vec<u32> = []
+    for part in std.text.split(s, ".") {
+        let .Some(n) = release_number(part) else { return .None }
+        nums.push(n)
+    }
+    .Some(nums)
+}
+fn compare_release(a: Vec<u32>, b: Vec<u32>) -> std.Ordering {
+    let n = std.num.min<u64>(a.len(), b.len())
+    for i in 0u64..n {
+        if a[i] != b[i] { return a[i].cmp(b[i]) }
+    }
+    a.len().cmp(b.len())
+}
+pub fn newest_release(v: std.json.Value) -> Vec<u32> {
+    let best: Vec<u32> = []
+    for g in games_of(v) {
+        if release(g) is .Some(n) && compare_release(n, best) is .Greater { best = n }
+    }
+    best
+}
+pub fn newest_index(versions: Vec<std.json.Value>) -> Option<u64> {
+    if versions.len() == 0u64 { return .None }
+    let at: u64 = 0
+    let newest = newest_release(versions[0u64])
+    for i in 1u64..versions.len() {
+        let next = newest_release(versions[i])
+        if compare_release(next, newest) is .Greater { newest = next; at = i }
+    }
+    .Some(at)
+}
+fn games_overlap(a: std.json.Value, b: std.json.Value) -> bool {
+    // Preserve JSON equality for snapshot entries, including non-string values, as in serde_json.
+    let aa = list(child(a, "game_versions"))
+    let bb = list(child(b, "game_versions"))
+    for x in aa { for y in bb { if x == y { return true } } }
+    false
+}
+pub fn fabric_beside(versions: Vec<std.json.Value>, newest: std.json.Value) -> Option<u64> {
+    let release = newest_release(newest)
+    for i in 0u64..versions.len() {
+        let v = versions[i]
+        if !has_loader(v, "fabric") { continue }
+        if release.len() > 0u64 {
+            if newest_release(v) == release { return .Some(i) }
+        } else if games_overlap(v, newest) { return .Some(i) }
+    }
+    .None
+}
+pub fn pick(versions: Vec<std.json.Value>) -> Option<u64> {
+    let .Some(i) = newest_index(versions) else { return .None }
+    if fabric_beside(versions, versions[i]) is .Some(j) { .Some(j) } else { .Some(i) }
+}
+pub fn pick_for_game(versions: Vec<std.json.Value>, game: str) -> Option<u64> {
+    let neo: Option<u64> = .None
+    for i in 0u64..versions.len() {
+        let v = versions[i]
+        if !games_of(v).contains(game) { continue }
+        if has_loader(v, "fabric") { return .Some(i) }
+        if neo is .None && has_loader(v, "neoforge") { neo = .Some(i) }
+    }
+    neo
+}
+pub fn settled(project: std.json.Value, versions: Vec<std.json.Value>) -> bool {
+    let .Some(i) = newest_index(versions) else { return false }
+    let newest = versions[i]
+    compare_release(newest_release(newest), newest_release(project)) != .Less &&
+        (fabric_beside(versions, newest) is .Some || !has_loader(project, "fabric"))
+}
+pub fn as_listed(versions: Vec<std.json.Value>) -> Vec<std.json.Value> {
+    let keyed: Vec<(str,u64,std.json.Value)> = []
+    for i in 0u64..versions.len() {
+        let v = versions[i]
+        if has_loader(v, "fabric") || has_loader(v, "neoforge") {
+            let date = trim_trailing(text(v, "date_published") ?? "", 90u8)
+            keyed.push((date, i, v.clone()))
+        }
+    }
+    // Sorting by original index breaks publication-date ties stably.
+    keyed.sort_by { (a: (str,u64,std.json.Value), b: (str,u64,std.json.Value)) -> std.Ordering =>
+        if a.0 != b.0 { b.0.cmp(a.0) } else { a.1.cmp(b.1) }
+    }
+    let out: Vec<std.json.Value> = []
+    for pair in move keyed { out.push(move pair.2) }
+    out
+}
+pub fn no_version(title: str, game: Option<str>, loaders: Vec<str>) -> str {
+    let why = ""
+    if loaders.contains("fabric") || loaders.contains("neoforge") {
+        if game is .Some { why = " (its Fabric and NeoForge versions are for other Minecraft versions)" }
+    } else if loaders.contains("forge") {
+        why = " (it has Forge versions only: Hopper reads Fabric and NeoForge mods)"
+    }
+    if game is .Some(g) {
+        "$title has no Fabric or NeoForge version for $g on Modrinth$why"
+    } else { "$title has no Fabric or NeoForge version on Modrinth$why" }
+}
+
+// Identical metadata and file-selection policy, except that returned strings are owned Blood values.
+pub fn plan(p: std.json.Value, project: Project, versions: std.json.Value, game: Option<str>, max_jar: u64) -> Ready fails { Error } {
+    let values=list(versions)
+    plan_values(p,project,values,game,max_jar)?
+}
+/// Same exact selector on already decoded/sorted versions. The caller's
+/// JSON values are not serialized and decoded a second time.
+pub fn plan_values(p:std.json.Value,project:Project,values:Vec<std.json.Value>,game:Option<str>,max_jar:u64)->Ready fails {Error}{
+    let index = if game is .Some(g) { pick_for_game(values, g) } else { pick(values) }
+    let .Some(i) = index else {
+        fail missing(no_version(project.title, game, strings(child(p, "loaders"))))
+    }
+    let v = values[i]
+    let files = list(child(v, "files"))
+    if files.len() == 0u64 { fail missing("the version has no files") }
+    let file_at: u64 = 0
+    for k in 0u64..files.len() {
+        if child(files[k], "primary").as_bool() == .Some(true) { file_at = k; break }
+    }
+    let file = files[file_at]
+    let file_name = text(file, "filename") ?? "mod.jar"
+    let size = child(file, "size").as_u64() ?? 0u64
+    if size > max_jar {
+        fail missing("$file_name is ${size >> 20u64} MB, more than Hopper downloads (${max_jar >> 20u64} MB)")
+    }
+    let .Some(addr) = text(file, "url") else { fail missing("no file url") }
+    if !addr.starts_with("https://cdn.modrinth.com/") { fail missing("the file isn't on Modrinth's CDN") }
+    let id = text(v, "id") ?? ""
+    if id.len == 0u64 { fail missing("Modrinth gave a version without a usable id") }
+    let bytes: [u8] = id
+    for b in bytes { if !std.text.is_ascii_alnum(b) { fail missing("Modrinth gave a version without a usable id") } }
+    let version = Version { id, number: text(v, "version_number") ?? "", file_name, file_url: addr, size,
+        sha512: text(child(file, "hashes"), "sha512"), games: games_of(v) }
+    Ready { project: project.clone(), version }
+}
+
+// License policy is passed in by the original metadata checker. No version request is generated for a stopped license.
+pub fn resolve_project(p: Project, game: Option<str>, decision: LicenseDecision, private_requested: bool) -> Resolution {
+    if decision.verdict is .Stop && !(private_requested && decision.private_allowed) {
+        return .Stopped(Stopped { project: p.clone(), reason: decision.reason.clone() })
+    }
+    .AwaitVersions { project: p.clone(), url: versions_url(p, game), game: game.clone(),
+        private: decision.verdict is .Stop && private_requested && decision.private_allowed }
+}
+pub fn project_id_of_version(v: std.json.Value) -> str fails { Error } {
+    let .Some(id) = text(v, "project_id") else { fail missing("Modrinth gave a version without its project") }
+    id
+}
+pub fn named_candidates(id: str) -> Vec<str> {
+    let candidates: Vec<str> = [id.clone()]
+    let dashed = id.replace("_", "-")
+    if dashed != id { candidates.push(dashed) }
+    let out: Vec<str> = []
+    for n in candidates { if slug(n) == .Some(n.clone()) { out.push(n.clone()) } }
+    out
+}
+pub fn named_project(answer: std.json.Value, name: str) -> Option<Project> {
+    let p: Option<Project> = try read_project(answer, name)
+    if p is .Some(project) && std.text.eq_ignore_ascii_case(project.slug, name) { p } else { .None }
+}
+
+// The transport passes body/status, not a connection. This mirrors the success/404/error distinction.
+@derive(Eq, Show)
+pub enum HttpAnswer { Body(str), Status(u16), Unreachable }
+pub fn get_error(code: u16) -> str {
+    if code == 404u16 { "This mod isn't on Modrinth. Check the name, or paste the link of its Modrinth page." }
+    else { "Modrinth answered $code" }
+}
+pub fn parse_response(body: str) -> std.json.Value fails { Error } {
+    // Reject unpaired UTF-16 surrogate escapes rather than decode replacement characters.
+    let parser = std.json.Pull.with_surrogates(body, .Reject)
+    let v = try { parser.decode<std.json.Value>()? } catch { e => fail missing(e.format()) }
+    if !parser.at_end() { fail missing("trailing JSON content") }
+    v
+}
+pub fn json_answer(answer: HttpAnswer) -> std.json.Value fails { Error } {
+    match answer {
+        .Body(body) => parse_response(body)?,
+        .Status(code) => fail missing(get_error(code)),
+        .Unreachable => fail missing("couldn't reach Modrinth"),
+    }
+}
+pub fn found(answer: HttpAnswer) -> Option<std.json.Value> fails { Error } {
+    match answer {
+        .Body(body) => .Some(parse_response(body)?),
+        .Status(404u16) => .None,
+        .Status(code) => fail missing("Modrinth answered $code, so Hopper can't check whether this file is on it. Try again later."),
+        .Unreachable => fail missing("couldn't reach Modrinth, so Hopper can't check whether this file is on it. Try again later."),
+    }
+}
+
+pub fn expected_content_range(start: u64, end: u64, size: u64) -> Option<str> {
+    if end <= start || end > size { return .None }
+    .Some("bytes $start-${end - 1u64}/$size")
+}
+pub fn range_header(start: u64, end: u64, size: u64) -> Option<str> {
+    if expected_content_range(start, end, size) is .None { return .None }
+    .Some("bytes=$start-${end - 1u64}")
+}
+pub fn accepts_content_range(header: Option<str>, start: u64, end: u64, size: u64, bytes_read: u64) -> bool {
+    // Deliberate fail-closed improvement: an undersized successful body is not accepted.
+    if expected_content_range(start, end, size) is .Some(expected) {
+        header == .Some(expected) && bytes_read == end - start
+    } else { false }
+}
+@derive(Copy, Eq, Show)
+pub enum FetchMode { Whole, Ranged }
+pub fn fetch_mode(v: Version) -> FetchMode { if v.size >= IN_PARTS { .Ranged } else { .Whole } }
+@derive(Copy, Eq, Show)
+pub enum RetryMode { UsePartialResult, DownloadWhole, RefuseRateLimited }
+pub fn retry_after_range(remote_failed: bool, slow_down: bool) -> RetryMode {
+    if !remote_failed { .UsePartialResult } else if slow_down { .RefuseRateLimited } else { .DownloadWhole }
+}

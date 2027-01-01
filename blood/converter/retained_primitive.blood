@@ -1,0 +1,72 @@
+namespace converter
+
+// Retained primitive RHS extension. The lexical ownership planner must have
+// already installed the real StateField set for this callback. No method,
+// allocation, receiver guess, mutable alias or effectful update is admitted
+// as a primitive expression here. The actual Java-width renderer remains the
+// existing hook expression engine; this gate does not reimplement arithmetic.
+priv fn retained_local(ts:Vec<Token>,r:Range,ctx:Context)->Option<HookLocal>{
+    if ctx.shape.state_fields.len()==0u64||ctx.loop_depth>0u64{return .None}
+    let local=hlocal(ts,r,ctx)?
+    if !(local.kind=="int"||local.kind=="long"||local.kind=="boolean")||local.owned||local.at>=r.a||ctx.local_blocked.contains(local.java){return .None}
+    .Some(local)
+}
+priv fn retained_primitive_shape(ts:Vec<Token>,r:Range,ctx:Context,depth:u64=0u64)->bool{
+    if ctx.shape.state_fields.len()==0u64||ctx.loop_depth>0u64||r.a>=r.b||r.b>ts.len()||r.b-r.a>128u64||depth>20u64{return false}
+    if retained_local(ts,r,ctx) is .Some(_){return true}
+    if state_ref(ts,r,ctx) is .Some(f){return f.kind=="int"||f.kind=="long"||f.kind=="boolean"}
+    if whole_hook_literal(ts,r) is .Some(v){return v.kind=="int"||v.kind=="long"}
+    if r.b==r.a+1u64{return t(ts,r.a)=="true"||t(ts,r.a)=="false"}
+    if t(ts,r.a)=="("&&ts[r.a].pair==r.b-1u64{return retained_primitive_shape(ts,Range{a:r.a+1u64,b:r.b-1u64},ctx,depth+1u64)}
+    if nullable_ternary_parts(ts,r) is .Some((cond,left,right)){
+        return retained_primitive_shape(ts,cond,ctx,depth+1u64)&&retained_primitive_shape(ts,left,ctx,depth+1u64)&&retained_primitive_shape(ts,right,ctx,depth+1u64)
+    }
+    for level in 1u64..7u64{
+        if hsplit(ts,r,level) is .Some((at,op,n)){
+            if !(op=="+"||op=="-"||op=="*"||op=="/"||op=="%"||op=="=="||op=="!="||op=="<"||op=="<="||op==">"||op==">="||op=="&&"||op=="||"){return false}
+            return retained_primitive_shape(ts,Range{a:r.a,b:at},ctx,depth+1u64)&&retained_primitive_shape(ts,Range{a:at+n,b:r.b},ctx,depth+1u64)
+        }
+    }
+    if t(ts,r.a)=="-"||t(ts,r.a)=="!"{return retained_primitive_shape(ts,Range{a:r.a+1u64,b:r.b},ctx,depth+1u64)}
+    if t(ts,r.a)=="("&&ts[r.a].pair==r.a+2u64&&r.b>r.a+3u64&&(t(ts,r.a+1u64)=="int"||t(ts,r.a+1u64)=="long"){
+        return retained_primitive_shape(ts,Range{a:r.a+3u64,b:r.b},ctx,depth+1u64)
+    }
+    false
+}
+priv fn retained_primitive_value(ts:Vec<Token>,r:Range,ctx:Context)->Option<HookValue>{
+    if !retained_primitive_shape(ts,r,ctx){return .None}
+    let value=hook_expression(ts,r,ctx)?
+    if value.owned||!value.repeatable||!(value.kind=="int"||value.kind=="long"||value.kind=="boolean"){return .None}
+    .Some(value)
+}
+priv fn retained_number(ts:Vec<Token>,r:Range,ctx:Context)->Option<NumberExpr>{
+    let value=retained_primitive_value(ts,r,ctx)?
+    if value.kind!="int"&&value.kind!="long"{return .None}
+    .Some(NumberExpr{text:value.rust.clone(),kind:value.kind.clone(),atom:value.level==8u64})
+}
+priv fn retained_boolean(ts:Vec<Token>,r:Range,ctx:Context)->Option<str>{
+    let value=retained_primitive_value(ts,r,ctx)?
+    if value.kind!="boolean"{return .None}
+    .Some(value.rust.clone())
+}
+// Java integral compound assignments first promote then implicitly narrow.
+// For +,-,*,&,|,^ the low 32 bits commute with truncating a long RHS early;
+// do not extend this rule to divide/remainder/shift or floating narrowing.
+priv fn retained_local_compound(ts:Vec<Token>,r:Range,ctx:Context,local:HookLocal,op:str)->Option<str>{
+    if ctx.loop_depth>0u64||ctx.shape.state_fields.len()==0u64{return .None}
+    let v=retained_primitive_value(ts,r,ctx)?
+    let name=local.rust
+    if local.kind=="boolean"{
+        if v.kind!="boolean"||!(op=="&"||op=="|"||op=="^"){return .None}
+        return .Some("$name = $name $op (${v.rust});")
+    }
+    if !(local.kind=="int"||local.kind=="long")||!(v.kind=="int"||v.kind=="long"){return .None}
+    let ty=if local.kind=="int"{"i32"}else{"i64"}
+    let rhs=if local.kind!=v.kind{"(${v.rust}) as $ty"}else{v.rust.clone()}
+    if op=="&"||op=="|"||op=="^"{return .Some("$name = ($name as $ty) $op ($rhs);")}
+    if op=="+"||op=="-"||op=="*"{
+        let method=if op=="+"{"wrapping_add"}else if op=="-"{"wrapping_sub"}else{"wrapping_mul"}
+        return .Some("$name = ($name as $ty).$method($rhs);")
+    }
+    .None
+}

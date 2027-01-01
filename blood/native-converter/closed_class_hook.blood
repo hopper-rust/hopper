@@ -1,0 +1,57 @@
+namespace hopper.native_converter
+
+// The whole typed statement is the admission unit. Exact source-derived TODO
+// spans or byte-identical already-written lines must account for the original
+// block exhaustively. No arbitrary Rust-text rewriting, partial state changes,
+// or class insertion occurs before the complete transaction is checked.
+priv fn closed_at(lines:[str],at:u64,part:[str])->bool{
+    if at>lines.len()||part.len()>lines.len()-at{return false}
+    for i in 0..part.len(){if lines[at+i]!=part[i]{return false}}
+    true
+}
+priv struct TypedSpanTransaction {lines:Vec<str>,count:u64}
+priv fn typed_span_transaction(legacy:converter.Converted,b:converter.Block,steps:Vec<semantic.ClosedClassStep>)->Option<TypedSpanTransaction>{
+    let index=0u64;let old=0u64;let done=0u64;let count=0u64
+    let improved=false
+    let lines:Vec<str>=[]
+    for step in steps{
+        if closed_at(b.lines,index,step.before){index+=step.before.len();old+=1;improved=true}
+        else if closed_at(b.lines,index,step.after){index+=step.after.len();old+=step.statements;done+=step.statements}
+        else{return .None}
+        count+=step.statements
+        for line in step.after{lines.push(line.clone())}
+    }
+    if !improved||index!=b.lines.len()||old!=legacy.statements||done!=legacy.converted{return .None}
+    .Some(TypedSpanTransaction{lines,count})
+}
+priv fn augment_closed_class_hooks_cached(legacy:converter.Converted,request:converter.ParsedRequest,mut cache:NativeSourceCache)->converter.Converted needs {java_ast.ParserC}{
+    if request.event_hooks.len()!=0||request.selected_resources.len()!=0||legacy.complete||legacy.kept!=0||legacy.variables.len()!=0||legacy.settings.len()!=0||legacy.keys.len()!=0||
+        legacy.key_defaults.keys_cloned().len()!=0||legacy.key_ids.keys_cloned().len()!=0||legacy.warnings.len()!=0||legacy.classes.draws||legacy.classes.keeps||legacy.classes.left!=0||legacy.resource_fragments.len()!=0||
+        legacy.hooks.keys_cloned().len()!=1||legacy.sunrise.keys_cloned().len()!=0||legacy.classes.files.len()>1{return legacy.clone()}
+    let hook=legacy.hooks.keys_cloned()[0]
+    let blocks=legacy.hooks.get_cloned(hook)??[]
+    if blocks.len()!=1||!has_todo(blocks[0]){return legacy.clone()}
+    // Avoid parsing an otherwise ordinary unsupported source merely because
+    // a TODO exists. Class-shaped sources enter the graph only once.
+    let wanted=false
+    for f in request.files{if f.text.contains("static")&&f.text.contains("class "){wanted=true;break}}
+    if !wanted||!ensure_native_graph(mut cache,request.files){return legacy.clone()}
+    let .Some(g)=cache.graph else{return legacy.clone()}
+    let proofs=semantic.closed_class_hook_proofs(g)
+    if proofs.len()!=1{return legacy.clone()}
+    let p=proofs[0]
+    let b=blocks[0]
+    if p.file!=b.file||p.hook!=hook{return legacy.clone()}
+    let .Some(tx)=typed_span_transaction(legacy,b,p.steps) else{return legacy.clone()}
+    let e=p.emission
+    let code="//! Converted from ${p.class_file} by Hopper's rules: check it.\n\n${e.code}"
+    if legacy.classes.files.len()==1{
+        if legacy.classes.files[0]!=(e.module.clone(),code.clone())||legacy.classes.methods!=e.methods||legacy.classes.statements!=e.statements{return legacy.clone()}
+    }
+    let out=legacy.clone()
+    out.classes.files=[(e.module.clone(),code)]
+    out.classes.methods=e.methods;out.classes.statements=e.statements
+    out.hooks.insert(hook.clone(),[converter.Block{file:b.file.clone(),lines:tx.lines.clone()}])
+    out.statements=tx.count;out.converted=tx.count
+    out
+}

@@ -1,0 +1,149 @@
+namespace semantic
+
+// Exact AST-owned immutable Minecraft singleton field proof. A missing import
+// is not proof: unlike a source snippet's spelling, the canonical type must
+// be the external game class and the initializer's static receiver must resolve
+// to that same class. A separate local/parameter with the same name does not
+// poison unrelated uses of the actual field.
+@derive(std.Json,Eq)
+pub struct ClientPrefixProof{
+    pub file:str,pub hook:str,pub registration:Ref,
+    pub before:Vec<str>,pub after:Vec<str>,
+    pub old_statements:u64,pub new_statements:u64,pub converted:u64,
+}
+priv fn client_type(ty:TypeInfo)->bool{
+    ty.class_id is .None&&ty.dimensions==0&&one_of(["net.minecraft.client.Minecraft","net.minecraft.client.MinecraftClient"],ty.canonical)
+}
+priv fn immutable_client_fields(g:SemanticGraph)->Vec<u64>{
+    let candidates:Vec<u64>=[]
+    if !g.complete_sources{return candidates}
+    for f in g.fields{
+        if !client_type(f.ty)||!one_of(f.modifiers,"private")||!one_of(f.modifiers,"static")||!one_of(f.modifiers,"final"){continue}
+        let c=g.classes[f.owner]
+        if c.parent is .Some(_)||c.superclass!=""||c.interface_||c.mixin{continue}
+        let .Some(init)=f.initializer else{continue}
+        if ast_kind(g.files,init)!="method_invocation"||named(g,init,"name")!="getInstance"||args_of(g,init).len()!=0{continue}
+        let .Some(receiver)=object_of(g,init) else{continue}
+        if !canonical_qualifier(g,receiver,f.ty.canonical){continue}
+        candidates.push(f.id)
+    }
+    if candidates.len()==0{return candidates}
+    let bad=Set.new<u64>()
+    for u in collect_field_uses(g){
+        if !candidates.contains(u.field){continue}
+        if u.access=="write"||u.access=="read_write"||u.access=="element_write"||u.access=="element_read_write"||u.access=="unproved_access"{bad.insert(u.field)}
+    }
+    let out:Vec<u64>=[]
+    for id in candidates{if !bad.contains(id){out.push(id)}}
+    out
+}
+priv fn client_field_identity(g:SemanticGraph,r:Ref,env:EmitEnv)->Option<u64>{
+    let id=resolved_field(g,r)?
+    if !env.client_fields.contains(id){return .None}
+    let owner=g.fields[id].owner
+    let c=context(g,r)
+    if c.opaque_owner||c.class_id!=.Some(owner){return .None}
+    let kind=ast_kind(g.files,r)
+    if kind=="identifier"{return .Some(id)}
+    if kind!="field_access"{return .None}
+    let o=object_of(g,r)?
+    // A class qualifier or current instance has no evaluated arbitrary receiver.
+    if ast_kind(g.files,o)=="this"||receiver_class_name(g,o)==.Some(owner){return .Some(id)}
+    .None
+}
+priv fn client_field_value(g:SemanticGraph,r:Ref,env:EmitEnv)->Option<Value>{
+    if client_field_identity(g,r,env) is .Some(_){return .Some(Value{kind:"client"})}
+    .None
+}
+priv fn game_presence_target(g:SemanticGraph,r:Ref,env:EmitEnv)->bool{
+    if player(g,r,env){return true}
+    if ast_kind(g.files,r)!="field_access"||!one_of(["level","world"],named(g,r,"field")){return false}
+    let .Some(o)=object_of(g,r) else{return false}
+    if value_of(g,o,env,0) is .Some(v){return v.kind=="client"}
+    false
+}
+priv fn client_presence_condition(g:SemanticGraph,r:Ref,env:EmitEnv,depth:u64)->Option<str>{
+    if depth>16{return .None}
+    let k=ast_kind(g.files,r)
+    if k=="parenthesized_expression"{
+        let c=ast_named(g.files,r)
+        if c.len()!=1{return .None}
+        return client_presence_condition(g,c[0],env,depth+1)
+    }
+    if k!="binary_expression"{return .None}
+    let a=ast_field(g.files,r,"left")?;let b=ast_field(g.files,r,"right")?
+    let op=named(g,r,"operator")
+    if (op=="=="||op=="!=")&&((game_presence_target(g,a,env)&&ast_kind(g.files,b)=="null_literal")||(game_presence_target(g,b,env)&&ast_kind(g.files,a)=="null_literal")){
+        return .Some(if op=="=="{"host.local_player().is_none()"}else{"host.local_player().is_some()"})
+    }
+    if op=="&&"||op=="||"{
+        let left=client_presence_condition(g,a,env,depth+1)?
+        let right=client_presence_condition(g,b,env,depth+1)?
+        // The established Hopper host API represents level/player presence
+        // by one local-player query. Collapse only the identical pure reads.
+        if left==right{return .Some(left)}
+    }
+    .None
+}
+priv fn prefix_todo(text:str)->Vec<str>{
+    let lines:Vec<str>=[]
+    for line in text.lines(){lines.push("// TODO (Java): ${line.trim()}")}
+    lines
+}
+priv fn callback_children(g:SemanticGraph,body:Ref)->Vec<Ref>{
+    let out:Vec<Ref>=[]
+    for n in ast_named(g.files,body){
+        if !g.files[n.file].nodes[n.node].extra{out.push(n)}
+    }
+    out
+}
+priv fn prefix_span(g:SemanticGraph,items:Vec<Ref>)->str{
+    if items.len()==0{return ""}
+    let from=items[0];let to=items[items.len()-1]
+    if from.file!=to.file{return ""}
+    g.files[from.file].text[ast_start(g.files,from)..ast_end(g.files,to)].clone()
+}
+priv fn simple_return(g:SemanticGraph,r:Ref)->bool{
+    if ast_kind(g.files,r)=="return_statement"{return ast_named(g.files,r).len()==0}
+    if ast_kind(g.files,r)=="block"{
+        let children=callback_children(g,r)
+        return children.len()==1&&ast_kind(g.files,children[0])=="return_statement"&&ast_named(g.files,children[0]).len()==0
+    }
+    false
+}
+priv fn has_immutable_receiver(g:SemanticGraph,r:Ref,env:EmitEnv)->bool{
+    for id in java_ast.original_walk(g.files[r.file],r.node){
+        if client_field_identity(g,Ref{file:r.file,node:id},env) is .Some(_){return true}
+    }
+    false
+}
+priv fn client_prefix(g:SemanticGraph,route:Route,cb:Listener)->Option<ClientPrefixProof>{
+    if !one_of(["client_tick_pre","client_tick_post"],route.hook)||ast_kind(g.files,route.listener)!="lambda_expression"||ast_kind(g.files,cb.body)!="block"||cb.env.client_fields.len()==0{return .None}
+    let items=callback_children(g,cb.body)
+    if items.len()==0||items.len()>128{return .None}
+    let first=items[0]
+    if ast_kind(g.files,first)!="if_statement"||ast_field(g.files,first,"alternative") is .Some(_){return .None}
+    let cond=ast_field(g.files,first,"condition")?
+    if !has_immutable_receiver(g,cond,cb.env)||!simple_return(g,ast_field(g.files,first,"consequence")?){return .None}
+    let translated=client_presence_condition(g,cond,cb.env,0)?
+    if translated!="host.local_player().is_none()"&&translated!="host.local_player().is_some()"{return .None}
+    let before=prefix_todo(ast_text(g.files,first))
+    let old_statements=1u64
+    let after:Vec<str>=["if $translated {","    return;","}"]
+    let new_statements=2u64
+    // Only the leading pure guard is proven here. Never execute an unknown
+    // tail, even if an upstream TODO would fall through to a converted call.
+    if items.len()>1{
+        before.push("// TODO: the code below must only run when the Java above doesn't leave first.")
+        for line in prefix_todo(prefix_span(g,items[1..].to_vec())){before.push(line.clone())}
+        old_statements+=1
+        for i in 1..items.len(){
+            for line in prefix_todo(ast_text(g.files,items[i])){after.push(line.clone())}
+            new_statements+=1
+            if i+1<items.len(){
+                after.push("// TODO: preserve the unresolved Java scope and control flow before implementing the rest.")
+            }
+        }
+    }
+    .Some(ClientPrefixProof{file:g.files[cb.file].path.clone(),hook:route.hook.clone(),registration:route.node,before,after,old_statements,new_statements,converted:2})
+}

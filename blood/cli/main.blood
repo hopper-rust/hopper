@@ -1,0 +1,421 @@
+namespace hopper.cli
+
+pub const USAGE: str = "Usage: hopper check <modrinth link | slug | file.jar> [options]\n       hopper port <modrinth link | slug | file.jar> --out <folder> [options]\n       hopper convert <folder of Java source> [--json]\n       hopper builds                    the Horizon builds and Sunrise SDKs `port --build` can target\n\nOptions:\n  --out <folder>      where `port` writes the project (must not exist yet)\n  --license <SPDX>    the license of a local jar, for one Modrinth doesn't have (it must be the\n                      license the jar states, when it states one)\n  --yes               `port` a jar Modrinth doesn't have without asking first (Hopper still asks\n                      when a mod with the same id has another license on Modrinth)\n  --game <version>    check the newest Fabric (else NeoForge) file for this Minecraft version\n                      (not used for a local jar)\n  --target <game>     the game to check or port for: horizon (the default) or sunrise\n  --build <commit>    the build `port` targets (default: the newest one for the Minecraft version\n                      of the mod's file; `builds` lists them)\n  --library <dir>     the library folder (default: ./library, or the repo's)\n  --json              print the report as JSON\n  --all               list every unknown class, not just the first 15\n  --private           for a mod with a custom license: check it and write a private port,\n                      for your own use only (read its license first; nothing is copied from it)"
+
+@derive(Copy, Eq)
+pub enum Verb { Check, CheckBlood, Port, PortSource, PortReview, PortVerified, AutoportSource, AutoportBuild, AutoportVerified, AutoportLocalVerified, AutoportRequest, AutoportDoctor, PrepareCapture, Convert, ConvertNative, Builds, Worker, Server, ServerNative, ApiBuilds, Routes, RouteProbe, Help, InspectMapping, ConvertSubset, GenerateDemo, ModrinthPolicy, ModrinthNative, SourceTools, ServerData }
+
+pub struct Args {
+    pub verb: Verb
+    pub target: str = ""
+    pub out: Option<str> = .None
+    pub license: Option<str> = .None
+    pub fetch_source: bool = false
+    pub source_archive: Option<str> = .None
+    pub source_sha512: Option<str> = .None
+    pub source_license: Option<str> = .None
+    pub source_url: Option<str> = .None
+    pub jar_sha512: Option<str> = .None
+    pub game: Option<str> = .None
+    pub build: Option<str> = .None
+    pub for_game: Game = .Horizon
+    pub library: Option<str> = .None
+    pub json: bool = false
+    pub all: bool = false
+    pub private_port: bool = false
+    pub yes: bool = false
+}
+
+pub enum ParseError { Bad { message: str } }
+
+pub fn parse(argv: [str]) -> Args fails { ParseError } {
+    if argv.len() == 0 { fail .Bad { message: USAGE } }
+    let verb: Verb = match argv[0] {
+        "check" => .Check,
+        "check-blood" => .CheckBlood,
+        "port" => .Port,
+        "port-source" => .PortSource,
+        "port-review" => .PortReview,
+        "port-verified" => .PortVerified,
+        "autoport-source" => .AutoportSource,
+        "autoport" => if argv.len()==13u64{.AutoportVerified}else{.AutoportSource},
+        "autoport-verified" => .AutoportVerified,
+        "autoport-local-verified" | "autoport-local" => .AutoportLocalVerified,
+        "autoport-build" => .AutoportBuild,
+        "autoport-request" => .AutoportRequest,
+        "autoport-doctor" => .AutoportDoctor,
+        "prepare-capture" => .PrepareCapture,
+        "convert" => .Convert,
+        "convert-native" => .ConvertNative,
+        "builds" => .Builds,
+        "worker" => .Worker,
+        "server" => .Server,
+        "server-native" => .ServerNative,
+        "api-builds" => .ApiBuilds,
+        "routes" => .Routes,
+        "route-probe" => .RouteProbe,
+        "--help" | "-h" | "help" => .Help,
+        "inspect-mapping" => .InspectMapping,
+        "convert-subset" => .ConvertSubset,
+        "generate-demo" => .GenerateDemo,
+        "modrinth-policy" => .ModrinthPolicy,
+        "modrinth-native" => .ModrinthNative,
+        "source-tools" => .SourceTools,
+        "server-data" => .ServerData,
+        _ => { fail .Bad { message: USAGE } }
+    }
+    let a = Args { verb }
+    if verb == .Builds || verb == .Server || verb == .ServerNative || verb == .ApiBuilds || verb == .Routes || verb == .RouteProbe || verb == .Help || verb == .InspectMapping || verb == .ConvertSubset || verb == .GenerateDemo {
+        return move a
+    }
+    if verb == .ModrinthPolicy {
+        if argv.len() != 2u64 { fail .Bad { message: "Usage: hopper modrinth-policy CASES.json (offline fixtures only)" } }
+        return move a
+    }
+    if verb == .ModrinthNative {
+        if argv.len() < 3u64 { fail .Bad { message: "Usage: hopper modrinth-native --resolve|--check-remote|--check-remote-compat|--check-remote-range|--git-refs|--source-index ARGS..." } }
+        return move a
+    }
+    if verb == .SourceTools || verb == .ServerData {
+        if argv.len() < 2u64 {
+            fail .Bad { message: if verb == .SourceTools { "Usage: hopper source-tools original|analysis-list|source-list|range-probe ARGS..." } else { "Usage: hopper server-data roadmap|roadmap-fill|survey-find|survey-page|survey-page-library|limit|limit-state|limiter-client ARGS..." } }
+        }
+        return move a
+    }
+    if verb==.AutoportRequest||verb==.AutoportDoctor {if argv.len()!=2u64{fail .Bad{message:AUTOPORT_REQUEST_USAGE}};return move a}
+    if verb==.PrepareCapture {if argv.len()!=8u64||argv[7]!="--source-mit"{fail .Bad{message:AUTOPORT_CAPTURE_USAGE}};return move a}
+    if verb==.AutoportLocalVerified {if argv.len()!=13u64||argv[10]!="--stock-tool"{fail .Bad{message:AUTOPORT_LOCAL_VERIFIED_USAGE}};return move a}
+    if verb==.AutoportVerified {if argv.len()!=13u64||argv[10]!="--stock-tool"{fail .Bad{message:AUTOPORT_VERIFIED_USAGE}};return move a}
+    if verb==.AutoportBuild {if argv.len()!=8u64{fail .Bad{message:AUTOPORT_BUILD_USAGE}};return move a}
+    if verb==.AutoportSource {if argv.len()!=10u64{fail .Bad{message:AUTOPORT_USAGE}};return move a}
+    if verb == .CheckBlood {
+        if argv.len() >= 2u64 && argv[1] == "--metadata-policy" {
+            if argv.len() != 3u64 { fail .Bad { message:"Usage: hopper check-blood --metadata-policy CASES.json" } }
+            return move a
+        }
+        if argv.len() >= 2u64 && (argv[1] == "--loader-of" || argv[1]=="--project-inputs") {
+            if argv.len() < 4u64 || argv.len() > 5u64 || (argv.len() == 5u64 && argv[4] != "--private") {
+                fail .Bad { message:"Usage: hopper check-blood --loader-of|--project-inputs MOD.jar SPDX [--private]" }
+            }
+            return move a
+        }
+        if argv.len() >= 3u64 && argv[2] == "--jar-batch" {
+            if argv.len() != 5u64 { fail .Bad {message:"Usage: hopper check-blood LIBRARY --jar-batch JAR_FOLDER CASES.json"} }
+            return move a
+        }
+        if argv.len()>=3u64 && argv[2]=="--api-gaps" {
+            if argv.len()!=7u64 {fail .Bad{message:"Usage: hopper check-blood LIBRARY --api-gaps CORE_DATA MOD.jar SPDX CONFIG.json"}}
+            return move a
+        }
+        if argv.len() >= 3u64 && argv[2] == "--generation-policy" {
+            if argv.len()!=4u64{fail .Bad{message:"Usage: hopper check-blood CORE_DATA --generation-policy CASES.json"}}
+            return move a
+        }
+        if argv.len() >= 3u64 && argv[2] == "--build-policy" {
+            if argv.len() != 4u64 { fail .Bad { message: "Usage: hopper check-blood CORE_DATA --build-policy QUERIES.json" } }
+            return move a
+        }
+        if argv.len() < 5u64 { fail .Bad { message: "Usage: hopper check-blood LIBRARY --jar|--jar-report MOD.jar SPDX [options], or --checked MOD.jar CAPTURE.json [--private]" } }
+        if argv[2] == "--jar" {
+            if argv.len() > 6u64 || (argv.len() == 6u64 && argv[5] != "--private") {
+                fail .Bad { message: "Usage: hopper check-blood LIBRARY --jar MOD.jar SPDX [--private]" }
+            }
+        } else if argv[2] == "--checked" {
+            if argv.len() > 6u64 || (argv.len() == 6u64 && argv[5] != "--private") {
+                fail .Bad { message: "Usage: hopper check-blood LIBRARY --checked MOD.jar CAPTURE.json [--private]" }
+            }
+        } else if argv[2] != "--jar-report" {
+            fail .Bad { message: "Expected --jar, --jar-report, --checked or --build-policy" }
+        }
+        // The native checker validates --jar-report options and game names.
+
+        return move a
+    }
+    if verb == .PortVerified {
+        if argv.len()<6u64 || argv.len()>7u64 || (argv.len()==7u64 && argv[6]!="--yes") {
+            fail .Bad{message:"Usage: hopper port-verified ANALYSIS.zip ORIGINAL.jar TRUSTED_SHA512 SOURCE_MODRINTH_URL OUTPUT_BASE [--yes]"}
+        }
+        return move a
+    }
+    if verb == .Worker {
+        if argv.len() < 2 { fail .Bad { message: "worker needs the folder for the jars it keeps" } }
+        return move a
+    }
+    let i: u64 = 1
+    while i < argv.len() {
+        let arg = argv[i]
+        if arg == "--source-archive" || arg == "--source-sha512" || arg == "--source-license" || arg == "--source-url" || arg == "--jar-sha512" || arg == "--license" || arg == "--game" || arg == "--build" || arg == "--target" || arg == "--out" || arg == "--library" {
+            if i + 1u64 >= argv.len() { fail .Bad { message: "${arg} needs a value" } }
+            let value = argv[i + 1u64]
+            match arg {
+                "--license" => { a.license = .Some(value.clone()) },
+                "--source-archive" => {a.source_archive=.Some(value.clone())},
+                "--source-sha512" => {a.source_sha512=.Some(value.clone())},
+                "--source-license" => {a.source_license=.Some(value.clone())},
+                "--source-url" => {a.source_url=.Some(value.clone())},
+                "--jar-sha512" => {a.jar_sha512=.Some(value.clone())},
+                "--game" => { a.game = .Some(value.clone()) },
+                "--build" => { a.build = .Some(value.clone()) },
+                "--out" => { a.out = .Some(value.clone()) },
+                "--library" => { a.library = .Some(value.clone()) },
+                "--target" => {
+                    let .Some(g) = parse_game(value) else { fail .Bad { message: "--target: ${value} isn't horizon or sunrise" } }
+                    a.for_game = g
+                },
+                _ => {}
+            }
+            i += 2u64
+            continue
+        }
+        match arg {
+            "--json" => { a.json = true },
+            "--all" => { a.all = true },
+            "--private" => { a.private_port = true },
+            "--fetch-source" => { a.fetch_source = true },
+            "--yes" => { a.yes = true },
+            _ => {
+                if arg.starts_with("--") { fail .Bad { message: "unknown option ${arg}\n\n${USAGE}" } }
+                a.target = arg.clone()
+            }
+        }
+        i += 1u64
+    }
+    if a.target == "" { fail .Bad { message: USAGE } }
+    if (verb == .Port || verb==.PortReview || verb==.PortSource) && a.out is .None { fail .Bad { message: "port needs --out <folder>" } }
+    let any_source=a.source_archive is .Some||a.source_sha512 is .Some||a.source_license is .Some||a.source_url is .Some||a.jar_sha512 is .Some
+    if a.fetch_source {
+        if verb!=.Port||a.source_license!=.Some("MIT")||a.source_url is .None||a.source_archive is .Some||a.source_sha512 is .Some||a.jar_sha512 is .Some{fail .Bad{message:PORT_FETCH_USAGE}}
+        if a.private_port{fail .Bad{message:"A private port cannot read or copy source code"}}
+    }else if any_source||verb==.PortSource{
+        if verb!=.Port&&verb!=.PortSource{fail .Bad{message:"Local source archive options are valid only for port or port-source"}}
+        if a.source_archive is .None||a.source_sha512 is .None||a.source_license!=.Some("MIT")||a.source_url is .None{fail .Bad{message:PORT_SOURCE_USAGE}}
+        if verb==.PortSource&&(a.jar_sha512 is .None||a.license!=.Some("MIT")){fail .Bad{message:PORT_SOURCE_USAGE}}
+        if a.private_port{fail .Bad{message:"A private port cannot read or copy source code"}}
+        if verb==.Port&&a.jar_sha512 is .Some{fail .Bad{message:"Use port-source for independently digested offline JAR input"}}
+    }
+    move a
+}
+
+priv fn local_intent(target: str) -> bool {
+    if target.contains("modrinth.com/") { return false }
+    std.text.ascii_lower_str(std.path.extension(target) ?? "") == "jar" || target.contains("/") || target.contains("\\")
+}
+
+pub fn delegation_key(verb: Verb) -> Option<str> {
+    match verb {
+        .Check | .Port | .Convert | .Worker => .Some("HOPPER_RUST_BIN"),
+        .Server => .Some("HOPPER_BLOOD_SERVER_BIN"),
+        .ServerNative => .Some("HOPPER_BLOOD_SERVER_BIN"),
+        .InspectMapping | .CheckBlood => .Some("HOPPER_BLOOD_CHECKER_BIN"),
+        .ConvertSubset => .Some("HOPPER_BLOOD_CONVERTER_BIN"),
+        .GenerateDemo => .Some("HOPPER_BLOOD_GENERATOR_BIN"),
+        .ModrinthPolicy => .Some("HOPPER_BLOOD_MODRINTH_BIN"),
+        .ModrinthNative => .Some("HOPPER_BLOOD_NETWORK_BIN"),
+        .SourceTools => .Some("HOPPER_BLOOD_SOURCE_BIN"),
+        .ServerData => .Some("HOPPER_BLOOD_SERVER_DATA_BIN"),
+        _ => .None
+    }
+}
+
+pub fn exit_code(status: std.sys.Exit) -> u8 {
+    match status {
+        .Code { code } => code,
+        .Signal { number } => if number <= 127u8 { 128u8 + number } else { 1u8 },
+        .Unknown => 1u8
+    }
+}
+
+priv fn launch(key: str, argv: [std.bytes.Bytes], strip_verb: bool, prepend_demo: bool, quiet_stdout:bool=false,quiet_diagnostic:bool=false) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let .Some(path) = std.sys.Env.var(key) else {
+        std.sys.Stdio.eprintln("This command requires a separate backend executable. Set ${key} to its absolute path; no operation was performed.")
+        return 69u8
+    }
+    if !std.path.is_abs(path) {
+        std.sys.Stdio.eprintln("${key}: an absolute executable path is required")
+        return 69u8
+    }
+    let resolved = std.path.resolve(path) catch {
+        _ => {
+            std.sys.Stdio.eprintln("Could not resolve backend path ${path}")
+            return 69u8
+        }
+    }
+    let me = std.sys.Process.self_path() catch {
+        _ => {
+            std.sys.Stdio.eprintln("Could not identify the launcher executable")
+            return 69u8
+        }
+    }
+    let own = std.path.resolve(me) catch {
+        _ => {
+            std.sys.Stdio.eprintln("Could not resolve the launcher executable path")
+            return 69u8
+        }
+    }
+    if resolved == own {
+        std.sys.Stdio.eprintln("The configured backend is the Blood launcher itself; recursive launch refused")
+        return 69u8
+    }
+    let dstinfo = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(resolved)) catch {
+        _ => { std.sys.Stdio.eprintln("Could not inspect executable backend ${resolved}"); return 69u8 }
+    }
+    let owninfo = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(own)) catch {
+        _ => { std.sys.Stdio.eprintln("Could not inspect the launcher executable"); return 69u8 }
+    }
+    if dstinfo.kind != .File {
+        std.sys.Stdio.eprintln("The backend is not a regular file: ${resolved}")
+        return 69u8
+    }
+    if dstinfo.inode != 0u64 && dstinfo.inode == owninfo.inode && dstinfo.inode_hi == owninfo.inode_hi && dstinfo.dev == owninfo.dev {
+        std.sys.Stdio.eprintln("The backend is a hard link to the launcher itself; launch refused")
+        return 69u8
+    }
+    let args = Vec.new<std.bytes.Bytes>()
+    let first = std.bytes.Bytes.new()
+    first.push_str(resolved)
+    args.push(move first)
+    if prepend_demo {
+        let demo = std.bytes.Bytes.new()
+        demo.push_str("demo")
+        args.push(move demo)
+    }
+    let skip = if strip_verb { 1u64 } else { 0u64 }
+    for i in skip..argv.len() {
+        args.push(argv[i].clone())
+    }
+    if !quiet_diagnostic{std.sys.Stdio.eprintln("hopper-blood: explicitly delegating via ${key}")}
+    let raw = std.sys.RawCommand.new(move args)
+    let opts = std.sys.SpawnOptions { stdin: if quiet_stdout{.Null}else{.Inherit}, stdout: if quiet_stdout{.Null}else{.Inherit}, stderr: .Inherit, own_group: false, reset_sigpipe: true }
+    let result = std.sys.run_raw_inherit(raw, opts) catch {
+        e => {
+            std.sys.Stdio.eprintln("Could not launch backend: ${e}")
+            return 69u8
+        }
+    }
+    exit_code(result)
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } {
+    let raw = std.os.args_bytes()
+    let words = Vec.new<str>()
+    for b in raw {
+        let s = b.to_str() catch {
+            _ => { std.sys.Stdio.eprintln("Arguments must be valid UTF-8, as in upstream Rust Hopper"); return 1u8 }
+        }
+        words.push(move s)
+    }
+    if words.len()>0u64&&words[0]=="--worker-native-cache-stream"{return provide {std.os.Libc,WorkerGuardC}{native_durable_child(words)}}
+    // Internal supervised child: never enable network work by selecting a hidden verb alone.
+    if words.len()>0u64 && words[0]=="--worker-native-one"{
+        if !worker_native_requested() || words.len()!=4u64 {
+            std.sys.Stdio.eprintln("Native worker requires the caller-selected report directory or explicit online mode");return 1u8
+        }
+        return native_worker_one(words[1],words[2],words[3])
+    }
+    let a = parse(words) catch {
+        ParseError.Bad { message } => { std.sys.Stdio.eprintln(message); return 1u8 }
+    }
+    if a.verb == .Help {
+        std.sys.Stdio.eprintln(USAGE)
+        std.sys.Stdio.eprintln("Additional Blood commands: port-source, autoport-request, autoport-doctor, prepare-capture, autoport-local-verified, autoport-verified, autoport-source, autoport-build, convert-native, port-review, port-verified, check-blood, api-builds, routes, route-probe METHOD PATH, inspect-mapping, convert-subset, generate-demo, modrinth-policy, modrinth-native, source-tools, server-data, server, server-native")
+        return 0u8
+    }
+    if a.verb == .RouteProbe {
+        if words.len() != 3u64 {
+            std.sys.Stdio.eprintln("Usage: hopper route-probe METHOD PATH")
+            return 1u8
+        }
+        let r = route(words[1], words[2])
+        let text = match r {
+            .Page => "upstream-page",
+            .Redirect => "upstream-redirect",
+            .Asset => "upstream-asset",
+            .ApiBuilds => "native-builds-body",
+            .NativePreview => "native-preview",
+            .OptIn => "native-opt-in",
+            .NotFound => "not-found",
+            .MethodNotAllowed => "method-not-allowed"
+        }
+        std.sys.Stdio.write_out("${text}\n") catch {
+            e => { std.sys.Stdio.eprintln("Write failed: ${e}"); return 1u8 }
+        }
+        return 0u8
+    }
+    if a.verb == .Builds || a.verb == .ApiBuilds || a.verb == .Routes {
+        let content = if a.verb == .Builds { builds_text() } else if a.verb == .ApiBuilds { "${builds_json()}\n" } else { route_list() }
+        std.sys.Stdio.write_out(content) catch { e => { std.sys.Stdio.eprintln("Write failed: ${e}"); return 1u8 } }
+        return 0u8
+    }
+    if a.verb==.Worker && worker_native_requested(){
+        return provide {std.tasks.PoolTasks}{native_worker(words)}
+    }
+    if a.verb==.Port&&a.fetch_source{return provide {java_ast.ParserC}{native_online_source_port(a)}}
+    if a.verb==.PortSource{return provide {java_ast.ParserC}{native_offline_source_port(a)}}
+    if a.verb==.Port&&a.source_archive is .Some{return provide {java_ast.ParserC}{native_published_port(a)}}
+    if a.verb==.PortVerified{return port_verified(words)}
+    if a.verb==.AutoportSource{return native_autoport(words)}
+    if a.verb==.AutoportBuild{return native_autoport_build(words)}
+    if a.verb==.AutoportVerified{return native_autoport_verified(words)}
+    if a.verb==.AutoportLocalVerified{return native_autoport_local_verified(words)}
+    if a.verb==.AutoportRequest||a.verb==.AutoportDoctor{return native_autoport_request(words,a.verb==.AutoportDoctor)}
+    if a.verb==.PrepareCapture{return native_prepare_capture(words)}
+    if a.verb==.PortReview {
+        if std.sys.Env.var("HOPPER_BLOOD_NATIVE_PORT_REVIEW")!=.Some("online"){
+            std.sys.Stdio.eprintln("Port review makes Modrinth identity or version lookups. Set HOPPER_BLOOD_NATIVE_PORT_REVIEW=online to opt in. No project was written.");return 69u8
+        }
+        return port_review(a)
+    }
+    // The traditional check command itself requests the original Modrinth
+    // lookup behavior. Verified Linux is native by default, with an explicit
+    // Rust escape hatch; no silent retry after a native failure.
+    if a.verb==.Check && (std.sys.Env.var("HOPPER_BLOOD_NATIVE_CHECK")==.Some("online")||
+       std.sys.Env.var("HOPPER_BLOOD_NATIVE_CHECK")!=.Some("rust")){
+
+        return native_check(a)
+    }
+    if a.verb==.ConvertNative || (a.verb==.Convert && std.sys.Env.var("HOPPER_BLOOD_NATIVE_CONVERT")!=.Some("rust")){
+        return provide {java_ast.ParserC,std.tasks.PoolTasks}{native_folder_convert(a)}
+    }
+    if a.verb==.Port && std.sys.Env.var("HOPPER_BLOOD_NATIVE_PORT")==.Some("local"){return native_local_port(a)}
+    if a.verb==.Port && std.sys.Env.var("HOPPER_BLOOD_NATIVE_PORT")==.Some("published"){return provide {java_ast.ParserC}{native_published_port(a)}}
+    if a.verb==.Port && std.sys.Env.var("HOPPER_BLOOD_NATIVE_PORT")!=.Some("rust"){return provide {java_ast.ParserC}{native_auto_route_port(a)}}
+    if a.verb == .Port {
+        if a.out is .Some(path) {
+            let exists = std.sys.Fs.exists(path) catch {
+                _ => { std.sys.Stdio.eprintln("Could not inspect output directory: ${path}"); return 1u8 }
+            }
+            if exists {
+                std.sys.Stdio.eprintln("${path} already exists")
+                return 1u8
+            }
+        }
+        if a.build is .Some(name) {
+            if find_build(a.for_game, name) is .None {
+                std.sys.Stdio.eprintln("--build: not a ${game_name(a.for_game)} build Hopper knows (run `hopper builds`)")
+                return 1u8
+            }
+        }
+    }
+    // Only inspect local paths. Slugs and network requests
+    // are handled by the explicitly configured backend; the CLI does not use the network.
+    if (a.verb == .Check || a.verb == .Port) && local_intent(a.target) {
+        let info = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(a.target)) catch {
+            _ => { std.sys.Stdio.eprintln("${a.target}: there is no such file. Check its name and folder."); return 1u8 }
+        }
+        if info.kind != .File {
+            std.sys.Stdio.eprintln("${a.target}: there is no such file. Check its name and folder.")
+            return 1u8
+        }
+        if std.text.ascii_lower_str(std.path.extension(a.target) ?? "") != "jar" {
+            std.sys.Stdio.eprintln("${a.target} isn't a .jar file")
+            return 1u8
+        }
+        if info.len > 209715200u64 {
+            std.sys.Stdio.eprintln("${a.target} is larger than Hopper reads (200 MB)")
+            return 1u8
+        }
+    }
+    if a.verb == .Server && std.sys.Env.var("HOPPER_BLOOD_NATIVE_SERVER") == .Some("rust") { return launch("HOPPER_RUST_SERVER_BIN", raw, true, false) }
+    let .Some(key) = delegation_key(a.verb) else { return 1u8 }
+    launch(key, raw, a.verb == .Server || a.verb == .ServerNative || a.verb == .CheckBlood || a.verb == .InspectMapping || a.verb == .ConvertSubset || a.verb == .GenerateDemo || a.verb == .ModrinthPolicy || a.verb == .ModrinthNative || a.verb == .SourceTools || a.verb == .ServerData, a.verb == .GenerateDemo)
+}

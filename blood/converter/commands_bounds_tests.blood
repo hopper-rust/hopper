@@ -1,0 +1,56 @@
+namespace converter
+
+priv fn cmd_bound(tree:str)->Converted{cmd_test(tree,"import com.mojang.brigadier.arguments.DoubleArgumentType;")}
+test "command literal true requirements preserve all disjoint usages"{
+    let c=cmd_test(r#"ClientCommands.literal("guarded").requires(source->{return true;}).then(ClientCommands.literal("child").requires(source->true).executes(c->{return 1;}))"#)
+    assert c.converted==4&&c.statements==4
+    let reg=c.hooks.get_cloned("register_client_commands")??[]
+    assert reg.len()==1&&reg[0].lines==["event.commands.push(Command::new(\"guarded child\"));"]
+    let run=c.hooks.get_cloned("command")??[]
+    assert run.len()==1&&!std.text.join(run[0].lines,"\n").contains("TODO")&&!std.text.join(run[0].lines,"\n").contains("local_player")
+    let sun=c.sunrise.get_cloned("register_client_commands")??[]
+    assert sun.len()==1&&std.text.join(sun[0].lines,"\n").contains("Some(1)")&&!std.text.join(sun[0].lines,"\n").contains("TODO")
+}
+test "command guards never weaken unknown permissions or duplicate requirements"{
+    for tree in [
+        r#"ClientCommands.literal("admin").requires(source->false).executes(c->{return 1;})"#,
+        r#"ClientCommands.literal("admin").requires(source->source.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER)).executes(c->{return 1;})"#,
+        r#"ClientCommands.literal("admin").requires(FabricClientCommandSource::attended).executes(c->{return 1;})"#,
+        r#"ClientCommands.literal("admin").requires(source->true).requires(source->false).executes(c->{return 1;})"#,
+        r#"ClientCommands.literal("admin").requires(source->true).then(ClientCommands.literal("child").requires(source->allowed()).executes(c->{return 1;}))"#
+    ]{
+        let c=cmd_test(tree)
+        assert c.converted==0&&!c.hooks.contains("command")
+        let reg=c.hooks.get_cloned("register_client_commands")??[]
+        for block in reg{for line in block.lines{assert line.starts_with("// TODO (Java):")}}
+    }
+}
+test "command bounded double comparisons on native targets preserve range TODO"{
+    let c=cmd_bound(r#"ClientCommands.literal("scale").then(ClientCommands.argument("value",DoubleArgumentType.doubleArg(-0.5,2.5)).executes(c->{return 1;}))"#)
+    assert c.statements==3&&c.converted==2
+    let reg=(c.hooks.get_cloned("register_client_commands")??[])[0].lines
+    assert reg==["event.commands.push(Command::new(\"scale <value:number>\"));"]
+    let run=std.text.join((c.hooks.get_cloned("command")??[])[0].lines,"\n")
+    assert run.contains("value.parse::<f64>()")&&run.contains("_value.is_finite() && _value >= -0.5 && _value <= 2.5")
+    assert run.contains("TODO (Java): also preserve registration bounds DoubleArgumentType.doubleArg(-0.5,2.5)")
+    let sun=std.text.join((c.sunrise.get_cloned("register_client_commands")??[])[0].lines,"\n")
+    assert sun.contains("CommandArgumentValue::Number(value)")&&sun.contains("if !(value.is_finite() && value >= -0.5 && value <= 2.5) { return None; }")&&sun.contains("TODO (Java): also preserve registration bounds")
+    let one=cmd_bound(r#"ClientCommands.literal("scale").then(ClientCommands.argument("value",DoubleArgumentType.doubleArg(1)).executes(c->{return 1;}))"#)
+    let one_lines=std.text.join((one.hooks.get_cloned("command")??[])[0].lines,"\n")
+    assert one_lines.contains("_value >= 1.0")&&!one_lines.contains("_value <=")
+    let widened=cmd_bound(r#"ClientCommands.literal("scale").then(ClientCommands.argument("value",DoubleArgumentType.doubleArg(-0.5f,2.5F)).executes(c->{return 1;}))"#)
+    assert std.text.join((widened.hooks.get_cloned("command")??[])[0].lines,"\n").contains("_value >= -0.5 && _value <= 2.5")
+}
+test "command bounded double refuses unresolved and unproved literal types"{
+    for tree in [
+        r#"ClientCommands.literal("bad").then(ClientCommands.argument("value",DoubleArgumentType.doubleArg(2.0,-1.0)).executes(c->{return 1;}))"#,
+        r#"ClientCommands.literal("bad").then(ClientCommands.argument("value",DoubleArgumentType.doubleArg(Double.NaN,2.0)).executes(c->{return 1;}))"#,
+        r#"ClientCommands.literal("bad").then(ClientCommands.argument("value",DoubleArgumentType.doubleArg(0.0,1e400)).executes(c->{return 1;}))"#,
+        r#"ClientCommands.literal("bad").then(ClientCommands.argument("value",FloatArgumentType.floatArg(0.5f,2.0f)).executes(c->{return 1;}))"#
+    ]{
+        let c=cmd_bound(tree)
+        assert c.converted==0&&!c.hooks.contains("command")
+    }
+    let fake=cmd_test(r#"ClientCommands.literal("x").then(ClientCommands.argument("value",DoubleArgumentType.doubleArg(0.5,2.0)).executes(c->{return 1;}))"#,"import demo.DoubleArgumentType;")
+    assert fake.converted==0&&!fake.hooks.contains("command")
+}

@@ -1,0 +1,40 @@
+namespace hopper.java_apps.java_converter
+test "Native AST records use proved same-file enum fields in original class ordering"{
+    provide {java_ast.ParserC}{
+        let text="class Main{enum Side{LEFT(-1),RIGHT(1);final int step;Side(int step){this.step=step;}Side other(){return this==LEFT?RIGHT:LEFT;}} record Mark(Side side,String name){int steps(int count){return side.step*count;}}}"
+        let files:Vec<converter.JavaFile>=[converter.JavaFile{path:"Main.java",text}]
+        let .Some(c)=convert_native_request(std.bytes.of_str(std.json.encode(files))) else{assert false;return}
+        assert c.classes.files.len()==1&&c.classes.methods==2&&c.classes.statements==2
+        let code=c.classes.files[0].1
+        assert code.contains("pub struct Mark")&&code.contains("pub side: Side,")
+        assert code.contains("self.side.step() * count")
+        assert code.contains("pub enum Side")
+        assert !c.complete
+    }
+}
+test "Native completely closed standalone record chooses original module over synthetic helpers"{
+    provide {java_ast.ParserC}{
+        let files:Vec<converter.JavaFile>=[converter.JavaFile{path:"R.java",text:"record R(int x,int y){int sum(){return x+y;}}"}]
+        let before=converter.convert(files)
+        assert before.classes.files.len()==1&&before.classes.files[0].1.contains("pub fn new(")
+        let .Some(c)=convert_native_request(std.bytes.of_str(std.json.encode(files))) else{assert false;return}
+        assert c.classes.files.len()==1&&c.classes.methods==1
+        let code=c.classes.files[0].1
+        assert code.contains("self.x + self.y")
+        assert !code.contains("pub fn new(")
+        // A caller with external hooks or unknown dependencies cannot request
+        // this exact one-class replacement accidentally.
+        let old=std.json.encode(before)
+        assert std.json.encode(augment_native_classes(before,files,false))==old
+    }
+}
+test "Native record refuses unsupported constructors, division and compile-time overflow"{
+    provide {java_ast.ParserC}{
+        for text in ["class Main{record R(int x){R{if(x<0)throw new RuntimeException();}int f(){return x+1;}}}","class Main{record R(int x){int f(){return x/-1;}}}","class Main{record R(int x){int f(){return (100000*100000)+x;}}}","class Main{record R(int x){int f(){return x+1;}Object g(){return unknown();}}}"]{
+            let files:Vec<converter.JavaFile>=[converter.JavaFile{path:"Main.java",text:text.clone()}]
+            let before=converter.convert(files)
+            let .Some(c)=convert_native_request(std.bytes.of_str(std.json.encode(files))) else{assert false;return}
+            assert std.json.encode(c)==std.json.encode(before)
+        }
+    }
+}

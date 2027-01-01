@@ -1,0 +1,315 @@
+namespace hopper_metadata.license
+@derive(Copy, Eq, Show) pub enum Verdict { Ok, Careful, Stop }
+pub struct LicenseCheck { id: str, verdict: Verdict, reason: str, private: bool }
+
+const PERMISSIVE: Vec<str> = ["MIT", "MIT-0", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Unlicense", "CC0-1.0", "0BSD", "BSL-1.0", "CC-BY-4.0", "CC-BY-3.0", "WTFPL"]
+const COPYLEFT: Vec<str> = ["GPL-1.0-only", "GPL-1.0-or-later", "GPL-2.0-only", "GPL-2.0-or-later", "GPL-3.0-only", "GPL-3.0-or-later", "GPL-1.0", "GPL-2.0", "GPL-3.0", "GPL-1.0+", "GPL-2.0+", "GPL-3.0+", "LGPL-2.0-only", "LGPL-2.0-or-later", "LGPL-2.1-only", "LGPL-2.1-or-later", "LGPL-3.0-only", "LGPL-3.0-or-later", "LGPL-2.0", "LGPL-2.1", "LGPL-3.0", "LGPL-2.0+", "LGPL-2.1+", "LGPL-3.0+", "AGPL-1.0-only", "AGPL-1.0-or-later", "AGPL-3.0-only", "AGPL-3.0-or-later", "AGPL-1.0", "AGPL-3.0", "AGPL-1.0+", "AGPL-3.0+", "MPL-1.0", "MPL-1.1", "MPL-2.0", "MPL-2.0-no-copyleft-exception", "EUPL-1.0", "EUPL-1.1", "EUPL-1.2", "OSL-1.0", "OSL-1.1", "OSL-2.0", "OSL-2.1", "OSL-3.0", "CC-BY-SA-1.0", "CC-BY-SA-2.0", "CC-BY-SA-2.0-UK", "CC-BY-SA-2.1-JP", "CC-BY-SA-2.5", "CC-BY-SA-3.0", "CC-BY-SA-3.0-AT", "CC-BY-SA-3.0-DE", "CC-BY-SA-3.0-IGO", "CC-BY-SA-4.0", "EPL-1.0", "EPL-2.0"]
+const VERSIONED: Vec<str> = ["cc0", "apache", "bsd", "gpl", "lgpl", "agpl", "mpl", "eupl", "osl", "epl"]
+const PERMISSIONS: Vec<Vec<str>> = [
+["Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the \"Software\"), to deal in the Software without restriction"],
+["Permission is hereby granted, free of charge, to any person or organization obtaining a copy of the software and accompanying documentation covered by this license (the \"Software\") to use, reproduce, display, distribute"],
+["Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted"],
+["Permission to use, copy, modify, and distribute this software for any purpose with or without fee is hereby granted"],
+["Redistribution and use in source and binary forms, with or without modification, are permitted provided that"],
+["each Contributor hereby grants to You a perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable copyright license to reproduce, prepare Derivative Works of"],
+["Licensed under the Apache License, Version 2.0 (the \"License\"); you may not use this file except in compliance"],
+["Permission is granted to anyone to use this software for any purpose, including commercial applications, and to alter it and redistribute it freely"],
+["Anyone is free to copy, modify, publish, use, compile, sell, or distribute this software"],
+["permanently, irrevocably and unconditionally waives, abandons, and surrenders all of Affirmer's Copyright"],
+["You just DO WHAT THE FUCK YOU WANT TO"],
+["reproduce and Share the Licensed Material, in whole or in part; and B. produce, reproduce, and Share Adapted Material"],
+["to create and reproduce Adaptations",
+        "the Licensor waives the exclusive right to collect such royalties for any exercise by You of the rights granted"],
+["You may copy and distribute verbatim copies of the Program's source code as you receive it, in any medium"],
+["You may copy and distribute verbatim copies of the Library's complete source code as you receive it, in any medium"],
+["You may convey verbatim copies of the Program's source code as you receive it, in any medium"],
+["You may convey a covered work under sections 3 and 4 of this License without being bound by section 3 of the GNU GPL"],
+["is free software: you can redistribute it and/or modify it under the terms of the GNU"],
+["Each Contributor hereby grants You a world-wide, royalty-free, non-exclusive license"],
+["This Source Code Form is subject to the terms of the Mozilla Public License"],
+["The Initial Developer hereby grants You a world-wide, royalty-free, non-exclusive license"],
+["The Licensor hereby grants You a worldwide, royalty-free, non-exclusive, sublicensable licence to do the following"],
+["The Licensor hereby grants You a world-wide, royalty-free, non-exclusive, sublicensable licence to do the following"],
+["Licensor grants You a worldwide, royalty-free, non-exclusive, sublicensable license, for the duration of the copyright"],
+["Licensor hereby grants You a world-wide, royalty-free, non-exclusive, perpetual, sublicenseable license to do"],
+["each Contributor hereby grants Recipient a non-exclusive, worldwide, royalty-free copyright license to reproduce, prepare derivative works of"]
+]
+
+fn words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let buf = ""
+    for c in text.chars() {
+        if std.text.is_alphanumeric(c) { buf.push_char(c) }
+        else if buf.len() > 0 { out.push(buf.lower()); buf = "" }
+    }
+    if buf.len() > 0 { out.push(buf.lower()) }
+    out
+}
+
+fn has(xs: [str], s: str) -> bool {
+    for x in xs { if x == s { return true } }
+    false
+}
+fn digits(s: str) -> bool {
+    let bs: [u8] = s; for b in bs { if !std.text.is_ascii_digit(b) { return false } }
+    true
+}
+fn join(xs: [str], sep: str) -> str {
+    let s = ""
+    for i in 0..xs.len() { if i > 0 { s.push(sep) }; s.push(xs[i]) }
+    s
+}
+fn reserved(ws: [str]) -> bool { has(ws, "arr") || says(join(ws, " "), "all rights reserved") }
+fn next_match(query: [str], lps: [u64], state: u64, token: str) -> u64 {
+    let j=state
+    while j>0 && !std.text.eq_ignore_ascii_case(query[j],token) {j=lps[j-1]}
+    if std.text.eq_ignore_ascii_case(query[j],token) {j+=1}
+    j
+}
+fn says(text:str,sentence:str)->bool {
+    // Scan the source without copying the whole file. Word-based KMP uses the same ASCII case folding.
+    let query=words_ascii(sentence)
+    if query.len()==0 {return true}
+    let lps:Vec<u64>=[]
+    lps.push(0)
+    for i in 1..query.len() {lps.push(next_match(query,lps,lps[i-1],query[i]))}
+    let j:u64=0
+    let start:u64=0
+    let in_word=false
+    for (at,c) in text.char_indices() {
+        if std.text.is_alphanumeric(c) {
+            if !in_word {start=at;in_word=true}
+        } else if in_word {
+            j=next_match(query,lps,j,text[start..at])
+            if j==query.len(){return true}
+            in_word=false
+        }
+    }
+    if in_word {j=next_match(query,lps,j,text[start..])}
+    j==query.len()
+}
+fn words_ascii(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let buf = ""
+    for c in text.chars() {
+        if std.text.is_alphanumeric(c) { buf.push_char(c) }
+        else if buf.len() > 0 { out.push(move buf); buf = "" }
+    }
+    if buf.len() > 0 { out.push(move buf) }
+    out
+}
+pub fn closed_text(text: str) -> bool {
+    if !says(text, "all rights reserved") { return false }
+    for all in PERMISSIONS {
+        let ok = true
+        for sentence in all { if !says(text, sentence) { ok = false; break } }
+        if ok { return false }
+    }
+    true
+}
+fn restricted(ws: [str]) -> bool { has(ws, "nc") || has(ws, "nd") }
+fn name(input: str) -> Vec<str> {
+    let s = input.ascii_lower_str()
+    s = s.replace("lesser general public license", "lgpl")
+    s = s.replace("affero general public license", "agpl")
+    s = s.replace("general public license", "gpl")
+    s = s.replace("mozilla public license", "mpl")
+    let result: Vec<str> = []
+    for w in words(s) {
+        let n = w.len()
+        let cut = n
+        let bs: [u8] = w
+        while cut > 0 && std.text.is_ascii_digit(bs[cut-1]) { cut -= 1 }
+        let letters = w[..cut].clone()
+        let family = if letters.ends_with("v") { letters[..letters.len()-1].clone() } else { letters.clone() }
+        let chunks: Vec<str> = if has(VERSIONED, family) { [family.clone(), w[cut..].clone()] } else { [w.clone(), ""] }
+        for p in chunks {
+            let after_number = result.len() > 0 && digits(result[result.len()-1])
+            if has(["", "the", "license", "licence", "version", "v", "gnu", "only", "or", "later"], p) || (p == "0" && after_number) { continue }
+            let start: u64 = 0
+            while start < p.len() && p.byte(start) == 118u8 { start += 1 }
+            result.push(p[start..].clone())
+        }
+    }
+    result
+}
+fn later(text: str) -> Option<bool> {
+    let ws = words(text)
+    if has(ws, "later") || text.trim_end().ends_with("+") { return .Some(true) }
+    if has(ws, "only") { .Some(false) } else { .None }
+}
+fn same(stated: str, typed: str) -> bool {
+    let s = name(stated)
+    let t = name(typed)
+    if s.len() == 0 { return false }
+    let no_version = s.len() == 1 && has(VERSIONED, s[0]) && t.len() > 0 && t[0] == s[0]
+    let versions = match (later(stated), later(typed)) { (.Some(a), .Some(b)) => a == b, _ => true }
+    (s == t || no_version) && versions
+}
+fn without_pointer(stated: str) -> str {
+    let s = stated.trim_end()
+    if !s.ends_with(")") { return stated.clone() }
+    let before = s[..s.len()-1]
+    let at = try before.rfind("(")
+    if at is .Ok(i) {
+        let n = before[..i].trim()
+        let all = words(before[i+1..])
+        if n.len() > 0 {
+            for w in all { if !has(["see","the","in","file","license","licence","txt","md"], w) { return stated.clone() } }
+            return before[..i].trim_end()
+        }
+    }
+    stated.clone()
+}
+fn parts(input: str) -> Vec<str> {
+    // Use the exact delimiters rather than a general SPDX parser.
+    let raw = input.replace("/", ",").replace("(", ",").replace(")", ",")
+    let out: Vec<str> = []
+    for item in raw.split(",") {
+        for a in item.split(" OR ") {
+            for b in a.split(" AND ") {
+                let piece = b.trim()
+                if piece.len() > 0 { out.push(move piece) }
+            }
+        }
+    }
+    out
+}
+fn portable(stated: str) -> bool {
+    let ws = name(stated)
+    let at: u64 = 0
+    if ws.len() >= 3 && ws[0] == "cc" && ws[1] == "by" && ws[2] == "sa" { at = 3 }
+    else if ws.len() >= 1 && has(VERSIONED.view_of()[3..], ws[0]) { at = 1 }
+    else {
+        for p in PERMISSIVE { if same(stated,p) { return true } }
+        return false
+    }
+    for i in at..ws.len() { if !digits(ws[i]) { return false } }
+    true
+}
+fn permissive(id: str) -> bool {
+    for p in PERMISSIVE { if std.text.eq_ignore_ascii_case(p,id) { return true } }
+    false
+}
+fn permissive_and(id: str) -> Option<Vec<str>> {
+    let terms: Vec<str> = []
+    for t in id.trim().split(" ") { if t != "" { terms.push(t.clone()) } }
+    if terms.len() <= 1 || terms.len()%2 == 0 { return .None }
+    let out: Vec<str> = []
+    for i in 0..terms.len() {
+        if i%2 == 0 { if !permissive(terms[i]) { return .None }; out.push(terms[i].clone()) }
+        else if terms[i] != "AND" { return .None }
+    }
+    .Some(move out)
+}
+fn refused(stated: str) -> Option<str> { .Some("its license is \"$stated\", so Hopper doesn't port it, whatever --license says") }
+pub fn conflict(stated: str, typed: str) -> Option<str> {
+    if stated.trim() == "" { return .None }
+    let all = words(stated)
+    if reserved(all) || restricted(all) || has(all,"proprietary") { return refused(stated) }
+    let short = without_pointer(stated)
+    let ands = permissive_and(typed)
+    if check(typed).private || (ands is .None && same(short,typed)) { return .None }
+    let ps = parts(short)
+    if all.len() == 0 { return refused(stated) }
+    if !portable(short) { for p in ps { if !portable(p) { return refused(stated) } } }
+    if ands is .Some(terms) {
+        let ok = true
+        for p in ps { let found = false; for t in terms { if same(p,t) { found = true; break } }; if !found { ok = false; break } }
+        if ok {
+            for t in terms { let found = false; for p in ps { if same(p,t) { found = true; break } }; if !found { ok = false; break } }
+        }
+        if ok { return .None }
+    } else {
+        let one = false
+        let others_ok = true
+        for p in ps {
+            if same(p,typed) { one = true }
+            else {
+                let known = false
+                for k in PERMISSIVE { if same(p,k) { known = true; break } }
+                if !known { others_ok = false }
+            }
+        }
+        if one && others_ok { return .None }
+    }
+    .Some("its license is \"$stated\", not $typed: give the license the jar states")
+}
+pub fn check(spdx: str) -> LicenseCheck {
+    let id = spdx.trim()
+    let ws = words(id)
+    let private = false
+    let compound = false
+    let buf = ""
+    for c in id.chars() {
+        if std.text.is_whitespace(c) || c == 40 || c == 41 {
+            if has(["AND","OR","WITH"], buf.ascii_upper_str()) { compound = true }
+            buf = ""
+        } else { buf.push_char(c) }
+    }
+    if has(["AND","OR","WITH"], buf.ascii_upper_str()) { compound = true }
+    let verdict = Verdict.Stop
+    let reason = ""
+    if permissive_and(id) is .Some(_) {
+        verdict = .Ok
+        reason = "These open licenses allow copying and changing the mod: keep all their terms and credits."
+    } else if compound {
+        reason = "Hopper doesn't read this license expression, so it can't decide whether a port is allowed. Read the licenses yourself."
+    } else if permissive(id) {
+        verdict = .Ok
+        reason = "An open license: a port may copy and change the mod, crediting it."
+    } else if has_copyleft(id) {
+        verdict = .Careful
+        reason = "A copyleft license: a port that reuses the mod's code must keep this license and credit the mod."
+    } else if restricted(ws) {
+        reason = "This license forbids commercial use or changes, so a port isn't allowed without asking the author."
+    } else {
+        let none = id.len() == 0 || ws == ["none"]
+        let r = reserved(ws)
+        let what = if none { "This mod has no license" } else if r { "This mod is all rights reserved" } else if id.starts_with("LicenseRef-") { "This mod has a custom license" } else { "Hopper doesn't know the license $id" }
+        private = !none && !r
+        reason = "$what, so it can't be ported. You can still write your own mod with the same idea from scratch, without its code or assets, and credit it as \"inspired by\"."
+        if private { reason.push(" If its license allows it, you can also make a private port, for your own use only: read the license first.") }
+    }
+    LicenseCheck { id, verdict, reason, private }
+}
+fn has_copyleft(id: str) -> bool {
+    for p in COPYLEFT { if std.text.eq_ignore_ascii_case(p,id) { return true } }
+    false
+}
+
+test "compound Stop" { for x in ["GPL-3.0-only AND CC-BY-NC-4.0", "GPL-3.0-only AND LicenseRef-Custom", "MIT and Apache-2.0", "MIT\tAND\tApache-2.0", "MIT\nAND Apache-2.0", "MIT AND\rApache-2.0", "MIT AND Apache-2.0", "MIT AND", "MIT AND (Apache-2.0)", "MIT OR Unlicense", "(GPL-2.0-only OR MIT) AND CC-BY-ND-4.0", "GPL-2.0-only WITH Classpath-exception-2.0", "GPL-3.0-only and MIT"] { let c=check(x); assert c.verdict == .Stop; assert !c.private } }
+
+test "compound Ok" { for x in ["MIT AND Apache-2.0", "MIT  AND Apache-2.0", "MIT AND Apache-2.0 AND BSD-3-Clause"] { let c=check(x); assert c.verdict == .Ok; assert !c.private } }
+
+test "compound Careful" { for x in ["gpl-3.0-only", "GPL-2.0+", "LGPL-2.1-or-later", "AGPL-3.0-only", "MPL-2.0", "EUPL-1.2", "OSL-3.0", "CC-BY-SA-4.0", "EPL-2.0"] { let c=check(x); assert c.verdict == .Careful; assert !c.private } }
+
+test "a_license_text_is_closed_when_it_reserves_all_rights_and_gives_none closed" { for x in ["All Rights Reserved. Do not copy.", "Copyright 2020 Ana.\nALL RIGHTS\n   RESERVED", "MIT License\n\nCopyright (c) 2020 Ana. All rights reserved.", "All rights reserved. Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the \"Software\"), to redistribute the Software unchanged.", "All rights reserved. reproduce and Share the Licensed Material, in whole or in part, for NonCommercial purposes only; and B. produce, reproduce, and Share Adapted Material for NonCommercial purposes only."] { assert closed_text(x) } }
+
+test "a_license_text_is_closed_when_it_reserves_all_rights_and_gives_none not" { for x in ["", "Made-up license text", "ARR", "Some rights reserved.", "All rights are reserved for all"] { assert !closed_text(x) } }
+
+test "a_closed_license_is_closed_however_it_is_typed typed" { for x in ["arr", "All Rights Reserved", "all-rights-reserved", "licenseref-all-rights-reserved", "LicenseRef-ARR", "cc-by-nc-4.0", "CC BY-ND 4.0", "none", "None"] { assert (check(x).verdict == .Stop && !check(x).private) } }
+
+test "a_jar_and_a_typed_license_that_disagree stated" { for x in ["All Rights Reserved.", "CC BY-NC-SA 4.0", "Proprietary", "PolyForm-Shield-1.0.0", "Custom - do not redistribute", "MIT, Proprietary", "MIT with additional terms", "GPL-3.0-only AND LicenseRef-Extra", "see LICENSE", "(see LICENSE)", "MIT (see LICENSE for more terms)", "Proprietary (see LICENSE)", "版权所有", "Все права защищены", "ＡＲＲ", "MIT 禁止转载", "MIT（禁止转载）", "MIT, 版权所有", "MIT (版权所有)", "?", "-", ","] { assert ((conflict(x,"MIT") ?? "").contains("whatever --license says")) } }
+
+test "a_jar_and_a_typed_license_that_agree" { for (s,t) in [("","MIT"), ("MIT","MIT"), (" ","MIT"), ("The MIT License","mit"), ("MIT (see LICENSE)","MIT"), ("GNU LGPLv3","LGPL-3.0-only"), ("Apache License, Version 2.0","Apache-2.0"), ("Apache 2","Apache-2.0"), ("BSD 3-Clause","BSD-3-Clause"), ("LGPLv3","LGPL-3.0-only"), ("GNU LGPL 3.0","LGPL-3.0-or-later"), ("GNU Lesser General Public License v3.0","LGPL-3.0-only"), ("GPL-3.0+","GPL-3.0-or-later"), ("GPL","GPL-3.0-only"), ("CC0-1.0","CC0-1.0"), ("CC0","CC0-1.0"), ("MIT License (see LICENSE)","MIT"), ("GPL-3.0-only (see the LICENSE.txt file)","GPL-3.0-only"), ("MIT, CC0-1.0","MIT"), ("GPL-3.0-only, MIT","GPL-3.0-only"), ("MIT OR Apache-2.0","Apache-2.0"), ("Custom, see the website","LicenseRef-Custom")] { assert conflict(s,t) is .None } }
+
+test "a_jar_and_a_typed_license_that_disagree" { for (s,t) in [("GPL-3.0-only","MIT"), ("MIT, GPL-3.0-only","MIT"), ("MIT","GPL-3.0-only"), ("MIT","MIT-0"), ("CC0","MIT"), ("GPL-3.0-only (see LICENSE)","MIT"), ("GPL-2.0-only","GPL-3.0-only"), ("GPL-3.0-only","GPL-3.0-or-later"), ("LGPL-3.0-only","GPL-3.0-only"), ("BSD-2-Clause","BSD-3-Clause"), ("CC-BY-4.0","CC-BY-SA-4.0")] { assert (conflict(s,t) ?? "").contains("give the license") } }
+
+test "open license clauses with reservation" {
+    for permissions in PERMISSIONS {
+        assert !closed_text("All rights reserved. ${join(permissions, ". ")}")
+    }
+}
+
+test "verdicts and exact reason" {
+    assert check("MIT").verdict == .Ok
+    assert check("LGPL-3.0-only").verdict == .Careful
+    assert check("LicenseRef-Custom").private
+    assert !check("LicenseRef-All-Rights-Reserved").private
+    assert check("CC-BY-NC-4.0").verdict == .Stop
+    assert check("").verdict == .Stop
+    assert conflict("Proprietary","LicenseRef-Custom") is .Some(_)
+    assert conflict("ARR","LicenseRef-Custom") is .Some(_)
+    assert check("MIT AND Apache-2.0").reason == "These open licenses allow copying and changing the mod: keep all their terms and credits."
+}

@@ -1,0 +1,222 @@
+namespace projectgen
+
+// The original Hopper source-project generator has an explicitly incomplete result.
+// No SDK compiler, network access, original JAR decompilation or installation is performed.
+fn up_cargo(id:str,name:str,license:str,c:UpstreamContext,logs:bool)->str {
+    let t=c.build.target;let pkg=id.replace("_","-")
+    let log=if logs{"log = \"0.4\"\n"}else{""}
+    "[package]\nname = \"mod-$pkg\"\nversion = \"0.1.0\"\nedition = \"2024\"\nlicense = ${toml_str(license)}\npublish = false\ndescription = ${toml_str("$name for ${up_target(c)}, started with Hopper.")}\n\n[dependencies]\n# The pinned SDK's API crate, fetched into .$t/sdk/ by any `cargo $t-mod` command.\n$t-mod-api = { path = \".$t/sdk/api/crates/$t-mod-api\" }\n$log"
+}
+fn up_manifest(id:str,name:str,description:str,license:str,credits:str,side:str,c:UpstreamContext)->str{
+    let game=up_target(c);let b=c.build
+    "id = ${toml_str(id)}\nname = ${toml_str(name)}\nversion = \"0.1.0\"\ndescription = ${toml_str(description)}\n# TODO: your name.\nauthors = []\nlicense = ${toml_str(license)}\ncredits = ${toml_str(credits)}\napi = \"0.2\"\nside = ${toml_str(side)}\ncapabilities = [\"registries\"]\n\n# The $game build this project targets: ${b.label()}. Pin the build you test on.\n[native]\ngame = ${toml_str(b.game)}\n${b.target} = ${toml_str(b.commit)}\nmixins = ${toml_str(b.mixins)}\n"
+}
+fn up_module_name(n:str)->bool{
+    if n.len==0u64||n.len>128u64{return false}
+    for i in 0u64..n.len{
+        let b=n.byte(i);if !(std.text.is_ascii_alnum(b)||b==95u8){return false}
+    }
+    true
+}
+pub fn event_hooks(lib:hopper.checker.Library)->Vec<converter.EventHook> {
+    let out:Vec<converter.EventHook>=[]
+    let seen=Set.new<str>()
+    for entry in lib.entries{
+        if entry.to.hook is .Some(h)&&h!="register"{
+            for key in entry.keys(){
+                if !(key.class.starts_with("net.fabricmc.")||key.class.starts_with("net.neoforged.")){continue}
+                let id="${key.class}#${key.member??""}:$h"
+                if seen.insert(id){
+                    out.push(converter.EventHook{class:key.class.clone(),member:key.member.clone(),hook:h.clone()})
+                }
+            }
+        }
+    }
+    out.sort_by_key { x => "${x.class}#${x.member??""}:${x.hook}" }
+    out
+}
+
+// Browser and embedded pure clients do not gain the parser/FFI service.
+// Native generator commands wire the same hook-aware native converter used
+// by the verified source port route. Both use one admitted project renderer.
+pub service SourceConversion {
+    fn convert(files:Vec<converter.JavaFile>,hooks:Vec<converter.EventHook>,source_game:str,loader:str)->converter.Converted
+}
+pub layer PureSourceConversion:SourceConversion {
+    fn convert(files:Vec<converter.JavaFile>,hooks:Vec<converter.EventHook>,source_game:str,loader:str)->converter.Converted {
+        converter.convert_with_hooks(files,hooks)
+    }
+}
+pub fn generate_upstream_project(library:hopper.checker.Library,catalog:hopper.checker.BuildCatalog,index:u64,move source:UpstreamSource,jar:[u8])->Project
+    fails {Invalid, std.json.Bad, hopper.checker.ScanError, hopper.limits.LimitError, zip.Error, hopper.source.archive.SourceError} {
+    provide {PureSourceConversion}{generate_upstream_project_with_converter(library,catalog,index,move source,jar)?}
+}
+pub fn generate_upstream_project_with_converter(library:hopper.checker.Library,catalog:hopper.checker.BuildCatalog,index:u64,move source:UpstreamSource,jar:[u8])->Project
+    needs {SourceConversion} fails {Invalid, std.json.Bad, hopper.checker.ScanError, hopper.limits.LimitError, zip.Error, hopper.source.archive.SourceError} {
+    let .Some(target)=hopper.checker.parse_target(source.target) else{fail Invalid{message:"Unknown generation target"}}
+    if index>=catalog.builds.len(){fail Invalid{message:"Invalid target build index"}}
+    let license=hopper_metadata.license.check(source.license)
+    let private_port=license.verdict is .Stop&&source.private&&license.private
+    if license.verdict is .Stop&&!private_port{fail Invalid{message:license.reason.clone()}}
+    source.private=private_port
+    if private_port {
+        source.converted=.None;source.java_files=.None
+        source.unconverted=.Some("This is a private port, so Hopper didn't read or convert the mod's source code: write the logic from what the TODOs say.")
+    }else if source.java_files is .Some(_) && source.converted is .Some(_){
+        fail Invalid{message:"Specify raw Java files or original typed conversion, not both"}
+    }
+    let j=hopper.checker.scan_jar(library,jar,private_port)?
+    if hopper.checker.local_license_conflict(j.info,source.license) is .Some((_,why)){fail Invalid{message:why.clone()}}
+    if j.info.obfuscated{fail Invalid{message:"This mod is obfuscated, so Hopper doesn't port it."}}
+    // Refuse stopped/contradictory licenses and obfuscated inputs before the
+    // converter sees raw source. No private or typed-only path enters it.
+    if !private_port{
+        if source.java_files is .Some(files){
+            source.converted=.Some(SourceConversion.convert(files,event_hooks(library),source.source_game,j.info.loader))
+            source.java_files=.None
+        }
+        if source.converted is .Some(v){source.converted=.Some(up_for_build(v.clone(),target))}
+    }
+    // Release the validated archive and its packed input before rendering
+    // the potentially large generated source and mapping documents.
+    let (meta,original_manifest,original_docs,lang,licenses)={
+        let limits=hopper.limits.Limits.default();let ar=hopper.limits.open(jar,mut limits)?
+        // The previous metadata/classes/notice reads each reopened the same
+        // immutable bytes with a fresh budget. A validated archive plus exact
+        // post-open independent budget snapshots preserve those bounds without
+        // rebuilding the directory or copying the packed entries three times.
+        let metadata_limits=limits.clone();let class_limits=limits.clone()
+        let meta=hopper.checker.generation_metadata_within(ar,mut metadata_limits)?
+        let original_manifest:Option<str>=.None;let original_docs:Option<str>=.None
+        if !private_port&&source.sha512 is .Some(digest){
+            let names:Vec<str>=[];for e in ar.entries(){names.push(e.path.clone())}
+            let own=!j.info.only_files&&!hopper.source.archive.classes_within(ar,license.id,false,mut class_limits)?.is_empty()
+            let ot:hopper.source.original.Target=if target is .Horizon{.Horizon}else{.Sunrise}
+            if hopper.source.original.original(names,own,ot,catalog.builds[index].date) is .Some(o){
+                original_manifest=o.manifest(meta.id,meta.version,digest)
+                if original_manifest is .Some(_){original_docs=o.readme(ot)}
+            }
+        }
+        let lang:Option<Vec<u8>>=.None
+        if ar.find("assets/${meta.id}/lang/en_us.json") is .Some(at){
+            let raw:Option<Vec<u8>>=try hopper.limits.extract(ar,at,mut limits,hopper.limits.MAX_FILE)
+            if raw is .Some(b){lang=.Some(hopper_metadata.lang.plain_lang(b))}
+        }
+        limits.check()?
+        let licenses:Vec<hopper.checker.ProjectLicenseFile>=[]
+        if !private_port{
+            licenses=hopper.checker.generation_license_files_within(ar,mut limits)?
+            if licenses.is_empty(){licenses=hopper.checker.upstream_bundle_license_files_at(ar,j.bundled_at,mut limits)?}
+        }
+        (move meta,move original_manifest,move original_docs,move lang,move licenses)
+    }
+    let loader_name=meta.loader.name()
+    let sunrise_rows=if target is .Sunrise{hopper.checker.upstream_generation_rows(library,j.classification,target)}else{Vec.new<hopper.checker.Mapped>()}
+    let rows:view Vec<hopper.checker.Mapped>=if target is .Horizon{j.classification.mapped}else{sunrise_rows}
+    let unknown:view Vec<str>=if target is .Horizon{j.classification.unknown_mixins}else{j.classification.sunrise_unknown_mixins}
+    let c=UpstreamContext{source,library,target,catalog,index,build:catalog.builds[index],scan:j,loader_name,rows,unknown_mixins:unknown}
+    let id=horizon_id(meta.id)
+    let name=if meta.name==""{c.source.title.clone()}else{meta.name.clone()}
+    let side=match j.info.environment{"client"=>"client","server"=>"server",_=>"both"}
+    let by=if meta.authors.is_empty(){""}else{" by ${std.text.join(meta.authors,", ")}"}
+    let terms=if c.source.url==""{license.id.clone()}else{"${license.id}, ${c.source.url}"}
+    let credits=if private_port{"Private port of $name$by ($terms), started with Hopper: for personal use only, not to be published. Not affiliated with $name."}else{"Port of $name$by ($terms), started with Hopper. Not affiliated with $name."}
+    let named:Vec<str>=[];let named_seen=Set.new<str>()
+    if lang is .Some(bytes){
+        let parsed:Option<std.json.Doc>=try std.json.Doc.parse_bytes(bytes)
+        if parsed is .Some(d){
+            let node=d.root()
+            if node.is_object(){let it=node.fields();while it.next(node) is .Some(f){let k=f.key_str();if named_seen.insert_str_view(k){named.push(k.clone())}}}
+        }
+    }
+    named.sort()
+    let keys:Vec<str>=[];let key_ids=Map.new<str,str>();let key_seen=Set.new<str>()
+    for k in named{if k.starts_with("key.")&&!k.starts_with("key.categories")&&!k.starts_with("key.category"){key_seen.insert_str_view(k);keys.push(k.clone())}}
+    let settings:Vec<str>=[]
+    let converted_hooks:Vec<hopper.checker.ConvertedHookInput>=[]
+    if c.source.converted is .Some(v){
+        for k in v.keys{if key_seen.insert_str_view(k){keys.push(k.clone())}}
+        for k in v.key_ids.keys_cloned(){key_ids.insert(k.clone(),v.key_ids.get_cloned(k)??"")}
+        if j.info.environment!="server"{for value in v.settings{settings.push(up_setting(value,named)?)}}
+        for hook in v.hooks.keys_cloned(){
+            let lines:Vec<str>=[];for b in v.hooks.get_cloned(hook)??[]{for line in b.lines{lines.push(line.clone())}}
+            converted_hooks.push(hopper.checker.ConvertedHookInput{hook:hook.clone(),lines})
+        }
+    }
+    assign_key_ids(keys,mut key_ids)
+    let code=up_lib_rs(id,name,c,key_ids,settings)
+    let logs=for line in std.text.lines_views(code){if !std.text.trim_start_view(line).starts_with("//")&&line.contains("log::"){break true}}else{false}
+    let desc=if private_port{""}else{meta.description.clone()}
+    let manifest=up_manifest(id,name,desc,license.id,credits,side,c)
+    manifest.push(original_manifest??"")
+    let files:Vec<File>=[text_file_owned("Cargo.toml",up_cargo(id,name,license.id,c,logs)),text_file_owned("${c.build.target}-mod.toml",move manifest),text_file_owned("src/lib.rs",move code)]
+    if c.source.converted is .Some(v)&&(!v.classes.files.is_empty()||v.classes.draws){
+        let list=""
+        let names=Set.new<str>()
+        for (n,_) in v.classes.files{
+            if !up_module_name(n)||n=="mod"||names.contains_str(n){fail Invalid{message:"Unsafe or colliding generated class module name"}}
+            let _=names.insert(n.clone());list.push("pub mod $n;\n")
+        }
+        if v.classes.keeps{list.push("\n$UPSTREAM_KEPT")}
+        if v.classes.draws{
+            let own=if target is .Horizon{UPSTREAM_GRAPHICS_HORIZON}else{UPSTREAM_GRAPHICS_SUNRISE}
+            list.push("\n$UPSTREAM_GRAPHICS$own")
+            // Only the native reserved sprite route needs the SDK extension.
+            let sprite=false
+            for (_,body) in v.classes.files{if body.contains(".__hopper_blit_sprite("){sprite=true}}
+            for h in converted_hooks{for line in h.lines{if line.contains(".__hopper_blit_sprite("){sprite=true}}}
+            if sprite{list.push(hud_sprite_adapter(target is .Horizon))}
+
+        }
+        files.push(text_file_owned("src/classes/mod.rs",move list))
+        for (n,body) in v.classes.files{files.push(text_file("src/classes/$n.rs",body))}
+    }
+    // The language and notice payloads have completed all inspection. Move
+    // them into the project instead of duplicating potentially large bytes.
+    if !private_port{
+        match move lang{.Some(raw)=>{files.push(File{path:"assets/$id/lang/en_us.json",bytes:move raw})},.None=>()}
+    }
+    let license_names:Vec<str>=[]
+    for f in move licenses{
+        license_names.push(f.name.clone());files.push(File{path:move f.name,bytes:move f.bytes})
+    }
+    let needs=hopper.checker.generation_needed(library,c.rows,converted_hooks,target)
+    files.push(text_file_owned("README.md",up_readme(id,name,c,license.id,credits,license_names,original_docs,needs)))
+    files.push(text_file_owned("PORTING.md",up_porting(c,name,desc)))
+    files.push(text_file_owned("AGENTS.md",hopper.checker.upstream_agents(id,name,c.source.url,c.source.source_code,license.id,private_port,target,c.build)))
+    files.push(text_file("CLAUDE.md","# Claude Code\n\nRead and follow [AGENTS.md](AGENTS.md).\n\n@AGENTS.md\n"))
+    files.push(text_file(".gitignore","/target\n/.${c.build.target}\n"))
+    Project{id,files}
+}
+fn up_zip_path(path:str)->bool{
+    if path==""||path.len>512u64{return false}
+    for p in path.split("/"){
+        if p==""||p=="."||p==".."||p.ends_with(".")||p.ends_with(" "){return false}
+        for b in std.bytes.of_str(p){
+            if !(std.text.is_ascii_alnum(b)||b==95u8||b==45u8||b==46u8||b==32u8||b==40u8||b==41u8){return false}
+        }
+    }
+    true
+}
+fn up_zip_member(mut ar:zip.Archive,mut names:Set<str>,mut total:u64,id:str,f:File) fails {Invalid,zip.Error}{
+    let path="$id/${f.path}";let key=std.text.ascii_lower_str(path)
+    if !up_zip_path(path)||names.contains_str(key){fail Invalid{message:"Unsafe or colliding source project path: $path"}}
+    let _=names.insert(key);total+=f.bytes.len()
+    if total>64u64<<20{fail Invalid{message:"Source project exceeds 64 MiB bound"}}
+    ar.put(path,f.bytes,.Deflated)?
+}
+// Preserve the original borrowed API for callers retaining a project.
+pub fn upstream_project_zip(project:Project)->Vec<u8> fails {Invalid,zip.Error}{
+    let ar=zip.Archive.new()
+    let names=Set.new<str>();let total=0u64
+    for f in project.files{up_zip_member(mut ar,mut names,mut total,project.id,f)?}
+    ar.to_bytes()
+}
+// A one-shot packer can release each owned source member after compressing
+// it. Exactly the same validation, entry order, compression level and CRC.
+pub fn upstream_project_zip_owned(move project:Project)->Vec<u8> fails {Invalid,zip.Error}{
+    let Project{id,files}=move project
+    let ar=zip.Archive.new();let names=Set.new<str>();let total=0u64
+    for f in move files{up_zip_member(mut ar,mut names,mut total,id,f)?}
+    ar.to_bytes()
+}

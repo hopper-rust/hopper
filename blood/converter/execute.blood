@@ -1,0 +1,48 @@
+namespace converter
+
+// This very narrow terminal tick callback has no externally visible action. The clock
+// observation and conditional return cannot change caller control flow because it is the
+// last statement. Nonterminal execute, captured variables, arbitrary scheduling and
+// nested side effects remain Java.
+priv fn terminal_clock_execute(ts:Vec<Token>,a:u64,b:u64,ctx:Context)->Option<Vec<str>>{
+    if b<=a+12||compact(ts,a,a+4)!="${ctx.client}.execute("||t(ts,b-1)!=";"||t(ts,b-2)!=")"{return .None}
+    let close=ts[a+3].pair
+    if close!=b-2{return .None}
+    let l=lambda(ts,a+4,close)?
+    if l.params.len()!=0||l.a>=l.b{return .None}
+    let i=l.a
+    if t(ts,i)!="long"||!ident(t(ts,i+1))||compact(ts,i+2,i+9)!="=System.currentTimeMillis();"{return .None}
+    let name=t(ts,i+1);let rust=variable(name)
+    // The exact source fixture uses mixed boxed numeric types; this conditional return
+    // has no observable difference from falling through at the terminal callback.
+    if compact(ts,i+9,l.b)!="if(Objects.equals($name,0))return;"&&compact(ts,i+9,l.b)!="if(Objects.equals($name,0L))return;"{return .None}
+    .Some(["{","    let $rust = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);","    if $rust == 0 {","        return;","    }","}"])
+}
+
+// A real zero-argument Runnable on the already-current client tick thread has
+// its own return scope, not the enclosing hook's. Do not infer arbitrary
+// receivers, executors, async work, parameterized lambdas or mutable captures.
+priv fn scoped_client_execute(s:str,ts:Vec<Token>,a:u64,b:u64,ctx:Context,depth:u64,tail:bool)->Option<Output>{
+    if ctx.shape.flow||ctx.shape.cancel||!(ctx.shape.hook=="client_tick_pre"||ctx.shape.hook=="client_tick_post")||ctx.execute_depth>=8u64{return .None}
+    if b<a+10u64||compact(ts,a,a+4u64)!="${ctx.client}.execute("||t(ts,b-1u64)!=";"||t(ts,b-2u64)!=")"||ts[a+3u64].pair!=b-2u64{return .None}
+    if t(ts,a+4u64)!="("||ts[a+4u64].pair!=a+5u64||t(ts,a+6u64)!="->"||t(ts,a+7u64)!="{"||ts[a+7u64].pair!=b-3u64{return .None}
+    let l=lambda(ts,a+4u64,b-2u64)?
+    if l.params.len()!=0u64{return .None}
+    // Java captures must be effectively final. Preserve unknown/unsupported
+    // captures and potentially mutable state rather than rebind outer locals.
+    for name in ctx.mutable_ints{for i in l.a..l.b{if t(ts,i)==name{return .None}}}
+    for local in ctx.hook_locals{if local.mutable{for i in l.a..l.b{if t(ts,i)==local.java{return .None}}}}
+    // Don't carry an enclosing loop's break/continue across the lambda boundary.
+    let scope=ctx.clone();scope.loop_depth=0u64;scope.execute_depth+=1u64
+    let terminal=tail&&ctx.loop_depth==0u64&&ctx.execute_depth==0u64
+    scope.execute_label=if terminal{""}else if scope.execute_depth==1u64{"execute"}else{"execute${scope.execute_depth}"}
+    let inside=body(s,ts,l.a,l.b,scope,depth+1u64,terminal)
+    if inside.unsafe_flow{return .None}
+    let used=false
+    if scope.execute_label!=""{for line in inside.lines{if line.trim()=="break '${scope.execute_label};"{used=true}}}
+    let out=Output{}
+    out.lines.push(if used{"'${scope.execute_label}: {"}else{"{"})
+    append_lines(mut out,inside,"    ")
+    out.lines.push("}");out.seen+=1u64;out.done+=1u64
+    .Some(out)
+}

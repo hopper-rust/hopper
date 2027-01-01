@@ -1,0 +1,407 @@
+namespace converter
+
+// Closed-world lexical ownership across the supplied files, not general Java type checking.
+// Only exact top-level declarations, direct known tick listeners, and uniquely resolved
+// references enter the preflight transaction. Unknown uses reject the candidate.
+priv struct OwnSlot {source:u64,site:ClassSite,decl:u64,field:StateField,private_field:bool=false,public_field:bool=false,static_field:bool=true}
+priv struct OwnListener {source:u64,shape:Shape,listener:Listener,helper_bodies:Vec<Range>=[]}
+priv struct OwnUse {slot:u64,source:u64,a:u64,b:u64,hook:str,refs:Vec<str>=[]}
+priv struct OwnBinding {source:u64,a:u64,b:u64,hook:str,fields:Vec<StateField>}
+priv fn own_add_listener(mut result:Vec<OwnListener>,sources:Vec<EventFile>,shape:Shape,resolved:EventListener,annotation:bool=false){
+    let safe=resolved.method_name==""
+    if resolved.private_method{
+        if event_source(sources,resolved.source) is .Some(target){
+            let count:u64=0
+            for token in target.ts{if token.text==resolved.method_name{count+=1}}
+            if annotation{if count==1{safe=true}}
+            else if count==2{
+                // A separately annotated method might be registered twice at runtime.
+                let at=resolved.listener.a
+                let j=at
+                while j>0&&t(target.ts,j-1)!=";"&&t(target.ts,j-1)!="}"&&t(target.ts,j-1)!="{"{j-=1}
+                // The brace immediately before the listener body is its own opening brace.
+                if j==at&&j>0{j-=1;while j>0&&t(target.ts,j-1)!=";"&&t(target.ts,j-1)!="}"&&t(target.ts,j-1)!="{"{j-=1}}
+                let annotated=false
+                for i in j..at{if t(target.ts,i)=="SubscribeEvent"{annotated=true}}
+                if !annotated{safe=true}
+            }
+        }
+    }
+    if !safe{return}
+    let l=resolved.listener
+    let duplicate=for prior in result{if prior.source==resolved.source&&prior.shape.hook==shape.hook&&prior.listener.a==l.a&&prior.listener.b==l.b{break true}}else{false}
+    if !duplicate&&result.len()<128{
+        let helpers=if event_source(sources,resolved.source) is .Some(src){state_helper_ranges(src.ts,l)}else{[]}
+        result.push(OwnListener{source:resolved.source,shape:shape.clone(),listener:l.clone(),helper_bodies:helpers})
+    }
+}
+priv fn own_listeners(sources:Vec<EventFile>)->Vec<OwnListener>{
+    let result:Vec<OwnListener>=[]
+    for source in sources{
+        let ts=source.ts;let imp=imports(ts)
+        for i in 1..ts.len(){
+            let full="";let field="";let start=i;let open=0u64
+            if t(ts,i+1)=="."&&t(ts,i+3)=="."&&t(ts,i+4)=="register"&&t(ts,i+5)=="("{
+                let (a,n)=class_full(ts,i,imp);start=a;full=n;field=t(ts,i+2);open=i+5
+            }else if t(ts,i-1)!="."&&t(ts,i+1)=="."&&t(ts,i+2)=="register"&&t(ts,i+3)=="("{
+                field=t(ts,i);full=explicit_static_event(ts,field)??"";open=i+3
+            }
+            if full!=""&&open>0&&fabric(full,field) is .Some(sh){
+                let close=ts[open].pair;let args=split_args(ts,open+1,close)
+                if args.len()==1&&plain_registration(ts,start,close){
+                    if event_listener(sources,source,args[0],.Some(sh.roles.len())) is .Some(l){own_add_listener(mut result,sources,sh,l)}
+                }
+            }
+            if t(ts,i+1)=="."&&t(ts,i+3)=="("{
+                let (start,full)=class_full(ts,i,imp)
+                if full=="net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry"{
+                    let close=ts[i+3].pair;let args=split_args(ts,i+4,close)
+                    if args.len()>0&&plain_registration(ts,start,close)&&event_hud_shape(ts,t(ts,i+2),args,imp) is .Some(sh){
+                        if event_listener(sources,source,args[args.len()-1],.Some(2u64)) is .Some(l){own_add_listener(mut result,sources,sh,l)}
+                    }
+                }
+            }
+            if t(ts,i+1)=="."&&t(ts,i+2)=="EVENT_BUS"&&t(ts,i+3)=="."&&t(ts,i+4)=="addListener"&&t(ts,i+5)=="("{
+                let (start,full)=class_full(ts,i,imp)
+                if full!="net.neoforged.neoforge.common.NeoForge"{continue}
+                let close=ts[i+5].pair;let args=split_args(ts,i+6,close)
+                if args.len()==0||!plain_registration(ts,start,close){continue}
+                if event_listener(sources,source,args[args.len()-1],.Some(1u64)) is .Some(l){
+                    let inferred=resolved_event_type(sources,l)
+                    let ty=inferred.clone()
+                    if args.len()==2&&t(ts,args[0].b-1)=="class"&&t(ts,args[0].b-2)=="."{
+                        ty=resolve_type(imp,compact(ts,args[0].a,args[0].b-2))
+                        if inferred!=""&&inferred!=ty{continue}
+                    }else if args.len()!=1{continue}
+                    if neo_shape(ty) is .Some(sh){own_add_listener(mut result,sources,sh,l)}
+                }
+            }
+            if t(ts,i)=="@"&&ts[i].braces==1{
+                if annotation_at(ts,i) is .Some(ann){
+                    let full=if ann.name=="SubscribeEvent"{imp.get_cloned(ann.name)??""}else{ann.name.clone()}
+                    if full!="net.neoforged.bus.api.SubscribeEvent"||ann.params.a!=ann.params.b{continue}
+                    let j=ann.next
+                    while j<ts.len()&&t(ts,j)!="("&&t(ts,j)!=";"&&t(ts,j)!="{"&&t(ts,j)!="@"{j+=1}
+                    if j==0||t(ts,j)!="("{continue}
+                    let end=ts[j].pair;let args=split_args(ts,j+1,end)
+                    if args.len()!=1||t(ts,end+1)!="{"||args[0].b<=args[0].a+1{continue}
+                    let p=args[0];let begin=if t(ts,p.a)=="final"{p.a+1}else{p.a}
+                    let ty=resolve_type(imp,compact(ts,begin,p.b-1))
+                    if neo_shape(ty) is .Some(sh){
+                        let site=enclosing_class(ts,i)
+                        if site is .Some(owner){
+                            let name=t(ts,j-1)
+                            if method_at(ts,owner,name,.Some(1u64)) is .Some(method){
+                                if method.private_method&&method.listener.a==end+2{
+                                    let l=EventListener{source:source.index,listener:method.listener.clone(),types:method.types.clone(),method_name:name,private_method:true}
+                                    own_add_listener(mut result,sources,sh,l,true)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    result
+}
+priv fn singleton_initializer(sources:Vec<EventFile>,src:EventFile,site:ClassSite)->bool{
+    if site.a<5||t(src.ts,site.a-5)!="class"||t(src.ts,site.a-3)!="implements"||t(src.ts,site.a-2)!="ClientModInitializer"{return false}
+    let imp=imports(src.ts)
+    if imp.get_cloned("ClientModInitializer") is .Some(full){if full!="net.fabricmc.api.ClientModInitializer"{return false}}
+    for f in sources{
+        for i in 0..f.ts.len(){
+            if t(f.ts,i)==site.name&&t(f.ts,i+1)=="::"&&t(f.ts,i+2)=="new"{return false}
+            if t(f.ts,i)=="new"{
+                let j=i+1
+                while j<f.ts.len()&&j<i+16&&t(f.ts,j)!="("&&t(f.ts,j)!=";"&&t(f.ts,j)!="{"{
+                    if t(f.ts,j)==site.name{return false};j+=1
+                }
+            }
+        }
+    }
+    true
+}
+priv fn own_slots(sources:Vec<EventFile>)->Vec<OwnSlot>{
+    let result:Vec<OwnSlot>=[]
+    for src in sources{
+        let ts=src.ts
+        for site in class_sites(ts){
+            let local:Vec<OwnSlot>=[]
+            let i=site.a
+            let singleton=singleton_initializer(sources,src,site)
+            // Java interface constants are implicitly public static final. Only
+            // a simple, directly named top-level interface is admitted here;
+            // annotations, inheritance and generic interface lookup are not
+            // inferred. A non-public interface cannot export a cross-package name.
+            let interface=site.a>=3u64&&t(ts,site.a-3u64)=="interface"&&
+                t(ts,site.a-2u64)==site.name&&(site.a==3u64||t(ts,site.a-4u64)!="@")
+            let exported=interface&&site.a>=4u64&&t(ts,site.a-4u64)=="public"
+            while i<site.b{
+                if ts[i].braces!=1||(t(ts,i-1)!=";"&&t(ts,i-1)!="{"&&t(ts,i-1)!="}"){i+=1;continue}
+                let at=i;let static_field=false;let private_field=false;let public_field=false;let constant=false;let excluded=false
+                while t(ts,at)=="private"||t(ts,at)=="public"||t(ts,at)=="protected"||t(ts,at)=="static"||t(ts,at)=="final"||t(ts,at)=="volatile"||t(ts,at)=="transient"{
+                    match t(ts,at){
+                        "private"=>{private_field=true},"public"=>{public_field=true},"static"=>{static_field=true},"final"=>{constant=true},_=>{excluded=true}
+                    };at+=1
+                }
+                if interface{
+                    if private_field{excluded=true}
+                    static_field=true;constant=true;public_field=exported
+                }
+                let kind=t(ts,at);let name=t(ts,at+1)
+                if excluded||!ident(name)||!(kind=="boolean"||kind=="int"||kind=="long"||(constant&&(kind=="String"||kind=="float"||kind=="double"))){i+=1;continue}
+                if kind=="String"{
+                    let known=(imports(ts).get_cloned("String")??"java.lang.String")=="java.lang.String"
+                    for source in sources{for other in class_sites(source.ts){if other.pkg==site.pkg&&other.name=="String"{known=false}}}
+                    if !known{i+=1;continue}
+                }
+                if !static_field&&(constant||!private_field||!singleton){i+=1;continue}
+                if public_field&&!constant{i+=1;continue}
+                // A grouped declaration is one source statement. Admit each
+                // primitive slot only after the full group has been parsed and
+                // every initializer is the same existing closed constant subset.
+                let group:Vec<OwnSlot>=[];let names:Vec<str>=[]
+                let decl=at+1;let end=decl;let good=true
+                while decl<site.b&&group.len()<64u64{
+                    let field_name=t(ts,decl)
+                    if !ident(field_name)||names.contains(field_name){good=false;break}
+                    end=decl+1;let start=end
+                    if t(ts,end)=="="{start=end+1;end+=1}
+                    while end<site.b&&ts[end].braces==1&&t(ts,end)!=";"&&t(ts,end)!=","&&t(ts,end)!="{"{
+                        if t(ts,end)=="("{end=ts[end].pair+1;continue};end+=1
+                    }
+                    if (t(ts,end)!=";"&&t(ts,end)!=",")||(start==decl+1&&end!=start){good=false;break}
+                    let initial=state_init(ts,kind,Range{a:start,b:end},constant)
+                    let rust=constant_name(field_name)
+                    if initial is .Some(value)&&rust!=""{
+                        group.push(OwnSlot{source:src.index,site:site.clone(),decl,field:StateField{class:site.name.clone(),java:field_name.clone(),rust,kind:kind.clone(),initial:value,constant},private_field,public_field,static_field})
+                    }else{good=false;break}
+                    names.push(field_name.clone())
+                    if t(ts,end)==";"{break}
+                    decl=end+1
+                }
+                if good&&t(ts,end)==";"&&group.len()>0&&local.len()+group.len()<=64u64{
+                    for field in group{local.push(field.clone())}
+                    i=end+1
+                }else{i+=1}
+            }
+            local.sort_by {a,b => a.field.java.cmp(b.field.java)}
+            for s in local{if result.len()<128{result.push(s.clone())}}
+        }
+    }
+    // Stable class prefixes resolve same spelling collisions, including reserved ID.
+    let names:Vec<str>=[]
+    for i in 0..result.len(){
+        let base=result[i].field.rust.clone();let count:u64=0
+        for f in result{if !f.field.constant&&f.field.rust==base{count+=1}}
+        let own_name=if result[i].field.constant{"_CONST_${constant_name("${result[i].site.name}_${result[i].field.java}")}"}else if count>1||base=="ID"{constant_name("${result[i].site.name}_${result[i].field.java}")}else{base}
+        names.push(own_name)
+    }
+    let used:Vec<str>=[]
+    for i in 0..result.len(){
+        let name=names[i].clone()
+        while used.contains(name){name.push("_")}
+        result[i].field.rust=name.clone();result[i].field.order=i+1;used.push(name)
+    }
+    result
+}
+priv fn reflection_possible(sources:Vec<EventFile>,slot:OwnSlot)->bool{
+    for src in sources{
+        let ts=src.ts
+        for i in 0..ts.len(){
+            let name=t(ts,i)
+            if name=="getDeclaredField"||name=="getDeclaredFields"||name=="getField"||name=="getFields"||name=="forName"||name=="MethodHandles"||name=="getClass"{return true}
+            if name==slot.site.name&&t(ts,i+1)=="."&&t(ts,i+2)=="class"{
+                // Exact logger-class literal is a name for logging, not reflection.
+                if i>=4&&compact(ts,i-4,i)=="LoggerFactory.getLogger("{continue}
+                return true
+            }
+        }
+    }
+    false
+}
+priv fn explicit_own_import(ts:Vec<Token>,slot:OwnSlot)->(bool,bool){
+    let known=false;let ambiguous=false
+    for i in 0..ts.len(){
+        if ts[i].braces!=0||t(ts,i)!="import"||t(ts,i+1)!="static"{continue}
+        let end=i+2
+        while end<ts.len()&&t(ts,end)!=";"{end+=1}
+        let path=compact(ts,i+2,end)
+        if path=="${slot.site.full}.${slot.field.java}"{if known{ambiguous=true};known=true}
+        else if path.ends_with(".*")||path.ends_with(".${slot.field.java}"){ambiguous=true}
+    }
+    (known,ambiguous)
+}
+priv fn import_token(ts:Vec<Token>,at:u64)->bool{
+    if ts[at].braces!=0{return false}
+    let i=at
+    while i>0&&t(ts,i-1)!=";"&&t(ts,i-1)!="}"&&t(ts,i-1)!="{"{i-=1}
+    t(ts,i)=="import"||t(ts,i)=="package"
+}
+priv fn write_token(ts:Vec<Token>,start:u64,k:u64)->bool{
+    let next=t(ts,k+1);let prev=if start>0{t(ts,start-1)}else{""}
+    next=="="||next=="++"||next=="--"||prev=="++"||prev=="--"||((next=="+"||next=="-"||next=="*"||next=="/"||next=="%"||next=="&"||next=="|"||next=="^")&&t(ts,k+2)=="=")
+}
+priv fn receiver_shadowed(ts:Vec<Token>,receiver:str)->bool{
+    let name=receiver.split(".")[0].clone()
+    for i in 1..ts.len(){
+        if t(ts,i)!=name||!ident(t(ts,i-1)){continue}
+        let prior=t(ts,i-1)
+        if prior=="class"||prior=="import"||prior=="package"||prior=="new"||prior=="extends"||prior=="implements"{continue}
+        return true
+    }
+    false
+}
+priv fn own_uses(sources:Vec<EventFile>,listeners:Vec<OwnListener>,slot:OwnSlot,id:u64)->Option<Vec<OwnUse>>{
+    let uses:Vec<OwnUse>=[]
+    if reflection_possible(sources,slot){return .None}
+    let writes=false
+    let all_sites:Vec<ClassSite>=[]
+    for s in sources{for c in class_sites(s.ts){all_sites.push(c.clone())}}
+    for src in sources{
+        let ts=src.ts;let imp=imports(ts);let pkg=java_package(ts);let sites=class_sites(ts)
+        let (static_import,ambiguous_import)=explicit_own_import(ts,slot)
+        if static_import&&(slot.private_field||!slot.static_field||(!slot.public_field&&pkg!=slot.site.pkg)){return .None}
+        for k in 0..ts.len(){
+            if t(ts,k)!=slot.field.java||(src.index==slot.source&&k==slot.decl)||import_token(ts,k){continue}
+            let own=for c in sites{if k>=c.a&&k<c.b&&src.index==slot.source&&c.full==slot.site.full{break true}}else{false}
+            let start=k;let related=false
+            if k>=2&&t(ts,k-1)=="."{
+                start=ref_start(ts,k-2)
+                let receiver=compact(ts,start,k-1)
+                if receiver=="this"{
+                    if own{related=true}
+                }else if receiver==slot.site.full{
+                    related=true
+                }else if receiver==slot.site.name{
+                    if imp.get_cloned(receiver) is .Some(full){related=full==slot.site.full}else{related=pkg==slot.site.pkg}
+                }else if own||(!slot.private_field&&pkg==slot.site.pkg){
+                    // Could be an instance-based static access or a shadowed receiver.
+                    // Disregard only a receiver that unambiguously names a different supplied class.
+                    let known_other=false
+                    for site in all_sites{
+                        if site.full!=slot.site.full&&(receiver==site.full||(receiver==site.name&&(imp.get_cloned(receiver)==.Some(site.full.clone())||pkg==site.pkg))){known_other=true}
+                    }
+                    if !receiver.contains("."){for j in 1..ts.len(){if t(ts,j)==receiver&&ident(t(ts,j-1))&&t(ts,j-1)!="class"&&t(ts,j-1)!="import"{known_other=false}}}
+                    if !known_other{return .None}
+                }
+                if related{
+                    if receiver!="this"&&receiver_shadowed(ts,receiver){return .None}
+                    if receiver!="this"&&!slot.static_field{return .None}
+                    if !own&&slot.private_field{return .None}
+                    if !slot.public_field&&pkg!=slot.site.pkg{return .None}
+                }
+            }else{
+                if own||static_import{related=true}
+                else if ambiguous_import&&!slot.private_field&&(slot.public_field||pkg==slot.site.pkg){return .None}
+                else if !slot.private_field&&pkg==slot.site.pkg{
+                    // Bare fields of a subclass are ambiguous; do not infer inheritance.
+                    for j in 0..ts.len(){if t(ts,j)=="extends"&&t(ts,j+1)==slot.site.name{return .None}}
+                }
+                if related&&((k>0&&ident(t(ts,k-1))&&t(ts,k-1)!="return"&&t(ts,k-1)!="throw")||ambiguous_import){return .None}
+            }
+            if !related{continue}
+            let write=write_token(ts,start,k)
+            if slot.field.constant&&write{return .None}
+            if write{writes=true}
+            let reached=false
+            let spelling=compact(ts,start,k+1)
+            for l in listeners{
+                if l.source!=src.index{continue}
+                if start<l.listener.a||k>=l.listener.b{
+                    let in_helper=for r in l.helper_bodies{if start>=r.a&&k<r.b{break true}}else{false}
+                    if !in_helper{continue}
+                }
+                reached=true
+                let existing=false
+                for j in 0..uses.len(){
+                    let u=uses[j]
+                    if u.source==src.index&&u.a==l.listener.a&&u.b==l.listener.b&&u.hook==l.shape.hook{
+                        if !u.refs.contains(spelling){uses[j].refs.push(spelling.clone())}
+                        existing=true;break
+                    }
+                }
+                if !existing{uses.push(OwnUse{slot:id,source:src.index,a:l.listener.a,b:l.listener.b,hook:l.shape.hook.clone(),refs:[spelling.clone()]})}
+            }
+            if !reached&&!slot.field.constant{return .None}
+        }
+    }
+    if uses.len()==0||(!slot.field.constant&&!writes){return .None}
+    .Some(uses)
+}
+priv fn own_binding_fields(bindings:Vec<OwnBinding>,source:u64,l:Listener,hook:str)->Vec<StateField>{
+    for b in bindings{if b.source==source&&b.a==l.a&&b.b==l.b&&b.hook==hook{return b.fields.clone()}}
+    []
+}
+priv fn own_preflight(sources:Vec<EventFile>,listeners:Vec<OwnListener>,bindings:Vec<OwnBinding>)->Vec<str>{
+    let bad:Vec<str>=[];let mutable_names:Vec<str>=[];let written:Vec<str>=[]
+    for l in listeners{
+        let fields=own_binding_fields(bindings,l.source,l.listener,l.shape.hook)
+        if fields.len()==0{continue}
+        if event_source(sources,l.source) is .Some(src){
+            let shape=l.shape.clone();shape.state_fields=fields.clone()
+            let probe=Converted{}
+            record(mut probe,src.file,src.ts,shape,l.listener,src.keys,src.toggles)
+            let failed=probe.converted!=probe.statements
+            for hook in probe.sunrise.keys_cloned(){
+                for block in probe.sunrise.get_cloned(hook)??[]{for line in block.lines{if line.trim().starts_with("// TODO"){failed=true}}}
+            }
+            // A candidate not emitted by record's local transaction did not pass.
+            for field in fields{
+                if !field.constant{
+                    if !mutable_names.contains(field.rust){mutable_names.push(field.rust.clone())}
+                    let has=for decl in probe.variables{if decl.0==field.rust{break true}}else{false}
+                    if !has{failed=true}
+                    for blocks in probe.hooks.keys_cloned(){
+                        for b in probe.hooks.get_cloned(blocks)??[]{for line in b.lines{
+                            if !line.trim().starts_with("//")&&(line.trim().starts_with("${field.rust}.store(")||line.trim().starts_with("${field.rust}.fetch_")||line.trim().starts_with("if ${field.rust}.fetch_")||line.trim().starts_with("if (${field.rust}.fetch_"))&&!written.contains(field.rust){written.push(field.rust.clone())}
+                        }}
+                    }
+                }
+            }
+            // Source-proven immutable literal constants need no generated state
+            // or complete body transaction; unrelated TODOs do not invalidate them.
+            if failed{for field in fields{if !field.constant&&!bad.contains(field.rust){bad.push(field.rust.clone())}}}
+        }
+    }
+    for name in mutable_names{if !written.contains(name)&&!bad.contains(name){bad.push(name.clone())}}
+    bad
+}
+priv fn ownership_plan(sources:Vec<EventFile>,complete:bool)->Vec<OwnBinding>{
+    if !complete||sources.len()>128{return []}
+    let tokens:u64=0
+    for source in sources{tokens+=source.ts.len()}
+    if tokens>100000{return []}
+    let listeners=own_listeners(sources)
+    if listeners.len()==0||listeners.len()>=128{return []}
+    let slots=own_slots(sources)
+    if slots.len()>=128{return []}
+    let uses:Vec<OwnUse>=[]
+    for i in 0..slots.len(){if own_uses(sources,listeners,slots[i],i) is .Some(found){for u in found{uses.push(u.clone())}}}
+    let bindings:Vec<OwnBinding>=[]
+    for l in listeners{
+        let fields:Vec<StateField>=[]
+        for u in uses{
+            if u.source==l.source&&u.a==l.listener.a&&u.b==l.listener.b&&u.hook==l.shape.hook{
+                let f=slots[u.slot].field.clone();f.refs=u.refs.clone();fields.push(f)
+            }
+        }
+        if fields.len()>0{bindings.push(OwnBinding{source:l.source,a:l.listener.a,b:l.listener.b,hook:l.shape.hook.clone(),fields})}
+    }
+    for _ in 0..128u64{
+        let bad=own_preflight(sources,listeners,bindings)
+        if bad.len()==0{return bindings}
+        for i in 0..bindings.len(){
+            let kept:Vec<StateField>=[]
+            for f in bindings[i].fields{if !bad.contains(f.rust){kept.push(f.clone())}}
+            bindings[i].fields=kept
+        }
+    }
+    []
+}
+
+priv fn state_order(bindings:Vec<OwnBinding>,name:str)->u64{
+    for b in bindings{for f in b.fields{if f.rust==name{return f.order}}}
+    1000000u64
+}

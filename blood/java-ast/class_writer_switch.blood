@@ -1,0 +1,154 @@
+namespace java_ast
+
+// The original restricted switch writer, over the production Java AST. No
+// pattern cases, fallthrough with work, yield blocks or shared case locals.
+pub fn cw_pattern(f:AstFile,label:u64,ty:CWType,mut w:CWContext)->Result<Vec<str>,str>{
+    if f.nodes[label].kind!="switch_label"{return .Err("case")}
+    let out:Vec<str>=[]
+    for raw in class_children(f,label){
+        let n=class_inner(f,raw)
+        let k=f.nodes[n].kind
+        if cw_tag(ty,"Str")&&k=="string_literal"{
+            let value=cw_quoted(f,n)?
+            if value.form!=.Lent{return .Err("case")}
+            out.push(value.code.clone());continue
+        }
+        if !cw_tag(ty,"Int")&&!cw_tag(ty,"Short")&&!cw_tag(ty,"Byte"){return .Err("case")}
+        if k!="decimal_integer_literal"&&k!="unary_expression"{return .Err("case")}
+        let value=cw_expr(f,n,mut w)?
+        if !value.literal||!cw_tag(value.ty,"Int"){return .Err("case")}
+        let number:Option<i64>=try std.num.parse_i64(value.code)
+        let n=cw_need(number,"case")?
+        let fits=if cw_tag(ty,"Byte"){n>=-128i64&&n<=127i64}else if cw_tag(ty,"Short"){n>=-32768i64&&n<=32767i64}else{n>=-2147483648i64&&n<=2147483647i64}
+        if !fits{return .Err("case")}
+        out.push(value.code.clone())
+    }
+    if out.len()==0&&rust_trim(source_text(f,label))!="default"{return .Err("case")}
+    .Ok(out)
+}
+pub fn cw_switched(f:AstFile,s:u64,mut w:CWContext)->Result<(CWType,str),str>{
+    let selector=cw_expr(f,class_inner(f,class_part(f,s,"condition")?),mut w)?
+    let tag=selector.ty.desc.tag
+    if tag=="Str"{
+        return .Ok((selector.ty.clone(),if selector.form==.Lent{cw_in_condition(selector.code)}else{"${cw_ex_at(selector,CW_ATOM)}.as_str()"}))
+    }
+    if tag=="Int"||tag=="Byte"||tag=="Short"{return .Ok((selector.ty.clone(),cw_in_condition(selector.code)))}
+    .Err("switch")
+}
+pub fn cw_group(f:AstFile,code:[u64],last:bool,mut w:CWContext,mut out:Vec<str>)->Result<(),str>{
+    let scoped=code.len()==1&&f.nodes[code[0]].kind=="block"
+    let inside:Vec<u64>=if scoped{class_children(f,code[0])}else{code.to_vec()}
+    let end=if inside.len()==0{""}else{f.nodes[inside[inside.len()-1u64]].kind.clone()}
+    if !last&&end!="break_statement"&&end!="return_statement"&&end!="continue_statement"&&end!="throw_statement"{return .Err("a case that goes on")}
+    if end=="break_statement"{
+        if class_children(f,inside[inside.len()-1u64]).len()!=0{return .Err("a label")}
+        let _=inside.pop()??0u64
+    }
+    for s in inside{
+        if !scoped&&f.nodes[s].kind=="local_variable_declaration"{return .Err("a shared case local")}
+        cw_statement(f,s,mut w,mut out)?
+    }
+    .Ok(())
+}
+pub fn cw_switch(f:AstFile,s:u64,mut w:CWContext,mut out:Vec<str>)->Result<(),str>{
+    let selected=cw_switched(f,s,mut w)?
+    let cases=class_children(f,class_part(f,s,"body")?)
+    if cases.len()==0{return .Err("switch")}
+    let arrow=f.nodes[cases[0]].kind=="switch_rule"
+    let seen=std.BTreeSet.new<str>()
+    let labels:Vec<str>=[]
+    let default=false;let pending_default=false
+    let rest:Vec<str>=[]
+    let named:Vec<str>=[]
+    out.push("match ${selected.1} {")
+    for i in 0..cases.len(){
+        let case=cases[i];let kind=f.nodes[case].kind
+        if (arrow&&kind!="switch_rule")||(!arrow&&kind!="switch_block_statement_group"){return .Err("mixed switch")}
+        let code:Vec<u64>=[]
+        for child in class_children(f,case){
+            if f.nodes[child].kind=="switch_label"{
+                let values=cw_pattern(f,child,selected.0,mut w)?
+                if values.len()==0{
+                    if default||pending_default{return .Err("duplicate default")}
+                    pending_default=true
+                }
+                for value in values{
+                    if seen.contains(value){return .Err("duplicate case")}
+                    seen.insert(value.clone());labels.push(value.clone())
+                }
+            }else{code.push(child)}
+        }
+        if code.len()==0&&i+1u64<cases.len()&&!arrow{continue}
+        if labels.len()==0&&!pending_default{return .Err("case")}
+        let vars=w.vars.clone()
+        let lines:Vec<str>=[]
+        w.loops.push(.None)
+        if arrow{
+            if code.len()!=1{return .Err("switch")}
+            let node=code[0]
+            let inside:Vec<u64>=if f.nodes[node].kind=="block"{class_children(f,node)}else{[node]}
+            for statement in inside{cw_statement(f,statement,mut w,mut lines)?}
+        }else{cw_group(f,code,i+1u64==cases.len(),mut w,mut lines)?}
+        let _=w.loops.pop()??.None
+        w.vars=vars
+        if pending_default{
+            default=true
+            for line in lines{rest.push(cw_indent(cw_indent(line)))}
+        }else{
+            named.push("    ${std.text.join(labels," | ")} => {")
+            for line in lines{named.push(cw_indent(cw_indent(line)))}
+            named.push("    }")
+        }
+        labels.clear();pending_default=false
+    }
+    if labels.len()!=0||pending_default{return .Err("case")}
+    for line in named{out.push(line.clone())}
+    if rest.len()==0{out.push("    _ => {}")}
+    else{out.push("    _ => {");for line in rest{out.push(line.clone())};out.push("    }")}
+    out.push("}")
+    .Ok(())
+}
+pub struct CWSwitchArm{pub labels:Vec<str>,pub value:CWEx}
+pub fn cw_switch_value(f:AstFile,s:u64,mut w:CWContext)->Result<CWEx,str>{
+    let selected=cw_switched(f,s,mut w)?
+    let arms:Vec<CWSwitchArm>=[]
+    let seen=std.BTreeSet.new<str>()
+    let default=false
+    for case in class_children(f,class_part(f,s,"body")?){
+        if f.nodes[case].kind!="switch_rule"{return .Err("yield")}
+        let parts=class_children(f,case)
+        if parts.len()!=2||f.nodes[parts[0]].kind!="switch_label"||f.nodes[parts[1]].kind!="expression_statement"{return .Err("yield")}
+        let children=class_children(f,parts[1])
+        if children.len()!=1{return .Err("yield")}
+        let labels=cw_pattern(f,parts[0],selected.0,mut w)?
+        if labels.len()==0{
+            if default{return .Err("duplicate default")}
+            default=true
+        }
+        for label in labels{
+            if seen.contains(label){return .Err("duplicate case")}
+            seen.insert(label.clone())
+        }
+        let value=cw_expr(f,children[0],mut w)?
+        arms.push(CWSwitchArm{labels,value})
+    }
+    if arms.len()==0||!default{return .Err("switch needs default")}
+    let gives=arms[0].value.ty.clone()
+    let lent=true
+    for arm in arms{
+        if !cw_eq(arm.value.ty,gives){
+            if cw_tag(arm.value.ty,"Byte")||cw_tag(arm.value.ty,"Short")||cw_tag(gives,"Byte")||cw_tag(gives,"Short"){return .Err("a cast")}
+            gives=cw_promoted(gives,arm.value.ty)?
+        }
+        lent=lent&&cw_tag(arm.value.ty,"Str")&&arm.value.form==.Lent
+    }
+    let lines:Vec<str>=["match ${selected.1} {"]
+    let last=""
+    for arm in arms{
+        let value=if lent{arm.value.code.clone()}else{cw_ex_typed(cw_as_type(w,arm.value,gives)?).code.clone()}
+        if arm.labels.len()==0{last="    _ => $value,"}
+        else{lines.push("    ${std.text.join(arm.labels," | ")} => $value,")}
+    }
+    lines.push(last);lines.push("}")
+    .Ok(cw_ex_form(cw_ex_new(std.text.join(lines,"\n"),gives,CW_LOOSE),if lent{.Lent}else{.New}))
+}

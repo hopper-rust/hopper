@@ -1,0 +1,28 @@
+namespace converter
+
+test "hook value wave: String operations preserve UTF-16, Java trim and ownership" {
+    let c=expr_tick(r#"String s="  A😀A  "; String t=s.trim().replace("A","π").concat("!"); int n=t.length(); if(n==6&&s.length()==8)client.player.sendSystemMessage(Component.literal(t.toString()));"#)
+    let lines=expr_lines(c)
+    assert c.converted==c.statements&&c.converted==5u64
+    assert lines.contains(".encode_utf16().count() as i32")&&lines.contains("trim_matches(|c: char| c <= ' ')")&&lines.contains(".replace(\"A\", \"π\")")
+    let sun=c.sunrise.get_cloned("client_tick_post")??[]
+    // Identical target blocks are deliberately deduplicated by the converter.
+    assert sun.is_empty()
+}
+test "hook value wave: nested conditionals associate with the matching question" {
+    let c=expr_tick(r#"boolean a=client.isPaused(); boolean b=!a; int n=a?b?2:3:b?4:5; if(n>0){client.player.sendSystemMessage(Component.literal("yes"));}"#)
+    assert c.converted==c.statements&&c.converted==5u64
+    assert expr_lines(c).contains("if a { if b { 2 } else { 3 } } else { if b { 4 } else { 5 } }")
+}
+test "hook value wave: unary integer negation wraps at Java width" {
+    let c=expr_tick(r#"int a=0x80000000; long b=0x8000000000000000L; int x=-a; long y=-b; if(x<0&&y<0L)client.player.sendSystemMessage(Component.literal("min"));"#)
+    let lines=expr_lines(c)
+    assert c.converted==c.statements&&c.converted==6u64
+    assert lines.contains("i32::wrapping_neg(a)")&&lines.contains("i64::wrapping_neg(b)")
+}
+test "hook value wave: reject unproven receivers, arithmetic and branch effects" {
+    for expr in ["unknown().trim().length()", "\"😀\".replace(\"\",\".\").length()", "\"x\".replace('x','y').length()", "\"x\".concat(1).length()", "-unknown()", "true ? 1 : false ? 2 : unknown()", "true ? false ? 1 : 2", "true ? 1 : 2 : 3"]{
+        let c=expr_tick("int n=$expr; if(n>0)client.player.sendSystemMessage(Component.literal(\"bad\"));")
+        assert c.converted==0u64&&expr_lines(c).contains("TODO (Java):")
+    }
+}

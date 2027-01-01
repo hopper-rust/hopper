@@ -1,0 +1,406 @@
+namespace java_ast
+
+// Direct, arena-backed port of pinned core/src/convert/own.rs. Node and class
+// identities are stable per parsed project; no Rust/tree-sitter pointers cross
+// the boundary. A supplied variable set shadows fields exactly as upstream.
+@derive(std.Json,Eq,Copy)
+pub struct OwnPlace {pub file:u64,pub class_id:Option<u64>}
+@derive(std.Json,Eq,Copy)
+pub struct OwnMethod {pub place:OwnPlace,pub node:u64,pub body:u64}
+@derive(std.Json,Eq)
+pub struct OwnMethodGroup {pub name:str,pub nodes:Vec<u64>}
+@derive(std.Json,Eq)
+pub struct IndexedOwnClass {pub original:OriginalClass,pub body:u64,pub methods:Vec<OwnMethodGroup>}
+@derive(std.Json,Eq,Copy)
+pub struct OwnBody {pub start:u64,pub end:u64,pub class_id:Option<u64>}
+@derive(std.Json,Eq)
+pub struct OwnDeclared {pub place:OwnPlace,pub ty:str}
+@derive(std.Json,Eq)
+pub struct OwnField {pub class_id:u64,pub name:str}
+@derive(std.Json,Eq,Copy)
+pub struct OwnObject {pub class_id:u64,pub of_class:bool}
+
+pub struct OwnedIndex {
+    pub imports:Vec<std.BTreeMap<str,str>>,
+    pub packages:Vec<str>,
+    pub classes:Vec<IndexedOwnClass>,
+    pub bodies:std.BTreeMap<str,u64>,
+    pub names:std.BTreeMap<str,Option<u64>>,
+}
+
+// Class::place stores the class itself; original.place stores its outer.
+pub fn indexed_class_place(c:IndexedOwnClass,id:u64)->OwnPlace{
+    OwnPlace{file:c.original.file,class_id:.Some(id)}
+}
+pub fn indexed_class_all_methods(c:IndexedOwnClass)->Vec<u64>{
+    let out:Vec<u64>=[]
+    for group in c.methods{for n in group.nodes{out.push(n)}}
+    out
+}
+pub fn indexed_class_has_method(c:IndexedOwnClass,name:str)->bool{
+    for group in c.methods{if group.name==name{return true}}
+    false
+}
+pub fn indexed_class_parents(files:[AstFile],c:IndexedOwnClass)->str{
+    let f=files[c.original.file]
+    let pieces:Vec<str>=[]
+    for part in ["superclass","interfaces"]{
+        if child_by_field(f,c.original.node,part) is .Some(n){pieces.push(source_text(f,n))}
+    }
+    std.text.join(pieces," ")
+}
+// Original params refuses spread/vararg or any other nonformal parameter,
+// but skips comments and explicit receiver parameters.
+pub fn indexed_params(f:AstFile,method:u64)->Option<Vec<str>>{
+    let parameters=child_by_field(f,method,"parameters")?
+    let result:Vec<str>=[]
+    for p in named_children(f,parameters){
+        let kind=f.nodes[p].kind
+        if kind=="line_comment"||kind=="block_comment"||kind=="receiver_parameter"{continue}
+        if kind!="formal_parameter"{return .None}
+        result.push(source_text(f,child_by_field(f,p,"name")?))
+    }
+    .Some(result)
+}
+pub fn indexed_method_params(files:[AstFile],method:OwnMethod)->Option<Vec<str>>{
+    indexed_params(files[method.place.file],method.node)
+}
+pub fn indexed_method_types(files:[AstFile],method:OwnMethod)->Vec<str>{
+    let f=files[method.place.file]
+    let result:Vec<str>=[]
+    if child_by_field(f,method.node,"parameters") is .Some(params){
+        for p in named_children(f,params){
+            if f.nodes[p].kind=="formal_parameter"{
+                if child_by_field(f,p,"type") is .Some(ty){result.push(source_text(f,ty))}
+            }
+        }
+    }
+    result
+}
+priv fn indexed_name_text(f:AstFile,node:u64,field:str)->str{
+    if child_by_field(f,node,field) is .Some(n){source_text(f,n)}else{""}
+}
+priv fn indexed_body_key(file:u64,at:u64)->str{"$file:$at"}
+
+// Own::members: BTreeMap key order, declaration order within an overload group,
+// and last-declaration wins for duplicate field names, as in the source.
+priv fn indexed_members(f:AstFile,members:Vec<u64>,mut c:IndexedOwnClass){
+    let groups=std.BTreeMap.new<str,Vec<u64>>()
+    for group in c.methods{groups.insert(group.name.clone(),group.nodes.clone())}
+    for node in members{
+        if f.nodes[node].kind!="method_declaration"{continue}
+        let .Some(n)=child_by_field(f,node,"name") else{continue}
+        let name=source_text(f,n)
+        let previous:Vec<u64>=groups.get_cloned(name)??[]
+        previous.push(node)
+        groups.insert(name.clone(),move previous)
+    }
+    let methods:Vec<OwnMethodGroup>=[]
+    for name in groups.keys_cloned(){
+        if groups.get_cloned(name) is .Some(nodes){methods.push(OwnMethodGroup{name:name.clone(),nodes:nodes.clone()})}
+    }
+    c.methods=move methods
+    let fields=c.original.declared.clone()
+    fields_from(f,members,mut fields)
+    c.original.declared=move fields
+}
+
+priv fn indexed_add(files:[AstFile],mut g:OwnedIndex,file:u64,node:u64,outer:Option<u64>,extended:Vec<str>)->Option<u64>{
+    let f=files[file]
+    let k=f.nodes[node].kind
+    if k=="enum_body_declarations"{
+        if outer is .Some(id){
+            let c=g.classes[id].clone()
+            indexed_members(f,named_children(f,node),mut c)
+            g.classes[id]=move c
+        }
+        return .None
+    }
+    if k!="class_declaration"&&k!="record_declaration"&&k!="enum_declaration"&&k!="interface_declaration"{return .None}
+    let name=child_by_field(f,node,"name")?
+    let body=child_by_field(f,node,"body")?
+    let written=source_text(f,name)
+    let within=if outer is .Some(id){g.classes[id].original.name.clone()}else{g.packages[file].clone()}
+    let full=if within==""{written.clone()}else{"$within.$written"}
+    let interface=k=="interface_declaration"
+    let mixin=class_mixin(f,node)
+    let main=indexed_name_text(f,node,"interfaces").contains("ModInitializer")||class_marked(f,node)
+    let open=interface||(own_is(f,node,"abstract")&&!mixin)||extended.contains(written)
+    let members=named_children(f,body)
+    let constants:Vec<str>=[]
+    for m in members{
+        if f.nodes[m].kind=="enum_constant"{
+            if child_by_field(f,m,"name") is .Some(v){constants.push(source_text(f,v))}
+        }
+    }
+    let c=IndexedOwnClass{original:OriginalClass{file,node,outer,name:full.clone(),written,interface,main,mixin,extends:interface||child_by_field(f,node,"superclass") is .Some(_),open,declared:[],constants},body,methods:[]}
+    indexed_members(f,members,mut c)
+    let id=g.classes.len()
+    g.classes.push(move c)
+    g.bodies.insert(indexed_body_key(file,f.nodes[body].start),id)
+    if g.names.get_cloned(full) is .Some(_){g.names.insert(full.clone(),.None)}
+    else{g.names.insert(full.clone(),.Some(id))}
+    .Some(id)
+}
+
+// Own::new: exact LIFO visit order and caller-supplied import/extended sets.
+// Input arena is retained separately by the caller, analogous to Own's borrow.
+pub fn indexed_own_new(files:[AstFile],imports:Vec<std.BTreeMap<str,str>>,extended:Vec<str>)->Result<OwnedIndex,str>{
+    if imports.len()!=files.len(){return .Err("ownership import table length differs from project")}
+    let g=OwnedIndex{imports:imports.clone(),packages:[],classes:[],bodies:std.BTreeMap.new<str,u64>(),names:std.BTreeMap.new<str,Option<u64>>()}
+    for i in 0..files.len(){
+        let f=files[i];let top=named_children(f,f.root)
+        let package_name=""
+        for n in top{
+            if f.nodes[n].kind=="package_declaration"{
+                let parts=named_children(f,n)
+                if parts.len()>0{package_name=source_text(f,parts[parts.len()-1])}
+                break
+            }
+        }
+        g.packages.push(package_name)
+        let found:Vec<(u64,Option<u64>)>=[]
+        for n in top{found.push((n,.None))}
+        while found.len()>0{
+            let p=found.pop()??(f.root,.None)
+            let .Some(c)=indexed_add(files,mut g,i,p.0,p.1,extended) else{continue}
+            if child_by_field(f,p.0,"body") is .Some(body){
+                for n in named_children(f,body){found.push((n,.Some(c)))}
+            }
+        }
+    }
+    .Ok(move g)
+}
+pub fn indexed_own_from_project(files:[AstFile])->Result<OwnedIndex,str>{
+    let imports:Vec<std.BTreeMap<str,str>>=[]
+    for file in files{imports.push(original_imports(file))}
+    indexed_own_new(files,imports,original_extended(files))
+}
+pub fn indexed_own_bodies(files:[AstFile],g:OwnedIndex,file:u64,nodes:Vec<u64>)->Vec<OwnBody>{
+    let result:Vec<OwnBody>=[]
+    if file>=files.len(){return result}
+    let f=files[file]
+    for n in nodes{
+        if n>=f.nodes.len(){continue}
+        let a=f.nodes[n]
+        if a.kind=="class_body"||a.kind=="enum_body"||a.kind=="interface_body"{
+            result.push(OwnBody{start:a.start,end:a.end,class_id:g.bodies.get_cloned(indexed_body_key(file,a.start))})
+        }
+    }
+    result
+}
+pub fn indexed_own_text(files:[AstFile],place:OwnPlace,node:u64)->str{
+    if place.file>=files.len(){return ""}
+    source_text(files[place.file],node)
+}
+pub fn indexed_own_classes(g:OwnedIndex)->Vec<IndexedOwnClass>{g.classes.clone()}
+pub fn indexed_own_around(g:OwnedIndex,place:OwnPlace)->Vec<u64>{
+    let result:Vec<u64>=[]
+    let id=place.class_id
+    while id is .Some(c){
+        if c>=g.classes.len()||result.len()>=g.classes.len(){break}
+        result.push(c)
+        id=g.classes[c].original.outer
+    }
+    result
+}
+// A name present with .None is ambiguous; it stops lookup, not a fallback.
+pub fn indexed_own_class(g:OwnedIndex,place:OwnPlace,written:str)->Option<u64>{
+    if place.file>=g.imports.len()||place.file>=g.packages.len(){return .None}
+    for c in indexed_own_around(g,place){
+        let name="${g.classes[c].original.name}.$written"
+        if g.names.get_cloned(name) is .Some(id){return id}
+    }
+    let imported=original_resolve_type(written,g.imports[place.file])
+    if g.names.get_cloned(imported) is .Some(id){return id}
+    let package=g.packages[place.file]
+    let beside=if package==""{written.clone()}else{"$package.$written"}
+    g.names.get_cloned(beside)??.None
+}
+priv fn indexed_declared_field(files:[AstFile],g:OwnedIndex,class_id:u64,name:str)->Option<OwnDeclared>{
+    if class_id>=g.classes.len(){return .None}
+    let c=g.classes[class_id].original
+    for field in c.declared{
+        if field.java==name{return .Some(OwnDeclared{place:OwnPlace{file:c.file,class_id:.Some(class_id)},ty:source_text(files[c.file],field.ty)})}
+    }
+    .None
+}
+pub fn indexed_own_around_with(g:OwnedIndex,place:OwnPlace,name:str)->Option<u64>{
+    for c in indexed_own_around(g,place){
+        let owner=g.classes[c]
+        if indexed_class_has_method(owner,name){return .Some(c)}
+        if owner.original.extends{return .None}
+    }
+    .None
+}
+priv fn indexed_shadow(f:AstFile,node:u64)->bool{
+    if f.nodes[node].children.len()==0{return false}
+    let m=f.nodes[node].children[0]
+    if f.nodes[m].kind!="modifiers"{return false}
+    for a in named_children(f,m){
+        let kind=f.nodes[a].kind
+        if kind!="annotation"&&kind!="marker_annotation"{continue}
+        let name=indexed_name_text(f,a,"name")
+        if own_simple(name)=="Shadow"{return true}
+    }
+    false
+}
+pub fn indexed_own_method(files:[AstFile],g:OwnedIndex,class_id:u64,of_class:bool,name:str,takes:Option<u64>)->Option<OwnMethod>{
+    if class_id>=g.classes.len(){return .None}
+    let owner=g.classes[class_id]
+    let f=files[owner.original.file]
+    let found:Option<u64>=.None
+    for group in owner.methods{
+        if group.name!=name{continue}
+        for node in group.nodes{
+            let .Some(params)=indexed_params(f,node) else{continue}
+            if takes is .Some(n){if params.len()!=n{continue}}
+            if found is .Some(_){return .None}
+            found=.Some(node)
+        }
+        break
+    }
+    let node=found?
+    let sure=own_is(f,node,"static")||(!of_class&&(!owner.original.open||own_is(f,node,"private")||own_is(f,node,"final")))
+    if !sure||indexed_shadow(f,node){return .None}
+    let body=child_by_field(f,node,"body")?
+    .Some(OwnMethod{place:indexed_class_place(owner,class_id),node,body})
+}
+pub fn indexed_own_type_of(files:[AstFile],method:OwnMethod)->str{
+    let f=files[method.place.file]
+    indexed_name_text(f,method.node,"type")
+}
+
+// The mutually recursive declared/object/called relation uses the original
+// precedence and holder guard. A defensive depth limit refuses hostile deep
+// receiver chains instead of recursing without a native stack bound.
+priv fn indexed_declared_at(files:[AstFile],g:OwnedIndex,place:OwnPlace,node:u64,variables:Vec<str>,depth:u64)->Option<OwnDeclared>{
+    if depth>=128||place.file>=files.len(){return .None}
+    let f=files[place.file]
+    if node>=f.nodes.len(){return .None}
+    let k=f.nodes[node].kind
+    if k=="identifier"{
+        let name=source_text(f,node)
+        if variables.contains(name){return .None}
+        for c in indexed_own_around(g,place){
+            if indexed_declared_field(files,g,c,name) is .Some(found){return .Some(found)}
+            if g.classes[c].original.extends{return .None}
+        }
+        return .None
+    }
+    if k=="field_access"{
+        let object=child_by_field(f,node,"object")?
+        let of=indexed_object_at(files,g,place,object,variables,depth+1)?
+        let name=child_by_field(f,node,"field")?
+        return indexed_declared_field(files,g,of.class_id,source_text(f,name))
+    }
+    if k!="method_invocation"{return .None}
+    if indexed_called_at(files,g,place,node,variables,depth+1) is .Some(method){
+        let got=child_by_field(files[method.place.file],method.node,"type")?
+        return .Some(OwnDeclared{place:method.place,ty:source_text(files[method.place.file],got)})
+    }
+    let name=child_by_field(f,node,"name")?
+    let text=source_text(f,name)
+    if !(text=="get"||text=="getConfig"||text=="instance"){return .None}
+    if named_children(f,child_by_field(f,node,"arguments")?).len()>0{return .None}
+    let holder=child_by_field(f,node,"object")?
+    if f.nodes[holder].kind=="method_invocation"&&indexed_name_text(f,holder,"name")=="getConfigHolder"{
+        let args=named_children(f,child_by_field(f,holder,"arguments")?)
+        if args.len()==0{return .None}
+        let clazz=source_text(f,args[0])
+        if !clazz.ends_with(".class"){return .None}
+        return .Some(OwnDeclared{place,ty:clazz[..clazz.len()-6].clone()})
+    }
+    if child_by_field(f,holder,"object") is .Some(object){
+        if f.nodes[object].kind=="method_invocation"{return .None}
+    }
+    let held=indexed_declared_at(files,g,place,holder,variables,depth+1)?
+    let split:Option<u64>=try held.ty.find("<")
+    let at=split?
+    let of=own_simple(held.ty[..at])
+    if of!="ConfigHolder"&&of!="ConfigClassHandler"&&of!="Supplier"&&of!="Lazy"{return .None}
+    let ty=held.ty[at+1..]
+    if !ty.ends_with(">"){return .None}
+    let inner=ty[..ty.len()-1]
+    if inner.contains("<")||inner.contains(","){return .None}
+    .Some(OwnDeclared{place:held.place,ty:rust_trim(inner)})
+}
+priv fn indexed_object_at(files:[AstFile],g:OwnedIndex,place:OwnPlace,node:u64,variables:Vec<str>,depth:u64)->Option<OwnObject>{
+    if depth>=128||place.file>=files.len(){return .None}
+    let f=files[place.file]
+    if node>=f.nodes.len(){return .None}
+    let kind=f.nodes[node].kind
+    if kind=="this"{return .Some(OwnObject{class_id:place.class_id?,of_class:false})}
+    let written=source_text(f,node)
+    let parts=written.split(".")
+    let first=if parts.len()>0{rust_trim(parts[0])}else{""}
+    if (kind=="identifier"||kind=="field_access")&&!variables.contains(first){
+        if indexed_own_class(g,place,written) is .Some(c){return .Some(OwnObject{class_id:c,of_class:true})}
+    }
+    let declared:Option<OwnDeclared>=.None
+    if kind=="object_creation_expression"{
+        let named=true
+        for child in named_children(f,node){if f.nodes[child].kind=="class_body"{named=false;break}}
+        if named{
+            let ty=child_by_field(f,node,"type")?
+            declared=.Some(OwnDeclared{place,ty:source_text(f,ty)})
+        }
+    }
+    if declared is .None{declared=indexed_declared_at(files,g,place,node,variables,depth+1)}
+    let d=declared?
+    .Some(OwnObject{class_id:indexed_own_class(g,d.place,d.ty)?,of_class:false})
+}
+priv fn indexed_called_at(files:[AstFile],g:OwnedIndex,place:OwnPlace,node:u64,variables:Vec<str>,depth:u64)->Option<OwnMethod>{
+    if depth>=128||place.file>=files.len(){return .None}
+    let f=files[place.file]
+    if node>=f.nodes.len(){return .None}
+    let name=source_text(f,child_by_field(f,node,"name")?)
+    let takes:u64=0
+    let args=named_children(f,child_by_field(f,node,"arguments")?)
+    for a in args{if !f.nodes[a].kind.ends_with("comment"){takes+=1}}
+    let of=if child_by_field(f,node,"object") is .Some(object){indexed_object_at(files,g,place,object,variables,depth+1)?}
+        else{OwnObject{class_id:indexed_own_around_with(g,place,name)?,of_class:false}}
+    indexed_own_method(files,g,of.class_id,of.of_class,name,.Some(takes))
+}
+pub fn indexed_own_declared(files:[AstFile],g:OwnedIndex,place:OwnPlace,node:u64,variables:Vec<str>)->Option<OwnDeclared>{
+    indexed_declared_at(files,g,place,node,variables,0)
+}
+pub fn indexed_own_object(files:[AstFile],g:OwnedIndex,place:OwnPlace,node:u64,variables:Vec<str>)->Option<OwnObject>{
+    indexed_object_at(files,g,place,node,variables,0)
+}
+pub fn indexed_own_field(files:[AstFile],g:OwnedIndex,place:OwnPlace,node:u64,variables:Vec<str>)->Option<OwnField>{
+    let d=indexed_own_declared(files,g,place,node,variables)?
+    let f=files[place.file]
+    let k=f.nodes[node].kind
+    if k!="identifier"&&k!="field_access"{return .None}
+    let name=if k=="field_access"{child_by_field(f,node,"field")?}else{node}
+    .Some(OwnField{class_id:d.place.class_id?,name:source_text(f,name)})
+}
+pub fn indexed_own_class_index(files:[AstFile],g:OwnedIndex,place:OwnPlace,node:u64,variables:Vec<str>)->Option<u64>{
+    .Some(indexed_own_object(files,g,place,node,variables)?.class_id)
+}
+pub fn indexed_own_instance(files:[AstFile],g:OwnedIndex,place:OwnPlace,node:u64,variables:Vec<str>)->Option<u64>{
+    let result=indexed_own_object(files,g,place,node,variables)?
+    if result.of_class{.None}else{.Some(result.class_id)}
+}
+pub fn indexed_own_class_of(files:[AstFile],g:OwnedIndex,place:OwnPlace,node:u64,variables:Vec<str>)->Option<OwnPlace>{
+    let c=indexed_own_class_index(files,g,place,node,variables)?
+    let owner=g.classes[c].original
+    .Some(OwnPlace{file:owner.file,class_id:owner.outer})
+}
+pub fn indexed_own_called(files:[AstFile],g:OwnedIndex,place:OwnPlace,node:u64,variables:Vec<str>)->Option<OwnMethod>{
+    indexed_called_at(files,g,place,node,variables,0)
+}
+pub fn indexed_own_referenced(files:[AstFile],g:OwnedIndex,place:OwnPlace,node:u64,takes:Option<u64>,variables:Vec<str>)->Option<OwnMethod>{
+    if place.file>=files.len(){return .None}
+    let f=files[place.file]
+    if node>=f.nodes.len(){return .None}
+    let text=source_text(f,node)
+    let parts=text.split("::")
+    if parts.len()==0{return .None}
+    let name=rust_trim(parts[parts.len()-1])
+    let children=named_children(f,node)
+    if children.len()==0{return .None}
+    let of=indexed_own_object(files,g,place,children[0],variables)?
+    indexed_own_method(files,g,of.class_id,of.of_class,name,takes)
+}

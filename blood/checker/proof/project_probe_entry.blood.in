@@ -1,0 +1,14 @@
+namespace hopper.apps.project_probe
+pub fn main()->u8 needs {std.sys.Stdio,std.sys.Fs,std.sys.Env}{
+    try{
+        let .Some(spec)=std.sys.Env.arg(0u64) else{return 2u8}
+        let .Some(dir)=std.sys.Env.arg(1u64) else{return 2u8}
+        let qs=std.json.decode<Vec<hopper.checker.PrivateQuery>>(std.sys.Fs.read_text(spec)?)?
+        let results:Vec<str>=[]
+        for q in qs{
+            let item=if q.op=="in-jar"{std.json.encode(hopper.network.in_jar(q.classes,q.path))}else if q.op=="source-game"{std.json.encode(hopper.network.source_game(q.games,q.target_game))}else{hopper.checker.private_query(q,dir)}
+            results.push(item)
+        }
+        std.sys.Stdio.write_out("[${std.text.join(results,",")}]\n")?;0u8
+    }catch{_=>{std.sys.Stdio.eprintln("Could not inspect test fixtures");1u8}}
+}

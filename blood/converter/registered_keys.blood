@@ -1,0 +1,88 @@
+namespace converter
+
+// Original Hopper also sees a key object assigned by the initializer's
+// KeyMappingHelper registration rather than at the static field declaration.
+// Resolve only one actual field in its owning top-level class, one plain
+// registration assignment, and no shadowing or alternate writes.
+priv fn initializer_registered_keys(ts:Vec<Token>)->Vec<Key>{
+    let out:Vec<Key>=[]
+    let imp=imports(ts)
+    let helper=imp.get_cloned("KeyMappingHelper")??""
+    let old_helper=imp.get_cloned("KeyBindingHelper")??""
+    let mapping=imp.get_cloned("KeyMapping")??""
+    let binding=imp.get_cloned("KeyBinding")??""
+    let initializer=imp.get_cloned("ClientModInitializer")??""
+    if initializer!="net.fabricmc.api.ClientModInitializer"{return out}
+    let modern=helper=="net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper"&&mapping=="net.minecraft.client.KeyMapping"
+    let legacy=old_helper=="net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper"&&(mapping=="net.minecraft.client.KeyMapping"||binding=="net.minecraft.client.option.KeyBinding")
+    if !modern&&!legacy{return out}
+    for site in class_sites(ts){
+        // Exact class declaration with this initializer interface, not an unrelated
+        // helper method sharing the callback name.
+        let implements=false
+        let header=site.a-1u64
+        while header>0u64&&t(ts,header)!="class"{
+            if t(ts,header)== "ClientModInitializer"&&(t(ts,header-1u64)=="implements"||t(ts,header-1u64)==","){implements=true}
+            header-=1u64
+        }
+        if !implements{continue}
+        let .Some(init)=method_at(ts,site,"onInitializeClient",.Some(0u64)) else{continue}
+        if !init.public_method||init.static_method{continue}
+        let scan=init.listener
+        for i in scan.a..scan.b{
+            if ts[i].braces!=2u64||t(ts,i+1u64)!="="||!ident(t(ts,i)){continue}
+            if t(ts,i-1u64)!="{"&&t(ts,i-1u64)!=";"&&t(ts,i-1u64)!="}"{continue}
+            let name=t(ts,i)
+            let api=t(ts,i+2u64);let method=t(ts,i+4u64)
+            if !((modern&&api=="KeyMappingHelper"&&method=="registerKeyMapping")||(legacy&&api=="KeyBindingHelper"&&method=="registerKeyBinding"))||t(ts,i+3u64)!="."||t(ts,i+5u64)!="("||t(ts,i+6u64)!="new"{continue}
+            let ty=t(ts,i+7u64)
+            if !(ty=="KeyMapping"&&mapping=="net.minecraft.client.KeyMapping"||ty=="KeyBinding"&&binding=="net.minecraft.client.option.KeyBinding")||t(ts,i+8u64)!="("{continue}
+            let end=ts[i+8u64].pair
+            if t(ts,end+1u64)!=")"||t(ts,end+2u64)!=";"||ts[i+5u64].pair!=end+1u64{continue}
+            let args=split_args(ts,i+9u64,end)
+            if args.len()<3u64||args.len()>4u64{continue}
+            let .Some(q)=literal(ts,args[0]) else{continue}
+            let decl:Option<u64>=.None;let ambiguous=false
+            for j in site.a..site.b{
+                if ts[j].braces!=1u64||t(ts,j)!=ty||t(ts,j+1u64)!=name||t(ts,j+2u64)!=";"{continue}
+                let start=j
+                while start>site.a&&t(ts,start-1u64)!=";"&&t(ts,start-1u64)!="}"&&t(ts,start-1u64)!="{"{start-=1u64}
+                let static_found=false;let private_found=false
+                for k in start..j{if t(ts,k)=="static"{static_found=true};if t(ts,k)=="private"{private_found=true}}
+                if !static_found||!private_found||decl is .Some(_){ambiguous=true;break}
+                decl=.Some(j+1u64)
+            }
+            let .Some(d)=decl else{continue}
+            if ambiguous{continue}
+            for j in site.a..site.b{
+                if j==d||j==i||t(ts,j)!=name{continue}
+                // Any alternate declaration, mutation, or initializer rejects the
+                // closed-world binding. Ordinary reads, calls and class-qualified
+                // reads stay admissible, including listeners.
+                let prior=t(ts,j-1u64);let next=t(ts,j+1u64)
+                if (ident(prior)&&prior!="return")||next=="="||next=="++"||next=="--"||prior=="++"||prior=="--"||next=="->"||((next=="+"||next=="-"||next=="*"||next=="/"||next=="%")&&t(ts,j+2u64)=="="){ambiguous=true;break}
+                // Parenthesized untyped lambda parameters also shadow the field.
+                if next==")"&&t(ts,j+2u64)=="->"{ambiguous=true;break}
+            }
+            if ambiguous||receiver_shadowed(ts,api){continue}
+            for c in class_sites(ts){if c.name==ty||c.name==api{ambiguous=true}}
+            for j in site.a..site.b{
+                if t(ts,j)==ty{
+                    let before=t(ts,j-1u64);let after=t(ts,j+1u64)
+                    if (ident(before)&&!ident(after)&&after!="."&&before!="new")||before=="class"||before=="record"||before=="interface"||before=="enum"{ambiguous=true}
+                }
+            }
+            if ambiguous{continue}
+            let default_key=""
+            for a in args{
+                let key=compact(ts,a.a,a.b)
+                let valid=key.starts_with("GLFW.GLFW_KEY_")&&imp.get_cloned("GLFW")==.Some("org.lwjgl.glfw.GLFW")||
+                    key.starts_with("InputConstants.KEY_")&&imp.get_cloned("InputConstants")==.Some("com.mojang.blaze3d.platform.InputConstants")
+                if valid&&glfw_key_name(key) is .Some(k){default_key=k.clone();break}
+            }
+            // Mutable private static fields are not exported as cross-file aliases.
+            out.push(Key{name:name.clone(),lang:q[1u64..q.len-1u64].clone(),default_key,class:site.name.clone(),pkg:site.pkg.clone(),public_static:false,lazy:false})
+        }
+    }
+    out
+}

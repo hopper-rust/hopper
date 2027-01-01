@@ -1,0 +1,111 @@
+namespace hopper.native_converter
+
+// Native graph augmentation of the existing general converter. The original
+// pure Blood route is still the source of all existing class/config/resource
+// and unrelated hook output. Only a fully proved graph-owned helper group
+// can replace a legacy TODO, with exact hook and source-file correspondence.
+pub fn has_todo(block:converter.Block)->bool{
+    for line in block.lines{if line.trim().starts_with("// TODO (Java):"){return true}}
+    false
+}
+priv fn compatible_blocks(before:Vec<converter.Block>,after:Vec<semantic.HookBlock>)->bool{
+    if before.len()!=after.len(){return false}
+    for i in 0..before.len(){
+        if before[i].file!=after[i].file{return false}
+        if before[i].lines!=after[i].lines&&!has_todo(before[i]){return false}
+    }
+    true
+}
+priv fn helper_block(graph:semantic.SemanticEmit,hook:str,index:u64)->bool{
+    let seen:u64=0
+    for binding in graph.callback_bindings{
+        if binding.hook!=hook{continue}
+        if seen==index{
+            for cb in graph.typed_callbacks{
+                if cb.registration==binding.registration&&cb.hook==hook&&cb.callback_file==binding.callback_file&&cb.helpers.len()!=0{return true}
+            }
+            return false
+        }
+        seen+=1
+    }
+    false
+}
+priv fn project_blocks(blocks:Vec<semantic.HookBlock>)->Vec<converter.Block>{
+    let out:Vec<converter.Block>=[]
+    for block in blocks{out.push(converter.Block{file:block.file.clone(),lines:block.lines.clone()})}
+    out
+}
+priv fn has_owned(graph:semantic.SemanticEmit)->bool{for cb in graph.typed_callbacks{if cb.helpers.len()!=0{return true}};false}
+pub fn augment_owned_graph(legacy:converter.Converted,graph:semantic.SemanticEmit)->converter.Converted{
+    if graph.emitted==0||graph.recognized!=graph.emitted||graph.gaps.len()!=0||legacy.complete||legacy.kept!=0||legacy.warnings.len()!=0||legacy.settings.len()!=0||legacy.resource_fragments.len()!=0||graph.keys.len()!=0||legacy.keys.len()!=0||legacy.key_defaults.keys_cloned().len()!=0||legacy.key_ids.keys_cloned().len()!=0{return legacy.clone()}
+    if graph.hooks.keys_cloned()!=legacy.hooks.keys_cloned()||graph.sunrise.keys_cloned()!=legacy.sunrise.keys_cloned(){return legacy.clone()}
+    if !has_owned(graph){return legacy.clone()}
+    // When introducing new mutable state alongside a graph-owned helper,
+    // require the original source-site Check proof as well as the stricter
+    // typed graph field-ownership proof. No class Ready facts are guessed.
+    if graph.state_variables.len()!=0{
+        let .Some(state)=graph.original_state else{return legacy.clone()}
+        if !state.covered||state.rejected.len()!=0||state.admitted.len()!=graph.state_variables.len(){return legacy.clone()}
+    }
+    // Existing independent converter state may be used by retained code.
+    // Never discard it or replace it with a different declaration.
+    for old in legacy.variables{if !graph.variables.contains(old){return legacy.clone()}}
+    let saw_todo=false
+    for hook in graph.hooks.keys_cloned(){
+        let before=legacy.hooks.get_cloned(hook)??[];let after=graph.hooks.get_cloned(hook)??[]
+        if !compatible_blocks(before,after){return legacy.clone()}
+        for i in 0..before.len(){if before[i].lines!=after[i].lines{if !helper_block(graph,hook,i){return legacy.clone()};saw_todo=true}}
+    }
+    if !saw_todo{return legacy.clone()}
+    for hook in graph.sunrise.keys_cloned(){
+        let before=legacy.sunrise.get_cloned(hook)??[];let after=graph.sunrise.get_cloned(hook)??[]
+        if !compatible_blocks(before,after){return legacy.clone()}
+        for i in 0..before.len(){if before[i].lines!=after[i].lines&&!helper_block(graph,hook,i){return legacy.clone()}}
+    }
+    let out=legacy.clone()
+    for hook in graph.hooks.keys_cloned(){out.hooks.insert(hook.clone(),project_blocks(graph.hooks.get_cloned(hook)??[]))}
+    for hook in graph.sunrise.keys_cloned(){out.sunrise.insert(hook.clone(),project_blocks(graph.sunrise.get_cloned(hook)??[]))}
+    out.variables=graph.variables.clone();out.statements=graph.statements;out.converted=graph.converted
+    out
+}
+pub fn convert_native_request(input:[u8])->Option<converter.Converted> needs {java_ast.ParserC}{
+    let request=converter.request_files(input)?
+    .Some(convert_native_selected(request))
+}
+// The exact same native conversion path for JSON requests and callers that
+// have already validated and selected source files.
+pub fn convert_native_selected(request:converter.ParsedRequest)->converter.Converted needs {java_ast.ParserC}{
+    let pure=if request.event_hooks.len()==0{converter.convert(request.files)}else{converter.convert_with_hooks(request.files,request.event_hooks)}
+    augment_native_selected(pure,request)
+}
+priv fn augment_native_selected(pure:converter.Converted,request:converter.ParsedRequest)->converter.Converted needs {java_ast.ParserC}{
+    let cache=NativeSourceCache{}
+    augment_native_selected_cached(pure,request,mut cache)
+}
+priv fn augment_native_selected_cached(pure:converter.Converted,request:converter.ParsedRequest,mut cache:NativeSourceCache)->converter.Converted needs {java_ast.ParserC}{
+    let legacy=augment_native_classes_cached(pure,request.files,request.event_hooks.len()==0&&request.selected_resources.len()==0,mut cache)
+    legacy.resource_fragments=request.selected_resources.clone()
+    legacy=augment_closed_classes_cached(legacy,request,mut cache)
+    legacy=augment_stateful_classes_cached(legacy,request,mut cache)
+    legacy=augment_nested_stateful_hooks_cached(legacy,request,mut cache)
+    legacy=augment_retained_nested_lists_cached(legacy,request,mut cache)
+    // Explicit custom event mappings and resources stay with the established
+    // route. No source game is guessed when version-qualified input omits it.
+    if request.event_hooks.len()!=0||request.selected_resources.len()!=0||(request.source_loader!=""&&request.source_loader!="Fabric"&&request.source_loader!="fabric"){return legacy}
+    legacy=augment_nested_values_cached(legacy,request,mut cache)
+    legacy=augment_closed_class_hooks_cached(legacy,request,mut cache)
+    legacy=augment_linked_class_hooks_cached(legacy,request,mut cache)
+    legacy=augment_config_persistence_cached(legacy,request,mut cache)
+    legacy=augment_config_alias_hooks_cached(legacy,request,mut cache)
+    legacy=augment_sibling_scopes_cached(legacy,request,mut cache)
+    legacy=augment_owned_arrays_cached(legacy,request,mut cache)
+    let todo=false
+    for hook in legacy.hooks.keys_cloned(){for block in legacy.hooks.get_cloned(hook)??[]{if has_todo(block){todo=true}}}
+    if !todo{return legacy}
+    if ensure_native_graph(mut cache,request.files)&&cache.graph is .Some(source_graph){
+        let graph=semantic.emit_graph_for_game(source_graph,request.source_game)
+        let full=augment_direct_java_graph(augment_owned_graph(legacy,graph),graph)
+        return augment_retained_scalar_classes_cached(augment_client_alias_prefixes(full,graph),request,mut cache)
+    }
+    augment_retained_scalar_classes_cached(legacy,request,mut cache)
+}

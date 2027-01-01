@@ -1,0 +1,137 @@
+namespace java_coverage
+
+@derive(std.Json, Eq)
+pub struct WindowTickCertificate {
+    pub source_game:str
+    pub class_name:str
+    pub class_path:str
+    pub source_path:str
+    pub callback_arity:u64
+    pub event:str
+    pub registration:SourceNode
+    pub body:SourceNode
+    pub field_name:str
+    pub field_id:u64
+    pub field_node:u64
+    pub initial:i64
+    pub low:i64
+    pub high:i64
+    pub reset:i64
+    pub messages:Vec<str>
+    pub next_local_id:u64
+    pub reached_local_id:u64
+    pub fields:Vec<TypedField>
+    pub callback:GeneralCallback
+    pub coverage:CoverageCertificate
+}
+priv fn window_expr(f:java_ast.AstFile,cb:GeneralCallback,s:GeneralStmt)->GeneralExpr fails {CoverageError} {
+    let .Some(e)=s.expr else{fail node_error(f,s.at.node,"Missing exact typed window expression")}
+    if e>=cb.expressions.len(){fail node_error(f,s.at.node,"Invalid typed window expression identity")}
+    cb.expressions[e].clone()
+}
+priv fn window_decimal(f:java_ast.AstFile,e:GeneralExpr)->i64 fails {CoverageError} {
+    let .Some(value)=e.integer else{fail node_error(f,e.at.node,"Window expects direct canonical decimal int32 literal")}
+    if e.op!="int_literal"||e.ty!="i32"||f.nodes[e.at.node].kind!="decimal_integer_literal"||
+        java_ast.node_text(f,e.at.node)!=.Some("$value") {fail node_error(f,e.at.node,"Window literal is not direct canonical decimal int32")}
+    value
+}
+priv fn window_local(f:java_ast.AstFile,cb:GeneralCallback,stmt:GeneralStmt,ty:str)->GeneralLocal fails {CoverageError} {
+    let .Some(id)=stmt.local_id else{fail node_error(f,stmt.at.node,"Missing exact window local declaration")}
+    if stmt.op!="local_decl"||id>=cb.locals.len()||cb.locals[id].ty!=ty||cb.locals[id].statement!=stmt.at||
+        stmt.scope!=0||cb.locals[id].scope!=0 {fail node_error(f,stmt.at.node,"Unexpected window local declaration type or scope")}
+    cb.locals[id].clone()
+}
+priv fn window_compare_bound(f:java_ast.AstFile,cb:GeneralCallback,id:u64,local:u64,op:str)->i64 fails {CoverageError} {
+    let e=cb.expressions[id]
+    if e.op!=op||e.ty!="bool"||e.args.len()!=2{fail node_error(f,e.at.node,"Unexpected ordered window comparison")}
+    let lhs=cb.expressions[e.args[0]]
+    if lhs.op!="local_read"||lhs.ty!="i32"||lhs.local_id!=.Some(local){fail node_error(f,lhs.at.node,"Window comparison must read exact next int32 local")}
+    let val=window_decimal(f,cb.expressions[e.args[1]])?
+    if val<=0||val>2147483647i64{fail node_error(f,e.at.node,"Window bound must be positive int32")}
+    val
+}
+priv fn window_profile(project:java_ast.AstProject,source_game:str)->WindowTickCertificate fails {CoverageError} {
+    let general=general_tick_ast(project,source_game)?
+    let f=project.files[0]
+    if general.fields.len()!=1||general.callbacks.len()!=1{fail source_error(f.path,"Window requires one explicit static int field and one callback")}
+    let field=general.fields[0]
+    if field.initial!=0||!canonical_zero(f,field.initial_node){fail node_error(f,field.node,"Window static field must be explicitly zero initialized")}
+    let cb=general.callbacks[0]
+    if cb.event!="END_CLIENT_TICK"||cb.hook!="client_tick_post"||cb.roots.len()!=4||cb.locals.len()!=2{fail source_error(f.path,"Window requires one end-client-tick guard, two typed locals, and one ordered if/else")}
+    let guard=cb.statements[cb.roots[0]]
+    let g=window_expr(f,cb,guard)?
+    if guard.op!="if"||guard.has_else||guard.body.len()!=1||guard.otherwise.len()!=0||
+        cb.statements[guard.body[0]].op!="return"||g.op!="player_absent"||g.ty!="bool" {
+        fail node_error(f,guard.at.node,"Window must guard player absence before all static field effects")
+    }
+    let .Some(gl)=java_ast.child_by_field(f,g.at.node,"left") else{fail node_error(f,g.at.node,"Missing exact player guard field")}
+    let .Some(gr)=java_ast.child_by_field(f,g.at.node,"right") else{fail node_error(f,g.at.node,"Missing exact player guard null literal")}
+    if f.nodes[gl].kind!="field_access"||f.nodes[gr].kind!="null_literal" {fail node_error(f,g.at.node,"Window requires exact left player field null guard")}
+    let next_stmt=cb.statements[cb.roots[1]]
+    let next=window_local(f,cb,next_stmt,"i32")?
+    if next.name==field.name{fail node_error(f,next.declaration.node,"Window next local must not shadow static field")}
+    let addition=window_expr(f,cb,next_stmt)?
+    if addition.op!="add"||addition.ty!="i32"||addition.args.len()!=2{fail node_error(f,addition.at.node,"Window next local requires exact wrapping int32 addition")}
+    let field_read=cb.expressions[addition.args[0]]
+    if field_read.op!="field_read"||field_read.field_id!=.Some(field.id)||field_read.ty!="i32"||window_decimal(f,cb.expressions[addition.args[1]])?!=1{
+        fail node_error(f,addition.at.node,"Window next initializer must read same static field and add exact literal one")
+    }
+    let reached_stmt=cb.statements[cb.roots[2]]
+    let reached=window_local(f,cb,reached_stmt,"bool")?
+    if reached.name==field.name||reached.id==next.id{fail node_error(f,reached.declaration.node,"Window reached local shadows existing binding")}
+    let comparison=window_expr(f,cb,reached_stmt)?
+    if comparison.op!="and"||comparison.ty!="bool"||comparison.args.len()!=2 {fail node_error(f,comparison.at.node,"Window requires ordered boolean short-circuit AND")}
+    let low=window_compare_bound(f,cb,comparison.args[0],next.id,"ge")?
+    let high=window_compare_bound(f,cb,comparison.args[1],next.id,"le")?
+    if low>high{fail node_error(f,comparison.at.node,"Window lower bound exceeds upper bound")}
+    let cond=cb.statements[cb.roots[3]]
+    let e=window_expr(f,cb,cond)?
+    if cond.op!="if"||!cond.has_else||cond.body.len()<2||cond.body.len()>17||cond.otherwise.len()!=1||
+        e.op!="local_read"||e.ty!="bool"||e.local_id!=.Some(reached.id){
+        fail node_error(f,cond.at.node,"Window requires if exact reached local, 1..16 chats then reset, one else store")
+    }
+    let messages:Vec<str>=[]
+    for i in 0..cond.body.len()-1{
+        let stmt=cb.statements[cond.body[i]]
+        let msg=window_expr(f,cb,stmt)?
+        let .Some(text)=msg.text else{fail node_error(f,stmt.at.node,"Window then branch requires literal chat")}
+        if stmt.op!="chat"||msg.op!="text_literal"||msg.ty!="text"{fail node_error(f,stmt.at.node,"Window then branch contains other effects")}
+        messages.push(text.clone())
+    }
+    let reset=cb.statements[cond.body[cond.body.len()-1]]
+    if reset.op!="field_store"||reset.operator!="="||reset.field_id!=.Some(field.id)||window_decimal(f,window_expr(f,cb,reset)?)?!=0 {
+        fail node_error(f,reset.at.node,"Window then branch must reset same static field to explicit decimal zero")
+    }
+    let otherwise=cb.statements[cond.otherwise[0]]
+    let store_value=window_expr(f,cb,otherwise)?
+    if otherwise.op!="field_store"||otherwise.operator!="="||otherwise.field_id!=.Some(field.id)||store_value.op!="local_read"||store_value.local_id!=.Some(next.id){
+        fail node_error(f,otherwise.at.node,"Window else branch must store exact next int32 local to same static field")
+    }
+    if cb.statements.len()!=messages.len()+7u64||cb.expressions.len()!=messages.len()+14u64||cb.effects.len()!=3||
+       cb.effects[0].field_id!=field.id||cb.effects[0].access!="read"||cb.effects[0].at!=field_read.at||
+       cb.effects[1].field_id!=field.id||cb.effects[1].access!="write"||cb.effects[1].statement!=reset.id||
+       cb.effects[2].field_id!=field.id||cb.effects[2].access!="write"||cb.effects[2].statement!=otherwise.id {
+        fail source_error(f.path,"Unexpected typed statement/expression or static field effect outside exact window sequence")
+    }
+    let c0=EffectGuard{statement:.Some(guard.id),condition:"normal_continuation"}
+    let yes=EffectGuard{statement:.Some(cond.id),condition:"then"}
+    let no=EffectGuard{statement:.Some(cond.id),condition:"else"}
+    if cb.effects[0].guards!=[c0.clone()]||cb.effects[1].guards!=[c0.clone(),yes]||cb.effects[2].guards!=[c0,no]{
+        fail source_error(f.path,"Static field effects are not exactly guarded by player presence and ordered then/else paths")
+    }
+    let coverage=general.coverage.clone()
+    coverage.profile="fabric.local-boolean-window-tick.$source_game.v2"
+    WindowTickCertificate{source_game:source_game.clone(),class_name:general.class_name.clone(),class_path:general.class_path.clone(),
+        source_path:general.source_path.clone(),callback_arity:1,event:cb.event.clone(),registration:cb.registration,body:cb.body,
+        field_name:field.name.clone(),field_id:field.id,field_node:field.node,initial:0,low,high,reset:0,messages,
+        next_local_id:next.id,reached_local_id:reached.id,fields:general.fields.clone(),callback:cb.clone(),coverage}
+}
+pub fn certify_fabric_window_tick_ast(project:java_ast.AstProject,source_game:str)->Result<WindowTickCertificate,CoverageError>{
+    try window_profile(project,source_game)
+}
+pub fn certify_fabric_window_tick(files:[java_ast.SourceFile],source_game:str)->Result<WindowTickCertificate,CoverageError> needs {java_ast.ParserC}{
+    match java_ast.parse_project(files){
+        .Ok(project)=>certify_fabric_window_tick_ast(project,source_game),
+        .Err(err)=>.Err(source_error("",err))
+    }
+}

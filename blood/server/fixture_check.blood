@@ -1,0 +1,102 @@
+namespace hopper.server
+
+@derive(std.Json)
+pub struct FixtureRow {
+    lookup:str,game:Option<str>=.None,project:hopper.modrinth.Project,
+    version:Option<hopper.modrinth.Version>=.None,stopped:bool=false,report:std.json.Value
+}
+
+// Explicit synthetic localhost mode. It never downloads a mod or silently
+// substitutes fixture data for live results.
+pub struct Runtime {
+    fixtures:Option<Vec<FixtureRow>>, cache:Cache, lookups:LookupCache,
+    limiter:hopper.server_data.Limiter, live:bool, live_lookups:Map<str,LiveLookup>
+}
+pub fn Runtime.new(fixtures:Option<Vec<FixtureRow>>,cache:Cache,live:bool=false)->Runtime{
+    Runtime{fixtures:fixtures.clone(),cache:cache.clone(),lookups:LookupCache.new(),limiter:hopper.server_data.Limiter.new(),live,live_lookups:Map.new<str,LiveLookup>()}
+}
+
+
+@derive(std.Json)
+pub struct ErrorJson {error:str}
+pub fn api_error(code:u16,message:str)->http.Response{
+    http.Response.json(code,ErrorJson{error:message.clone()})
+}
+pub fn unavailable_live()->http.Response{
+    api_error(501u16,"Live Modrinth transport is disabled by default. An operator may explicitly enable --live-modrinth, or use the original Hopper server. Offline fixtures require --fixtures.")
+}
+fn too_many()->http.Response{
+    api_error(429u16,"You've checked a lot of new mods in a short time. Wait a few minutes and try again; mods someone already checked still answer right away.")
+}
+fn fixture_answer(body:str,hit:bool)->http.Response{
+    let r=http.Response.text(200u16,body.clone()).with_content_type("application/json")
+    let r=r.with_header("X-Hopper-Cache",if hit{"hit"}else{"miss"})
+    r.with_header("X-Hopper-Fixture","true")
+}
+fn query_text(raw:[u8])->Option<str> {
+    let b=std.bytes.Bytes.new()
+    b.push_bytes(raw)
+    match (try b.to_str()){.Ok(s)=>.Some(s),.Err(_)=>.None}
+}
+pub fn one_query(raw:[u8],key:str)->Option<str>{
+    let .Some(q)=query_text(raw)else{return .None}
+    // The original Axum Form/Query deserializer is lossy: malformed % escapes
+    // stay literal, invalid decoded UTF-8 is replaced, and unknown form keys
+    // do not invalidate the requested value. Only this read-only survey query
+    // uses that behavior; remote mod checks retain strict input validation.
+    // The HTTP parser separately rejects malformed escape syntax before routing.
+    let found:Option<str>=.None
+    for field in std.text.split(q,"&"){
+        if field==""{continue}
+        let (name,value)=match try std.text.split_once(field,"="){
+            .Ok(parts)=>(parts.before.clone(),parts.after.clone()),
+            .Err(_)=>(field.clone(),"")
+        }
+        let decoded_name=""
+        std.enc.push_percent_decode_form_lossy(mut decoded_name,name)
+        if decoded_name!=key{continue}
+        if found is .Some{return .None}
+        let decoded_value=""
+        std.enc.push_percent_decode_form_lossy(mut decoded_value,value)
+        found=.Some(move decoded_value)
+    }
+    found
+}
+
+pub fn Runtime.check(mut rt:Runtime,raw:[u8],now:u64)->http.Response needs{std.sys.Fs}{
+    rt.check_client(raw,now,"local")
+}
+fn Runtime.check_client(mut rt:Runtime,raw:[u8],now:u64,client:str)->http.Response needs{std.sys.Fs}{
+    let .Some(q)=query_text(raw)else{return api_error(400u16,"Say which mod to check, like /api/check?mod=sodium.")}
+    let params=std.url.QueryParams.parse(q)catch{std.Malformed{..}=>{return api_error(400u16,"Say which mod to check, like /api/check?mod=sodium.")}}
+    let mods=params.get_all("mod")
+    let games=params.get_all("game")
+    if mods.len()!=1u64||games.len()>1u64{return api_error(400u16,"Say which mod to check, like /api/check?mod=sodium.")}
+    let .Some(slug)=hopper.modrinth.slug(mods[0])else{return api_error(400u16,"That isn't a Modrinth link or project name.")}
+    let game:Option<str>=if games.len()==1u64 && games[0].trim()!=""{games.get_cloned(0u64)}else{.None}
+    if game is .Some(g){if !hopper.modrinth.game_ok(g){return api_error(422u16,"that isn't a Minecraft version")}}
+    let lookup="${std.text.ascii_lower_str(slug)}|${game??""}"
+    let .Some(rows)=rt.fixtures else {return unavailable_live()}
+    // The trusted requester bucket is supplied by the listener, not request text.
+    let lookup_index=rt.lookups.get(lookup,now)
+    if lookup_index is .None{
+        if !rt.limiter.allow_at(client,now){return too_many()}
+        for i in 0..rows.len(){
+            if std.text.ascii_lower_str(rows[i].lookup)==std.text.ascii_lower_str(slug)&&rows[i].game==game {
+                lookup_index=.Some(i)
+                rt.lookups.put(lookup,i,now)
+                break
+            }
+        }
+    }
+    let .Some(idx)=lookup_index else{return api_error(422u16,"No matching offline fixture. No live request was made.")}
+    let row=rows[idx]
+    let body=row.report.encode()
+    if row.stopped{return fixture_answer(body,true)}
+    let .Some(v)=row.version else{return api_error(422u16,"Offline fixture has no selected version.")}
+    let .Some(key)=report_key(row.project,v)else{return api_error(422u16,"Offline fixture has an invalid cache identity.")}
+    if rt.cache.get(key) is .Some(cached){return fixture_answer(cached,true)}
+    if !rt.limiter.allow_at(client,now){return too_many()}
+    rt.cache.put(key,body)
+    fixture_answer(body,false)
+}

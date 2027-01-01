@@ -1,0 +1,47 @@
+namespace converter
+test "hook numeric wave Java float and double mutable promotion, narrowing and remainder"{
+    let c=expr_tick(r#"float f=16777216.0f; f++; f+=1.0; f-=2.0; f*=1.5f; f/=3.0; f%=5.0f; double d=2.0; d+=f; d--; if(f>=0.0f&&d>0.0)client.player.sendSystemMessage(Component.literal("yes"));"#)
+    let lines=expr_lines(c)
+    assert c.converted==c.statements&&c.converted==12u64
+    assert lines.contains("let mut f = 16777216.0f32;")&&lines.contains("f = f + 1.0f32;")&&lines.contains("as f64")&&lines.contains("as f32")
+    assert lines.contains("let mut d = 2.0;")&&lines.contains("d = d - 1.0f64;")
+}
+test "hook numeric wave dynamic typed counter and bound retest original condition"{
+    let c=state_test("","int n=0;for(int i=0;i<3;i++){i++;n++;}client.player.sendSystemMessage(Component.literal(\"n=\"+n));")
+    let lines=tick_lines(c)
+    assert c.converted==c.statements&&c.converted==6u64
+    assert lines.contains("    let mut i: i32 = 0;")&&lines.contains("    while i < 3 {")
+    assert std.text.join(lines,"\n").split("        i = i32::wrapping_add(i, 1);").len()==3u64
+    let d=state_test("","int limit=3;int n=0;for(int i=0;i<limit;i++){limit--;n++;}client.player.sendSystemMessage(Component.literal(\"n=\"+n));")
+    assert d.converted==d.statements&&d.converted==7u64
+    assert tick_lines(d).contains("    while i < limit {")&&tick_lines(d).contains("        limit = i32::wrapping_sub(limit, 1);")
+}
+test "hook numeric wave finite wrapping for while do and scope"{
+    let range=state_test("","int n=2147483647;for(int i=0;i<3;i++){n++;}client.player.sendSystemMessage(Component.literal(\"n=\"+n));")
+    assert range.converted==5u64&&tick_lines(range).contains("    n = i32::wrapping_add(n, 1);")
+    let w=state_test("","int n=2147483647;while(n>0){n++;}client.player.sendSystemMessage(Component.literal(\"n=\"+n));")
+    assert w.converted==4u64&&tick_lines(w).contains("    n = i32::wrapping_add(n, 1);")
+    let lower=state_test("","int n=-2147483648;while(n<0){n--;}client.player.sendSystemMessage(Component.literal(\"n=\"+n));")
+    assert lower.converted==4u64&&std.text.join(tick_lines(lower),"\n").contains("wrapping_sub(1)")
+    let d=state_test("","int n=2147483647;do{n++;}while(n>0);client.player.sendSystemMessage(Component.literal(\"n=\"+n));")
+    assert d.converted==4u64&&tick_lines(d).contains("    n = i32::wrapping_add(n, 1);")
+    let scope=state_test("","{int n=2147483647;n++;client.player.sendSystemMessage(Component.literal(\"n=\"+n));}")
+    assert scope.converted==3u64&&tick_lines(scope).contains("    n = i32::wrapping_add(n, 1);")
+    let direct=state_test("","int n=2147483646;n+=1;n++;client.player.sendSystemMessage(Component.literal(\"n=\"+n));")
+    assert direct.converted==4u64&&tick_lines(direct).contains("n = i32::wrapping_add(n, 1);")
+}
+test "hook numeric wave budget infinite and unproved controls remain inert"{
+    for code in [
+        "int n=2147483647;do{n++;}while(n<3);",
+        "int n=0;for(int i=0;i<=2147483647;i++){n++;}",
+        "int n=0;for(int i=0;i<1000001;i++){n++;}",
+        "int n=0;for(int i=0;i<3;i++){i--;n++;}",
+        "int limit=3;int n=0;for(int i=0;i<limit;i++){if(i>0)limit++;n++;}",
+        "int n=2;while(n>0){if(n==1)continue;n--;}",
+        "int n=1;while(n>0){n+=unknown();}",
+        "float f=1.0f; f+=unknown(); if(f>0.0f)client.player.sendSystemMessage(Component.literal(\"bad\"));"
+    ]{
+        let c=state_test("",code)
+        assert c.converted==0u64
+    }
+}

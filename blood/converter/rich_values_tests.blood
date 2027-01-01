@@ -1,0 +1,70 @@
+namespace converter
+
+priv fn rich_tick(body:str,extra:str="",fields:str="")->Converted{
+    convert([JavaFile{path:"Main.java",text:"import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; $extra class Main {$fields void init(){ClientTickEvents.END_CLIENT_TICK.register(client->{ $body });}}"}])
+}
+priv fn rich_hud(body:str)->Converted{
+    convert([JavaFile{path:"Main.java",text:"import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback; import net.minecraft.client.Minecraft; import net.minecraft.network.chat.Component; import net.minecraft.ChatFormatting; class Main {void init(){HudRenderCallback.EVENT.register((g,delta)->{ $body });}}"}])
+}
+priv fn rich_lines(c:Converted,hook:str="client_tick_post")->str{
+    let b=c.hooks.get_cloned(hook)??[];let out=""
+    for block in b{for line in block.lines{out.push(line);out.push("\n")}}
+    out
+}
+test "rich fresh Text chains retain style children and typed translation arguments" {
+    let c=rich_tick("client.player.sendSystemMessage(Component.literal(\"a\").withStyle(ChatFormatting.RED,ChatFormatting.BOLD).append(Component.literal(\"b\").withStyle(ChatFormatting.ITALIC))); client.player.sendSystemMessage(Component.translatable(\"demo.title\",Component.literal(\"x\"),\"y\",3,true));")
+    assert c.converted==2u64&&c.statements==2u64
+    let s=rich_lines(c)
+    assert s.contains("t.style.color = Some(\"red\".into())")&&s.contains("t.style.bold = Some(true)")&&s.contains("t.style.italic = Some(true)")
+    assert s.contains(".append(")&&s.contains("Text::translate(\"demo.title\", vec![")&&s.contains("format!(\"{}\", true)")
+}
+test "text locals copy before mutation and retain ownership for reuse" {
+    let c=rich_tick("MutableComponent t=Component.literal(\"a\"); client.player.sendSystemMessage(t.copy().append(\"b\")); client.player.sendSystemMessage(t);")
+    assert c.converted==3u64&&rich_lines(c).contains("t.clone().append(Text::literal(\"b\"))")&&rich_lines(c).contains("Text::literal(\"a\")")
+    let bad=rich_tick("MutableComponent t=Component.literal(\"a\"); t.append(\"b\"); client.player.sendSystemMessage(t);")
+    assert bad.converted==0u64&&rich_lines(bad).contains("// TODO (Java):")
+    let fake=rich_tick("client.player.sendSystemMessage(Component.literal(\"a\"));","import demo.fake.Component;")
+    assert fake.converted==0u64
+}
+test "known logger exact placeholders and dynamic string only" {
+    let imports="import org.slf4j.Logger; import org.slf4j.LoggerFactory;"
+    let fields="private static final Logger LOGGER=LoggerFactory.getLogger(Main.class);"
+    let c=rich_tick("int count=3; LOGGER.info(\"count={}\",count); String label=\"count=\"+count; LOGGER.warn(label);",imports,fields)
+    assert c.converted==4u64&&rich_lines(c).contains("log::info!(\"count={}\", count);")&&rich_lines(c).contains("log::warn!(\"{}\", label);")
+    let bad=rich_tick("LOGGER.info(\"bad {named}\",1);",imports,fields)
+    assert bad.converted==0u64
+    let fake=rich_tick("LOGGER.info(\"hi\");","import fake.Logger;",fields)
+    assert fake.converted==0u64
+}
+test "rich SDK world reads use explicit missing-handle return" {
+    let c=rich_tick("double x=client.player.getX(); float yaw=client.player.getYRot(); long t=client.level.getGameTime(); if(x>0.0&&yaw>0.0f&&t>0L&&client.player.isAlive()){client.player.sendSystemMessage(Component.literal(\"yes\"));}")
+    assert c.converted==c.statements&&c.converted==5u64
+    let s=rich_lines(c)
+    assert s.contains("p.entity().position(host)) else { return; }")&&s.contains("p.entity().rotation(host)) else { return; }")&&s.contains(".and_then(|l| l.game_time(host)) else { return; }")&&s.contains("p.entity().is_alive(host)")
+    let bad=rich_tick("long t=client.level.getUnknownTime(); if(t>0L)client.player.sendSystemMessage(Component.literal(\"yes\"));")
+    assert bad.converted==0u64
+}
+test "known GUI effects and dynamic network text are target-checked" {
+    let c=rich_tick("String s=\"say \"+3; client.getConnection().sendChat(s); if(null==client.currentScreen){client.gui.setScreen(null);} client.gui.setOverlayMessage(Component.literal(\"hello\"),false);")
+    assert c.converted==5u64&&c.statements==5u64
+    let s=rich_lines(c)
+    assert s.contains("host.send_chat(&s)")&&s.contains("host.playing()")&&s.contains("host.close_screen()")&&s.contains("host.show_action_bar")
+    let sun=c.sunrise.get_cloned("client_tick_post")??[]
+    assert sun.len()==1u64&&!std.text.join(sun[0].lines,"\n").contains("host.show_action_bar(")
+    let local=rich_tick("Component msg=Component.literal(\"a\"); client.player.sendOverlayMessage(msg);")
+    assert local.converted==2u64
+    let local_sun=local.sunrise.get_cloned("client_tick_post")??[]
+    assert local_sun.len()==1u64&&local_sun[0].lines[0].starts_with("// TODO (Java):")
+    let bad=rich_tick("client.gui.setOverlayMessage(Component.literal(\"hello\"),true);")
+    assert bad.converted==0u64
+}
+test "rich draw preserves Text style gradient and refuses unknown pose" {
+    let c=rich_hud("g.text(Minecraft.getInstance().font,Component.literal(\"hi\").withStyle(ChatFormatting.RED),4,8,0xFFFFFFFF,true); g.fillGradient(0,1,100,12,0xFF000000,0xFFFFFFFF);")
+    assert c.converted==2u64
+    let s=rich_lines(c,"render_gui_post")
+    assert s.contains("mod_api::GuiDraw::Text")&&s.contains("t.style.color = Some(\"red\".into())")&&s.contains("event.draw.fill_gradient")
+    let sun=c.sunrise.get_cloned("render_gui_post")??[]
+    assert sun.len()==1u64&&std.text.join(sun[0].lines,"\n").contains("event.draw.draw_gui")
+    let bad=rich_hud("g.pose().translate(3,4); g.fill(0,0,12,12,0xFFFFFFFF); g.text(Minecraft.getInstance().font,Component.literal(\"hi\"),4,8,0xFFFFFFFF,true);")
+    assert bad.converted==0u64
+}

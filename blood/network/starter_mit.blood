@@ -1,0 +1,93 @@
+namespace hopper.network
+
+// Original offline starter archive admission, shared with exact linked-source acquisition.
+priv const STARTER_MIT_GRANT:str="Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the \"Software\"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions: The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE."
+priv fn starter_mit(data:[u8])->bool{
+    let .Ok(raw)=try std.text.from_utf8_slice(data) else{return false}
+    let marker="Permission is hereby granted, free of charge"
+    let .Ok(at)=try std.text.find(raw,marker) else{return false}
+    let copyright=false
+    for row in raw[..at].lines(){
+        let line=row.trim()
+        if line==""||line=="MIT License"||line=="The MIT License (MIT)"||line=="MIT"{continue}
+        if !line.starts_with("Copyright"){return false}
+        copyright=true
+    }
+    copyright&&std.text.join(raw[at..].split_whitespace()," ")==STARTER_MIT_GRANT&&!hopper_metadata.license.closed_text(raw)
+}
+priv fn strict_mit_notices_inner(data:[u8],source:bool)->Vec<ResourceEntry> fails {NetworkError,hopper.limits.LimitError,zip.Error}{
+    let budget=hopper.limits.Limits.default();let ar=hopper.limits.open(data,mut budget)?
+    if ar.entries().len()==0u64||ar.entries().len()>4096u64{fail net_error(.Integrity,"Input archive entry budget exceeded")}
+    let root="";let files=Set.new<str>();let dirs=Set.new<str>();let entries=Set.new<str>()
+    let notices:Vec<ResourceEntry>=[];let total=0u64;let licenses=0u64
+    for i in 0u64..ar.entries().len(){
+        let e=ar.entries()[i]
+        let dir=e.path.ends_with("/")
+        let name=if dir{e.path[..e.path.len-1u64].clone()}else{e.path.clone()}
+        if !hopper.network.portable_export_path(name){fail net_error(.Integrity,"Unsafe source or JAR archive member")}
+        let lower=name.ascii_lower_str()
+        if !entries.insert(lower.clone()){fail net_error(.Integrity,"Duplicate or case-colliding archive member")}
+        let parts=name.split("/")
+        if source{
+            if root==""{root=parts[0].clone()}else if root!=parts[0]{fail net_error(.Integrity,"Expected exactly one source repository root")}
+            if !dir&&parts.len()<2u64{fail net_error(.Integrity,"Unrooted source file")}
+        }
+        let host=e.version_made_by>>8u16
+        if host==3u16||host==19u16{
+            let kind=(e.external_attrs>>16u32)&0xf000u32
+            if kind!=0u32&&kind!=if dir{0x4000u32}else{0x8000u32}{fail net_error(.Integrity,"Archive link or special file rejected")}
+        }
+        if dir{
+            if files.contains_str(lower){fail net_error(.Integrity,"File/directory collision")}
+            let _=dirs.insert(lower.clone())
+        }else{
+            if dirs.contains_str(lower){fail net_error(.Integrity,"File/directory collision")}
+            let _=files.insert(lower.clone())
+        }
+        for at in 0u64..lower.len{
+            if lower.byte(at)==47u8{
+                let parent=lower[..at].clone();if files.contains_str(parent){fail net_error(.Integrity,"File/directory collision")};let _=dirs.insert(parent)
+            }
+        }
+        if dir{continue}
+        let leaf=if source&&parts.len()==2u64{parts[1].clone()}else if !source&&parts.len()==1u64{parts[0].clone()}else{continue}
+        let lic=hopper.checker.is_license_file(leaf)
+        let l=leaf.ascii_lower_str()
+        if !lic&&l!="notice"&&!l.starts_with("notice."){continue}
+        let bytes=hopper.limits.extract(ar,i,mut budget,512u64<<10)?
+        total+=bytes.len()
+        if total>2u64<<20{fail net_error(.Integrity,"Archive notice budget exceeded")}
+        if lic{
+            if !starter_mit(bytes){fail net_error(.License,"Root license must be a complete canonical MIT notice")}
+            licenses+=1u64
+        }
+        if source{notices.push(ResourceEntry{path:leaf.clone(),bytes})}
+    }
+    budget.check()?
+    if licenses==0u64{fail net_error(.License,"Missing canonical root MIT license")}
+    notices
+}
+
+pub fn strict_mit_notices(data:[u8],source:bool)->Vec<ResourceEntry> fails {NetworkError}{
+    try{strict_mit_notices_inner(data,source)?}catch{
+        NetworkError{kind,message}=>fail net_error(kind,message),
+        _=>fail net_error(.Integrity,"Cannot validate the bounded MIT starter archive"),
+    }
+}
+
+test "strict linked-source ref cannot normalize outside the verified repository path" {
+    for good in ["main","mc/26.3","v1.0.0+26.3","branch/ä","release#2"]{assert strict_source_ref(good)}
+    for bad in ["","../other","a/../b","a//b","/main","a/","a/.hidden","release.lock","a/@{b","a\x7f","a?b","a\\b","a..b"]{assert !strict_source_ref(bad)}
+}
+
+layer StrictStarterRedirect:Transport {
+    fn send(request:Request)->Response fails {NetworkError}{
+        Response{status:307u16,location:.Some("https://codeload.github.com/elsewhere/different/zip/HEAD")}
+    }
+}
+test "strict linked-source requests reject same-host redirects without fallback" {
+    provide {StrictStarterRedirect}{
+        let .Err(e)=try fetch_exact_repository(Request{purpose:.SourceArchive,url:"https://codeload.github.com/a/b/zip/HEAD",limit:1024u64}) else{assert false;return}
+        assert e.kind is .Integrity && !fallback_eligible(e)
+    }
+}

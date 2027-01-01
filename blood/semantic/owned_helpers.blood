@@ -1,0 +1,147 @@
+namespace semantic
+
+// Direct port of Own::take/start_again and Method::key from pinned own.rs.
+// The budget is global to this emission pass, including repeated expansion
+// of already-built helper IR. A failed over-budget take saturates at zero.
+pub const MAX_OWN_BYTES:u64=1048576
+@derive(std.Json, Eq, Copy)
+pub struct OwnBudget {pub left:u64=1048576}
+@derive(std.Json, Eq, Copy)
+pub struct MethodKey {pub file:u64,pub start:u64}
+pub fn own_take(mut budget:OwnBudget,bytes:u64)->bool{
+    if bytes>budget.left{budget.left=0;return false}
+    budget.left-=bytes;true
+}
+pub fn own_start_again(mut budget:OwnBudget){budget.left=MAX_OWN_BYTES}
+pub fn method_key(g:SemanticGraph,id:u64)->Option<MethodKey>{
+    if id>=g.methods.len(){return .None}
+    let body=g.methods[id].body?
+    .Some(MethodKey{file:body.file,start:ast_start(g.files,body)})
+}
+@derive(std.Json, std.Eq)
+pub struct TypedParam {pub binding_id:u64,pub name:str,pub ty:str,pub declaration:Ref}
+@derive(std.Json, std.Eq)
+pub struct TypedMethod {
+    pub method_id:u64,pub key:MethodKey,pub owner:str,pub name:str,pub declaration:Ref,pub body:Ref,
+    pub params:Vec<TypedParam>,pub return_ty:str,pub roots:Vec<u64>,pub locals:Vec<TypedLocal>,pub expanded_bytes:u64
+}
+priv fn primitive_ty(t:TypeInfo)->Option<str>{
+    if !t.primitive||t.dimensions!=0{return .None}
+    if t.canonical=="int"{return .Some("i32")}
+    if t.canonical=="boolean"{return .Some("bool")}
+    .None
+}
+priv fn helper_at(ir:TypedCallback,id:u64)->Option<TypedMethod>{
+    for method in ir.helpers{if method.method_id==id{return .Some(method.clone())}}
+    .None
+}
+priv fn pure_owner(g:SemanticGraph,m:MethodInfo,installer:Option<u64>)->bool{
+    let owner=g.classes[m.owner]
+    if owner.kind!="class_declaration"||owner.parent is .Some(_)||owner.superclass!=""{return false}
+    if installer==.Some(m.owner){return true}
+    // Calling an external supplied class is not allowed to erase lazy class
+    // initialization. This subset has no fields, initializers, inheritance
+    // or interface initialization. Method bodies are separately proved pure.
+    if owner.interfaces.len()!=0||owner.fields.len()!=0{return false}
+    for node in ast_named(g.files,owner.body){if ast_kind(g.files,node)=="static_initializer"{return false}}
+    true
+}
+priv fn helper_returns(ir:TypedCallback,ids:Vec<u64>,depth:u64)->bool{
+    if depth>=32||ids.len()==0{return false}
+    let terminal=false
+    for id in ids{
+        if id>=ir.statements.len()||terminal{return false}
+        let s=ir.statements[id]
+        if s.op=="return_value"{terminal=true}
+        else if s.op=="block"{terminal=helper_returns(ir,s.body,depth+1)}
+        else if s.op=="if"&&s.otherwise.len()!=0{terminal=helper_returns(ir,s.body,depth+1)&&helper_returns(ir,s.otherwise,depth+1)}
+    }
+    terminal
+}
+priv fn ensure_helper(g:SemanticGraph,id:u64,mut c:TypedContext,depth:u64)->Option<TypedMethod>{
+    if depth>=32||c.helper_stack.len()>=16{return .None}
+    let key=method_key(g,id)?
+    if c.helper_stack.contains(key){return .None}
+    if helper_at(c.ir,id) is .Some(previous){
+        if !own_take(mut c.budget,previous.expanded_bytes){return .None}
+        return .Some(previous.clone())
+    }
+    if c.ir.helpers.len()>=64{return .None}
+    let m=g.methods[id]
+    let body=m.body?
+    if !m.signature_ok||!one_of(m.modifiers,"static")||one_of(m.modifiers,"synchronized")||one_of(m.modifiers,"native")||m.annotations.len()!=0||ast_field(g.files,m.at,"type_parameters") is .Some(_)||!pure_owner(g,m,c.installer_owner){return .None}
+    let ret=primitive_ty(m.return_type)?
+    if m.params.len()>32{return .None}
+    let before=c.budget.left
+    if !own_take(mut c.budget,ast_end(g.files,body)-ast_start(g.files,body)){return .None}
+    let params:Vec<TypedParam>=[];let bind_ids:Vec<u64>=[]
+    for param in m.params{
+        if param.vararg{return .None}
+        let ty=primitive_ty(param.ty)?
+        let binding=visible_binding(g,body,param.name)?
+        let graph_binding=g.bindings[binding]
+        if graph_binding.owner_method!=id||graph_binding.at!=param.at||graph_binding.kind!="parameter"{return .None}
+        bind_ids.push(binding)
+        params.push(TypedParam{binding_id:binding,name:param.name.clone(),ty,declaration:param.at})
+    }
+    let previous_locals=c.locals.clone()
+    let previous_ret=c.return_ty.clone()
+    let previous_pure=c.pure_helper
+    c.locals=bind_ids
+    c.return_ty=ret.clone()
+    c.pure_helper=true
+    c.helper_stack.push(key)
+    let result=typed_block(g,body,mut c,depth+1)
+    c.locals=previous_locals;c.return_ty=previous_ret;c.pure_helper=previous_pure
+    let _=c.helper_stack.try_pop()
+    let roots=result?
+    if !helper_returns(c.ir,roots,0){return .None}
+    let locals:Vec<TypedLocal>=[]
+    for local in c.ir.locals{if local.owner_method==id{locals.push(local.clone())}}
+    let method=TypedMethod{method_id:id,key,owner:g.classes[m.owner].qualified.clone(),name:m.name.clone(),declaration:m.at,body,params,return_ty:ret,roots,locals,expanded_bytes:before-c.budget.left}
+    c.ir.helpers.push(method.clone())
+    .Some(method)
+}
+priv fn typed_owned_call(g:SemanticGraph,r:Ref,mut c:TypedContext,depth:u64)->Option<u64>{
+    if depth>=32||ast_kind(g.files,r)!="method_invocation"{return .None}
+    let resolved=resolve_call(g,r)
+    let id=resolved.method?
+    if resolved.proof!="static method"||!one_of(["class","static context","implicit this"],resolved.receiver_kind){return .None}
+    let m=g.methods[id]
+    let args=args_of(g,r)
+    if args.len()!=m.params.len(){return .None}
+    let values:Vec<u64>=[]
+    for i in 0..args.len(){
+        let value=typed_expr(g,args[i],mut c,depth+1)?
+        let ty=primitive_ty(m.params[i].ty)?
+        if c.ir.expressions[value].ty!=ty{return .None}
+        values.push(value)
+    }
+    let helper=ensure_helper(g,id,mut c,depth+1)?
+    expr_add(mut c,TypedExpr{at:r,ty:helper.return_ty.clone(),op:"call",method_id:.Some(id),args:values})
+}
+priv fn call_rust(ir:TypedCallback,states:Vec<StateVariable>,id:u64,depth:u64)->Option<str>{
+    if depth>=32{return .None}
+    let expr=ir.expressions[id]
+    let helper=helper_at(ir,expr.method_id?)?
+    if helper.params.len()!=expr.args.len(){return .None}
+    // Java evaluates all arguments, left to right, before entering a method.
+    // Unique call/argument temporaries and graph binding IDs avoid capture,
+    // even for a nested call to the same static method.
+    let code="{ "
+    for i in 0..expr.args.len(){
+        let value=expr_rust(ir,states,expr.args[i],depth+1)?
+        let p=helper.params[i]
+        code.push("let __hopper_arg_${id}_$i: ${p.ty} = $value; ")
+    }
+    let label="__hopper_call_$id"
+    code.push("'$label: { ")
+    for i in 0..helper.params.len(){
+        let p=helper.params[i]
+        code.push("let mut local_${p.binding_id}: ${p.ty} = __hopper_arg_${id}_$i; ")
+    }
+    let body=block_rust_label(ir,states,helper.roots,depth+1,label)?
+    if !body.leaves{return .None}
+    for line in body.lines{code.push(line.trim().clone());code.push(" ")}
+    code.push("} }");.Some(code)
+}

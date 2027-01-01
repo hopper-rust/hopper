@@ -1,0 +1,59 @@
+{
+  "actual_original_rust_cli": true,
+  "proper_static_imports": [
+    "import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal;",
+    "import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.argument;",
+    "import com.mojang.brigadier.arguments.StringArgumentType;",
+    "import com.mojang.brigadier.arguments.IntegerArgumentType;"
+  ],
+  "converted": 6,
+  "statements": 7,
+  "order": [
+    "// /home list",
+    "// /home <name:word>",
+    "// /home <n:integer>"
+  ],
+  "original": {
+    "classes": [],
+    "converted": 6,
+    "hooks": {
+      "command": [
+        {
+          "file": "Test.java",
+          "lines": [
+            "// /home list",
+            "if let [\"home\", \"list\"] = event.command.split_whitespace().collect::<Vec<_>>()[..] {",
+            "    return Flow::Cancel;",
+            "}",
+            "// /home <name:word>",
+            "if let [\"home\", _name] = event.command.split_whitespace().collect::<Vec<_>>()[..] {",
+            "    return Flow::Cancel;",
+            "}",
+            "// /home <n:integer>",
+            "if let [\"home\", n] = event.command.split_whitespace().collect::<Vec<_>>()[..] {",
+            "    if let Ok(_n) = n.parse::<i64>() {",
+            "        // TODO (Java): only for a n that is IntegerArgumentType.integer(1, 9)",
+            "        return Flow::Cancel;",
+            "    }",
+            "}"
+          ]
+        }
+      ],
+      "register_client_commands": [
+        {
+          "file": "Test.java",
+          "lines": [
+            "event.commands.push(Command::new(\"home <name:word>\"));",
+            "event.commands.push(Command::new(\"home <n:integer>\"));",
+            "event.commands.push(Command::new(\"home list\"));"
+          ]
+        }
+      ]
+    },
+    "kept": 0,
+    "key_defaults": {},
+    "statements": 7
+  },
+  "valid_counterpart": "import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal;\nimport static net.fabricmc.fabric.api.client.command.v2.ClientCommands.argument;\nimport com.mojang.brigadier.arguments.StringArgumentType;\nimport com.mojang.brigadier.arguments.IntegerArgumentType;\n\nimport net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;\nclass A {\n    void init() {\n        ClientCommandRegistrationCallback.EVENT.register((dispatcher, access) -> dispatcher.register(literal(\"home\")\n            .then(argument(\"name\", StringArgumentType.word()).executes(context -> { return 1; }))\n            .then(argument(\"n\", IntegerArgumentType.integer(1, 9)).executes(context -> { return 1; }))\n            .then(literal(\"list\").executes(context -> { return 1; }))));\n    }\n}",
+  "raw_fixture_unqualified_imports_missing": true
+}

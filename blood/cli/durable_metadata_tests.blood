@@ -1,0 +1,27 @@
+namespace hopper.cli
+
+priv fn padded_metadata_job(license:str,pad:u64)->str{
+    let padding="x".repeat(pad)
+    "{\"slug\":\"demo\",\"project\":{\"slug\":\"demo\",\"title\":\"Demo\",\"project_type\":\"mod\",\"license\":{\"id\":${std.json.encode(license)}},\"loaders\":[\"fabric\"],\"game_versions\":[\"26.3\"],\"unused\":${std.json.encode(padding)}},\"versions\":null,\"all\":false,\"report\":\"demo.json\"}"
+}
+test "durable bounded metadata keeps resolved replies and stops beyond old inline boundary" {
+    let ready=padded_metadata_job("MIT",5000u64)
+    assert !worker_inline_bounded(ready)&&worker_bounded(ready,DURABLE_META_BYTES,DURABLE_META_DEPTH)
+    let .Some((_,r))=durable_parse(ready) else{assert false;return}
+    assert r is .Reply("{\"needs\":\"newest\"}")
+    // The Ready admission contract has not become a metadata-only child.
+    assert durable_admission(ready) is .None
+    let closed=padded_metadata_job("ARR",5000u64)
+    let .Some((_,stop))=durable_parse(closed) else{assert false;return}
+    assert stop is .Stopped(report)&&report.verdict=="cant_port"
+    assert durable_admission(closed) is .None
+}
+test "durable metadata parse never widens parent bounds or malformed input" {
+    assert durable_parse(padded_metadata_job("MIT",65536u64)) is .None
+    assert durable_parse("not JSON") is .None
+    let left="[".repeat(30u64);let right="]".repeat(30u64)
+    let injected="\"x\":${left}0${right},\"unused\":"
+    assert durable_parse(padded_metadata_job("MIT",5000u64).replace("\"unused\":",injected)) is .None
+    let .Some((_,r))=durable_parse(padded_metadata_job("MIT",32u64)) else{assert false;return}
+    assert r is .Reply
+}

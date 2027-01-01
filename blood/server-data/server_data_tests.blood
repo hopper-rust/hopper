@@ -1,0 +1,96 @@
+namespace hopper.server_data
+
+pub const MD: str = "# Roadmap\n\nIntro with a [link](https://x.y) and `<code>`.\n\n## Done\n\n- **Library:** 230 *mappings*.\n- Checker.\n\n## Next\n\nIn this order.\n\n### 1. NeoForge mods\n\nWhy.\n\n- [x] read jars,\n- [X] pick files,\n- [ ] convert.\n\n### 2. Sunrise as a second target\n\nLater.\n\n## Not planned\n\n- <script>alert(1)</script>\n"
+
+test "roadmap sections steps and boxes" {
+    let roadmap = parse_roadmap(MD)
+    assert roadmap.intro.len() == 1u64
+    assert roadmap.sections.len() == 3u64
+    assert roadmap.sections[0].id == "done"
+    assert roadmap.sections[1].id == "next"
+    assert roadmap.sections[2].id == "not-planned"
+    assert item_count(roadmap.sections[0]) == 2u64
+    let next = roadmap.sections[1]
+    assert next.steps[0].title == "NeoForge mods"
+    assert next.steps[0].id == "neoforge-mods"
+    assert progress(next.steps[0]) == (2u64,3u64)
+    assert progress(next.steps[1]) == (0u64,0u64)
+}
+test "roadmap safe inline and Unicode" {
+    assert inline("**Library:** 230 *mappings*.") == "<strong>Library:</strong> 230 <em>mappings</em>."
+    assert inline("a `<b>` c") == "a <code>&lt;b&gt;</code> c"
+    assert inline("[Discord](https://d.gg/x)") == "<a href=\"https://d.gg/x\">Discord</a>"
+    assert inline("[bad](javascript:alert(1))") == "[bad](javascript:alert(1))"
+    assert inline("**open") == "<strong>open</strong>"
+    assert inline("É 😀 <") == "É 😀 &lt;"
+    assert slug("É_all ! The time-") == "all-the-time"
+    let page = render(MD)
+    assert !page.body.contains("<script>") && page.body.contains("&lt;script&gt;")
+    assert page.now.contains("NeoForge mods") && page.now.contains("2 of 3 done")
+    assert page.body.contains("rm-s-now") && page.body.contains("rm-s-later")
+    assert page.menu.contains("href=\"#not-planned\"")
+    assert page.intro.contains("<a href=\"https://x.y\">link</a>") && !page.body.contains("Intro")
+    assert !page.fill("<!--RM-INTRO-->|<!--RM-MENU-->|<!--RM-NOW-->|<!--RM-BODY-->").contains("<!--RM-")
+}
+test "limiter exact boundary visitor isolation and denied work" {
+    let l = Limiter.new()
+    for _ in 0..PER_WINDOW { assert l.allow_at("a",0u64) }
+    assert !l.allow_at("a",0u64)
+    assert !l.allow_at("a",WINDOW_NS - 1u64)
+    assert l.allow_at("b",0u64)
+    assert l.allow_at("a",WINDOW_NS)
+    assert client(.None) == "local"
+    assert client(.Some("   ")) == "local"
+    assert client(.Some(" 203.0.113.7 ")) == "203.0.113.7"
+}
+test "limiter prunes idle visitors only after threshold" {
+    let l = Limiter.new()
+    for n in 0..10001u64 { assert l.allow_at("${n}",0u64) }
+    assert l.clients() == 10001u64
+    assert l.allow_at("new",WINDOW_NS)
+    assert l.clients() == 1u64
+}
+const MINI: str = "{\"date\":\"today\",\"mods\":[{\"slug\":\"exact\",\"title\":\"Exact\",\"downloads\":5,\"verdict\":\"partial\",\"loader\":\"fabric\",\"unknown\":1},{\"slug\":\"other\",\"title\":\"Exact Mod\",\"downloads\":100,\"verdict\":\"easy\",\"unknown\":0,\"missing\":0,\"unknown_mixins\":0},{\"slug\":\"last\",\"title\":\"Other Exact\",\"downloads\":200,\"verdict\":\"partial\",\"loader\":null,\"unknown\":0,\"unknown_mixins\":2,\"classes\":4,\"needs\":[\"b\"],\"uses\":[\"c.d\"]}],\"verdicts\":{\"partial\":2},\"unknown_members\":[[\"known\",9],[\"unknown\",8]],\"unknown_mixins\":[[\"known-mixin\",7],[\"unknown-mixin\",6]],\"missing_apis\":[[\"kept\",5],[\"resolved\",4]]}"
+test "survey search rank order exact prefix downloads" {
+    let f = Finder.load(MINI)
+    let r = f.find(" EXACT ")
+    assert r.total == 3u64
+    assert r.mods[0].slug == "exact"
+    assert r.mods[1].slug == "other"
+    assert r.mods[2].slug == "last"
+    assert f.find("Mod EXact").total == 1u64
+    assert f.find(" ").total == 0u64
+    assert f.find("missing").total == 0u64
+    assert f.find("é").total == 0u64
+    assert f.find("😀").total == 0u64
+    assert Finder.load("!").find("x").total == 0u64
+}
+test "survey page filters and stable partial ranks" {
+    let k = Known.new(KnownInput { members: ["known"], mixins: ["known-mixin"], missing_ids: ["kept"] })
+    let p = std.json.decode<SurveyPage>(page_data(MINI,k))?
+    assert p.partial.len() == 2u64 && p.partial[0].slug == "exact"
+    assert p.members == [("unknown",8u32)]
+    assert p.mixins == [("unknown-mixin",6u32)]
+    assert p.missing == [("kept",5u32)]
+    let result = std.json.Value.parse(page_data(MINI,k))?
+    let easy = result.get("easy")?.at(0u64)?
+    assert (try easy.get("unknown_mixins")) is .Err
+    assert easy.get("loader")?.is_null()
+    assert page_data("!",k) == "{}"
+}
+test "bounded survey ranks match stable full ordering across caps and ties" {
+    for cap in [0u64,1u64,20u64,300u64,5001u64]{
+        let full:Vec<Ranked>=[]
+        let bounded:std.BinaryHeap<Ranked>=std.BinaryHeap.with_capacity(cap)
+        for i in 0..5000u64{
+            let r=Ranked{rank:(i*11u64)%3u64,downloads_desc:(i*31u64)%19u64,index:i}
+            full.push(r)
+            keep_rank(mut bounded,cap,r)
+            assert bounded.len()<=cap
+        }
+        full.sort()
+        let best=std.BinaryHeap.into_sorted_vec(move bounded)
+        assert best.len()==std.num.min(cap,full.len())
+        for j in 0..best.len(){assert best[j]==full[j]}
+    }
+}

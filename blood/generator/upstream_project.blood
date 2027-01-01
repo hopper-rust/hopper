@@ -1,0 +1,33 @@
+namespace generator
+
+pub layer NativeUpstreamConversion:projectgen.SourceConversion needs {java_ast.ParserC} {
+    fn convert(files:Vec<converter.JavaFile>,hooks:Vec<converter.EventHook>,source_game:str,loader:str)->converter.Converted{
+        // This request still contains caller-supplied source, not a certified
+        // source attribution, bytecode match, or SDK compile receipt.
+        hopper.native_converter.convert_verified_port_sources(files,hooks,source_game,loader)
+    }
+}
+
+pub fn run_upstream_project(library_root:str,data_root:str,request:str,original:str,output:str) needs {std.sys.Fs,std.sys.Stdio,std.tasks.Tasks,projectgen.SourceConversion} fails {Invalid,std.sys.IoError,std.Malformed,zip.Error}{
+    // Drop decoded request bytes, mapping catalogue/library and original JAR
+    // before allocating the ZIP compression scratch and output buffer.
+    let p={
+        let source={
+            let q=std.sys.Fs.read_regular_bounded_nofollow(request,16u64<<20)?
+            std.json.decode<projectgen.UpstreamSource>(std.bytes.Bytes.into_str(move q)?) catch{_=>fail Invalid{message:"Malformed original source-project request"}}
+        }
+        let .Some(target)=hopper.checker.parse_target(source.target) else{fail Invalid{message:"Unknown upstream target"}}
+        let cat=hopper.checker.upstream_catalog(data_root,target) catch{_=>fail Invalid{message:"Cannot load pinned upstream build catalogue"}}
+        let .Some(i)=cat.find(source.build) else{fail Invalid{message:"Unknown pinned upstream target build"}}
+        let lib=hopper.checker.load_library_parallel(library_root) catch{_=>fail Invalid{message:"Cannot load original mapping library"}}
+        let jar=std.sys.Fs.read_regular_bounded_nofollow(original,200u64<<20)?
+        projectgen.generate_upstream_project_with_converter(lib,cat,i,source,jar.view_of()) catch{
+            projectgen.Invalid {message}=>fail Invalid{message:message.clone()},
+            hopper.checker.ScanError {message}=>fail Invalid{message:message.clone()},
+            _=>fail Invalid{message:"Original source project cannot be generated from the supplied inputs"}
+        }
+    }
+    let packed=projectgen.upstream_project_zip_owned(move p) catch{projectgen.Invalid{message}=>fail Invalid{message:message.clone()},_=>fail Invalid{message:"Cannot pack original source project"}}
+    save_new(output,packed)?
+    std.sys.Stdio.write_out("Wrote incomplete original-Hopper Rust source starter ZIP. No SDK compile, install or gameplay test. Any external JAR hash was supplied, not independently attested by this rendering route.\n")?
+}

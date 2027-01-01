@@ -1,0 +1,32 @@
+use hopper_core::{builds::{self,Target},library::{Library,Entry}};
+use serde_json::{Value,json};
+use std::{collections::BTreeSet,path::Path};
+
+fn on(e:&Entry,t:Target)->Value {
+ let o=e.on(t);
+ json!({"hook":o.hook,"host":o.host,"shown":o.shown,"notes":o.notes,"status":o.status})
+}
+fn entry(e:&Entry)->Value {
+ let mut info=serde_json::to_value(&e.info).unwrap();info["minor"]=json!(e.info.minor);
+ json!({"id":e.id,"from":e.from,"to":e.to,"info":info,"sunrise":e.sunrise,"horizon_on":on(e,Target::Horizon),"sunrise_on":on(e,Target::Sunrise)})
+}
+fn ids(rows:Vec<&Entry>)->Vec<&str>{rows.into_iter().map(|e|e.id.as_str()).collect()}
+fn catalog(t:Target)->Vec<Value>{
+ builds::all(t).iter().map(|b|{
+ let mut lacks=b.lacks.clone();lacks.sort();
+ json!({"commit":b.commit,"date":b.date,"game":b.game,"mixins":b.mixins,"lacks":lacks,"was":b.was,"label":b.label()})
+ }).collect()
+}
+fn main(){
+ let input=std::env::args().nth(1).unwrap();
+ let lib=Library::load(Path::new(&input)).unwrap();
+ let keys:BTreeSet<String>=lib.entries.iter().flat_map(|e|e.keys().map(|(c,m)|match m{Some(m)=>format!("{c}#{m}"),None=>c.to_string()}).chain(std::iter::once(e.from.class.clone()))).collect();
+ let queries=keys.iter().map(|key|{
+ let (c,m)=key.split_once('#').map_or((key.as_str(),None),|(c,m)|(c,Some(m)));
+ json!({"class":c,"member":m,"calls":ids(lib.find(c,m)),"mixin_horizon":ids(lib.find_mixin(c,m,Target::Horizon)),"mixin_sunrise":ids(lib.find_mixin(c,m,Target::Sunrise))})
+ }).collect::<Vec<_>>();
+ let symbols:BTreeSet<&str>=Target::ALL.into_iter().flat_map(|t|builds::all(t).iter().flat_map(|b|b.lacks.iter().map(String::as_str))).collect();
+ let availability=symbols.iter().map(|s|json!({"symbol":s,"oldest_horizon":builds::oldest_with(Target::Horizon,[*s]).commit,"oldest_sunrise":builds::oldest_with(Target::Sunrise,[*s]).commit})).collect::<Vec<_>>();
+ let report=json!({"entries":lib.entries.iter().map(entry).collect::<Vec<_>>(),"known_classes":lib.known_classes(),"keys":queries,"horizon_builds":catalog(Target::Horizon),"sunrise_builds":catalog(Target::Sunrise),"availability":availability});
+ println!("{}",serde_json::to_string(&report).unwrap());
+}

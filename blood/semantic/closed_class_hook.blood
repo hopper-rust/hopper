@@ -1,0 +1,142 @@
+namespace semantic
+
+// Closed primitive static utilities have no stale/class-instance storage. A
+// source-keyed method ID must be admitted by the actual AST class writer; the
+// hook writer receives the exact path and signature, not a replaced marker.
+pub struct ClosedClassStep {pub before:Vec<str>,pub after:Vec<str>,pub statements:u64}
+pub struct ClosedClassHook {pub file:str,pub hook:str,pub steps:Vec<ClosedClassStep>,pub emission:java_ast.EnumClassEmission,pub class_file:str}
+
+priv fn closed_scalar(ty:TypeInfo)->bool{
+    ty.class_id is .None&&ty.dimensions==0&&ty.primitive&&(ty.canonical=="int"||ty.canonical=="boolean")
+}
+priv fn closed_type_name(s:str)->bool{s=="int"||s=="boolean"}
+priv fn closed_methods(g:SemanticGraph,class:ClassInfo)->Option<(java_ast.CWClass,java_ast.EnumClassEmission)>{
+    if class.kind!="class_declaration"||class.mixin||class.open||class.interface_||class.fields.len()!=0||class.methods.len()==0||class.methods.len()>32||class.superclass!=""||class.interfaces.len()!=0||class.annotations.len()!=0{return .None}
+    if class.parent is .Some(_)&&!class.modifiers.contains("static"){return .None}
+    let file=g.files[class.at.file]
+    for body in ast_named(g.files,class.body){
+        if ast_kind(g.files,body)!="method_declaration"&&ast_kind(g.files,body)!="line_comment"&&ast_kind(g.files,body)!="block_comment"{return .None}
+    }
+    let .Ok(info)=java_ast.cw_member_info(file,class.at.node,class.name) else{return .None}
+    if info.fields.len()!=0||info.methods.len()!=class.methods.len(){return .None}
+    let emitted:Vec<str>=[]
+    let statements=0u64
+    let names=Set.new<str>()
+    let works=false
+    for method in info.methods{
+        if !method.static_||method.constructor||method.changes{return .None}
+        let found:Option<MethodInfo>=.None
+        for id in class.methods{if g.methods[id].at.node==method.node{found=.Some(g.methods[id].clone());break}}
+        let m=found?
+        if !m.signature_ok||m.annotations.len()!=0||!closed_scalar(m.return_type)||m.modifiers.contains("synchronized")||m.modifiers.contains("native"){return .None}
+        for p in m.params{if !closed_scalar(p.ty)||p.vararg{return .None}}
+        let body=m.body?
+        for n in java_ast.class_all_nodes(file,body.node){
+            let r=Ref{file:class.at.file,node:n}
+            let kind=ast_kind(g.files,r)
+            // The class emitter has no shadowable host/external binding here.
+            // All nested utility calls must resolve inside the same class.
+            if kind=="method_invocation"{
+                let call=resolve_call(g,r)
+                let mid=call.method?
+                if g.methods[mid].owner!=class.id||call.proof!="static method"{return .None}
+            }
+            if kind=="field_access"||kind=="object_creation_expression"||kind=="array_creation_expression"||kind=="lambda_expression"||kind=="method_reference"||kind=="throw_statement"||kind=="synchronized_statement"{return .None}
+            if kind=="local_variable_declaration"&&!closed_type_name(named(g,r,"type")){return .None}
+        }
+        let .Ok(code)=java_ast.cw_method(file,method.node,info,method) else{return .None}
+        if names.contains(code.name){return .None}
+        names.insert(code.name.clone());emitted.push(java_ast.cw_indent(code.code));statements+=code.statements;works=works||code.works
+    }
+    if !works{return .None}
+    let module=java_ast.cw_module_name(file.path)?
+    let class_name=java_ast.cw_closed_class_name(class.name)?
+    // Fully qualified code is constructed once from known class/name identity.
+    if class_name=="Math"||class_name=="Objects"{return .None}
+    let code="#[derive(Debug, Clone)]\npub struct $class_name {}\n\nimpl $class_name {\n${std.text.join(emitted,"\n\n")}\n}\n"
+    if code.len()>=java_ast.ORIGINAL_MAX_CODE{return .None}
+    .Some((info,java_ast.EnumClassEmission{file:class.at.file,class_node:class.at.node,class_name,module,code,methods:info.methods.len(),statements}))
+}
+
+priv fn closed_signature(info:java_ast.CWClass,node:u64)->Option<java_ast.CWSignature>{
+    for m in info.methods{if m.node==node{return .Some(m.clone())}}
+    .None
+}
+priv fn closed_step(g:SemanticGraph,r:Ref,mut w:java_ast.CWContext)->Option<ClosedClassStep>{
+    if !java_ast.cw_can_be_typed(g.files[r.file],r.node){return .None}
+    let source=ast_text(g.files,r)
+    let before:Vec<str>=[]
+    for line in source.lines(){if line.trim()!=""{before.push("// TODO (Java): ${line.trim()}")}}
+    if before.len()==0{return .None}
+    let lines:Vec<str>=[]
+    if java_ast.cw_statement(g.files[r.file],r.node,mut w,mut lines) is .Err(_){return .None}
+    if lines.len()==0{return .None}
+    let count=0u64
+    for n in java_ast.class_all_nodes(g.files[r.file],r.node){
+        let k=g.files[r.file].nodes[n].kind
+        if k.ends_with("_statement")||k=="local_variable_declaration"{count+=1}
+    }
+    if count==0{return .None}
+    .Some(ClosedClassStep{before,after:lines,statements:count})
+}
+
+priv fn closed_proof(g:SemanticGraph,route:Route,class:ClassInfo,info:java_ast.CWClass,emission:java_ast.EnumClassEmission)->Option<ClosedClassHook>{
+    if ast_kind(g.files,route.listener)!="lambda_expression"{return .None}
+    let cb=lambda_listener(g,route)?
+    if ast_kind(g.files,cb.body)!="block"{return .None}
+    let rf=g.files[cb.body.file]
+    let bindings:Vec<java_ast.CWBoundCall>=[]
+    let ids=Set.new<u64>()
+    let host_item=std.u64.MAX
+    // Restrict the hook to scalar locals/control flow and static calls. The
+    // complete source graph still identifies every receiver and exact method.
+    for i in java_ast.class_all_nodes(rf,cb.body.node){
+        let r=Ref{file:cb.body.file,node:i}
+        let k=ast_kind(g.files,r)
+        if k=="local_variable_declaration"&&!closed_type_name(named(g,r,"type")){return .None}
+        if k=="field_access"||k=="object_creation_expression"||k=="array_creation_expression"||k=="lambda_expression"||k=="method_reference"||k=="array_access"||k=="throw_statement"||k=="synchronized_statement"||k=="try_statement"||k=="switch_expression"||k=="switch_statement"||k=="for_statement"||k=="enhanced_for_statement"||k=="while_statement"||k=="do_statement"||k=="break_statement"||k=="continue_statement"||k=="null_literal"{return .None}
+        if k!="method_invocation"{continue}
+        let owner=object_of(g,r)?
+        if named(g,r,"name")=="isPaused"&&args_of(g,r).len()==0&&value_of(g,owner,cb.env,0u64) is .Some(v)&&v.kind=="client"{
+            let method=java_ast.CWSignature{java:"isPaused",rust:"is_paused",node:i,static_:true,constructor:false,params:[],gives:.Some(java_ast.cw_bool())}
+            bindings.push(java_ast.CWBoundCall{node:i,path:"host.is_paused",method,item:host_item})
+            continue
+        }
+        let call=resolve_call(g,r)
+        let id=call.method?
+        let m=g.methods[id]
+        if m.owner!=class.id||call.proof!="static method"||call.receiver_kind!="class"{return .None}
+        let signature=closed_signature(info,m.at.node)?
+        let path="classes::${emission.module}::${emission.class_name}::${signature.rust}"
+        bindings.push(java_ast.CWBoundCall{node:i,path,method:signature,item:id})
+        ids.insert(id)
+    }
+    if ids.len()==0||bindings.len()>128{return .None}
+    let w=java_ast.cw_hook_frame(rf,cb.body.node,bindings)
+    let steps:Vec<ClosedClassStep>=[]
+    for s in ast_named(g.files,cb.body){
+        if steps.len()>=64{return .None}
+        steps.push(closed_step(g,s,mut w)?)
+    }
+    // Never leak tentative class use or locals out of a failed typed body.
+    for id in ids.items_view(){if !w.hook_used.contains(id){return .None}}
+    .Some(ClosedClassHook{file:rf.path.clone(),hook:route.hook.clone(),steps,emission:emission.clone(),class_file:g.files[class.at.file].path.clone()})
+}
+
+pub fn closed_class_hook_proofs(g:SemanticGraph)->Vec<ClosedClassHook>{
+    let out:Vec<ClosedClassHook>=[]
+    if !g.complete_sources||g.classes.len()!=2||g.files.len()==0||g.files.len()>2{return out}
+    for class in g.classes{
+        let .Some(pair)=closed_methods(g,class) else{continue}
+        for file in 0..g.files.len(){
+            for i in 0..g.files[file].nodes.len(){
+                let r=Ref{file,node:i}
+                if registry_kind(g,r)!="tick"{continue}
+                let .Some(route)=route_of(g,r,"tick") else{continue}
+                if context(g,r).class_id==.Some(class.id){continue}
+                if closed_proof(g,route,class,pair.0,pair.1) is .Some(proof){out.push(proof)}
+            }
+        }
+    }
+    out
+}

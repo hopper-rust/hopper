@@ -1,0 +1,880 @@
+{
+  "scope": "Actual default folder CLI, original CLI, generated Rust and real JVM source execution on deterministic local hook stub",
+  "native_sha256": "1a875e8c153c3d93c70ceb9948e8b99fbbe678660d3ef017f7d0f3d287218a80",
+  "prior_sha256": "2efd8eee8b893c531d4b1b6f7510a6ddd960e7ec716af9ff61c5cbcd4cc32dc6",
+  "rust_sha256": "6722de96b24568c3d0709608435b9d4792c3a55eb05ed0711add8d0c0bec6cb4",
+  "rows": [
+    {
+      "case": "historical_dynamic_index",
+      "positive": true,
+      "prior_converted": 0,
+      "native_converted": 3,
+      "rust_converted": 3,
+      "exact_original_report": false,
+      "unchanged_prior_report": false,
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "let n = 1;",
+              "let mut items = vec![0; 3];",
+              "items[n as usize] = 1;"
+            ]
+          }
+        ]
+      },
+      "rust_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "let n = 1;",
+              "let items = vec![0; 3];",
+              "items[n as usize] = 1;"
+            ]
+          }
+        ]
+      },
+      "java": {
+        "ok": true,
+        "stdout": "value=1\npaused=false calls=0\nvalue=1\npaused=true calls=0\n"
+      },
+      "native_runtime": {
+        "ok": true,
+        "stdout": "value=1\npaused=false calls=0\nvalue=1\npaused=true calls=0\n"
+      },
+      "original_raw_runtime": {
+        "ok": false,
+        "error": "error[E0596]: cannot borrow `items` as mutable, as it is not declared as mutable\n --> /tmp/tmpl6sbk1xa/probe.rs:6:1\n  |\n6 | items[n as usize] = 1;\n  | ^^^^^ cannot borrow as mutable\n  |\nhelp: consider changing this to be mutable\n  |\n5 | let mut items = vec![0; 3];\n  |     +++\n\nwarning: unused variable: `host`\n --> /tmp/tmpl6sbk1xa/probe.rs:3:9\n  |\n3 | fn tick(host:&mut Host) {\n  |         ^^^^ help: if this is intentional, prefix it with an underscore: `_host`\n  |\n  = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default\n\nerror: aborting due to 1 previous error; 1 warning emitted\n\nFor more information about this error, try `rustc --explain E0596`.\n",
+        "stdout": ""
+      },
+      "native_jvm_equal": true,
+      "original_jvm_equal": false,
+      "original_diagnostic_mut_only_names": [
+        "items"
+      ],
+      "original_diagnostic_mut_only_runtime": {
+        "ok": true,
+        "stdout": "value=1\npaused=false calls=0\nvalue=1\npaused=true calls=0\n"
+      },
+      "native_exact_after_original_mut_fix": true,
+      "original_diagnostic_mut_only_jvm_equal": true
+    },
+    {
+      "case": "dynamic_length_live_mutation",
+      "positive": true,
+      "prior_converted": 0,
+      "native_converted": 6,
+      "rust_converted": 6,
+      "exact_original_report": false,
+      "unchanged_prior_report": false,
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "let size = 3;",
+              "let n = 1;",
+              "let mut items = vec![0; size as usize];",
+              "items[n as usize] = 4;",
+              "items[n as usize] += 2;",
+              "items[n as usize] += 1;"
+            ]
+          }
+        ]
+      },
+      "rust_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "let size = 3;",
+              "let n = 1;",
+              "let items = vec![0; size as usize];",
+              "items[n as usize] = 4;",
+              "items[n as usize] += 2;",
+              "items[n as usize] += 1;"
+            ]
+          }
+        ]
+      },
+      "java": {
+        "ok": true,
+        "stdout": "value=7\npaused=false calls=0\nvalue=7\npaused=true calls=0\n"
+      },
+      "native_runtime": {
+        "ok": true,
+        "stdout": "value=7\npaused=false calls=0\nvalue=7\npaused=true calls=0\n"
+      },
+      "original_raw_runtime": {
+        "ok": false,
+        "error": "error[E0596]: cannot borrow `items` as mutable, as it is not declared as mutable\n --> /tmp/tmpcqeqkbp1/probe.rs:6:5\n  |\n6 | let items = vec![0; size as usize];\n  |     ^^^^^ not mutable\n7 | items[n as usize] = 4;\n  | ----- cannot borrow as mutable\n8 | items[n as usize] += 2;\n  | ----- cannot borrow as mutable\n9 | items[n as usize] += 1;\n  | ----- cannot borrow as mutable\n  |\nhelp: consider changing this to be mutable\n  |\n6 | let mut items = vec![0; size as usize];\n  |     +++\n\nwarning: unused variable: `host`\n --> /tmp/tmpcqeqkbp1/probe.rs:3:9\n  |\n3 | fn tick(host:&mut Host) {\n  |         ^^^^ help: if this is intentional, prefix it with an underscore: `_host`\n  |\n  = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default\n\nerror: aborting due to 1 previous error; 1 warning emitted\n\nFor more information about this error, try `rustc --explain E0596`.\n",
+        "stdout": ""
+      },
+      "native_jvm_equal": true,
+      "original_jvm_equal": false,
+      "original_diagnostic_mut_only_names": [
+        "items"
+      ],
+      "original_diagnostic_mut_only_runtime": {
+        "ok": true,
+        "stdout": "value=7\npaused=false calls=0\nvalue=7\npaused=true calls=0\n"
+      },
+      "native_exact_after_original_mut_fix": true,
+      "original_diagnostic_mut_only_jvm_equal": true
+    },
+    {
+      "case": "reassigned_index",
+      "positive": true,
+      "prior_converted": 0,
+      "native_converted": 5,
+      "rust_converted": 5,
+      "exact_original_report": false,
+      "unchanged_prior_report": false,
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "let mut n = 0;",
+              "let mut items = vec![0; 3];",
+              "items[n as usize] = 2;",
+              "n = 2;",
+              "items[n as usize] = 4;"
+            ]
+          }
+        ]
+      },
+      "rust_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "let mut n = 0;",
+              "let items = vec![0; 3];",
+              "items[n as usize] = 2;",
+              "n = 2;",
+              "items[n as usize] = 4;"
+            ]
+          }
+        ]
+      },
+      "java": {
+        "ok": true,
+        "stdout": "value=2\nvalue=0\nvalue=4\nvalue=2\npaused=false calls=0\nvalue=2\nvalue=0\nvalue=4\nvalue=2\npaused=true calls=0\n"
+      },
+      "native_runtime": {
+        "ok": true,
+        "stdout": "value=2\nvalue=0\nvalue=4\nvalue=2\npaused=false calls=0\nvalue=2\nvalue=0\nvalue=4\nvalue=2\npaused=true calls=0\n"
+      },
+      "original_raw_runtime": {
+        "ok": false,
+        "error": "error[E0596]: cannot borrow `items` as mutable, as it is not declared as mutable\n --> /tmp/tmp3pyydyka/probe.rs:5:5\n  |\n5 | let items = vec![0; 3];\n  |     ^^^^^ not mutable\n6 | items[n as usize] = 2;\n  | ----- cannot borrow as mutable\n7 | n = 2;\n8 | items[n as usize] = 4;\n  | ----- cannot borrow as mutable\n  |\nhelp: consider changing this to be mutable\n  |\n5 | let mut items = vec![0; 3];\n  |     +++\n\nwarning: unused variable: `host`\n --> /tmp/tmp3pyydyka/probe.rs:3:9\n  |\n3 | fn tick(host:&mut Host) {\n  |         ^^^^ help: if this is intentional, prefix it with an underscore: `_host`\n  |\n  = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default\n\nerror: aborting due to 1 previous error; 1 warning emitted\n\nFor more information about this error, try `rustc --explain E0596`.\n",
+        "stdout": ""
+      },
+      "native_jvm_equal": true,
+      "original_jvm_equal": false,
+      "original_diagnostic_mut_only_names": [
+        "items"
+      ],
+      "original_diagnostic_mut_only_runtime": {
+        "ok": true,
+        "stdout": "value=2\nvalue=0\nvalue=4\nvalue=2\npaused=false calls=0\nvalue=2\nvalue=0\nvalue=4\nvalue=2\npaused=true calls=0\n"
+      },
+      "native_exact_after_original_mut_fix": true,
+      "original_diagnostic_mut_only_jvm_equal": true
+    },
+    {
+      "case": "branch_merge",
+      "positive": true,
+      "prior_converted": 0,
+      "native_converted": 6,
+      "rust_converted": 6,
+      "exact_original_report": false,
+      "unchanged_prior_report": false,
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "let mut n = 0;",
+              "if host.is_paused() {",
+              "    n = 1;",
+              "} else {",
+              "    n = 1;",
+              "}",
+              "let mut items = vec![2, 3];",
+              "items[n as usize] += 4;"
+            ]
+          }
+        ]
+      },
+      "rust_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "let mut n = 0;",
+              "if host.is_paused() {",
+              "    n = 1;",
+              "} else {",
+              "    n = 1;",
+              "}",
+              "let items = vec![2, 3];",
+              "items[n as usize] += 4;"
+            ]
+          }
+        ]
+      },
+      "java": {
+        "ok": true,
+        "stdout": "value=7\npaused=false calls=1\nvalue=7\npaused=true calls=1\n"
+      },
+      "native_runtime": {
+        "ok": true,
+        "stdout": "value=7\npaused=false calls=1\nvalue=7\npaused=true calls=1\n"
+      },
+      "original_raw_runtime": {
+        "ok": false,
+        "error": "error[E0596]: cannot borrow `items` as mutable, as it is not declared as mutable\n  --> /tmp/tmpdopsob9r/probe.rs:11:1\n   |\n11 | items[n as usize] += 4;\n   | ^^^^^ cannot borrow as mutable\n   |\nhelp: consider changing this to be mutable\n   |\n10 | let mut items = vec![2, 3];\n   |     +++\n\nwarning: value assigned to `n` is never read\n --> /tmp/tmpdopsob9r/probe.rs:4:13\n  |\n4 | let mut n = 0;\n  |             ^ this value is reassigned later and never used\n...\n8 |     n = 1;\n  |     ----- `n` is overwritten here before the previous value is read\n  |\n  = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default\n\nerror: aborting due to 1 previous error; 1 warning emitted\n\nFor more information about this error, try `rustc --explain E0596`.\n",
+        "stdout": ""
+      },
+      "native_jvm_equal": true,
+      "original_jvm_equal": false,
+      "original_diagnostic_mut_only_names": [
+        "items"
+      ],
+      "original_diagnostic_mut_only_runtime": {
+        "ok": true,
+        "stdout": "value=7\npaused=false calls=1\nvalue=7\npaused=true calls=1\n"
+      },
+      "native_exact_after_original_mut_fix": true,
+      "original_diagnostic_mut_only_jvm_equal": true
+    },
+    {
+      "case": "boolean_elements",
+      "positive": true,
+      "prior_converted": 0,
+      "native_converted": 5,
+      "rust_converted": 5,
+      "exact_original_report": false,
+      "unchanged_prior_report": false,
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "let n = 1;",
+              "let mut flags = vec![false; 2];",
+              "flags[n as usize] = true;",
+              "if flags[n as usize] && host.is_paused() {",
+              "    return;",
+              "}"
+            ]
+          }
+        ]
+      },
+      "rust_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "let n = 1;",
+              "let flags = vec![false; 2];",
+              "flags[n as usize] = true;",
+              "if flags[n as usize] && host.is_paused() {",
+              "    return;",
+              "}"
+            ]
+          }
+        ]
+      },
+      "java": {
+        "ok": true,
+        "stdout": "paused=false calls=1\npaused=true calls=1\n"
+      },
+      "native_runtime": {
+        "ok": true,
+        "stdout": "paused=false calls=1\npaused=true calls=1\n"
+      },
+      "original_raw_runtime": {
+        "ok": false,
+        "error": "error[E0596]: cannot borrow `flags` as mutable, as it is not declared as mutable\n --> /tmp/tmpufsv3v7k/probe.rs:6:1\n  |\n6 | flags[n as usize] = true;\n  | ^^^^^ cannot borrow as mutable\n  |\nhelp: consider changing this to be mutable\n  |\n5 | let mut flags = vec![false; 2];\n  |     +++\n\nerror: aborting due to 1 previous error\n\nFor more information about this error, try `rustc --explain E0596`.\n",
+        "stdout": ""
+      },
+      "native_jvm_equal": true,
+      "original_jvm_equal": false,
+      "original_diagnostic_mut_only_names": [
+        "flags"
+      ],
+      "original_diagnostic_mut_only_runtime": {
+        "ok": true,
+        "stdout": "paused=false calls=1\npaused=true calls=1\n"
+      },
+      "native_exact_after_original_mut_fix": true,
+      "original_diagnostic_mut_only_jvm_equal": true
+    },
+    {
+      "case": "two_arrays",
+      "positive": true,
+      "prior_converted": 0,
+      "native_converted": 4,
+      "rust_converted": 4,
+      "exact_original_report": false,
+      "unchanged_prior_report": false,
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "let n = 1;",
+              "let mut a = vec![1, 2];",
+              "let b = vec![3, 4];",
+              "a[n as usize] = b[n as usize];"
+            ]
+          }
+        ]
+      },
+      "rust_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "let n = 1;",
+              "let a = vec![1, 2];",
+              "let b = vec![3, 4];",
+              "a[n as usize] = b[n as usize];"
+            ]
+          }
+        ]
+      },
+      "java": {
+        "ok": true,
+        "stdout": "value=4\nvalue=4\npaused=false calls=0\nvalue=4\nvalue=4\npaused=true calls=0\n"
+      },
+      "native_runtime": {
+        "ok": true,
+        "stdout": "value=4\nvalue=4\npaused=false calls=0\nvalue=4\nvalue=4\npaused=true calls=0\n"
+      },
+      "original_raw_runtime": {
+        "ok": false,
+        "error": "error[E0596]: cannot borrow `a` as mutable, as it is not declared as mutable\n --> /tmp/tmpgjhhnspt/probe.rs:7:1\n  |\n7 | a[n as usize] = b[n as usize];\n  | ^ cannot borrow as mutable\n  |\nhelp: consider changing this to be mutable\n  |\n5 | let mut a = vec![1, 2];\n  |     +++\n\nwarning: unused variable: `host`\n --> /tmp/tmpgjhhnspt/probe.rs:3:9\n  |\n3 | fn tick(host:&mut Host) {\n  |         ^^^^ help: if this is intentional, prefix it with an underscore: `_host`\n  |\n  = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default\n\nerror: aborting due to 1 previous error; 1 warning emitted\n\nFor more information about this error, try `rustc --explain E0596`.\n",
+        "stdout": ""
+      },
+      "native_jvm_equal": true,
+      "original_jvm_equal": false,
+      "original_diagnostic_mut_only_names": [
+        "a"
+      ],
+      "original_diagnostic_mut_only_runtime": {
+        "ok": true,
+        "stdout": "value=4\nvalue=4\npaused=false calls=0\nvalue=4\nvalue=4\npaused=true calls=0\n"
+      },
+      "native_exact_after_original_mut_fix": true,
+      "original_diagnostic_mut_only_jvm_equal": true
+    },
+    {
+      "case": "length_as_index",
+      "positive": true,
+      "prior_converted": 0,
+      "native_converted": 4,
+      "rust_converted": 4,
+      "exact_original_report": false,
+      "unchanged_prior_report": false,
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "let size = 3;",
+              "let mut items = vec![0; size as usize];",
+              "let n = items.len() as i32 - 1;",
+              "items[n as usize] = 6;"
+            ]
+          }
+        ]
+      },
+      "rust_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "let size = 3;",
+              "let items = vec![0; size as usize];",
+              "let n = (items.len() as i32) - 1;",
+              "items[n as usize] = 6;"
+            ]
+          }
+        ]
+      },
+      "java": {
+        "ok": true,
+        "stdout": "value=6\nvalue=2\npaused=false calls=0\nvalue=6\nvalue=2\npaused=true calls=0\n"
+      },
+      "native_runtime": {
+        "ok": true,
+        "stdout": "value=6\nvalue=2\npaused=false calls=0\nvalue=6\nvalue=2\npaused=true calls=0\n"
+      },
+      "original_raw_runtime": {
+        "ok": false,
+        "error": "error[E0596]: cannot borrow `items` as mutable, as it is not declared as mutable\n --> /tmp/tmpb3ct7c9s/probe.rs:7:1\n  |\n7 | items[n as usize] = 6;\n  | ^^^^^ cannot borrow as mutable\n  |\nhelp: consider changing this to be mutable\n  |\n5 | let mut items = vec![0; size as usize];\n  |     +++\n\nwarning: unused variable: `host`\n --> /tmp/tmpb3ct7c9s/probe.rs:3:9\n  |\n3 | fn tick(host:&mut Host) {\n  |         ^^^^ help: if this is intentional, prefix it with an underscore: `_host`\n  |\n  = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default\n\nerror: aborting due to 1 previous error; 1 warning emitted\n\nFor more information about this error, try `rustc --explain E0596`.\n",
+        "stdout": ""
+      },
+      "native_jvm_equal": true,
+      "original_jvm_equal": false,
+      "original_diagnostic_mut_only_names": [
+        "items"
+      ],
+      "original_diagnostic_mut_only_runtime": {
+        "ok": true,
+        "stdout": "value=6\nvalue=2\npaused=false calls=0\nvalue=6\nvalue=2\npaused=true calls=0\n"
+      },
+      "native_exact_after_original_mut_fix": false,
+      "original_diagnostic_mut_only_jvm_equal": true
+    },
+    {
+      "case": "live_conditional_elements",
+      "positive": true,
+      "prior_converted": 0,
+      "native_converted": 7,
+      "rust_converted": 7,
+      "exact_original_report": false,
+      "unchanged_prior_report": false,
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "let n = 1;",
+              "let mut items = vec![0; 3];",
+              "if host.is_paused() {",
+              "    items[n as usize] = 0;",
+              "} else {",
+              "    items[n as usize] = 7;",
+              "}",
+              "if items[n as usize] > 3 && host.is_paused() {",
+              "    return;",
+              "}"
+            ]
+          }
+        ]
+      },
+      "rust_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "let n = 1;",
+              "let items = vec![0; 3];",
+              "if host.is_paused() {",
+              "    items[n as usize] = 0;",
+              "} else {",
+              "    items[n as usize] = 7;",
+              "}",
+              "if items[n as usize] > 3 && host.is_paused() {",
+              "    return;",
+              "}"
+            ]
+          }
+        ]
+      },
+      "java": {
+        "ok": true,
+        "stdout": "paused=false calls=2\npaused=true calls=1\n"
+      },
+      "native_runtime": {
+        "ok": true,
+        "stdout": "paused=false calls=2\npaused=true calls=1\n"
+      },
+      "original_raw_runtime": {
+        "ok": false,
+        "error": "error[E0596]: cannot borrow `items` as mutable, as it is not declared as mutable\n --> /tmp/tmpmelz4xx4/probe.rs:5:5\n  |\n5 | let items = vec![0; 3];\n  |     ^^^^^ not mutable\n6 | if host.is_paused() {\n7 |     items[n as usize] = 0;\n  |     ----- cannot borrow as mutable\n8 | } else {\n9 |     items[n as usize] = 7;\n  |     ----- cannot borrow as mutable\n  |\nhelp: consider changing this to be mutable\n  |\n5 | let mut items = vec![0; 3];\n  |     +++\n\nerror: aborting due to 1 previous error\n\nFor more information about this error, try `rustc --explain E0596`.\n",
+        "stdout": ""
+      },
+      "native_jvm_equal": true,
+      "original_jvm_equal": false,
+      "original_diagnostic_mut_only_names": [
+        "items"
+      ],
+      "original_diagnostic_mut_only_runtime": {
+        "ok": true,
+        "stdout": "paused=false calls=2\npaused=true calls=1\n"
+      },
+      "native_exact_after_original_mut_fix": true,
+      "original_diagnostic_mut_only_jvm_equal": true
+    },
+    {
+      "case": "alias_escape",
+      "positive": false,
+      "prior_converted": 0,
+      "native_converted": 0,
+      "rust_converted": 3,
+      "exact_original_report": false,
+      "unchanged_prior_report": true,
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// TODO (Java): int n=1; int[] items=new int[3]; consume(items); items[n]=1;"
+            ]
+          }
+        ]
+      },
+      "rust_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "let n = 1;",
+              "let items = vec![0; 3];",
+              "// TODO (Java): consume(items);",
+              "items[n as usize] = 1;"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case": "aliased_array",
+      "positive": false,
+      "prior_converted": 0,
+      "native_converted": 0,
+      "rust_converted": 0,
+      "exact_original_report": false,
+      "unchanged_prior_report": true,
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// TODO (Java): int n=1; int[] items=new int[3]; int[] other=items; other[n]=1;"
+            ]
+          }
+        ]
+      },
+      "rust_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// TODO (Java): int n=1;",
+              "// TODO (Java): int[] items=new int[3];",
+              "// TODO (Java): int[] other=items;",
+              "// TODO (Java): other[n]=1;"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case": "out_of_bounds",
+      "positive": false,
+      "prior_converted": 0,
+      "native_converted": 0,
+      "rust_converted": 3,
+      "exact_original_report": false,
+      "unchanged_prior_report": true,
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// TODO (Java): int n=3; int[] items=new int[3]; items[n]=1;"
+            ]
+          }
+        ]
+      },
+      "rust_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "let n = 3;",
+              "let items = vec![0; 3];",
+              "items[n as usize] = 1;"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case": "negative_index",
+      "positive": false,
+      "prior_converted": 0,
+      "native_converted": 0,
+      "rust_converted": 3,
+      "exact_original_report": false,
+      "unchanged_prior_report": true,
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// TODO (Java): int n=-1; int[] items=new int[3]; items[n]=1;"
+            ]
+          }
+        ]
+      },
+      "rust_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "let n = -1;",
+              "let items = vec![0; 3];",
+              "items[n as usize] = 1;"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case": "conflicting_index",
+      "positive": false,
+      "prior_converted": 0,
+      "native_converted": 0,
+      "rust_converted": 5,
+      "exact_original_report": false,
+      "unchanged_prior_report": true,
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// TODO (Java): int n=0; if(client.isPaused())n=1; int[] items=new int[3]; items[n]=1;"
+            ]
+          }
+        ]
+      },
+      "rust_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "let mut n = 0;",
+              "if host.is_paused() {",
+              "    n = 1;",
+              "}",
+              "let items = vec![0; 3];",
+              "items[n as usize] = 1;"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case": "side_effect_index",
+      "positive": false,
+      "prior_converted": 0,
+      "native_converted": 0,
+      "rust_converted": 0,
+      "exact_original_report": false,
+      "unchanged_prior_report": true,
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// TODO (Java): int n=1; int[] items=new int[3]; items[n++]=1;"
+            ]
+          }
+        ]
+      },
+      "rust_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// TODO (Java): int n=1;",
+              "// TODO (Java): int[] items=new int[3];",
+              "// TODO (Java): items[n++]=1;"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case": "unbounded_length",
+      "positive": false,
+      "prior_converted": 0,
+      "native_converted": 0,
+      "rust_converted": 3,
+      "exact_original_report": false,
+      "unchanged_prior_report": true,
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// TODO (Java): int n=4097; int[] items=new int[n]; items[0]=1;"
+            ]
+          }
+        ]
+      },
+      "rust_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "let n = 4097;",
+              "let items = vec![0; n as usize];",
+              "items[0] = 1;"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case": "capture",
+      "positive": false,
+      "prior_converted": 0,
+      "native_converted": 0,
+      "rust_converted": 0,
+      "exact_original_report": false,
+      "unchanged_prior_report": true,
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// TODO (Java): int n=1; int[] items=new int[3]; other.run(()->items[n]=1);"
+            ]
+          }
+        ]
+      },
+      "rust_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// TODO (Java): int n=1;",
+              "// TODO (Java): int[] items=new int[3];",
+              "// TODO (Java): other.run(()->items[n]=1);"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case": "rebind",
+      "positive": false,
+      "prior_converted": 0,
+      "native_converted": 0,
+      "rust_converted": 4,
+      "exact_original_report": false,
+      "unchanged_prior_report": true,
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// TODO (Java): int n=1; int[] items=new int[3]; items=new int[4]; items[n]=1;"
+            ]
+          }
+        ]
+      },
+      "rust_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "let n = 1;",
+              "let mut items = vec![0; 3];",
+              "items = vec![0; 4];",
+              "items[n as usize] = 1;"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "case": "overflow",
+      "positive": false,
+      "prior_converted": 0,
+      "native_converted": 0,
+      "rust_converted": 3,
+      "exact_original_report": false,
+      "unchanged_prior_report": true,
+      "native_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "// TODO (Java): int n=-(-2147483648); int[] items=new int[3]; items[0]=n;"
+            ]
+          }
+        ]
+      },
+      "rust_hooks": {
+        "client_tick_post": [
+          {
+            "file": "Main.java",
+            "lines": [
+              "let n = -2147483648;",
+              "let items = vec![0; 3];",
+              "items[0] = n;"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "original_regression": [
+    {
+      "case": "array_and_list_local_mutations",
+      "old_exact_original": false,
+      "new_exact_original": false,
+      "unchanged_prior_report": true,
+      "prior_converted": 4,
+      "native_converted": 4,
+      "rust_converted": 4
+    },
+    {
+      "case": "array_read_and_write",
+      "old_exact_original": false,
+      "new_exact_original": false,
+      "unchanged_prior_report": true,
+      "prior_converted": 4,
+      "native_converted": 4,
+      "rust_converted": 4
+    },
+    {
+      "case": "array_length",
+      "old_exact_original": true,
+      "new_exact_original": true,
+      "unchanged_prior_report": true,
+      "prior_converted": 3,
+      "native_converted": 3,
+      "rust_converted": 3
+    },
+    {
+      "case": "array_alias_escape",
+      "old_exact_original": false,
+      "new_exact_original": false,
+      "unchanged_prior_report": true,
+      "prior_converted": 0,
+      "native_converted": 0,
+      "rust_converted": 2
+    },
+    {
+      "case": "array_dynamic_index",
+      "old_exact_original": false,
+      "new_exact_original": false,
+      "unchanged_prior_report": false,
+      "prior_converted": 0,
+      "native_converted": 3,
+      "rust_converted": 3
+    },
+    {
+      "case": "array_out_of_bounds",
+      "old_exact_original": false,
+      "new_exact_original": false,
+      "unchanged_prior_report": true,
+      "prior_converted": 0,
+      "native_converted": 0,
+      "rust_converted": 2
+    }
+  ]
+}

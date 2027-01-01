@@ -1,0 +1,99 @@
+namespace hopper.cli
+
+// Explicit local-published or remote-published linked-source route. The ordinary port route and
+// independently digested offline source ZIP path do not enter this code.
+pub const PORT_FETCH_USAGE:str="Usage: hopper port <modrinth slug/link | ORIGINAL.jar> --fetch-source --source-license MIT --source-url https://github.com/OWNER/REPO --out FOLDER [--target horizon|sunrise] [--build COMMIT] [--library DIR]\nUse --fetch-source only after independently verifying the linked repository's MIT license. No source ZIP or source digest argument with this online route."
+
+@derive(std.Json)
+priv struct RemoteSourcePublicationReceipt {
+    project_slug:str,version_id:str,file_name:str,file_url:str,byte_size:u64,sha512:str,jar_digest_basis:str,
+}
+@derive(std.Json)
+priv struct OnlineSourceStarterReceipt {
+    schema:u64,original_jar_sha512:str,source_archive_sha512:str,source_archive_digest_basis:str,
+    source_url:str,repository_url:str,source_ref:Option<hopper.modrinth.Ref>,source_license:str,
+    source_game:str,target:str,sdk:str,selected_files:Vec<str>,jar_class_count:u64,
+    source_bytecode_verified:bool,sdk_compilation_verified:bool,gameplay_verified:bool,complete:bool,
+    @std.Json(omit_empty:true) publication:Option<RemoteSourcePublicationReceipt>=.None,
+}
+priv fn run_online_source_port(a:Args)->u8 needs {std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Stdio,hopper.network.Transport,java_ast.ParserC}
+    fails {FrontError,hopper.network.NetworkError,hopper.checker.ScanError,hopper.checker.LibraryError,hopper.limits.LimitError,zip.Error,hopper.source.archive.SourceError,std.sys.IoError,std.Malformed}{
+    let .Some(out)=a.out else{fail front_error(PORT_FETCH_USAGE)}
+    if local_port_output_exists(out){fail front_error("$out already exists")}
+    if !a.fetch_source||a.private_port||a.source_license!=.Some("MIT")||a.source_archive is .Some||a.source_sha512 is .Some||a.jar_sha512 is .Some{fail front_error(PORT_FETCH_USAGE)}
+    if a.build is .Some(name)&&find_build(a.for_game,name) is .None{fail front_error("--build: not a ${game_name(a.for_game)} build Hopper knows (run `hopper builds`)")}
+    let expected_repo=starter_source_url(a,.None)?
+    let local=local_file(a.target)?
+    let library=hopper.checker.Library.load(cli_library_dir(a.library))?
+    let root=port_core_dir()?;let catalog=port_catalog(root,a.for_game)?
+    let (admitted,data,name)=if local is .Some(path){
+        let name=std.path.file_name(path) catch {_=>fail front_error("Missing local JAR file name")}
+        let raw=std.sys.Fs.read_regular_bounded_nofollow(path,hopper.network.MAX_FILE) catch {_=>fail front_error("Could not read a bounded regular local JAR without following a link")}
+        let admitted=hopper.network.prepare_local_source_starter(library,raw.view_of(),"MIT",expected_repo)?
+        (move admitted,std.bytes.Bytes.into_vec(move raw),name.clone())
+    }else{
+        let remote=hopper.network.prepare_remote_source_starter(library,a.target,a.game,"MIT",expected_repo)?
+        let name=remote.admission.version().file_name.clone()
+        (move remote.admission,move remote.data,move name)
+    }
+    let from_local=local is .Some(_)
+    let version=admitted.version()
+    let p=admitted.project()
+    let games=admitted.games()
+    let scan=admitted.scan()
+    let report=front_scan_report(scan,hopper_metadata.license.check(p.license),false)
+    if report.verdict=="cant_port"{fail front_error(report.summary)}
+    let pin=published_pin(a,catalog,games)?
+    let digest=admitted.digest()
+    let selected=hopper.network.fit_local_source_starter(admitted,pin.game)?
+    let .Some(source_digest)=selected.archive_sha512 else{fail front_error("Selected source archive has no measured digest")}
+    if !hopper.network.valid_sha512(source_digest){fail front_error("Selected source archive has an invalid measured digest")}
+    let count:u64=0
+    for f in selected.files{count+=f.text.len();if count>8u64<<20{fail front_error("Selected Java exceeds source conversion budget")}}
+    if selected.files.is_empty()||selected.files.len()>256u64{fail front_error("No matching Java files or too many selected sources")}
+    let notices:Vec<LocalProjectFile>=[]
+    for n in selected.notices{notices.push(LocalProjectFile{path:"source-notices/${n.path}",bytes:n.bytes.clone()})}
+    let selection=SourcePortSelection{files:selected.files.clone(),notices,digest:source_digest.clone(),url:selected.source_url.clone(),game:selected.game.clone(),loader:scan.info.loader.clone(),class_count:selected.class_count}
+    let input=PublishedPortInput{project:p.clone(),data:move data,games:games.clone(),file:name.clone(),sha512:digest.clone(),report:report.clone(),from_local}
+    let meta=hopper.checker.generation_metadata(input.data)?
+    let external=published_external_manifest(input,pin,meta,false)?
+    let url="https://modrinth.com/mod/${p.slug}"
+    let .Some(repository)=p.source_url else{fail front_error("Missing verified linked source repository")}
+    let project=render_source_selection(library,catalog,pin,published_generator_view(input.data)?,p.title,url,p.license,digest,repository,selection,external)?
+    let paths:Vec<str>=[];for file in selection.files{paths.push(file.path.clone())}
+    let publication:Option<RemoteSourcePublicationReceipt>=if from_local{.None}else{.Some(RemoteSourcePublicationReceipt{
+        project_slug:p.slug.clone(),version_id:version.id.clone(),file_name:version.file_name.clone(),file_url:version.file_url.clone(),
+        byte_size:version.size,sha512:digest.clone(),jar_digest_basis:"downloaded_bytes_matching_modrinth_sha512"})}
+    let receipt=OnlineSourceStarterReceipt{schema:if from_local{2u64}else{3u64},original_jar_sha512:digest.clone(),source_archive_sha512:source_digest.clone(),source_archive_digest_basis:"downloaded_bytes_not_independently_attested",source_url:selected.source_url.clone(),repository_url:expected_repo.clone(),source_ref:selected.ref_value.clone(),source_license:"MIT",source_game:selected.game.clone(),target:pin.target.clone(),sdk:pin.commit.clone(),selected_files:paths,jar_class_count:selected.class_count,source_bytecode_verified:false,sdk_compilation_verified:false,gameplay_verified:false,complete:false,publication}
+    for n in selection.notices{project.files.push(n.clone())}
+    project.files.push(LocalProjectFile{path:"NOTICE-SOURCE-STARTER.json",bytes:std.bytes.of_str(std.json.encode(receipt))})
+    for f in mut project.files{
+        if f.path=="README.md"{
+            let original=std.text.from_utf8_slice(f.bytes)?
+            let origin=if from_local{"The exact original local JAR matched its Modrinth SHA-512 and byte size."}else{"The exact selected original Modrinth JAR was downloaded once and matched its published SHA-512 and byte size."}
+            let note="\n## Native Blood linked-source starter (incomplete)\n\n$origin GitHub source was downloaded only after the supplied independently verified MIT repository link matched Modrinth and both archives passed canonical MIT and path checks. The source SHA-512 records the bytes actually downloaded; the chosen branch or tag/HEAD is mutable and the source digest is not independently attested. Java paths matched the mod's outer class names, not compiled Java bytecode. Review generated Rust; stock cargo ${pin.target}-mod must build/check the source before use. No .hmod/.smod binary was built or installed; stock launcher compilation remains required. See NOTICE-SOURCE-STARTER.json.\n"
+            f.bytes=std.bytes.of_str("$original$note")
+        }
+    }
+    if unused_game(a.target,a.game) is .Some(msg){std.sys.Stdio.write_out("$msg\n\n")?}
+    if from_local{
+        std.sys.Stdio.write_out("Modrinth has this exact file, so Hopper ports it as from $url\n\n")?
+        if a.license is .Some{std.sys.Stdio.write_out("--license isn't used for it: the license on Modrinth counts.\n\n")?}
+    }
+    write_original_project(out,project)?
+    let target:hopper.checker.Target=if a.for_game is .Horizon{.Horizon}else{.Sunrise}
+    let rendered=print_report(p.title,.Some(name),hopper.checker.UpstreamReport.for_game(report,target),a.for_game,false)
+    let mismatch=if pin.fits(games){""}else{"The mod's file is for Minecraft ${std.text.join(games,", ")}: some of its code may not match that build.\n"}
+    std.sys.Stdio.write_out("$rendered\nLinked-source native Rust-source starter (incomplete), source downloaded and hashed. No SDK compile performed.\nThe project is for ${game_name(a.for_game)} ${pin.label()}, which plays Minecraft ${pin.game}.\n${mismatch}Wrote ${project.id} (${project.files.len()} files) to $out. Start with its README.md.\n")?
+    0u8
+}
+fn native_online_source_port(a:Args)->u8 needs {std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Stdio,java_ast.ParserC}{
+    try{provide {hopper.network.SystemCurl}{run_online_source_port(a)?}}catch{
+        FrontError{message}=>{std.sys.Stdio.eprintln(message);1u8},
+        hopper.network.NetworkError{message,..}=>{std.sys.Stdio.eprintln(message);1u8},
+        hopper.checker.ScanError{message}=>{std.sys.Stdio.eprintln(message);1u8},
+        hopper.checker.LibraryError{path,message}=>{std.sys.Stdio.eprintln("$path: $message");1u8},
+        hopper.limits.LimitError{message}=>{std.sys.Stdio.eprintln(message);1u8},
+        _=>{std.sys.Stdio.eprintln("Could not verify native linked-source starter; no complete port is claimed");1u8},
+    }
+}

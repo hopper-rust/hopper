@@ -1,0 +1,139 @@
+namespace generator
+
+// A separate source opt-in. The export's asserted source license/ref is not authority.
+// Independently trusted source archive bytes and URL are mandatory; only verified selected
+// Java files enter the local pure converter. Its output remains inert analysis JSON.
+priv fn source_zip_root(arc:zip.Archive)->str fails {Invalid} {
+    if arc.entries().len()==0 || arc.entries().len()>4096 {fail Invalid{message:"Source archive entry budget exceeded"}}
+    let root="";let files=Set.new<str>();let dirs=Set.new<str>();let explicit=Set.new<str>()
+    for e in arc.entries() {
+        let directory=e.path.ends_with("/")
+        let name=if directory {e.path[..e.path.len()-1].clone()}else{e.path.clone()}
+        if !portable_member(name) {fail Invalid{message:"Unsafe source path: $name"}}
+        let key=name.lower();let parts=name.split("/")
+        if directory {
+            let host=e.version_made_by>>8u16
+            if host==3u16 || host==19u16 {let mode=(e.external_attrs>>16u32)&0xf000u32;if mode!=0u32 && mode!=0x4000u32 {fail Invalid{message:"Unsupported source directory type"}}}
+            if files.contains(key) || !explicit.insert(key.clone()) {fail Invalid{message:"Source directory collision"}}
+            dirs.insert(key.clone())
+        }else{
+            if parts.len()<2 || !safe_file(e) || !files.insert(key.clone()) || dirs.contains(key) {fail Invalid{message:"Unsafe or colliding source file: $name"}}
+        }
+        if root=="" {root=parts[0].clone()}else if parts[0]!=root {fail Invalid{message:"Source ZIP must have exactly one repository root"}}
+        let lowerparts=key.split("/");let parent=""
+        for i in 0..lowerparts.len()-1 {
+            if i>0 {parent.push("/")};parent.push(lowerparts[i])
+            if files.contains(parent) {fail Invalid{message:"Source file/directory collision"}}
+            dirs.insert(parent.clone())
+        }
+    }
+    if root=="" || files.len()==0 {fail Invalid{message:"Source archive has no files"}}
+    root
+}
+priv fn verified_classes(original:zip.Archive)->Vec<str> {
+    let classes:Vec<str>=[]
+    for e in original.entries() {
+        let path=e.path
+        // Ignore inner-only names rather than guessing enclosing source identity.
+        if path.ends_with(".class") && !path.contains("$") && !path.starts_with("META-INF/") {classes.push(path[..path.len()-6].clone())}
+    }
+    classes.sort();classes
+}
+priv fn source_proof_url(url:str)->bool {
+    if !url.starts_with("https://github.com/") || url.len()>512 {return false}
+    let parts=url[19..].clone().split("/")
+    if parts.len()!=2 || parts[0]=="" || parts[1]=="" {return false}
+    for p in parts {for b in std.bytes.of_str(p) {if !std.text.is_ascii_alnum(b) && b!=45u8 && b!=95u8 && b!=46u8 {return false}}}
+    true
+}
+
+pub fn prepare_verified_source_starter(export:[u8],jar:[u8],trusted_jar_sha512:str,mod_url:str,source_archive:[u8],trusted_source_sha512:str,source_url:str)->ExportPort fails {Invalid,hopper.limits.LimitError,zip.Error,std.Malformed} {
+    let base=prepare_export_port(export,jar,trusted_jar_sha512,mod_url)?
+    if base.kind!=.Starter {fail Invalid{message:"Original already has a supported content route; use export-port for complete content"}}
+    if source_archive.len()>64*1024*1024 || trusted_source_sha512.len()!=128 || std.enc.hex_str(std.crypto.sha512(source_archive))!=trusted_source_sha512 || !source_proof_url(source_url) {fail Invalid{message:"Independently trusted source ZIP SHA-512 and exact HTTPS GitHub repository URL required"}}
+    let exl=hopper.limits.Limits.default();let jl=hopper.limits.Limits.default();let sl=hopper.limits.Limits.default()
+    let ex=hopper.limits.open(export,mut exl)?;let original=hopper.limits.open(jar,mut jl)?;let source=hopper.limits.open(source_archive,mut sl)?
+    let source_root=source_zip_root(source)?
+    let classes=verified_classes(original)
+    if classes.len()==0 {fail Invalid{message:"No verified original outer Java class names to fit source files"}}
+    let idxbytes=export_member(ex,"index.json",mut exl,2*1024*1024)?
+    let index=doc_checked(idxbytes,2*1024*1024)?
+    let root=index.root()
+    if node_str(root,"source_license_asserted")!="MIT" {fail Invalid{message:"Source export must have separate MIT license assertion and actual canonical MIT source notice"}}
+    let .Some(fitted)=root.get("source") else {fail Invalid{message:"Missing selected source inventory"}}
+    if !fields_ok(fitted,["source_url","ref_value","game","class_count","paths"]) {fail Invalid{message:"Fitted source index mismatch"}}
+    let .Some(ref)=fitted.get("ref_value") else {fail Invalid{message:"Missing fitted source ref"}}
+    let ref_name=if ref.is_object() {
+        if !fields_ok(ref,["name","tag"]) || !(ref.get("tag") is .Some(v) && v.is_bool()) {fail Invalid{message:"Invalid exporter ref object"}}
+        let name=node_str(ref,"name")
+        if name=="" || name.len()>128 {fail Invalid{message:"Unsafe source ref"}}
+        for b in std.bytes.of_str(name) {if !std.text.is_ascii_alnum(b) && b!=45u8 && b!=95u8 && b!=46u8 && b!=43u8 {fail Invalid{message:"Unsupported source ref characters"}}}
+        if node_str(fitted,"source_url")!="$source_url/tree/$name" {fail Invalid{message:"Exported source ref URL differs from trusted repository"}}
+        name
+    }else{
+        // Retain compatibility with the former string-ref starter fixture schema.
+        let name=node_str(fitted,"ref_value")
+        if node_str(fitted,"source_url")!=source_url || name=="" {fail Invalid{message:"Trusted source URL or fitted source ref mismatch"}}
+        name
+    }
+    let .Some(pathsnode)=fitted.get("paths") else {fail Invalid{message:"Missing fitted Java source paths"}}
+    let paths=string_array(pathsnode,256)?
+    if paths.len()==0 {fail Invalid{message:"No fitted Java source files"}}
+    let .Some(notice_node)=root.get("source_notices") else {fail Invalid{message:"Missing source notice inventory"}}
+    let notices=string_array(notice_node,64)?
+    let original_license=if notices.contains("LICENSE.txt") {"LICENSE.txt"}else if notices.contains("LICENSE") {"LICENSE"}else{fail Invalid{message:"Canonical root source MIT LICENSE required"}}
+    let license=export_member(source,"$source_root/$original_license",mut sl,65_536)?
+    if !canonical_mit_notice(std.bytes.to_str(license)?) {fail Invalid{message:"Source archive root LICENSE is not complete canonical MIT"}}
+    let keep:Vec<File>=[];let notice_seen=Set.new<str>()
+    for name in notices {
+        if !is_notice(name) || !valid_path(name) {fail Invalid{message:"Unsafe source notice name"}}
+        let a=export_member(ex,"licenses/source/$name",mut exl,512*1024)?
+        let b=export_member(source,"$source_root/$name",mut sl,512*1024)?
+        if a!=b {fail Invalid{message:"Source notice differs from independently trusted source archive"}}
+        let lower=name.lower()
+        if !(lower=="notice" || lower.starts_with("notice.")) && b!=license {fail Invalid{message:"Conflicting additional source license"}}
+        notice_seen.insert(name.clone())
+        keep.push(File{path:"source-notices/$name",bytes:move b})
+    }
+    for e in source.entries() {
+        let p=e.path.split("/")
+        if p.len()==2 && is_notice(p[1]) && !notice_seen.contains(p[1]) {fail Invalid{message:"Fitted source export omitted root notice"}}
+    }
+    let files:Vec<converter.JavaFile>=[]
+    let bytes_used:u64=0
+    for rel in paths {
+        if !portable_member(rel) || !in_jar(classes,rel) {fail Invalid{message:"Selected Java file does not correspond to verified original JAR outer class: $rel"}}
+        let a=export_member(ex,"sources/$rel",mut exl,1*1024*1024)?
+        let b=export_member(source,"$source_root/$rel",mut sl,1*1024*1024)?
+        if a!=b || b.len()>8*1024*1024-bytes_used {fail Invalid{message:"Selected source differs from trusted archive or exceeds combined converter budget: $rel"}}
+        bytes_used+=b.len()
+        let text=std.bytes.to_str(b)?
+        files.push(converter.JavaFile{path:rel.clone(),text})
+    }
+    exl.check()?;jl.check()?;sl.check()?
+    // Compute actual converter result locally; never import an arbitrary asserted Converted JSON.
+    let converted=converter.convert(files)
+    let analysis=std.json.encode(converted)
+    if analysis.len()>4*1024*1024 {fail Invalid{message:"Converter analysis exceeds bounded starter budget"}}
+    let info="\n## Local generic converter (INCOMPLETE)\n\nThe selected Java files and notices were independently matched byte-for-byte against the trusted source ZIP and original JAR outer class paths. The local Blood converter was run on those verified files. Its emitted fragments are **unverified**, not compiled or installed, and are retained in CONVERSION-REPORT.json only. The starter's Rust source remains an inert SDK adapter.\n\n- Converted statements: ${converted.converted} of ${converted.statements}\n- Kept statements: ${converted.kept}\n- Proposed Horizon hook groups: ${converted.hooks.keys_cloned().len()}\n- Proposed Sunrise hook groups: ${converted.sunrise.keys_cloned().len()} (not implemented here)\n"
+    for h in converted.hooks.keys_cloned() {info.push("\n### TODO: ${comment_line(h)}\nReview exact pinned SDK signature, Java control flow and unmapped operations. See CONVERSION-REPORT.json.\n")}
+    for h in converted.warnings {info.push("\n- Converter warning: ${comment_line(h)}")}
+    info.push("\n\nDo not compile generated snippets as trusted code; resolve all TODOs and validate semantics against the original. No generated .hmod and no runtime/gameplay claim.\n")
+    let proven="Trusted source ZIP SHA-512: $trusted_source_sha512\nIndependently supplied repository URL: $source_url\nExported source ref (reported, not independently resolved): $ref_name\nSelected Java files matched exactly: ${paths.len()}\nOriginal verified JAR SHA-512: $trusted_jar_sha512\nSource path and notice bytes checked; no claim that the caller-provided source SHA was a published digest unless independently established.\n"
+    let bl=hopper.limits.Limits.default();let starter=hopper.limits.open(base.bytes,mut bl)?
+    let members:Vec<File>=[];let project=""
+    for e in starter.entries() {
+        let bits=e.path.split("/")
+        if bits.len()<2 || !safe_file(e) {fail Invalid{message:"Unexpected internal starter path"}}
+        if project=="" {project=bits[0].clone()}else if bits[0]!=project {fail Invalid{message:"Unexpected internal starter project root"}}
+        let data=export_member(starter,e.path,mut bl,4*1024*1024)?
+        if e.path=="$project/PORTING.md" {members.push(text_file(e.path,"${std.bytes.to_str(data)?}$info"))}
+        else{members.push(File{path:e.path.clone(),bytes:move data})}
+    }
+    if project=="" {fail Invalid{message:"Internal starter empty"}}
+    members.push(text_file("$project/CONVERSION-REPORT.json",analysis))
+    members.push(text_file("$project/NOTICE-Source-Provenance.txt",proven))
+    for notice in keep {members.push(File{path:"$project/${notice.path}",bytes:notice.bytes.clone()})}
+    let bytes=zip_stored(members)?
+    ExportPort{kind:.Starter,bytes,reason:"INCOMPLETE native source starter; independently verified Java selection and actual local converter report included, no converter fragment compiled",resource_count:base.resource_count}
+}

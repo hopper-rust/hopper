@@ -1,0 +1,281 @@
+namespace java_ast
+
+// Original classes::Ty is projected without pointers or recursive owned boxes.
+// Constructors carry the same exact structural Debug, emitted Rust type,
+// classification predicates and zero-value, allowing direct Rust comparison.
+@derive(std.Json,Eq)
+pub struct OriginalTy {
+    pub tag:str,pub debug:str,pub rust:str,pub borrowed:str,pub class_id:Option<u64>=.None,
+    pub copy:bool=false,pub number:bool=false,pub whole:bool=false,pub shared:bool=false,
+    pub key:bool=false,pub has_shared:bool=false,pub lent:bool=false,pub known:bool=false,pub zero:Option<str>=.None
+}
+@derive(std.Json,Eq)
+pub struct ResolvedField{pub java:str,pub ty:Option<OriginalTy>,pub error:Option<str>,pub maybe:Option<OriginalTy>}
+@derive(std.Json,Eq)
+pub struct TypeQuery{pub node:u64,pub ty:Option<OriginalTy>,pub error:Option<str>,pub kept:bool}
+@derive(std.Json,Eq)
+pub struct TypedOriginalClass{pub class_id:u64,pub shape:str,pub fields:Vec<ResolvedField>,pub queries:Vec<TypeQuery>}
+priv struct TypeContext{
+    classes:Vec<OriginalClass>,
+    imports:Vec<std.BTreeMap<str,str>>,packages:Vec<str>,names:std.BTreeMap<str,Option<u64>>
+}
+pub fn original_imports(file:AstFile)->std.BTreeMap<str,str>{
+    let out=std.BTreeMap.new<str,str>()
+    for n in file.nodes[file.root].children{
+        if file.nodes[n].kind!="import_declaration"{continue}
+        let s=source_text(file,n)
+        while s.starts_with("import"){s=s[6..].clone()}
+        s=rust_trim(s)
+        while s.ends_with(";"){s=s[..s.len()-1].clone()}
+        s=rust_trim(s)
+        let parts=s.split(".")
+        let name=parts[parts.len()-1]
+        if name!="*"&&!s.starts_with("static"){out.insert(name.clone(),s.clone())}
+    }
+    out
+}
+pub fn original_resolve_type(ty:str,imports:std.BTreeMap<str,str>)->str{
+    let erased=rust_without_space(ty.split("<")[0])
+    let parts=erased.split(".")
+    let first=parts[0]
+    if imports.get_cloned(first) is .Some(full){
+        if parts.len()==1{return full}
+        let rest=erased[first.len()+1..]
+        if rest==""{return full}
+        return "$full.$rest"
+    }
+    erased
+}
+priv fn create_type_context(files:[AstFile],classes:Vec<OriginalClass>)->TypeContext{
+    let imports:Vec<std.BTreeMap<str,str>>=[]
+    let packages:Vec<str>=[]
+    let names=std.BTreeMap.new<str,Option<u64>>()
+    for file in files{
+        imports.push(original_imports(file))
+        let pac=""
+        for n in named_children(file,file.root){
+            if file.nodes[n].kind=="package_declaration"{
+                let parts=named_children(file,n)
+                if parts.len()>0{pac=source_text(file,parts[parts.len()-1])}
+                break
+            }
+        }
+        packages.push(pac)
+    }
+    for i in 0..classes.len(){
+        let name=classes[i].name
+        if names.get_cloned(name) is .Some(_){names.insert(name.clone(),.None)}else{names.insert(name.clone(),.Some(i))}
+    }
+    TypeContext{classes:classes.clone(),imports,packages,names}
+}
+// Match Own::class: first name present in the map wins, including ambiguities
+// whose mapped value is None. Do not continue searching past ambiguity.
+priv fn type_class(ctx:TypeContext,class:u64,written:str)->Option<u64>{
+    let at:Option<u64>=.Some(class)
+    while at is .Some(i){
+        let name="${ctx.classes[i].name}.$written"
+        if ctx.names.get_cloned(name) is .Some(result){return result}
+        at=ctx.classes[i].outer
+    }
+    let file=ctx.classes[class].file
+    let imported=original_resolve_type(written,ctx.imports[file])
+    if ctx.names.get_cloned(imported) is .Some(result){return result}
+    let package=ctx.packages[file]
+    let beside=if package==""{written.clone()}else{"$package.$written"}
+    if ctx.names.get_cloned(beside) is .Some(result){return result}
+    .None
+}
+priv fn number_ty(tag:str,rust:str,whole:bool)->OriginalTy{
+    OriginalTy{tag:tag.clone(),debug:tag.clone(),rust:rust.clone(),borrowed:rust.clone(),copy:true,number:true,whole,key:whole,zero:if whole{.Some("0")}else{.Some("0.0")}}
+}
+priv fn primitive_ty(written:str)->Option<OriginalTy>{
+    match written{
+        "byte"=>.Some(number_ty("Byte","i8",true)),
+        "short"=>.Some(number_ty("Short","i16",true)),
+        "int"=>.Some(number_ty("Int","i32",true)),
+        "long"=>.Some(number_ty("Long","i64",true)),
+        "float"=>.Some(number_ty("Float","f32",false)),
+        "double"=>.Some(number_ty("Double","f64",false)),
+        "boolean"=>.Some(OriginalTy{tag:"Bool",debug:"Bool",rust:"bool",borrowed:"bool",copy:true,key:true,zero:.Some("false")}),
+        _=>.None,
+    }
+}
+priv fn string_ty()->OriginalTy{OriginalTy{tag:"Str",debug:"Str",rust:"String",borrowed:"&str",key:true}}
+priv fn own_ty(shape:str,id:u64)->OriginalTy{
+    let begin=std.text.from_utf8_slice([1u8])??""
+    let end=std.text.from_utf8_slice([2u8])??""
+    let rust="$begin$id$end"
+    let en=shape=="Enum"
+    OriginalTy{tag:shape.clone(),debug:"$shape($id)",rust:rust.clone(),borrowed:if en{rust.clone()}else{"&$rust"},class_id:.Some(id),copy:en,key:en}
+}
+pub fn original_game(written:str)->Option<str>{
+    match written{
+        "net.minecraft.core.BlockPos"=>.Some("Pos"),
+        "net.minecraft.world.level.ChunkPos"=>.Some("Chunk"),
+        "net.minecraft.world.phys.Vec3"=>.Some("Vec"),
+        "net.minecraft.core.Direction"=>.Some("Direction"),
+        "net.minecraft.resources.Identifier"|"net.minecraft.resources.ResourceLocation"=>.Some("Id"),
+        "net.minecraft.network.chat.Component"|"net.minecraft.network.chat.MutableComponent"=>.Some("Text"),
+        "net.minecraft.client.gui.GuiGraphicsExtractor"=>.Some("Graphics"),
+        "org.joml.Matrix3x2fStack"=>.Some("Pose"),
+        "net.minecraft.client.gui.Font"=>.Some("Font"),
+        "net.minecraft.client.Minecraft"=>.Some("Client"),
+        "com.mojang.blaze3d.platform.Window"=>.Some("Window"),
+        _=>.None,
+    }
+}
+pub fn game_type(kind:str)->Option<OriginalTy>{
+    let rust=match kind{
+        "Pos"=>"mod_api::BlockPos","Chunk"=>"mod_api::ChunkPos","Vec"=>"[f64; 3]","Direction"=>"mod_api::Direction",
+        "Id"=>"mod_api::Identifier","Text"=>"mod_api::Text","Graphics"|"Pose"=>"super::Graphics","Font"=>"super::Font","Client"|"Window"=>"super::Client",
+        _=>return .None,
+    }
+    let lent=kind=="Graphics"||kind=="Pose"
+    let known=kind=="Font"||kind=="Client"||kind=="Window"
+    let copy=kind!="Id"&&kind!="Text"&&!lent
+    let key=kind!="Vec"&&kind!="Text"&&!lent&&!known
+    .Some(OriginalTy{tag:"Game",debug:"Game($kind)",rust:rust.clone(),borrowed:if copy{rust.clone()}else if lent{"&mut $rust"}else{"&$rust"},copy,key,lent,known})
+}
+priv fn list_type(tag:str,of:OriginalTy)->OriginalTy{
+    let rust=if tag=="Set"{"std::collections::HashSet<${of.rust}>"}else{"Vec<${of.rust}>"}
+    OriginalTy{tag:tag.clone(),debug:"$tag(${of.debug})",rust:rust.clone(),borrowed:if tag=="Set"{"&$rust"}else{"&[${of.rust}]"},shared:true,has_shared:of.shared}
+}
+priv fn map_type(key:OriginalTy,of:OriginalTy)->OriginalTy{
+    let rust="std::collections::HashMap<${key.rust}, ${of.rust}>"
+    OriginalTy{tag:"Map",debug:"Map(${key.debug}, ${of.debug})",rust:rust.clone(),borrowed:"&$rust",shared:true,has_shared:of.shared}
+}
+pub fn maybe_type(ty:OriginalTy)->OriginalTy{
+    if ty.number||ty.lent||ty.known||ty.tag=="Bool"||ty.tag=="Maybe"{return ty.clone()}
+    let rust="Option<${ty.rust}>"
+    OriginalTy{tag:"Maybe",debug:"Maybe(${ty.debug})",rust:rust.clone(),borrowed:if ty.copy{rust.clone()}else{"&$rust"},copy:ty.copy,shared:ty.shared,zero:.Some("None")}
+}
+priv fn boxed_type(files:[AstFile],ctx:TypeContext,shapes:Vec<str>,class:u64,node:u64,depth:u64)->Result<OriginalTy,str>{
+    let text=source_text(files[ctx.classes[class].file],node)
+    let unboxed=match text{
+        "Integer"=>"int","Long"=>"long","Float"=>"float","Double"=>"double","Boolean"=>"boolean",_=>"",
+    }
+    if primitive_ty(unboxed) is .Some(ty){return .Ok(ty)}
+    kept_type(files,ctx,shapes,class,node,depth)
+}
+priv fn kept_type(files:[AstFile],ctx:TypeContext,shapes:Vec<str>,class:u64,node:u64,depth:u64)->Result<OriginalTy,str>{
+    match original_type(files,ctx,shapes,class,node,depth){
+        .Ok(ty)=>if ty.lent{.Err(source_text(files[ctx.classes[class].file],node))}else{.Ok(ty)},
+        .Err(e)=>.Err(e),
+    }
+}
+priv fn original_type(files:[AstFile],ctx:TypeContext,shapes:Vec<str>,class:u64,node:u64,depth:u64)->Result<OriginalTy,str>{
+    let f=files[ctx.classes[class].file]
+    let written=source_text(f,node)
+    // Conservative safety divergence: malicious recursive types cannot grow
+    // the native stack without bound. Upstream has no field-type depth guard.
+    if depth>150{return .Err(written)}
+    let kind=f.nodes[node].kind
+    if kind=="integral_type"||kind=="floating_point_type"||kind=="boolean_type"{
+        if primitive_ty(written) is .Some(ty){return .Ok(ty)}
+        return .Err(written)
+    }
+    if kind=="array_type"{
+        let element=class_part(f,node,"element")?
+        let ty=kept_type(files,ctx,shapes,class,element,depth+1)?
+        let dimensions=class_part(f,node,"dimensions")?
+        let written_dimensions=source_text(f,dimensions)
+        for i in 0..written_dimensions.len(){
+            if written_dimensions.byte(i)==91u8{ty=list_type("Array",ty)}
+        }
+        return .Ok(ty)
+    }
+    if kind=="type_identifier"||kind=="scoped_type_identifier"{
+        if type_class(ctx,class,written) is .Some(of){
+            if shapes[of]=="Enum"||shapes[of]=="Value"{return .Ok(own_ty(shapes[of],of))}
+            return .Err(written)
+        }
+        if written=="String"{return .Ok(string_ty())}
+        let full=ctx.imports[ctx.classes[class].file].get_cloned(written)??written.clone()
+        if original_game(full) is .Some(game){
+            if game_type(game) is .Some(ty){return .Ok(ty)}
+        }
+        return .Err(own_simple(written))
+    }
+    if kind=="generic_type"{
+        let name=own_simple(written)
+        let args:Vec<OriginalTy>=[]
+        for c in class_children(f,node){
+            if f.nodes[c].kind=="type_arguments"{
+                for arg in class_children(f,c){args.push(boxed_type(files,ctx,shapes,class,arg,depth+1)?)}
+                break
+            }
+        }
+        if type_class(ctx,class,name) is .Some(_){return .Err(name)}
+        if (name=="List"||name=="ArrayList")&&args.len()==1{return .Ok(list_type("List",args[0]))}
+        if (name=="Set"||name=="HashSet")&&args.len()==1&&args[0].key{return .Ok(list_type("Set",args[0]))}
+        if (name=="Map"||name=="HashMap")&&args.len()==2&&args[0].key{return .Ok(map_type(args[0],args[1]))}
+        return .Err(name)
+    }
+    .Err(written)
+}
+priv fn layout_field_type(files:[AstFile],ctx:TypeContext,layouts:Vec<OriginalLayout>,shapes:Vec<str>,class:u64,name:str)->Result<OriginalTy,str>{
+    let c=ctx.classes[class]
+    let f=files[c.file]
+    for d in c.declared{
+        if d.java!=name{continue}
+        if child_by_field(f,d.own,"dimensions") is .Some(_){return .Err("[]")}
+        let ty=kept_type(files,ctx,shapes,class,class_part(f,d.declaration,"type")?,0)?
+        for field in layouts[class].fields{if field.java==name&&field.nullable{return .Ok(maybe_type(ty))}}
+        return .Ok(ty)
+    }
+    for part in layouts[class].components{
+        if part.name==name{return kept_type(files,ctx,shapes,class,part.ty,0)}
+    }
+    .Err(name.clone())
+}
+// Original All::fields fixed point: degrade Value to Object on any untyped
+// instance field or direct self value. Only the initial first_look shape and
+// initially unmarked nullable fields are considered at this stage.
+pub fn original_typed_classes(files:[AstFile],skip:bool)->Vec<TypedOriginalClass>{
+    let inventory=original_classes(files)
+    let ctx=create_type_context(files,inventory)
+    let layouts:Vec<OriginalLayout>=[]
+    let shapes:Vec<str>=[]
+    for i in 0..inventory.len(){
+        let .Some(layout)=class_first_look(files,inventory,i,skip) else{return []}
+        shapes.push(layout.shape.clone());layouts.push(layout)
+    }
+    while true{
+        let out:Vec<TypedOriginalClass>=[]
+        let worse:Vec<u64>=[]
+        for i in 0..inventory.len(){
+            let fields:Vec<ResolvedField>=[]
+            let bad=false
+            for f in layouts[i].fields{
+                match layout_field_type(files,ctx,layouts,shapes,i,f.java){
+                    .Ok(ty)=>{
+                        if !f.of_class&&ty.tag=="Value"&&ty.class_id==.Some(i){bad=true}
+                        fields.push(ResolvedField{java:f.java.clone(),ty:.Some(ty.clone()),error:.None,maybe:.Some(maybe_type(ty))})
+                    },
+                    .Err(e)=>{
+                        if !f.of_class{bad=true}
+                        fields.push(ResolvedField{java:f.java.clone(),ty:.None,error:.Some(e),maybe:.None})
+                    },
+                }
+            }
+            if shapes[i]=="Value"&&bad{worse.push(i)}
+            let query_nodes=Set.new<u64>()
+            for d in inventory[i].declared{query_nodes.insert(d.ty)}
+            for component in layouts[i].components{query_nodes.insert(component.ty)}
+            let nodes:Vec<u64>=[]
+            for n in query_nodes.items_view(){nodes.push(n)}
+            nodes.sort()
+            let queries:Vec<TypeQuery>=[]
+            for n in nodes{
+                match original_type(files,ctx,shapes,i,n,0){
+                    .Ok(ty)=>queries.push(TypeQuery{node:n,ty:.Some(ty.clone()),error:.None,kept:!ty.lent}),
+                    .Err(e)=>queries.push(TypeQuery{node:n,ty:.None,error:.Some(e),kept:false}),
+                }
+            }
+            out.push(TypedOriginalClass{class_id:i,shape:shapes[i].clone(),fields,queries})
+        }
+        if worse.len()==0{return out}
+        for id in worse{shapes[id]="Object"}
+    }
+    []
+}

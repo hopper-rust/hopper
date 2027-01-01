@@ -1,0 +1,135 @@
+namespace hopper.java_apps.ownership_index
+
+@derive(std.Json)
+struct Query {
+    place:java_ast.OwnPlace,
+    node:u64,
+    variables:Vec<str>,
+    name:str,
+    takes:Option<u64>,
+    of_class:bool,
+}
+@derive(std.Json)
+struct Input {files:Vec<java_ast.SourceFile>,queries:Vec<Query>,hooks:Vec<java_ast.OwnField>=[],written:java_ast.IndexedKeptDone=java_ast.IndexedKeptDone{},initializers:Vec<java_ast.IndexedKeptInitializer>=[]}
+@derive(std.Json)
+struct DeclaredMethod {
+    node:u64,
+    params:Option<Vec<str>>,
+    types:Vec<str>,
+    returned:str,
+    body:Option<u64>,
+}
+@derive(std.Json)
+struct ClassReport {
+    class_id:u64,
+    class_data:java_ast.IndexedOwnClass,
+    parents:str,
+    methods:Vec<DeclaredMethod>,
+}
+@derive(std.Json)
+struct QueryReport {
+    text:str,
+    around:Vec<u64>,
+    named_class:Option<u64>,
+    around_with:Option<u64>,
+    selected_method:Option<java_ast.OwnMethod>,
+    declared:Option<java_ast.OwnDeclared>,
+    field:Option<java_ast.OwnField>,
+    object:Option<java_ast.OwnObject>,
+    class_index:Option<u64>,
+    instance:Option<u64>,
+    class_of:Option<java_ast.OwnPlace>,
+    called:Option<java_ast.OwnMethod>,
+    referenced:Option<java_ast.OwnMethod>,
+}
+@derive(std.Json)
+struct Output {
+    classes:Vec<ClassReport>,
+    bodies:Vec<Vec<java_ast.OwnBody>>,
+    queries:Vec<QueryReport>,
+    kept_uses:Vec<java_ast.IndexedKeptUse>,
+    layouts:Vec<java_ast.OriginalLayout>,
+    kept:java_ast.IndexedKeptGraph,
+    checked_written:java_ast.IndexedKeptDone,
+    generated_kept:java_ast.IndexedKeptDone,
+}
+priv fn project_report(files:[java_ast.AstFile],index:java_ast.OwnedIndex,queries:Vec<Query>,hooks:Vec<java_ast.OwnField>,written:java_ast.IndexedKeptDone,initializers:Vec<java_ast.IndexedKeptInitializer>)->Result<Output,str>{
+    let classes:Vec<ClassReport>=[]
+    let bodies:Vec<Vec<java_ast.OwnBody>>=[]
+    let results:Vec<QueryReport>=[]
+    for i in 0..index.classes.len(){
+        let c=index.classes[i]
+        let f=files[c.original.file]
+        let methods:Vec<DeclaredMethod>=[]
+        for node in java_ast.indexed_class_all_methods(c){
+            let body=java_ast.child_by_field(f,node,"body")
+            let m=java_ast.OwnMethod{place:java_ast.indexed_class_place(c,i),node,body:body??node}
+            methods.push(DeclaredMethod{node,params:java_ast.indexed_method_params(files,m),types:java_ast.indexed_method_types(files,m),returned:java_ast.indexed_own_type_of(files,m),body})
+        }
+        classes.push(ClassReport{class_id:i,class_data:c.clone(),parents:java_ast.indexed_class_parents(files,c),methods})
+    }
+    for i in 0..files.len(){bodies.push(java_ast.indexed_own_bodies(files,index,i,java_ast.original_walk(files[i],files[i].root)))}
+    for q in queries{
+        let p=q.place
+        if p.file>=files.len()||q.node>=files[p.file].nodes.len(){return .Err("ownership query refers to an unknown source node")}
+        if p.class_id is .Some(c){if c>=index.classes.len(){return .Err("ownership query refers to an unknown class")}}
+        let chosen:Option<java_ast.OwnMethod>=if p.class_id is .Some(c){java_ast.indexed_own_method(files,index,c,q.of_class,q.name,q.takes)}else{.None}
+        results.push(QueryReport{
+            text:java_ast.indexed_own_text(files,p,q.node),
+            around:java_ast.indexed_own_around(index,p),
+            named_class:java_ast.indexed_own_class(index,p,q.name),
+            around_with:java_ast.indexed_own_around_with(index,p,q.name),
+            selected_method:chosen,
+            declared:java_ast.indexed_own_declared(files,index,p,q.node,q.variables),
+            field:java_ast.indexed_own_field(files,index,p,q.node,q.variables),
+            object:java_ast.indexed_own_object(files,index,p,q.node,q.variables),
+            class_index:java_ast.indexed_own_class_index(files,index,p,q.node,q.variables),
+            instance:java_ast.indexed_own_instance(files,index,p,q.node,q.variables),
+            class_of:java_ast.indexed_own_class_of(files,index,p,q.node,q.variables),
+            called:java_ast.indexed_own_called(files,index,p,q.node,q.variables),
+            referenced:java_ast.indexed_own_referenced(files,index,p,q.node,q.takes,q.variables),
+        })
+    }
+    let kept_uses=java_ast.indexed_kept_uses(files,index)
+    let originals:Vec<java_ast.OriginalClass>=[]
+    for c in index.classes{originals.push(c.original.clone())}
+    let layouts:Vec<java_ast.OriginalLayout>=[]
+    for i in 0..originals.len(){
+        let .Some(layout)=java_ast.class_first_look(files,originals,i,false) else{return .Err("ownership class layout refused")}
+        layouts.push(layout)
+    }
+    java_ast.indexed_kept_nullable(files,index,mut layouts,kept_uses)
+    let kept=java_ast.indexed_kept_changes(files,index,layouts,kept_uses,hooks)
+    let checked_written=written.clone()
+    let _=java_ast.indexed_kept_drop_circles(files,index,kept,mut checked_written)
+    let generated_kept=java_ast.IndexedKeptDone{}
+    for i in 0..kept.classes.len(){
+        for j in 0..kept.classes[i].fields.len(){
+            let item=java_ast.IndexedKeptItem{kind:1,owner:i,index:j}
+            if !java_ast.indexed_kept_is_kept(kept,item){continue}
+            let initial:Option<java_ast.IndexedKeptInitializer>=.None
+            for v in initializers{if v.item==item{initial=.Some(v.clone());break}}
+            match java_ast.indexed_kept_write(files,index,kept,item,initial){
+                .Ok(w)=>generated_kept.written.push(w),
+                .Err(e)=>generated_kept.why.push(java_ast.IndexedKeptWhy{item,why:e}),
+            }
+        }
+    }
+    let _=java_ast.indexed_kept_drop_circles(files,index,kept,mut generated_kept)
+    .Ok(Output{classes,bodies,queries:results,kept_uses,layouts,kept,checked_written,generated_kept})
+}
+pub fn main()->u8 needs {std.sys.Stdio}{
+    provide {java_ast.ParserC}{
+        try{
+            let bytes=std.sys.Stdio.read_all_bytes(67108864)?
+            let input=std.json.decode<Input>(std.text.from_utf8_slice(bytes.view_of())?)?
+            if input.queries.len()>8192{std.sys.Stdio.eprintln("ownership query limit");return 1u8}
+            let .Ok(project)=java_ast.parse_project(input.files) else{std.sys.Stdio.eprintln("Java ownership parse refused");return 1u8}
+            let .Ok(index)=java_ast.indexed_own_from_project(project.files) else{std.sys.Stdio.eprintln("Java ownership index refused");return 1u8}
+            match project_report(project.files,index,input.queries,input.hooks,input.written,input.initializers){
+                .Ok(report)=>{std.sys.Stdio.write_out(std.json.encode(report))?;std.sys.Stdio.write_out("\n")?;0u8},
+                .Err(e)=>{std.sys.Stdio.eprintln(e);1u8},
+            }
+        }catch{_=>{std.sys.Stdio.eprintln("ownership index: invalid input or I/O failure");1u8}}
+    }
+}

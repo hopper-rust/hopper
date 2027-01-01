@@ -1,0 +1,242 @@
+namespace java_ast
+
+// Owned local containers. A collection never crosses a class method boundary
+// in this candidate; assigning one live Java collection to another remains a
+// refusal because the Java alias cannot be represented by copying the Rust Vec.
+pub fn cw_builder()->CWType{
+    cw_leaf(OriginalTy{tag:"Builder",debug:"Builder",rust:"String",borrowed:"&String",shared:true})
+}
+priv fn cw_java_name(f:AstFile,n:u64)->str{original_resolve_type(source_text(f,n),original_imports(f))}
+pub fn cw_owned_type(f:AstFile,n:u64)->Option<CWType>{
+    let k=f.nodes[n].kind
+    if k=="array_type"{
+        let .Some(element)=child_by_field(f,n,"element") else{return .None}
+        let .Some(t)=cw_type(source_text(f,element)) else{return .None}
+        if !t.desc.copy{return .None}
+        let .Some(dims)=child_by_field(f,n,"dimensions") else{return .None}
+        if rust_without_space(source_text(f,dims))!="[]"{return .None}
+        return cw_container("Array",t)
+    }
+    if k=="generic_type"{
+        let name=cw_java_name(f,n)
+        let params:Vec<CWType>=[]
+        for c in class_children(f,n){
+            if f.nodes[c].kind!="type_arguments"{continue}
+            for arg in class_children(f,c){
+                let a=source_text(f,arg)
+                let simple=match a{"Integer"=>"int","Long"=>"long","Float"=>"float","Double"=>"double","Boolean"=>"boolean",_=>a.clone()}
+                let .Some(ty)=cw_type(simple) else{return .None}
+                if ty.desc.number||cw_tag(ty,"Bool"){
+                    if a!=simple&&original_imports(f).get_cloned(a) is .Some(full)&&full!="java.lang.$a"{return .None}
+                }else if !cw_tag(ty,"Str"){return .None}
+                params.push(ty)
+            }
+        }
+        if params.len()==1&&(name=="java.util.List"||name=="java.util.ArrayList"){return cw_container("List",params[0])}
+        if params.len()==1&&(name=="java.util.Set"||name=="java.util.HashSet")&&params[0].desc.key{return cw_container("Set",params[0])}
+        if params.len()==2&&(name=="java.util.Map"||name=="java.util.HashMap")&&params[0].desc.key{return .Some(cw_map(params[0],params[1]))}
+        return .None
+    }
+    let name=cw_java_name(f,n)
+    if name=="StringBuilder"&&original_imports(f).get_cloned("StringBuilder") is .None||name=="java.lang.StringBuilder"{return .Some(cw_builder())}
+    .None
+}
+pub fn cw_array_creation(f:AstFile,e:u64,mut w:CWContext)->Result<CWEx,str>{
+    let ty=cw_type_at(f,class_part(f,e,"type")?)?
+    if !ty.desc.copy{return .Err("[]")}
+    let of=cw_need(cw_container("Array",ty),"[]")?
+    if child_by_field(f,e,"value") is .Some(v){
+        let open:Vec<u64>=[]
+        for c in class_children(f,e){if f.nodes[c].kind=="dimensions"{open.push(c)}}
+        if open.len()!=1||rust_without_space(source_text(f,open[0]))!="[]"{return .Err("[]")}
+        return cw_array(f,v,of,mut w)
+    }
+    let sizes:Vec<u64>=[]
+    for c in class_children(f,e){
+        if f.nodes[c].kind=="dimensions"{return .Err("[]")}
+        if f.nodes[c].kind=="dimensions_expr"{sizes.push(c)}
+    }
+    if sizes.len()!=1{return .Err("[]")}
+    let list=class_children(f,sizes[0])
+    if list.len()!=1{return .Err("unproved array size")}
+    let arg=list[0]
+    let rendered=""
+    if f.nodes[arg].kind=="decimal_integer_literal"{
+        let size=cw_whole(f,arg)?
+        let number:Option<i64>=try std.num.parse_i64(size.code)
+        let n=cw_need(number,"[]")?
+        if !cw_tag(size.ty,"Int")||n<0i64||n>4096i64{return .Err("array size")}
+        rendered=size.code.clone()
+    }else{
+        let proved=false
+        for proof in w.array_sizes{if proof.node==e&&proof.length<=4096u64{proved=true;break}}
+        if !proved{return .Err("unproved array size")}
+        let size=cw_expr(f,arg,mut w)?
+        if !cw_tag(size.ty,"Int"){return .Err("array size")}
+        rendered=cw_place(size)?
+    }
+    let zero=cw_need(ty.desc.zero,"[]")?
+    let value=if ty.desc.number{cw_ex_typed(cw_ex_number(zero,ty)).code.clone()}else{zero.clone()}
+    .Ok(cw_ex_atom("vec![$value; $rendered]",of))
+}
+pub fn cw_made(f:AstFile,e:u64,ty:CWType,mut w:CWContext)->Result<Option<CWEx>,str>{
+    let n=class_inner(f,e)
+    if f.nodes[n].kind=="array_initializer"{return .Ok(.Some(cw_array(f,n,ty,mut w)?))}
+    if f.nodes[n].kind!="object_creation_expression"{return .Ok(.None)}
+    for c in class_children(f,n){if f.nodes[c].kind=="class_body"{return .Err("a class without a name")}}
+    let written=class_part(f,n,"type")?
+    let name=cw_java_name(f,written)
+    let constructor=match (name,ty.desc.tag){
+        ("java.util.ArrayList","List")=>"Vec::new()",
+        ("java.util.HashSet","Set")=>"std::collections::HashSet::new()",
+        ("java.util.HashMap","Map")=>"std::collections::HashMap::new()",
+        ("java.lang.StringBuilder","Builder")|("StringBuilder","Builder")=>"String::new()",
+        _=>return .Ok(.None)
+    }
+    if f.nodes[written].kind=="generic_type"{
+        // Explicit type arguments must agree with the assignment's type.
+        let explicit=cw_owned_type(f,written)
+        if explicit is .Some(t)&&!cw_eq(t,ty){return .Err(name)}
+        if explicit is .None&&!rust_without_space(source_text(f,written)).ends_with("<>"){return .Err(name)}
+    }
+    let args=cw_arguments(f,n)
+    if args.len()==0{return .Ok(.Some(cw_ex_atom(constructor,ty)))}
+    if args.len()!=1{return .Err(name)}
+    let from=cw_expr(f,args[0],mut w)?
+    if cw_tag(ty,"Builder")&&cw_tag(from.ty,"Str"){
+        let value=cw_as_type(w,from,cw_str())?
+        return .Ok(.Some(cw_ex_atom(value.code,ty)))
+    }
+    // Do not discard Java capacity expression, including possible exception.
+    if cw_tag(from.ty,"Int")&&from.literal{
+        let capacity:Option<i64>=try std.num.parse_i64(from.code)
+        if capacity is .Some(capacity)&&capacity>=0i64&&capacity<=4096i64{return .Ok(.Some(cw_ex_atom(constructor,ty)))}
+    }
+    .Err(name)
+}
+pub fn cw_creation(f:AstFile,e:u64,mut w:CWContext)->Result<CWEx,str>{
+    let n=class_part(f,e,"type")?
+    if cw_owned_type(f,n) is .Some(ty){
+        return cw_need(cw_made(f,e,ty,mut w)?,"new")
+    }
+    .Err("new")
+}
+pub fn cw_is_own(f:AstFile,e:u64,mut w:CWContext)->Result<bool,str>{
+    let n=class_inner(f,e)
+    if f.nodes[n].kind!="identifier"||!w.vars.contains(source_text(f,n)){return .Ok(false)}
+    let a=cw_expr(f,n,mut w)?
+    .Ok(a.form==.Kept)
+}
+priv fn cw_collection_root(f:AstFile,e:u64)->u64{
+    let n=class_inner(f,e)
+    while f.nodes[n].kind=="array_access"||f.nodes[n].kind=="method_invocation"{
+        let field=if f.nodes[n].kind=="array_access"{"array"}else{"object"}
+        let .Some(next)=child_by_field(f,n,field) else{break}
+        n=class_inner(f,next)
+    }
+    n
+}
+pub fn cw_collection_mutations(f:AstFile,nodes:[u64])->std.BTreeSet<str>{
+    let out=std.BTreeSet.new<str>()
+    for n in nodes{
+        let k=f.nodes[n].kind
+        let to:Option<u64>=.None
+        if k=="assignment_expression"{to=child_by_field(f,n,"left")}
+        else if k=="update_expression"{let children=class_children(f,n);if children.len()>0{to=.Some(children[0])}}
+        else if k=="method_invocation"&&child_by_field(f,n,"name") is .Some(name){
+            let word=source_text(f,name)
+            if word=="append"||word=="clear"||word=="add"||word=="set"||word=="remove"||word=="addAll"||word=="put"{to=child_by_field(f,n,"object")}
+        }
+        if to is .Some(x){
+            let root=cw_collection_root(f,x)
+            if f.nodes[root].kind=="identifier"{out.insert(source_text(f,root))}
+        }
+    }
+    out
+}
+pub fn cw_appended(f:AstFile,x:u64,mut w:CWContext)->Result<str,str>{
+    if f.nodes[x].kind=="character_literal"{
+        let text=source_text(f,x)
+        let ascii=text.len()==3u64&&text.byte(1u64)<128u8&&text.byte(1u64)!=92u8&&text.byte(1u64)!=39u8
+        if ascii||text=="'\\n'"||text=="'\\t'"||text=="'\\''"||text=="'\\\\'"{return .Ok("push($text)")}
+        return .Err("char")
+    }
+    let value=cw_expr(f,x,mut w)?
+    if cw_tag(value.ty,"Str"){return .Ok("push_str(${cw_ex_lent(value)})")}
+    if !value.ty.desc.whole&&!cw_tag(value.ty,"Bool"){return .Err("append")}
+    .Ok("push_str(&${cw_join(w,[value])?.code})")
+}
+pub fn cw_changes_list(f:AstFile,e:u64,mut w:CWContext,mut out:Vec<str>)->Result<bool,str>{
+    let .Some(object)=child_by_field(f,e,"object") else{return .Ok(false)}
+    let name=source_text(f,class_part(f,e,"name")?)
+    if name!="append"&&name!="clear"&&name!="add"&&name!="set"&&name!="remove"&&name!="addAll"&&name!="put"{return .Ok(false)}
+    let node=class_inner(f,object)
+    let root=cw_collection_root(f,node)
+    if f.nodes[node].kind=="method_invocation"{
+        if name!="append"||!cw_changes_list(f,node,mut w,mut out)?{return .Err("a shared list")}
+    }else if !cw_is_own(f,root,mut w)?{return .Ok(false)}
+    let receiver=cw_expr(f,root,mut w)?
+    if !receiver.ty.desc.shared{return .Ok(false)}
+    let tag=receiver.ty.desc.tag
+    let code=receiver.code
+    let args=cw_arguments(f,e)
+    let line=""
+    if tag=="Builder"&&name=="append"&&args.len()==1{line="$code.${cw_appended(f,args[0],mut w)?};"}
+    else if (tag=="List"||tag=="Set"||tag=="Map")&&name=="clear"&&args.len()==0{line="$code.clear();"}
+    else if (tag=="List"||tag=="Set")&&cw_inner(receiver.ty) is .Some(item){
+        if name=="add"&&args.len()==1{
+            let value=cw_value_for(f,args[0],item,mut w)?
+            line="$code.${if tag=="List"{"push"}else{"insert"}}(${value.code});"
+        }else if tag=="List"&&(name=="add"||name=="set")&&args.len()==2{
+            let i=cw_index(f,args[0],mut w)?
+            let value=cw_value_for(f,args[1],item,mut w)?
+            line=if name=="add"{"$code.insert($i, ${value.code});"}else{"$code[$i] = ${value.code};"}
+        }else if tag=="List"&&name=="remove"&&args.len()==1{
+            let i=cw_index(f,args[0],mut w)?
+            line="$code.remove($i);"
+        }else if tag=="Set"&&name=="remove"&&args.len()==1{
+            let value=cw_expr(f,args[0],mut w)?
+            if !cw_eq(item,value.ty){return .Err(name)}
+            line="$code.remove(${cw_ex_key(value)});"
+        }else if tag=="List"&&name=="addAll"&&args.len()==1{
+            let from=cw_expr(f,args[0],mut w)?
+            if !cw_eq(receiver.ty,from.ty)||from.code==code{return .Err(name)}
+            line="$code.extend(${cw_ex_at(from,CW_ATOM)}.iter().cloned());"
+        }else{return .Err(name)}
+    }else if tag=="Map"&&receiver.ty.items.len()==2{
+        let key=receiver.ty.items[0];let item=receiver.ty.items[1]
+        if name=="put"&&args.len()==2{
+            let k=cw_value_for(f,args[0],key,mut w)?
+            let v=cw_value_for(f,args[1],item,mut w)?
+            line="$code.insert(${k.code}, ${v.code});"
+        }else if name=="remove"&&args.len()==1{
+            let k=cw_expr(f,args[0],mut w)?
+            if !cw_eq(k.ty,key){return .Err(name)}
+            line="$code.remove(${cw_ex_key(k)});"
+        }else{return .Err(name)}
+    }else{return .Err(name)}
+    out.push(line)
+    .Ok(true)
+}
+pub fn cw_each(f:AstFile,e:u64,mut w:CWContext,mut out:Vec<str>)->Result<(),str>{
+    let list=cw_expr(f,class_part(f,e,"value")?,mut w)?
+    if !cw_tag(list.ty,"List")&&!cw_tag(list.ty,"Array"){return .Err("for over a set")}
+    let item=cw_need(cw_inner(list.ty),"for")?
+    if !item.desc.copy{return .Err("for over a shared value")}
+    let written=class_part(f,e,"type")?
+    let ty=if source_text(f,written)=="var"{item.clone()}else{cw_type_at(f,written)?}
+    if !cw_eq(ty,item){return .Err("a cast")}
+    let body=class_part(f,e,"body")?
+    let root=cw_collection_root(f,class_part(f,e,"value")?)
+    if f.nodes[root].kind!="identifier"{return .Err("for over an expression")}
+    if cw_collection_mutations(f,class_all_nodes(f,body)).contains(source_text(f,root)){return .Err("for changes its list")}
+    let java=source_text(f,class_part(f,e,"name")?)
+    if w.vars.contains(java){return .Err(java)}
+    let vars=w.vars.clone()
+    let rust=cw_declare(mut w,java,ty,.Kept)?
+    let mutable=if w.assigned.contains(java){"mut "}else{""}
+    out.push("for $mutable$rust in ${cw_ex_at(list,CW_ATOM)}.iter().copied() {")
+    cw_looped(f,[],body,mut w,mut out)?
+    out.push("}");w.vars=vars
+    .Ok(())
+}

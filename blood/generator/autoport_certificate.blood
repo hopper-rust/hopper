@@ -1,0 +1,172 @@
+namespace generator
+
+// An intentionally narrow complete-coverage certificate, independent from the generic
+// converter's statement counters. No ignored fields, methods, annotations or initializers.
+// This recognizes only a whole Fabric client initializer with guarded literal local chat.
+@derive(Eq)
+pub struct CertifiedKey {field_name:str,lang_key:str,id:str,default_key:str,default_code:u64,category:str}
+pub struct JavaCompleteCert {class_name:str,class_path:str,source_path:str,messages:Vec<str>,key:Option<CertifiedKey>=.None,start:bool=false}
+struct CertCursor {tokens:Vec<str>,at:u64}
+priv fn java_identifier(s:str)->bool {
+    if s=="" || !std.text.is_ascii_alpha(s.byte(0)) || s.len()>128 {return false}
+    for i in 1..s.len() {let b=s.byte(i);if !(std.text.is_ascii_alnum(b)||b==95u8) {return false}}
+    for keyword in ["if","else","for","while","return","class","public","private","protected","static","final","void","package","import","new","this","super","null","true","false","implements","extends","switch","try","catch","throw","throws","int","boolean","long","double","float","char","byte","short","interface","record","enum","abstract","native","synchronized","volatile","transient","assert"] {if s==keyword {return false}}
+    true
+}
+priv fn lex_complete(source:str)->Vec<str> fails {Invalid} {
+    if source=="" || source.len()>16_384 || source.contains("\\u") {fail Invalid{message:"Complete Java source exceeds certified lexical subset (size or Unicode escape)"}}
+    let tokens:Vec<str>=[];let at:u64=0
+    while at<source.len() {
+        let c=source.byte(at)
+        if std.text.is_ascii_space(c) {at+=1;continue}
+        if source[at..].starts_with("//") {while at<source.len() && source.byte(at)!=10u8 && source.byte(at)!=13u8 {at+=1};continue}
+        if source[at..].starts_with("/*") {
+            at+=2
+            while at+1<source.len() && source[at..at+2]!="*/" {at+=1}
+            if at+1>=source.len() {fail Invalid{message:"Unclosed Java comment"}}
+            at+=2;continue
+        }
+        let start=at
+        if c==34u8 {
+            at+=1
+            while at<source.len() && source.byte(at)!=34u8 {
+                // Literal ASCII text, no Java escapes/control/Unicode preprocessing.
+                let b=source.byte(at)
+                if b<32u8 || b>=127u8 || b==92u8 {fail Invalid{message:"Unsupported Java string literal escape or character"}}
+                at+=1
+            }
+            if at>=source.len() {fail Invalid{message:"Unclosed Java string literal"}}
+            at+=1
+        }else if std.text.is_ascii_alpha(c)||c==95u8 {
+            at+=1
+            while at<source.len() && (std.text.is_ascii_alnum(source.byte(at)) || source.byte(at)==95u8) {at+=1}
+        }else if at+1<source.len() && (source[at..at+2]=="->" || source[at..at+2]=="==") {at+=2}
+        else if c==46u8 || c==59u8 || c==123u8 || c==125u8 || c==40u8 || c==41u8 || c==64u8 || c==61u8 || c==44u8 {at+=1}
+        else {fail Invalid{message:"Unsupported Java token in whole-source certificate"}}
+        tokens.push(source[start..at].clone())
+        if tokens.len()>4096 {fail Invalid{message:"Certified Java token budget exceeded"}}
+    }
+    tokens
+}
+priv fn CertCursor.peek(c:CertCursor)->str {if c.at<c.tokens.len() {c.tokens[c.at].clone()}else{""}}
+priv fn CertCursor.take(mut c:CertCursor)->str fails {Invalid} {
+    if c.at>=c.tokens.len() {fail Invalid{message:"Certified Java source ended early"}}
+    let s=c.tokens[c.at].clone();c.at+=1;s
+}
+priv fn CertCursor.expect(mut c:CertCursor,want:str) fails {Invalid} {
+    if c.take()?!=want {fail Invalid{message:"Unsupported whole-source Java shape; expected $want"}}
+}
+priv fn CertCursor.sequence(mut c:CertCursor,words:[str]) fails {Invalid} {for word in words {c.expect(word)?}}
+priv fn CertCursor.ident(mut c:CertCursor)->str fails {Invalid} {
+    let s=c.take()?
+    if !java_identifier(s) {fail Invalid{message:"Unsupported Java identifier"}}
+    s
+}
+priv fn CertCursor.qualified(mut c:CertCursor)->str fails {Invalid} {
+    let s=c.ident()?
+    while c.peek()=="." {c.expect(".")?;s.push(".${c.ident()?}")}
+    s
+}
+priv fn CertCursor.literal(mut c:CertCursor)->str fails {Invalid} {
+    let s=c.take()?
+    if s.len()<2 || s.len()>258 || !s.starts_with("\"") || !s.ends_with("\"") {fail Invalid{message:"Expected bounded plain Java string literal"}}
+    s[1..s.len()-1].clone()
+}
+// A single mod-owned identifier and a single lower-case action. No collision or
+// implicit language-key normalization can silently change the registered identity.
+priv fn key_segment(s:str)->bool {
+    if s=="" || s.len()>64 || s.byte(0)<97u8 || s.byte(0)>122u8 {return false}
+    for b in std.bytes.of_str(s) {if !(b>=97u8 && b<=122u8 || b>=48u8 && b<=57u8 || b==95u8) {return false}}
+    true
+}
+priv fn certified_key_field(mut c:CertCursor)->CertifiedKey fails {Invalid} {
+    c.sequence(["private","static","final","KeyMapping"])?;let field_name=c.ident()?
+    c.sequence(["=","new","KeyMapping","("])?
+    let lang_key=c.literal()?
+    let parts=lang_key.split(".")
+    if parts.len()!=3 || parts[0]!="key" || !key_segment(parts[1]) || !key_segment(parts[2]) {fail Invalid{message:"Certified key language key must be key.<modid>.<action> with simple lowercase IDs"}}
+    c.sequence([",","InputConstants",".","Type",".","KEYBOARD",",","InputConstants","."])?
+    let constant=c.take()?
+    if constant.len()!=5 || !constant.starts_with("KEY_") || constant.byte(4)<65u8 || constant.byte(4)>90u8 {fail Invalid{message:"Certified default key must be one modern InputConstants A-Z constant"}}
+    c.sequence([",","KeyMapping",".","Category",".","MISC",")",";"])?
+    let default_key="key.keyboard.${constant[4..].lower()}"
+    CertifiedKey{field_name,lang_key,id:parts[2].clone(),default_key,default_code:constant.byte(4).to_u64()-65u64+4u64,category:"MISC"}
+}
+priv fn complete_chat_messages(mut c:CertCursor,client:str)->Vec<str> fails {Invalid} {
+    let messages:Vec<str>=[]
+    while c.peek()!="}" {
+        if messages.len()>=16 {fail Invalid{message:"Certified literal message count exceeded"}}
+        c.sequence([client.clone(),".","player",".","sendSystemMessage","(","Component",".","literal","("])?
+        messages.push(c.literal()?)
+        c.sequence([")",")",";"])?
+    }
+    if messages.len()==0 {fail Invalid{message:"No supported executable message statements"}}
+    messages
+}
+/// Exact full-source certificate. No top-level code, other declarations or dangling tokens.
+/// The key profile recognizes only the modern Fabric 26.1+ key mapping names and keyboard ABI.
+pub fn certify_java_source(path:str,source:str,start:bool=false)->JavaCompleteCert fails {Invalid} {
+    let c=CertCursor{tokens:lex_complete(source)?,at:0}
+    c.expect("package")?;let package=c.qualified()?;c.expect(";")?
+    let imported=Set.new<str>()
+    let base_imports:Vec<str>=["net.fabricmc.api.ClientModInitializer","net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents","net.minecraft.network.chat.Component"]
+    let key_imports:Vec<str>=["net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper","net.minecraft.client.KeyMapping","com.mojang.blaze3d.platform.InputConstants"]
+    while c.peek()=="import" {
+        c.expect("import")?;let imp=c.qualified()?;c.expect(";")?
+        if !imported.insert(imp.clone()) || !(base_imports.contains(imp) || key_imports.contains(imp)) {fail Invalid{message:"Unexpected import in whole-source certificate: $imp"}}
+    }
+    for imp in base_imports {if !imported.contains(imp) {fail Invalid{message:"Certified initializer requires exact Fabric/Minecraft imports"}}}
+    let with_key=imported.len()==6
+    if start && with_key {fail Invalid{message:"Certified START tick profile permits no key registration"}}
+    if with_key {
+        for imp in key_imports {if !imported.contains(imp) {fail Invalid{message:"Certified key profile requires exact modern Fabric keyboard imports"}}}
+    }else if imported.len()!=3 {fail Invalid{message:"Certified initializer requires exact Fabric/Minecraft imports"}}
+    c.sequence(["public","final","class"])?;let class=c.ident()?
+    c.sequence(["implements","ClientModInitializer","{"])?
+    let key:Option<CertifiedKey>=if with_key {.Some(certified_key_field(mut c)?)}else{.None}
+    c.sequence(["@","Override","public","void","onInitializeClient","(",")","{"])?
+    if key is .Some(k) {c.sequence(["KeyMappingHelper",".","registerKeyMapping","(",k.field_name.clone(),")",";"])?}
+    let event=if start {"START_CLIENT_TICK"}else{"END_CLIENT_TICK"}
+    c.sequence(["ClientTickEvents",".",event,".","register","("])?;let client=c.ident()?
+    c.sequence(["->","{","if","(",client.clone(),".","player","==","null", ")","return",";"])?
+    if key is .Some(k) {
+        if client==k.field_name {fail Invalid{message:"Certified key field cannot be shadowed by callback parameter"}}
+        c.sequence(["while","(",k.field_name.clone(),".","consumeClick","(",")",")","{"])?
+    }
+    let messages=complete_chat_messages(mut c,client)?
+    if with_key {c.expect("}")?}
+    c.sequence(["}",")",";","}","}"])?
+    if c.at!=c.tokens.len() {fail Invalid{message:"Additional unaccounted Java declarations or tokens"}}
+    let class_path="${package.replace(".","/" )}/$class"
+    if path!="src/main/java/$class_path.java" {fail Invalid{message:"Source path does not exactly match certified Java type"}}
+    JavaCompleteCert{class_name:"$package.$class",class_path,source_path:path.clone(),messages,key,start}
+}
+
+// Multiple-END lexical verifier stays beside its private cursor methods.
+struct MultiChatCert {class_name:str,class_path:str,source_path:str,callbacks:Vec<Vec<str>>}
+
+// Exact independent lexical whole source: no state, key, START or extra work.
+priv fn certify_multi_java_source(path:str,text:str)->MultiChatCert fails {Invalid} {
+    let c=CertCursor{tokens:lex_complete(text)?,at:0}
+    c.expect("package")?;let package=c.qualified()?;c.expect(";")?
+    let imports=Set.new<str>();let allowed:Vec<str>=["net.fabricmc.api.ClientModInitializer","net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents","net.minecraft.network.chat.Component"]
+    while c.peek()=="import" {
+        c.expect("import")?;let imp=c.qualified()?;c.expect(";")?
+        if !imports.insert(imp.clone())||!allowed.contains(imp) {fail Invalid{message:"Unexpected multiple-END import"}}
+    }
+    if imports.len()!=3 {fail Invalid{message:"Multiple END certificate requires exact three imports"}}
+    c.sequence(["public","final","class"])?;let cls=c.ident()?
+    c.sequence(["implements","ClientModInitializer","{","@","Override","public","void","onInitializeClient","(",")","{"])?
+    let callbacks:Vec<Vec<str>>=[]
+    while c.peek()!="}" {
+        if callbacks.len()>=4 {fail Invalid{message:"Multiple END callback budget exceeded"}}
+        c.sequence(["ClientTickEvents",".","END_CLIENT_TICK",".","register","("])?;let client=c.ident()?
+        c.sequence(["->","{","if","(",client.clone(),".","player","==","null",")","return",";"])?
+        callbacks.push(complete_chat_messages(mut c,client)?)
+        c.sequence(["}",")",";"])?
+    }
+    c.sequence(["}","}"])?
+    let class_path="${package.replace(".","/")}/$cls"
+    if callbacks.len()<2||c.at!=c.tokens.len()||path!="src/main/java/$class_path.java" {fail Invalid{message:"Multiple END certificate requires exactly 2..4 complete callbacks and one source owner"}}
+    MultiChatCert{class_name:"$package.$cls",class_path,source_path:path.clone(),callbacks}
+}

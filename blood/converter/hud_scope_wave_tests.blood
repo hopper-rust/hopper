@@ -1,0 +1,50 @@
+namespace converter
+
+test "HUD scope wave nested clips lines outline and clipping guard"{
+    let source=drawing_fixture("graphics.enableScissor(0, 0, 100, 100); graphics.enableScissor(10, 10, 90, 90); if(graphics.containsPointInScissor(20, 20)){graphics.horizontalLine(10, 30, 20, -1); graphics.verticalLine(20, 10, 30, -1);} else {graphics.outline(10, 10, 20, 20, -1);} graphics.disableScissor(); graphics.disableScissor();")
+    let c=convert([JavaFile{path:"Test.java",text:source}])
+    assert c.converted==8u64&&c.statements==8u64
+    let h=draw_hook(c)
+    assert h.contains("graphics.enable_scissor(10, 10, 90, 90);")
+    assert h.contains("if graphics.contains_point_in_scissor(20, 20) {")
+    assert h.contains("graphics.horizontal_line(10, 30, 20, -1);")&&h.contains("graphics.vertical_line(20, 10, 30, -1);")
+    assert h.contains("graphics.outline(10, 10, 20, 20, -1);")&&h.contains("graphics.disable_scissor();")
+    assert c.classes.draws&&!h.contains("TODO")&&!c.sunrise.contains("render_gui_post")
+}
+test "HUD scope wave exact window and singleton font size receivers"{
+    let source=drawing_fixture("int width=MC.getWindow().getGuiScaledWidth(); int height=Minecraft.getInstance().getWindow().getGuiScaledHeight(); int text=Minecraft.getInstance().font.width(\"abc\"); graphics.outline(text, 0, width, height, -1);")
+    let c=convert([JavaFile{path:"Test.java",text:source}])
+    assert c.converted==4u64&&c.statements==4u64
+    let h=draw_hook(c)
+    assert h.contains("let width: i32 = {")&&h.contains("graphics.gui_width()")&&h.contains("let height: i32 = {")&&h.contains("graphics.gui_height()")
+    assert h.contains("let text: i32 = {")&&h.contains("graphics.width(&mod_api::Text::literal(\"abc\"))")
+    assert h.contains("graphics.outline(text, 0, width, height, -1);")
+}
+test "HUD scope wave balanced helper calls and typed Client Window proxies"{
+    let source=drawing_fixture("Panel.draw(graphics, MC, MC.getWindow(), 4);").replace(
+        "static void draw(GuiGraphicsExtractor g, Font font, int x) { g.fill(x, 0, x + 5, 9, -1); g.text(font, \"a\", x, 0, -1); }",
+        "static void stroke(GuiGraphicsExtractor g, Font font, int x) { g.pose().pushMatrix(); g.pose().scale(2); g.enableScissor(0,0,100,100); g.horizontalLine(0, x, 0, -1); g.text(font,\"x\",x,0,-1); g.disableScissor(); g.pose().popMatrix(); } static void draw(GuiGraphicsExtractor g, Minecraft mc, Window w, int x) { int size=w.getGuiScaledWidth(); stroke(g, mc.font, x); Panel.stroke(g, mc.font, size); }")
+        .replace("import net.minecraft.client.Minecraft;","import net.minecraft.client.Minecraft; import com.mojang.blaze3d.platform.Window;")
+    let c=convert([JavaFile{path:"Test.java",text:source}])
+    assert c.converted==1u64&&c.classes.draws&&c.classes.files.len()==1u64
+    let (_,cl)=c.classes.files[0]
+    assert cl.contains("g.scale(2.0, 2.0);")&&cl.contains("g.enable_scissor(0, 0, 100, 100);")
+    assert cl.contains("mc: super::Client, w: super::Client")&&cl.contains("let size: i32 = g.gui_width();")
+    assert cl.contains("Self::stroke(g, super::Font, x);")&&cl.contains("Self::stroke(g, super::Font, size);")
+    assert draw_hook(c).contains("classes::test::Panel::draw(graphics, classes::Client, classes::Client, 4);")
+}
+test "HUD scope wave unknown effects and unbalanced shared scopes remain entirely inert"{
+    for body in [
+        "graphics.enableScissor(0,0,100,100); graphics.fill(0,0,1,1,-1);",
+        "graphics.disableScissor(); graphics.fill(0,0,1,1,-1);",
+        "graphics.enableScissor(0,0,100,100); other.run(); graphics.disableScissor();",
+        "graphics.enableScissor(0,0,100,100); if(true){graphics.disableScissor();} graphics.disableScissor();",
+        "graphics.pose().pushMatrix(); if(true){graphics.pose().popMatrix();} graphics.pose().popMatrix();",
+        "graphics.enableScissor(0,0,100,100); if(true){graphics.enableScissor(0,0,1,1);} graphics.disableScissor();",
+        "graphics.enableScissor(0,0,100,100); graphics.horizontalLine(0, unknown(), 0, -1); graphics.disableScissor();",
+        "graphics.enableScissor(0,0,100,100); int width=other.getWindow().getGuiScaledWidth(); graphics.outline(0,0,width,1,-1); graphics.disableScissor();"
+    ]{
+        let c=convert([JavaFile{path:"T.java",text:drawing_fixture(body)}])
+        assert c.converted==0u64&&draw_hook(c).contains("TODO")&&!draw_hook(c).contains("classes::Graphics::new")
+    }
+}

@@ -1,0 +1,131 @@
+namespace hopper.server
+
+// Browser cache tokens use the same stable SipHash-1-3 construction as the
+// pinned upstream's Rust DefaultHasher for slices on 64-bit little-endian hosts.
+// These non-security tokens need only change when served bytes change.
+@derive(Copy)
+struct Sip{v0:u64,v1:u64,v2:u64,v3:u64}
+fn Sip.new()->Sip{
+    Sip{v0:0x736f6d6570736575u64,v1:0x646f72616e646f6du64,v2:0x6c7967656e657261u64,v3:0x7465646279746573u64}
+}
+fn Sip.round(mut s:Sip){
+    s.v0=s.v0.wrapping_add(s.v1)
+    s.v1=s.v1.rotate_left(13u64)^s.v0
+    s.v0=s.v0.rotate_left(32u64)
+    s.v2=s.v2.wrapping_add(s.v3)
+    s.v3=s.v3.rotate_left(16u64)^s.v2
+    s.v0=s.v0.wrapping_add(s.v3)
+    s.v3=s.v3.rotate_left(21u64)^s.v0
+    s.v2=s.v2.wrapping_add(s.v1)
+    s.v1=s.v1.rotate_left(17u64)^s.v2
+    s.v2=s.v2.rotate_left(32u64)
+}
+fn Sip.word(mut s:Sip,w:u64){
+    s.v3=s.v3^w
+    s.round()
+    s.v0=s.v0^w
+}
+fn siphash13(bytes:[u8])->u64{
+    let s=Sip.new()
+    let i:u64=0
+    while i+8u64<=bytes.len(){
+        let w:u64=0
+        for j in 0..8u64 {w=w|(bytes[i+j].to_u64()<<(j*8u64))}
+        s.word(w)
+        i+=8u64
+    }
+    let tail=(bytes.len()&255u64)<<56u64
+    let j:u64=0
+    while i+j<bytes.len(){tail=tail|(bytes[i+j].to_u64()<<(j*8u64));j+=1u64}
+    s.word(tail)
+    s.v2=s.v2^255u64
+    s.round()
+    s.round()
+    s.round()
+    s.v0^s.v1^s.v2^s.v3
+}
+fn version_of(parts:Vec<std.bytes.Bytes>)->str{
+    let b=std.bytes.Bytes.new()
+    b.push_u64_le(parts.len())
+    for p in parts {b.push_u64_le(p.len());b.push_bytes(p.view_of())}
+    let h=siphash13(b.view_of())&0xffffffffu64
+    std.text.fmt_hex_u64(h,1u64)
+}
+fn utf8_bytes(s:str)->std.bytes.Bytes{
+    let b=std.bytes.Bytes.new()
+    b.push_bytes(s)
+    b
+}
+fn versioned(text:str,version:str)->str{
+    let out=text.clone()
+    for path in ["/web/check-worker.js","/web/hopper_web.js","/web/hopper_web_bg.wasm","/api/library/full"] {
+        out=std.text.replace(out,"\"${path}\"","\"${path}?v=${version}\"")
+    }
+    out
+}
+fn between(text:str,first:str,last:str)->str{
+    let a=std.text.split(text,first)
+    if a.len()<2u64{return ""}
+    let b=std.text.split(a[1],last)
+    if b.len()<2u64{return ""}
+    b[0].clone()
+}
+const ABOUT:str="<script type=\"application/ld+json\">\n{\"@context\":\"https://schema.org\",\"@graph\":[\n{\"@type\":\"WebSite\",\"name\":\"Hopper\",\"alternateName\":\"Hopper for Horizon\",\"url\":\"https://usehopper.dev/\"},\n{\"@type\":\"SoftwareApplication\",\"name\":\"Hopper\",\"url\":\"https://usehopper.dev/\",\"applicationCategory\":\"DeveloperApplication\",\"operatingSystem\":\"Web, Windows, Linux\",\"offers\":{\"@type\":\"Offer\",\"price\":\"0\",\"priceCurrency\":\"USD\"},\"license\":\"https://opensource.org/licenses/MIT\",\"description\":\"A free, rule-based tool that helps port Minecraft mods from Fabric and NeoForge to Horizon and Sunrise, Rust reimplementations of Minecraft: Java Edition. It checks a mod's license, shows which parts map to their mod APIs, and writes a starter project.\",\"about\":[{\"@type\":\"VideoGame\",\"name\":\"Minecraft\"}],\"sameAs\":[\"https://github.com/hopper-rust/hopper\"]}\n]}\n</script>\n"
+fn preview_tags(page:str,name:str,image_version:str)->str{
+    let title=between(page,"<title>","</title>")
+    if !title.contains("Hopper"){title.push(" · Hopper")}
+    let description=between(page,"<meta name=\"description\" content=\"","\"")
+    let path=if name=="check"{""}else{name.clone()}
+    let about=if name=="check"{ABOUT}else{""}
+    "<link rel=\"canonical\" href=\"https://usehopper.dev/${path}\">\n<meta property=\"og:type\" content=\"website\">\n<meta property=\"og:title\" content=\"${title}\">\n<meta property=\"og:description\" content=\"${description}\">\n<meta property=\"og:url\" content=\"https://usehopper.dev/${path}\">\n<meta property=\"og:image\" content=\"https://usehopper.dev/og.png?v=${image_version}\">\n<meta property=\"og:image:width\" content=\"1200\">\n<meta property=\"og:image:height\" content=\"630\">\n<meta property=\"og:image:alt\" content=\"Fabric and NeoForge flowing through Hopper into Horizon and Sunrise\">\n<meta name=\"twitter:card\" content=\"summary_large_image\">\n<meta name=\"theme-color\" content=\"#d2602a\">\n${about}"
+}
+fn insert_preview(page:str,tags:str)->str{
+    let parts=std.text.splitn(page,"</head>",2u64)
+    if parts.len()!=2u64{return page.clone()}
+    "${parts[0]}${tags}</head>${parts[1]}"
+}
+
+struct WebAssets {
+    style_version:str,image_version:str,checker_version:str,
+    js:Vec<u8>,wasm:Vec<u8>,worker:str
+}
+struct InvalidWeb { message:str }
+
+fn WebAssets.load(root:str,dir:Option<str>,full_json:str,pack:Option<EmbeddedSite>=.None)->WebAssets needs {std.sys.Fs} fails {std.sys.IoError,std.Malformed,InvalidWeb}{
+    let css=site_read(pack,std.path.join(root,"server/static/site.css"),"server/static/site.css",2097152u64)?
+    let og=site_read(pack,std.path.join(root,"assets/og.png"),"assets/og.png",8388608u64)?
+    let worker=site_read(pack,std.path.join(root,"server/static/check-worker.js"),"server/static/check-worker.js",2097152u64)?
+    let js=std.bytes.Bytes.new()
+    let wasm=std.bytes.Bytes.new()
+    let has_embedded=if pack is .Some(p){p.browser is .Some}else{false}
+    if dir is .Some(d){
+        if !std.path.OsPath.from_str(d).is_absolute(){fail InvalidWeb{message:"Web directory must be absolute"}}
+        js=std.sys.Fs.read_regular_bounded_nofollow(std.path.join(d,"hopper_web.js"),8388608u64)?
+        wasm=std.sys.Fs.read_regular_bounded_nofollow(std.path.join(d,"hopper_web_bg.wasm"),67108864u64)?
+    }else if has_embedded{
+        js=site_read(pack,"","web/pkg/hopper_web.js",8388608u64)?
+        wasm=site_read(pack,"","web/pkg/hopper_web_bg.wasm",67108864u64)?
+    }
+    if dir is .Some||has_embedded{
+        let js_text=js.to_str()?
+        let wb=wasm.view_of()
+        if js_text.trim()==""||wb.len()<8u64||wb[0]!=0u8||wb[1]!=97u8||wb[2]!=115u8||wb[3]!=109u8||wb[4]!=1u8||wb[5]!=0u8||wb[6]!=0u8||wb[7]!=0u8{
+            fail InvalidWeb{message:"Both nonempty JavaScript and WebAssembly v1 files are required"}
+        }
+    }
+    let version=version_of([worker.clone(),js.clone(),wasm.clone(),utf8_bytes(full_json)])
+    let w=versioned(worker.to_str()?,version)
+    WebAssets{style_version:version_of([move css]),image_version:version_of([move og]),checker_version:move version,js:js.into_vec(),wasm:wasm.into_vec(),worker:move w}
+}
+fn WebAssets.worker_response(w:WebAssets)->http.Response{
+    if w.js.len()==0u64{return http.Response.empty(404u16)}
+    http.Response.text(200u16,w.worker.clone()).with_content_type("text/javascript; charset=utf-8").with_header("Cache-Control","public, max-age=600")
+}
+fn WebAssets.js_response(w:WebAssets)->http.Response{
+    if w.js.len()==0u64{return http.Response.empty(404u16)}
+    http.Response.bytes(200u16,w.js.clone()).with_content_type("text/javascript; charset=utf-8").with_header("Cache-Control","public, max-age=600")
+}
+fn WebAssets.wasm_response(w:WebAssets)->http.Response{
+    if w.wasm.len()==0u64{return http.Response.empty(404u16)}
+    http.Response.bytes(200u16,w.wasm.clone()).with_content_type("application/wasm").with_header("Cache-Control","public, max-age=600")
+}

@@ -1,0 +1,328 @@
+namespace hopper.cli
+
+@derive(std.Json)
+struct WorkerJob {slug:str,project:std.json.Value,versions:Option<Vec<std.json.Value>>=.None,all:bool=false,report:str}
+const MAX_JOB_LINE:u64=16u64<<20
+const MAX_JOB_NS:u64=300u64*1000000000u64
+
+fn worker_native_requested()->bool needs {std.sys.Env}{
+    let mode=std.sys.Env.var("HOPPER_BLOOD_NATIVE_WORKER")
+    mode!=.Some("rust")
+}
+fn worker_capacity()->u64 needs {std.sys.Env} fails {FrontError}{
+    let .Some(text)=std.sys.Env.var("HOPPER_BLOOD_WORKER_CACHE_BYTES") else{return hopper.network.DEFAULT_CACHE_CAP}
+    let value:Option<u64>=try std.num.parse_u64(text)
+    let .Some(n)=value else{fail front_error("Invalid native worker cache byte limit")}
+    if n==0u64||n>hopper.network.MAX_CACHE_CAP||text!="$n"{fail front_error("Native worker cache byte limit must be 1 byte to 4 GiB")}
+    n
+}
+fn worker_mkdir(path:str,depth:u64) needs {std.sys.Fs} fails {FrontError}{
+    if depth>32u64{fail front_error("this computer can't save: worker cache path depth limit")}
+    let old:Option<std.sys.Stat>=try std.sys.Fs.lstat(path)
+    if old is .Some(st){
+        if st.kind!=.Dir{fail front_error("this computer can't save: worker cache is not a directory")}
+        return
+    }
+    let parent=std.path.parent(path) catch {_=>fail front_error("this computer can't save: invalid worker cache path")}
+    if parent!=""&&parent!=path{worker_mkdir(parent,depth+1u64)?}
+    let made=try std.sys.Fs.create_dir_mode(path,448u32)
+    // Multiple survey workers may concurrently initialize the same cache.
+    if made is .Err{let s:Option<std.sys.Stat>=try std.sys.Fs.lstat(path);if !(s is .Some(x)&&x.kind==.Dir){fail front_error("this computer can't save: could not create worker cache")}}
+}
+fn worker_cache_root(path:str,capacity:u64)->str needs {std.sys.Fs} fails {FrontError,hopper.network.NetworkError}{
+    worker_mkdir(path,0u64)?
+    let st=std.sys.Fs.lstat(path) catch {_=>fail front_error("this computer can't save: cannot inspect worker cache root")}
+    if st.kind!=.Dir||(st.mode&18u16)!=0u16{fail front_error("this computer can't save: worker cache root must not be a link or writable by others")}
+    let dir=std.path.join(path,"blood-full-v1")
+    worker_mkdir(dir,0u64)?
+    hopper.network.cache_directory(hopper.network.CachePolicy{directory:dir,capacity})?
+}
+fn worker_touch_cache(path:str)->bool needs {std.sys.Fs}{
+    (try std.sys.Fs.set_times_nofollow(path,.Omit,.Now)) is .Ok
+}
+fn worker_network_message(kind:hopper.network.ErrorKind,message:str)->str{
+    if kind is .Transport{
+        if message.starts_with("Could not create")||message.starts_with("Could not prepare"){return "this computer can't save: $message"}
+        if message.starts_with("HTTPS transport failed")||message=="The system transport process timed out"{return "couldn't reach Modrinth"}
+    }
+    message.clone()
+}
+
+fn worker_output(root:str,given:str)->str needs {std.sys.Fs} fails {FrontError}{
+    let r=std.sys.Fs.lstat(root) catch {_=>fail front_error("this computer can't save: create the private worker report directory first")}
+    if r.kind!=.Dir || (r.mode & 18u16)!=0u16 {fail front_error("this computer can't save: worker report directory must be owner-controlled and not a symlink")}
+    let canonical=std.sys.Fs.resolve(root) catch {_=>fail front_error("this computer can't save: cannot resolve worker report directory")}
+    let parts=given.split("/");let name=parts[parts.len()-1u64]
+    if !hopper.network.portable_export_path(name)||!name.ends_with(".json"){fail front_error("this computer can't save: worker report must have a portable .json filename")}
+    let parent=if parts.len()==1u64{"."}else{std.path.parent(given) catch {_=>fail front_error("this computer can't save: invalid report parent")}}
+    let folder=std.sys.Fs.resolve(parent) catch {_=>fail front_error("this computer can't save: cannot resolve the report's parent")}
+    if folder!=canonical{fail front_error("this computer can't save: report must be directly inside HOPPER_BLOOD_WORKER_REPORT_DIR")}
+    let dest=std.path.join(canonical,name)
+    let prior:Option<std.sys.Stat>=try std.sys.Fs.lstat(dest)
+    if prior is .Some(p) && p.kind!=.File {fail front_error("this computer can't save: report must not be a link or special file")}
+    dest
+}
+fn worker_save(root:str,path:str,r:hopper.checker.UpstreamReport,stage:Option<str>=.None)->str needs {std.sys.Fs} fails {FrontError}{
+    let dest=worker_output(root,path)?
+    let report=hopper.checker.UpstreamReport.for_game(r.clone(),.Horizon)
+    let data=std.json.encode(report)
+    // Production children stage their complete bytes only. The supervisor
+    // is the sole final publisher after a successful child exit.
+    let output=stage??dest
+    std.sys.Fs.write_atomic(output,data) catch {_=>fail front_error("this computer can't save $path: could not atomically write the worker report")}
+    "{\"done\":${std.json.encode(report.verdict)}}"
+}
+enum WorkerPlan {NeedsNewest,NeedsAll,Versions(Vec<std.json.Value>)}
+fn worker_versions(j:WorkerJob)->WorkerPlan {
+    let .Some(list)=j.versions else {return .NeedsNewest}
+    let versions=hopper.modrinth.as_listed(list)
+    if !j.all && !hopper.modrinth.settled(j.project,versions){return .NeedsAll}
+    .Versions(versions)
+}
+// A shared pure metadata decision. No library read, JAR access, network,
+// process or report I/O is reachable until the caller handles the result.
+enum WorkerMetadata {Reply(str),Stopped(hopper.checker.UpstreamReport),Ready(hopper.network.ReadyRemote)}
+fn worker_metadata(j:WorkerJob)->WorkerMetadata fails {hopper.modrinth.Error,std.json.Bad}{
+    let project=hopper.modrinth.read_project(j.project,j.slug)?
+    if hopper.checker.checked_stopped(project,false) is .Some(stopped){return .Stopped(stopped.report.clone())}
+    let versions=match move worker_versions(j){
+        .NeedsNewest=>{return .Reply("{\"needs\":\"newest\"}")},
+        .NeedsAll=>{return .Reply("{\"needs\":\"all\"}")},
+        .Versions(v)=>move v,
+    }
+    let r=hopper.modrinth.plan_values(j.project,project,versions,.None,hopper.network.MAX_FILE)?
+    let hopper.modrinth.Ready{project,version}=move r
+    .Ready(hopper.network.ReadyRemote{project:move project,version:move version,private_port:false,max_jar:hopper.network.MAX_FILE})
+}
+fn worker_answer(cache:str,root:str,library:str,j:WorkerJob,stage:Option<str>=.None,capacity:u64=hopper.network.DEFAULT_CACHE_CAP,immutable:Option<str>=.None)->str needs {std.sys.Fs,hopper.network.Transport,hopper.network.ByteDigest}
+    fails {FrontError,hopper.checker.LibraryError,hopper.network.NetworkError,hopper.modrinth.Error,std.json.Bad}{
+    let ready=match worker_metadata(j)?{
+        .Reply(reply)=>return reply.clone(),
+        .Stopped(report)=>return worker_save(root,j.report,report,stage)?,
+        .Ready(r)=>r.clone(),
+    }
+    // Only the existing isolated one-shot child, explicitly opted in to the
+    // known immutable mapping, may use packed Horizon rows. The parent parse,
+    // Process timeout, SystemDigest and Transport providers are unchanged.
+    // No authority is conveyed by a fingerprint alone: validate exact source
+    // here, independently of parent/durable children. Unknown/invalid/live
+    // source retains original dynamic Library.load and first error order.
+    if std.os.linux()&&immutable is .Some(expected){
+        if move hopper.checker.WorkerMapping.try_known_packed(library,expected) is .Some(packed){
+            let sha=ready.version.sha512.clone()
+            let c=hopper.network.checked_cached_worker_report(packed,ready,hopper.network.CachePolicy{directory:cache.clone(),capacity})?
+            if c.cache=="hit"{
+                if sha is .Some(d)&&hopper.network.cache_name(d) is .Some(name){let _=worker_touch_cache(std.path.join(cache,name))}
+            }
+            return worker_save(root,j.report,c.report,stage)?
+        }
+    }
+    let lib=hopper.checker.Library.load(library)?
+    let sha=ready.version.sha512.clone()
+    let c=hopper.network.checked_cached(lib,.Ready(ready),hopper.network.CachePolicy{directory:cache.clone(),capacity})?
+    if c.cache=="hit"{
+        if sha is .Some(d)&&hopper.network.cache_name(d) is .Some(name){
+            // A verified cache hit refreshes its use time just as upstream
+            // does; failure to touch is harmless, and never follows links.
+            let _=worker_touch_cache(std.path.join(cache,name))
+        }
+    }
+    let report=std.json.decode<hopper.checker.UpstreamReport>(std.json.encode(c.checked.report))?
+    worker_save(root,j.report,report,stage)?
+}
+
+// Bound even parsing before the pure metadata-only fast path. Larger, deeply
+// nested, malformed or ambiguous input retains the existing isolated worker
+// child and its hard per-job deadline. Strings and escapes don't affect depth.
+// A few KB and at most 12 nested arrays/objects also bound source policy's
+// loops over choices, releases and license text; these functions never perform
+// network, filesystem access, Java parsing or JAR work.
+const MAX_INLINE_JOB_BYTES:u64=4096u64
+const MAX_INLINE_JOB_DEPTH:u64=12u64
+fn worker_inline_bounded(line:[u8])->bool{worker_bounded(line,MAX_INLINE_JOB_BYTES,MAX_INLINE_JOB_DEPTH)}
+fn worker_bounded(line:[u8],max_bytes:u64,max_depth:u64)->bool{
+    if line.len()==0u64||line.len()>max_bytes{return false}
+    let levels:Vec<u8>=[]
+    let string=false;let escaped=false
+    for ch in line{
+        if string{
+            if escaped{escaped=false;continue}
+            if ch==92u8{escaped=true;continue}
+            if ch==34u8{string=false;continue}
+            if ch<32u8{return false}
+        }else if ch==34u8{string=true}
+        else if ch==123u8||ch==91u8{
+            if levels.len()>=max_depth{return false}
+            levels.push(ch)
+        }else if ch==125u8||ch==93u8{
+            let last=match try levels.pop(){.Ok(x)=>x,.Err(_)=>return false}
+            if (ch==125u8&&last!=123u8)||(ch==93u8&&last!=91u8){return false}
+        }
+    }
+    !string&&!escaped&&levels.len()==0u64
+}
+fn worker_inline_reply(root:str,line:[u8])->Option<str> needs {std.sys.Fs}{
+    if !worker_inline_bounded(line){return .None}
+    let body=std.text.from_utf8_slice(line) catch {_=>return .None}
+    let j=std.json.decode<WorkerJob>(body) catch {_=>return .None}
+    let result=worker_metadata(j) catch{
+        hopper.modrinth.Error{message}=>return .Some("{\"error\":${std.json.encode(message)}}"),
+        _=>return .None,
+    }
+    match result{
+        .Reply(reply)=>.Some(reply.clone()),
+        .Ready(_)=>.None,
+        .Stopped(report)=>{
+            // The trusted supervisor already owns final report publication
+            // outside the child timeout. Reuse the same checked path and
+            // atomic write; no child/stage or arbitrary source execution.
+            let response=worker_save(root,j.report,report) catch{
+                FrontError{message}=>"{\"error\":${std.json.encode(message)}}",
+            }
+            .Some(response)
+        },
+    }
+}
+fn worker_one(cache:str,library:str,jobfile:str)->u8 needs {std.sys.Env,std.sys.Fs,std.sys.Stdio,hopper.network.Transport,hopper.network.ByteDigest} fails {FrontError,std.sys.IoError}{
+    let .Some(root)=std.sys.Env.var("HOPPER_BLOOD_WORKER_REPORT_DIR") else {fail front_error("Set HOPPER_BLOOD_WORKER_REPORT_DIR to an existing owner-controlled output directory")}
+    let file_name:Option<str>=try std.path.file_name(jobfile)
+    let .Some(name)=file_name else{fail front_error("Invalid internal worker job path")}
+    if name!="input.json"{fail front_error("Invalid internal worker job name")}
+    let dir=std.path.parent(jobfile) catch {_=>fail front_error("Invalid internal worker staging path")}
+    let st=std.sys.Fs.lstat(dir)?
+    if st.kind!=.Dir||(st.mode&63u16)!=0u16{fail front_error("Internal worker staging directory must be private")}
+    let stage=std.path.join(dir,"report.json")
+    let capacity=worker_capacity()?
+    let bytes=std.sys.Fs.read_regular_bounded_nofollow(jobfile,MAX_JOB_LINE)?
+    let body=bytes.to_str() catch {_=>fail front_error("a job that can't be read: input is not UTF-8")}
+    let j=std.json.decode<WorkerJob>(body) catch {e=>fail front_error("a job that can't be read: ${e.format()}")}
+    // This is the same explicit immutable opt-in as the supervisor, but a
+    // direct internal one-shot invocation with any invalid value still falls
+    // back to its original dynamic loader rather than introducing a new error.
+    let immutable=std.sys.Env.var("HOPPER_BLOOD_WORKER_IMMUTABLE_LIBRARY_SHA256")
+    let response=try {worker_answer(cache,root,library,j,.Some(stage),capacity,immutable)?} catch{
+        FrontError{message}=>"{\"error\":${std.json.encode(message)}}",
+        hopper.checker.LibraryError{path,message}=>"{\"error\":${std.json.encode("$path: $message")}}",
+        hopper.modrinth.Error{message}=>"{\"error\":${std.json.encode(message)}}",
+        hopper.network.NetworkError{message,kind}=>"{\"error\":${std.json.encode(worker_network_message(kind,message))}}",
+        e=>"{\"error\":${std.json.encode(e.format())}}",
+    }
+    std.sys.Stdio.write_out("$response\n")?
+    0u8
+}
+fn native_worker_one(cache:str,library:str,jobfile:str)->u8 needs {std.sys.Env,std.sys.Fs,std.sys.Stdio,std.sys.Process}{
+    try{provide {hopper.network.SystemCurl,hopper.network.SystemDigest}{worker_one(cache,library,jobfile)?}}catch{
+        FrontError{message}=>{std.sys.Stdio.eprintln(message);1u8},
+        std.sys.IoError{..}=>{std.sys.Stdio.eprintln("Could not read or write the native worker job");1u8},
+    }
+}
+// A hung network request, parser, or cache write cannot monopolize the worker. Native
+// supervises an isolated child per input record so it does not rely on cooperative cancellation.
+struct WorkerChild {exe:str,cwd:str,cache:str,lib:str,file:str,stage:str,root:str}
+fn worker_child_status(out:std.sys.Output)->u8 {if out.timed_out{124u8}else{exit_code(out.status)}}
+@derive(std.Json)
+struct WorkerResponse {done:Option<str>=.None,needs:Option<str>=.None,error:Option<str>=.None}
+fn final_worker_report(child:WorkerChild,line:[u8],response:str)->str needs {std.sys.Fs} fails {FrontError,std.sys.IoError,std.Malformed,std.json.Bad}{
+    let body=std.json.decode<WorkerResponse>(response.trim_end())?
+    let .Some(verdict)=body.done else {
+        let staged:Option<std.sys.Stat>=try std.sys.Fs.lstat(child.stage)
+        if staged is .Some||!(body.needs is .Some||body.error is .Some){fail front_error("Invalid incomplete native worker response")}
+        return response.clone()
+    }
+    if body.needs is .Some||body.error is .Some{fail front_error("Invalid mixed native worker response")}
+    let job=std.json.decode<WorkerJob>(std.text.from_utf8_slice(line)?)?
+    let data=std.sys.Fs.read_regular_bounded_nofollow(child.stage,64u64<<20)?
+    // Transfer the exact owned UTF8 bytes rather than keep a second full
+    // staging buffer. Still decode and validate *all* report fields with
+    // the same schema before publishing those exact validated bytes.
+    let text=std.bytes.Bytes.into_str(move data)?
+    {
+        let report=std.json.decode<hopper.checker.UpstreamReport>(text)?
+        if report.verdict!=verdict||report.sunrise is .Some{fail front_error("Native worker staged report differs from successful Horizon answer")}
+    }
+    let dest=worker_output(child.root,job.report)?
+    std.sys.Fs.remove(child.stage)?
+    try {std.sys.Fs.write_atomic(dest,text)?}catch{_=>fail front_error("this computer can't save ${job.report}: could not atomically write the worker report")}
+    response.clone()
+}
+fn supervised_job(child:WorkerChild,line:[u8],budget:u64)->u8 needs {std.sys.Fs,std.sys.Stdio,std.sys.Process} fails {std.sys.IoError}{
+    std.sys.Fs.write_atomic(child.file,line)?
+    let out=std.sys.Process.run_status(std.sys.Command{program:child.exe.clone(),args:["--worker-native-one",child.cache.clone(),child.lib.clone(),child.file.clone()],cwd:child.cwd.clone(),stdout:.Capture,stderr:.Capture,timeout_ns:budget}) catch {
+        std.sys.IoError{kind:.TimedOut,..}=>return 124u8,
+        e=>fail e,
+    }
+    if out.timed_out{return worker_child_status(out)}
+    if out.stderr!=""{std.sys.Stdio.eprintln(out.stderr.trim_end())}
+    let status=worker_child_status(out)
+    if status!=0u8{return status}
+    let response=try{final_worker_report(child,line,out.stdout)?}catch{
+        FrontError{message}=>{
+            // The staged result remains private. Preserve the worker protocol
+            // for per-job filesystem errors without claiming a completed job.
+            let prior:Option<std.sys.Stat>=try std.sys.Fs.lstat(child.stage)
+            if prior is .Some{std.sys.Fs.remove(child.stage)?}
+            "{\"error\":${std.json.encode(message)}}
+"
+        },
+        _=>{std.sys.Stdio.eprintln("Native worker returned an unreadable staged report");return 1u8},
+    }
+    std.sys.Stdio.write_out(response)?
+    status
+}
+fn worker_job(child:WorkerChild,line:[u8],budget:u64)->u8 needs {std.sys.Fs,std.sys.Stdio,std.sys.Process} fails {std.sys.IoError}{
+    if worker_inline_reply(child.root,line) is .Some(reply){
+        std.sys.Stdio.write_out("$reply\n")?
+        return 0u8
+    }
+    supervised_job(child,line,budget)?
+}
+fn worker_stream(args:Vec<str>)->u8 needs {std.sys.Env,std.sys.Fs,std.sys.Stdio,std.sys.Process,std.sys.Clock,std.tasks.Tasks} fails {FrontError,std.sys.IoError,hopper.network.NetworkError,hopper.checker.LibraryError}{
+    if args.len()<2u64{fail front_error("worker needs the folder for the jars it keeps")}
+    let .Some(root)=std.sys.Env.var("HOPPER_BLOOD_WORKER_REPORT_DIR") else{fail front_error("Set HOPPER_BLOOD_WORKER_REPORT_DIR to an existing private output directory")}
+    let lib=cli_library_dir(if args.len()>2u64{.Some(args[2].clone())}else{.None})
+    // Match the original eager validation ordering. The supervisor never
+    // uses the full Entry/index value; only Ready children scan JARs.
+    // Validate *every* mapping via the same ordered parallel parser used
+    // for folder conversion, including irrelevant malformed files.
+    let _=hopper.checker.load_event_hook_refs(lib)?
+    let capacity=worker_capacity()?
+    let cache=worker_cache_root(args[1],capacity)?
+    let _=worker_output(root,std.path.join(root,"worker-preflight.json"))?
+    let exe=std.sys.Process.self_path()?;let cwd=std.sys.Fs.resolve(".")?
+    let tmp=std.test.TempDir.with_prefix("hopper-worker")?
+    defer std.test.TempDir.close_quiet(move tmp)
+    let file=tmp.join("input.json") catch {_=>fail front_error("Could not prepare worker input storage")}
+    let stage=tmp.join("report.json") catch {_=>fail front_error("Could not prepare worker report staging")}
+    let child=WorkerChild{exe,cwd,cache,lib,file,stage,root:root.clone()}
+    let immutable=durable_identity()?
+    let durable=DurableState{}
+    defer durable_close(move durable)
+    let durable_dir=tmp.path()
+    let line=std.bytes.Bytes.new()
+    loop {
+        let chunk=std.bytes.Bytes.new();let n=std.sys.Stdio.read_in(mut chunk)?
+        if n==0u64{
+            if line.len()>0u64{return worker_stream_job(mut durable,child,durable_dir,immutable,line,MAX_JOB_NS)?}
+            break
+        }
+        for b in chunk.view_of(){
+            if b==10u8{
+                let status=worker_stream_job(mut durable,child,durable_dir,immutable,line,MAX_JOB_NS)?
+                if status!=0u8{return status}
+                line=std.bytes.Bytes.new()
+            }else{
+                if line.len()>=MAX_JOB_LINE{fail front_error("a job that can't be read: one worker line exceeds 16 MiB")}
+                line.push_byte(b)
+            }
+        }
+    }
+    0u8
+}
+fn native_worker(args:Vec<str>)->u8 needs {std.sys.Env,std.sys.Fs,std.sys.Stdio,std.sys.Process,std.sys.Clock,std.tasks.Tasks}{
+    try {worker_stream(args)?}catch{
+        FrontError{message}=>{std.sys.Stdio.eprintln(message);1u8},
+        hopper.checker.LibraryError{path,message}=>{std.sys.Stdio.eprintln("$path: $message");1u8},
+        hopper.network.NetworkError{message,..}=>{std.sys.Stdio.eprintln(message);1u8},
+        std.sys.IoError{..}=>{std.sys.Stdio.eprintln("Could not open, supervise or write the native worker stream");1u8},
+    }
+}

@@ -1,0 +1,63 @@
+namespace hopper.server
+
+priv fn site_fixture(mode:u8,flaw:str)->std.bytes.Bytes{
+    let out=std.bytes.Bytes.new()
+    out.push_bytes("executable-prefix")
+    let start=out.len()
+    out.push_bytes([mode])
+    for (path,limit) in site_files(){
+        let body=if path.starts_with("web/pkg/") && mode==0u8{""}else{path.clone()}
+        let length=if flaw=="length"&&path=="ROADMAP.md"{limit+1u64}else{body.len()}
+        out.push_u64_le(length)
+        let name=if flaw=="name"&&path=="ROADMAP.md"{"other"}else{path.clone()}
+        out.push_bytes(std.crypto.sha256(name))
+        let bytes=if flaw=="digest"&&path=="ROADMAP.md"{"bad"}else{body.clone()}
+        out.push_bytes(std.crypto.sha256(bytes))
+        out.push_bytes(body)
+    }
+    if flaw=="trailing"{out.push_bytes([0u8])}
+    let size=out.len()-start
+    out.push_bytes(SITE_FOOTER)
+    out.push_u64_le(if flaw=="total"{std.u64.MAX}else{size})
+    move out
+}
+
+priv fn site_can_load(path:str)->bool needs {std.sys.Fs}{
+    let loaded:Option<EmbeddedSite>=try EmbeddedSite.load(path)
+    loaded is .Some
+}
+
+test "embedded site validates ordered resource inventory, bounds, digests and EOF" {
+    provide {std.sys.MemFs}{
+        let path="/server"
+        for mode in [0u8,1u8,2u8,3u8]{
+            std.sys.Fs.write(path,site_fixture(mode,"").into_vec())?
+            let pack=EmbeddedSite.load(path)?
+            assert (pack.browser is .None)==(mode==0u8)
+            assert (site_read(.Some(pack),"/does-not-exist","ROADMAP.md",64u64)?.to_str()??"")=="ROADMAP.md"
+        }
+        for flaw in ["length","name","digest","trailing","total"]{
+            std.sys.Fs.write(path,site_fixture(0u8,flaw).into_vec())?
+            assert !site_can_load(path)
+        }
+        std.sys.Fs.write(path,site_fixture(9u8,"").into_vec())?
+        assert !site_can_load(path)
+        std.sys.write_text(path,"short")?
+        assert !site_can_load(path)
+    }
+}
+test "embedded site is opt in and never substitutes loose files"{
+    provide {std.sys.MemFs}{
+        let defaults=parse_server_args([])?
+        assert !defaults.embedded_site
+        let flags=parse_server_args(["--embedded-site","--library","/lib","--no-cache","--original-pages"])?
+        assert flags.embedded_site&&flags.original_pages&&flags.library_path==.Some("/lib")
+        assert (try parse_server_args(["--embedded-site","--web-dir","/other"])) is .Err
+        std.sys.write_text("/loose","not a packed resource")?
+        std.sys.Fs.write("/bin",site_fixture(0u8,"").into_vec())?
+        let pack:Option<EmbeddedSite>=.Some(EmbeddedSite.load("/bin")?)
+        assert (try site_read(pack,"/loose","absent",1024u64)) is .Err
+        assert (try site_read(pack,"/loose","ROADMAP.md",1u64)) is .Err
+        assert site_read(.None,"/loose","absent",1024u64)?.to_str()?=="not a packed resource"
+    }
+}

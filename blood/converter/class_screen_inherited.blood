@@ -1,0 +1,303 @@
+namespace converter
+
+// The original Writer::inherited recognizes whole-window Screen classes, not
+// AbstractWidget dimensions. This scoped class writer proves a source class
+// chain to those exact roots before permitting implicit receiver aliases.
+// It emits helper methods only; constructors, lifecycle and game object
+// identity are not rebuilt and no hook is registered here.
+priv struct CISMember {java:str,rust:str,start:u64,params:Range,body:Range,constructor:bool=false,static_:bool=false,ret:str="",override_:bool=false}
+priv struct CISClass {java:str,pkg:str,module:str,path:str,base:str,imported:str,public_:bool,ts:Vec<Token>,members:Vec<CISMember>}
+
+priv fn ci_import(ts:Vec<Token>,name:str)->Option<str>{
+    let result="";let found=false
+    for i in 0..ts.len(){
+        if ts[i].braces!=0||t(ts,i)!="import"{continue}
+        if t(ts,i+1)=="static"{return .None}
+        let end=i+1;while end<ts.len()&&t(ts,end)!=";"{end+=1}
+        if end>=ts.len(){return .None}
+        let path=compact(ts,i+1,end)
+        if last_part(path,".")==name{
+            if found{return .None}
+            found=true;result=path
+        }
+    }
+    .Some(result)
+}
+priv fn ci_ctor_only(ts:Vec<Token>,r:Range)->bool{
+    if t(ts,r.a)!="super"||t(ts,r.a+1)!="("||ts[r.a+1].pair+2!=r.b||t(ts,r.b-1)!=";"{return false}
+    for arg in split_args(ts,r.a+2,r.b-2){
+        if arg.b==arg.a+1&&ident(t(ts,arg.a)){continue}
+        if literal(ts,arg) is .Some(_){continue}
+        if ci_import(ts,"Component")==.Some("net.minecraft.network.chat.Component")&&arg.b==arg.a+6&&
+          t(ts,arg.a)=="Component"&&t(ts,arg.a+1)=="."&&t(ts,arg.a+2)=="literal"&&t(ts,arg.a+3)=="("&&
+          t(ts,arg.b-1)==")"&&literal(ts,Range{a:arg.a+4,b:arg.a+5}) is .Some(_){continue}
+        return false
+    }
+    true
+}
+// An exact Java Override annotation is compile-time metadata only. The
+// known 26.x whole-window Screen render declaration can become a helper,
+// never a registered custom screen or a Rust override of a Java object.
+priv fn ci_override(ts:Vec<Token>,member:CISMember)->bool{
+    if member.constructor||member.static_||member.java!="extractRenderState"||member.ret!="void"{return false}
+    let imported=ci_import(ts,"Override")
+    if imported!=.Some("")&&imported!=.Some("java.lang.Override"){return false}
+    if imported==.Some(""){
+        for i in 0..ts.len(){
+            if ts[i].braces!=0||t(ts,i)!="import"{continue}
+            let end=i+1;while end<ts.len()&&t(ts,end)!=";"{end+=1}
+            let path=compact(ts,i+1,end)
+            if path.ends_with(".*")&&path!="java.lang.*"{return false}
+        }
+    }
+    let expected=["GuiGraphicsExtractor","int","int","float"]
+    let ranges=split_args(ts,member.params.a,member.params.b)
+    if ranges.len()!=expected.len(){return false}
+    for i in 0..ranges.len(){
+        let r=ranges[i];let at=if t(ts,r.a)=="final"{r.a+1}else{r.a}
+        if r.b!=at+2||t(ts,at)!=expected[i]{return false}
+    }
+    ci_import(ts,"GuiGraphicsExtractor")==.Some("net.minecraft.client.gui.GuiGraphicsExtractor")
+}
+priv fn ci_parse(file:JavaFile,ts:Vec<Token>)->Option<CISClass>{
+    if ts.len()>16000{return .None}
+    let at:Option<u64>=.None
+    for i in 0..ts.len(){
+        if ts[i].braces==0&&ct_in(["class","record","interface","enum"],t(ts,i)){
+            if at is .Some(_)||t(ts,i)!="class"{return .None}
+            at=.Some(i)
+        }
+    }
+    let i=at?;let name=t(ts,i+1);let base=t(ts,i+3)
+    if !ident(name)||!ident(base)||name==base||ct_pascal(name)!=name||t(ts,i+2)!="extends"||t(ts,i+4)!="{"{return .None}
+    if ct_in(["Graphics","Font","Client","String","Text","Vec","Option","Result","Self","Copy","Clone"],name){return .None}
+    for j in 0..i{if t(ts,j)=="@"||t(ts,j)=="static"{return .None}}
+    let open=i+4;let end=ts[open].pair
+    if end+1!=ts.len(){return .None}
+    let public_=false;let j=i
+    while j>0&&ct_modifier(t(ts,j-1)){if t(ts,j-1)=="public"{public_=true};j-=1}
+    let members:Vec<CISMember>=[]
+    let p=open+1
+    while p<end{
+        if members.len()>=32{return .None}
+        let start=p;let static_=false;let override_=false
+        if t(ts,p)=="@"{
+            if t(ts,p+1)!="Override"{return .None}
+            override_=true;p+=2
+        }
+        while ct_modifier(t(ts,p)){if t(ts,p)=="static"{static_=true};p+=1}
+        if t(ts,p)=="@"{return .None}
+        let ctor=t(ts,p)==name&&t(ts,p+1)=="("
+        let written=if ctor{name.clone()}else{t(ts,p+1)}
+        let par=if ctor{p+1}else{p+2}
+        // No class fields, initializers, nested declarations or malformed
+        // members may masquerade as inherited fields.
+        if !ident(written)||t(ts,par)!="("{return .None}
+        let close=ts[par].pair
+        if close>=end||t(ts,close+1)!="{"{return .None}
+        let finish=ts[close+1].pair
+        if finish>=end{return .None}
+        let body=Range{a:close+2,b:finish}
+        if ctor&&!ci_ctor_only(ts,body){return .None}
+        let m=CISMember{java:written.clone(),rust:ct_snake(written),start,params:Range{a:par+1,b:close},body,constructor:ctor,static_,ret:if ctor{""}else{t(ts,p)},override_}
+        if override_&&!ci_override(ts,m){return .None}
+        for prior in members{if prior.rust==m.rust{return .None}}
+        members.push(m);p=finish+1
+    }
+    // A separate omitted method must not explicitly change the inherited
+    // fields that these helpers would read through Graphics.
+    for field in ["width","height","font","minecraft"]{if ct_writes(ts,open+1,end,field){return .None}}
+    let module=ct_module(file.path)
+    if module==""||module=="mod"||file.path.contains("\n")||file.path.contains("\r"){return .None}
+    .Some(CISClass{java:name,pkg:java_package(ts),module,path:file.path.clone(),base:base.clone(),imported:ci_import(ts,base)?,public_,ts:ts.clone(),members})
+}
+priv fn ci_count(declarations:Vec<str>,name:str)->u64{let n:u64=0;for item in declarations{if item==name{n+=1}};n}
+priv fn ci_chain(c:CISClass,classes:Vec<CISClass>,declarations:Vec<str>)->bool{
+    let cursor=c.clone();let visited=Set.new<str>()
+    for _ in 0..16{
+        if visited.contains(cursor.path){return false}
+        visited.insert(cursor.path.clone())
+        let root=cursor.imported=="net.minecraft.client.gui.screens.Screen"&&cursor.base=="Screen"||
+            cursor.imported=="net.minecraft.client.gui.screens.inventory.AbstractContainerScreen"&&cursor.base=="AbstractContainerScreen"
+        if root{
+            if ci_count(declarations,cursor.base)!=0{return false}
+            for member in cursor.members{
+                if member.constructor&&member.body.b>member.body.a+4{return true}
+            }
+            return false
+        }
+        if ci_count(declarations,cursor.base)!=1{return false}
+        let matched:Option<CISClass>=.None
+        for candidate in classes{
+            if candidate.java!=cursor.base{continue}
+            if cursor.imported!=""&&ct_full_name(candidate.pkg,candidate.java)!=cursor.imported{continue}
+            if cursor.imported==""&&candidate.pkg!=cursor.pkg{continue}
+            if candidate.pkg!=cursor.pkg&&!candidate.public_{return false}
+            if matched is .Some(_){return false}
+            matched=.Some(candidate.clone())
+        }
+        let .Some(next)=matched else{return false}
+        // The restricted ancestor contract has no unported methods whose
+        // state or inherited behavior the local class may silently require.
+        for member in next.members{if !member.constructor{return false}}
+        cursor=next
+    }
+    false
+}
+priv fn ci_ref(x:str,name:str,e:CEnv)->bool{x=="this.$name"||x==name&&cv_find(e,name) is .None}
+priv fn ci_font(x:str,e:CEnv)->bool{
+    ci_ref(x,"font",e)||x.ends_with(".font")&&ci_ref(x[..x.len()-5u64],"minecraft",e)
+}
+priv fn ci_text(ts:Vec<Token>,r:Range,e:CEnv,depth:u64)->Option<str>{
+    let value=ct_expr(ts,r.a,r.b,e,depth+1)?
+    if value.ty==.Str{return .Some("mod_api::Text::literal(${ce_lent(value,.Str)?})")}
+    .None
+}
+priv fn ci_getter(ts:Vec<Token>,a:u64,b:u64,e:CEnv,depth:u64)->Option<CE>{
+    if e.screen_draw_rust==""||depth>=24{return .None}
+    let draw=e.screen_draw_rust
+    let x=compact(ts,a,b)
+    if ci_ref(x,"width",e){return .Some(CE{code:"$draw.gui_width()",ty:.Int,busy:true})}
+    if ci_ref(x,"height",e){return .Some(CE{code:"$draw.gui_height()",ty:.Int,busy:true})}
+    if x.ends_with(".lineHeight")&&ci_font(x[..x.len()-11u64],e){return .Some(CE{code:"9",ty:.Int,lit:true})}
+    for (suffix,method) in [(".getWindow().getGuiScaledWidth()","gui_width"),(".getWindow().getGuiScaledHeight()","gui_height")]{
+        if x.ends_with(suffix)&&ci_ref(x[..x.len()-suffix.len()],"minecraft",e){return .Some(CE{code:"$draw.$method()",ty:.Int,busy:true})}
+    }
+    if x=="${e.screen_draw_java}.guiWidth()"{return .Some(CE{code:"$draw.gui_width()",ty:.Int,busy:true})}
+    if x=="${e.screen_draw_java}.guiHeight()"{return .Some(CE{code:"$draw.gui_height()",ty:.Int,busy:true})}
+    if b>a&&t(ts,b-1)==")"{
+        let open=ts[b-1].pair
+        if open>=a+3&&t(ts,open-1)=="width"&&t(ts,open-2)=="."&&ci_font(compact(ts,a,open-2),e){
+            let args=split_args(ts,open+1,b-1)
+            if args.len()==1{return .Some(CE{code:"$draw.width(&${ci_text(ts,args[0],e,depth+1)?})",ty:.Int,busy:true})}
+        }
+    }
+    .None
+}
+priv fn ci_draw_stmt(ts:Vec<Token>,a:u64,b:u64,e:CEnv)->Option<str>{
+    if e.screen_draw_rust==""||b<=a+4||t(ts,a)!=e.screen_draw_java||t(ts,a+1)!="."||t(ts,a+3)!="("||ts[a+3].pair+1!=b{return .None}
+    let args=split_args(ts,a+4,b-1);let name=t(ts,a+2)
+    let rendered:Vec<str>=[]
+    let method=""
+    if name=="fill"&&args.len()==5{
+        method="fill"
+        for arg in args{rendered.push(ce_cast(ct_expr(ts,arg.a,arg.b,e,0)?,.Int,false)?.code.clone())}
+    }else if (name=="text"||name=="centeredText")&&(args.len()==5||name=="text"&&args.len()==6)&&ci_font(compact(ts,args[0].a,args[0].b),e){
+        method=if name=="text"{"text"}else{"centered_text"}
+        rendered.push(ci_text(ts,args[1],e,0)?)
+        for i in 2..5{rendered.push(ce_cast(ct_expr(ts,args[i].a,args[i].b,e,0)?,.Int,false)?.code.clone())}
+        if name=="text"{
+            if args.len()==5{rendered.push("true")}
+            else{let v=ct_expr(ts,args[5].a,args[5].b,e,0)?;if v.ty!=.Bool{return .None};rendered.push(v.code)}
+        }
+    }else{return .None}
+    let lines="";let names:Vec<str>=[]
+    // Resolve arguments in Java order before the mutable Graphics borrow.
+    for i in 0..rendered.len(){let n="hopper_screen_arg_$i";lines.push("let $n = ${rendered[i]}; ");names.push(n)}
+    .Some("{ $lines${e.screen_draw_rust}.$method(${std.text.join(names,", ")}) };")
+}
+priv fn ci_type(name:str,imp:std.BTreeMap<str,str>)->Option<CT>{
+    let ty=ct_type(name,imp)?
+    if ct_integral(ty)||ty==.Float||ty==.Double||ty==.Bool||ty==.Str||ty==.Void{return .Some(ty)}
+    .None
+}
+priv fn ci_method(c:CISClass,m:CISMember)->Option<(str,u64)>{
+    if m.constructor||m.static_||ci_import(c.ts,"GuiGraphicsExtractor")!=.Some("net.minecraft.client.gui.GuiGraphicsExtractor"){return .None}
+    let imp=std.BTreeMap.new<str,str>()
+    let string_import=ci_import(c.ts,"String")?
+    if string_import!=""{imp.insert("String",string_import)}
+    else{
+        for i in 0..c.ts.len(){
+            if c.ts[i].braces==0&&t(c.ts,i)=="import"{
+                let end=i+1;while end<c.ts.len()&&t(c.ts,end)!=";"{end+=1}
+                let path=compact(c.ts,i+1,end)
+                if path.ends_with(".*")&&path!="java.lang.*"{imp.insert("String","unresolved")}
+            }
+        }
+    }
+    let ret=ci_type(m.ret,imp)?
+    let env=CEnv{class_name:c.java.clone(),imp,vars:[],methods:[],ready:[],static_:false,extended_values:false}
+    let args:Vec<str>=["&self"]
+    let prologue:Vec<str>=[]
+    for r in split_args(c.ts,m.params.a,m.params.b){
+        let a=if t(c.ts,r.a)=="final"{r.a+1}else{r.a}
+        if r.b!=a+2{return .None}
+        let java=t(c.ts,a+1);let rust=ct_snake(java)
+        if !ident(java)||!ident(rust)||ct_in(["self","Self","super","crate","font","minecraft","width","height"],java)||rust.starts_with("hopper_screen_arg_"){return .None}
+        for v in env.vars{if v.rust==rust||v.java==java{return .None}}
+        if t(c.ts,a)=="GuiGraphicsExtractor"{
+            if env.screen_draw_java!=""{return .None}
+            env.screen_draw_java=java.clone();env.screen_draw_rust=rust.clone()
+            args.push("$rust: &mut super::Graphics<'_>")
+        }else{
+            if env.screen_draw_rust==rust{return .None}
+            let ty=ci_type(t(c.ts,a),env.imp)?
+            if ty==.Void{return .None}
+            let borrowed=ty==.Str
+            env.vars.push(CV{java:java.clone(),rust:rust.clone(),ty,borrowed})
+            args.push("$rust: ${ct_param(ty)}")
+            if ct_writes(c.ts,m.body.a,m.body.b,java,true){if borrowed{return .None};prologue.push("let mut $rust = $rust;")}
+        }
+    }
+    let receiver=cgr_explicit(c.ts,m.body,env.screen_draw_java,env.screen_draw_rust)?
+    env.screen_draw_java=receiver.java;env.screen_draw_rust=receiver.rust
+    // Keep the explicit helper scope's original temporary-name guard.
+    for i in m.body.a..m.body.b{
+        let token=t(c.ts,i)
+        if ident(token)&&token!=env.screen_draw_java&&ct_snake(token).starts_with("hopper_screen_arg_"){return .None}
+    }
+    for field in ["width","height","font","minecraft"]{if ct_writes(c.ts,m.body.a,m.body.b,field){return .None}}
+    let body=ct_body(c.ts,m.body.a,m.body.b,env,ret,m.body,0,false)?
+    if body.mut_self||ret!=.Void&&!body.returns{return .None}
+    let lines=prologue
+    for line in body.lines{lines.push(line.clone())}
+    if lines.len()>0&&ret!=.Void{
+        let last=lines[lines.len()-1]
+        if last.starts_with("return ")&&last.ends_with(";"){lines[lines.len()-1]=last[7..last.len()-1].clone()}
+    }
+    let head="pub fn ${m.rust}(${std.text.join(args,", ")})${if ret==.Void{""}else{" -> ${ct_rust(ret)}"}} {"
+    .Some(("$head\n${ct_indent(std.text.join(lines,"\n"))}\n}",body.statements))
+}
+priv fn ci_append(files:Vec<JavaFile>,mut out:Classes){
+    if files.len()>256{return}
+    let needed=false
+    for f in files{if f.text.contains("extends")&&f.text.contains("GuiGraphicsExtractor"){needed=true;break}}
+    if !needed{return}
+    let classes:Vec<CISClass>=[];let declarations:Vec<str>=[];let total:u64=0
+    for f in files{
+        total+=f.text.len();if total>16777216{return}
+        let .Some(ts)=lex(f.text) else{return}
+        for i in 0..ts.len(){if ct_in(["class","interface","enum","record"],t(ts,i))&&ident(t(ts,i+1)){if declarations.len()>=1024{return};declarations.push(t(ts,i+1))}}
+        if ci_parse(f,ts) is .Some(c){classes.push(c)}
+    }
+    let used:u64=0
+    for (_,code) in out.files{used+=code.len()}
+    for c in classes{
+        if ci_count(declarations,c.java)!=1||!ci_chain(c,classes,declarations){continue}
+        // A local lookalike Graphics type or another source with the same
+        // module name makes this class path ambiguous, never guessed.
+        if ci_count(declarations,"GuiGraphicsExtractor")!=0||ci_count(declarations,"String")!=0{continue}
+        if ci_count(declarations,"Override")!=0{
+            let annotated=false;for m in c.members{if m.override_{annotated=true}}
+            if annotated{continue}
+        }
+        let collision=false
+        for f in files{if f.path!=c.path&&ct_module(f.path)==c.module{collision=true}}
+        for (name,_) in out.files{if name==c.module{collision=true}}
+        if collision{continue}
+        let methods:Vec<str>=[];let missing:Vec<str>=[];let seen:u64=0
+        for m in c.members{
+            if ci_method(c,m) is .Some((code,n)){methods.push(ct_indent(code));seen+=n}
+            else{
+                let why=if m.constructor{"no rule for super()"}else{"unsupported inherited screen helper"}
+                missing.push("    // TODO (Java): ${m.java} ($why)")
+            }
+        }
+        if methods.len()==0{continue}
+        let name=c.java
+        let code="//! Converted from ${c.path} by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct $name {}\n\nimpl $name {\n${std.text.join(methods,"\n\n")}${if missing.len()==0{""}else{"\n\n    // Still to port from the Java class:\n${std.text.join(missing,"\n")}"}}\n}\n"
+        if code.len()>1048576||used+code.len()>16777216{continue}
+        used+=code.len()
+        out.files.push((c.module.clone(),code));out.draws=true;out.methods+=methods.len();out.statements+=seen;out.left+=missing.len()
+    }
+}

@@ -1,0 +1,167 @@
+namespace converter
+
+priv fn event_test(source:str)->Converted{convert([JavaFile{path:"Main.java",text:source.clone()}])}
+test "same class instance method references deduplicate bodies and migrate private state" {
+    let c=event_test(r#"package demo;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+class Main {
+  static int ticks;
+  void init(){ClientTickEvents.END_CLIENT_TICK.register(this::tick);}
+  private void tick(Minecraft client){ticks++; if(ticks>3) ticks=0;}
+}"#)
+    let b=c.hooks.get_cloned("client_tick_post")??[]
+    assert b.len()==1
+    assert b[0].lines==["TICKS.fetch_add(1, Relaxed);","if TICKS.load(Relaxed) > 3 {","    TICKS.store(0, Relaxed);","}"]
+    assert c.variables.len()==1
+    let d=event_test(r#"package demo;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+class Main {
+  void init(){ClientTickEvents.END_CLIENT_TICK.register(this::tick);ClientTickEvents.END_CLIENT_TICK.register(this::tick);}
+  private void tick(Minecraft client){return;}
+}"#)
+    assert (d.hooks.get_cloned("client_tick_post")??[]).len()==1
+}
+test "same class and cross-file public static method references" {
+    let c=event_test(r#"package demo;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+class Main {
+  void init(){ClientTickEvents.END_CLIENT_TICK.register(Main::tick);}
+  private static void tick(Minecraft client){client.player.sendSystemMessage(Component.literal("Hi"));}
+}"#)
+    assert tick_lines(c)==["let _ = host.chat_line(Text::literal(\"Hi\"));"]
+    let d=convert([
+       JavaFile{path:"Main.java",text:r#"package demo; import handlers.Events; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+class Main {void init(){ClientTickEvents.END_CLIENT_TICK.register(Events::tick);}}"#},
+       JavaFile{path:"Events.java",text:r#"package handlers; public class Events {public static void tick(Minecraft client){client.player.sendSystemMessage(Component.literal("Hi"));}}"#}
+    ])
+    let b=d.hooks.get_cloned("client_tick_post")??[]
+    assert b.len()==1 && b[0].file=="Events.java"
+    assert b[0].lines==["let _ = host.chat_line(Text::literal(\"Hi\"));"]
+}
+test "fully qualified and explicit static Fabric events" {
+    let c=event_test(r#"class Main {void init(){net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(c-> {return;});}}"#)
+    assert tick_lines(c)==["return;"]
+    let d=event_test(r#"import static net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK;
+class Main {void init(){END_CLIENT_TICK.register(c->{return;});}}"#)
+    assert tick_lines(d)==["return;"]
+    let e=event_test(r#"import static net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK;
+class Main {void init(){Event END_CLIENT_TICK=other(); END_CLIENT_TICK.register(c->{return;});}}"#)
+    assert e.converted==0
+}
+test "NeoForge method ref and empty annotation resolve once" {
+    let c=event_test(r#"import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.bus.api.SubscribeEvent;
+class Main {
+  void init(){NeoForge.EVENT_BUS.addListener(this::tick);}
+  @SubscribeEvent() private void tick(ClientTickEvent.Post event){return;}
+}"#)
+    let b=c.hooks.get_cloned("client_tick_post")??[]
+    assert b.len()==1 && b[0].lines==["return;"]
+}
+test "state in reused private method remains Java" {
+    let c=event_test(r#"import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+class Main { static int ticks; void init(){ClientTickEvents.END_CLIENT_TICK.register(this::tick);tick(null);} private void tick(Minecraft client){ticks++;}}"#)
+    assert c.variables.len()==0 && c.converted==0
+}
+test "overloaded or non-static type reference and phase register remain inert" {
+    let c=event_test(r#"import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+class Main { void init(){ClientTickEvents.END_CLIENT_TICK.register(this::tick);}
+   void tick(Minecraft c){return;}
+   void tick(Other c){return;}
+}"#)
+    assert c.converted==0
+    let d=event_test(r#"import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+class Main { void init(){ClientTickEvents.END_CLIENT_TICK.register(Main::tick);} void tick(Minecraft c){return;} }"#)
+    assert d.converted==0
+    let e=event_test(r#"import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+class Main { void init(){ClientTickEvents.END_CLIENT_TICK.register(PHASE,c->{return;});} }"#)
+    assert e.converted==0
+}
+test "library-only exact hook mapping is inert and counted as kept" {
+    let source=JavaFile{path:"W.java",text:r#"import net.fabricmc.demo.WorldEvents;
+import net.neoforged.neoforge.event.demo.HitEvent;
+class W {
+  void init(){
+    WorldEvents.STARTED.register(PHASE,server->{
+      int players=0;
+      if(server.isDedicated()){load(server);}
+    });
+    WorldEvents.STARTED.register(this::started);
+    WorldEvents.STARTED.register(server->W.load(server));
+    WorldEvents.SAVED.register(server->load(server));
+    WorldEvents.MADE.register(server->load(server));
+  }
+  void started(MinecraftServer server){int started=1;}
+  @SubscribeEvent void hit(HitEvent.Post event){event.setCanceled(true);}
+}"#}
+    let maps:Vec<EventHook>=[
+      EventHook{class:"net.fabricmc.demo.WorldEvents",member:.Some("STARTED"),hook:"server_started"},
+      EventHook{class:"net.fabricmc.demo.WorldEvents",member:.Some("SAVED"),hook:"server_started_twice"},
+      EventHook{class:"net.fabricmc.demo.WorldEvents",member:.Some("MADE"),hook:"register"},
+      EventHook{class:"net.neoforged.neoforge.event.demo.HitEvent$$Post",hook:"attack_entity"}
+    ]
+    let c=convert_with_hooks([source],maps)
+    assert c.statements==0 && c.converted==0 && c.kept==5
+    let blocks=c.hooks.get_cloned("server_started")??[]
+    assert blocks.len()==3
+    for b in blocks{for line in b.lines{assert line.starts_with("// TODO")}}
+    assert (c.hooks.get_cloned("attack_entity")??[]).len()==1
+    assert !c.hooks.contains("register")&&!c.hooks.contains("server_started_twice")
+}
+test "library-only guard shared with hardcoded hook adjusts kept count" {
+    let source=JavaFile{path:"W.java",text:r#"import net.fabricmc.demo.WorldEvents;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+class W { void init(boolean enabled, boolean other) {
+    if (enabled) WorldEvents.STARTED.register(server -> load(server));
+    if (other) {
+        WorldEvents.TICKED.register(server -> load(server));
+        ClientTickEvents.END_CLIENT_TICK.register(client -> client.player.sendMessage(Text.literal("tick"), false));
+    }
+}}"#}
+    let c=convert_with_hooks([source],[
+       EventHook{class:"net.fabricmc.demo.WorldEvents",member:.Some("STARTED"),hook:"server_started"},
+       EventHook{class:"net.fabricmc.demo.WorldEvents",member:.Some("TICKED"),hook:"client_tick_post"}
+    ])
+    assert c.kept==1 && c.statements==1 && c.converted==0
+    assert (c.hooks.get_cloned("client_tick_post")??[]).len()==1
+}
+test "unrecognized or conflicting library hooks do not create outputs" {
+    let source=JavaFile{path:"W.java",text:r#"import net.fabricmc.demo.WorldEvents; class W {void init(){WorldEvents.STARTED.register(c->run(c));}}"#}
+    let c=convert_with_hooks([source],[
+       EventHook{class:"net.fabricmc.demo.WorldEvents",member:.Some("STARTED"),hook:"server_started"},
+       EventHook{class:"net.fabricmc.demo.WorldEvents",member:.Some("STARTED"),hook:"server_stopped"}
+    ])
+    assert c.hooks.len()==0 && c.kept==0
+}
+test "object request accepts optional library event map without version selection" {
+    let r=request_files(r#"{"files":[{"path":"A.java","text":"class A {}"}],"event_hooks":[{"class":"net.fabricmc.demo.WorldEvents","member":"STARTED","hook":"server_started"}]}"#)
+    assert r is .Some(_)
+    let request=match r{.Some(v)=>v,.None=>return}
+    assert request.files.len()==1&&request.event_hooks.len()==1
+}
+test "immutable player and level aliases lower to host operations" {
+    let c=state_test("","LocalPlayer p=client.player; ClientLevel level=client.level; if(p==null||level==null)return; p.sendSystemMessage(Component.literal(\"Hi\")); p.connection.sendCommand(\"spawn\");")
+    assert tick_lines(c)==["if host.local_player().is_none() {","    return;","}","let _ = host.chat_line(Text::literal(\"Hi\"));","let _ = host.send_chat(&format!(\"/{}\", \"spawn\"));"]
+    assert c.converted==6
+}
+test "escaping or mutable host alias stays Java" {
+    for code in ["LocalPlayer p=client.player; consume(p); p.sendSystemMessage(Component.literal(\"Hi\"));","LocalPlayer p=client.player; p=null; p.sendSystemMessage(Component.literal(\"Hi\"));"]{
+        let c=state_test("",code)
+        assert c.converted==0
+    }
+}
+test "known client conditions preserve short circuit and collapse presence checks" {
+    let c=state_test("","if(client==null||client.level==null)return; if(client!=null&&client.getConnection()!=null&&!client.isPaused())client.player.sendSystemMessage(Component.literal(\"a\")); if(null==client.world||client.player==null||client.isPaused())return; if(client==null)return;")
+    assert tick_lines(c)==["if host.local_player().is_none() {","    return;","}","if host.local_player().is_some() && !host.is_paused() {","    let _ = host.chat_line(Text::literal(\"a\"));","}","if host.local_player().is_none() || host.is_paused() {","    return;","}"]
+    assert c.converted==7
+}
+test "received event message role maps to cloned text; conflicting client import refuses" {
+    let c=event_test(r#"import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
+class A {void init(){ClientReceiveMessageEvents.GAME.register((message,overlay)->Minecraft.getInstance().player.sendSystemMessage(message));}}"#)
+    let b=c.hooks.get_cloned("client_chat_received")??[]
+    assert b.len()==1&&b[0].lines==["if event.system {","    let _ = host.chat_line(event.message.clone());","}"]
+    let d=event_test(r#"import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents; import example.Minecraft;
+class A {void init(){ClientReceiveMessageEvents.GAME.register((message,overlay)->Minecraft.getInstance().player.sendSystemMessage(message));}}"#)
+    assert d.converted==0
+}

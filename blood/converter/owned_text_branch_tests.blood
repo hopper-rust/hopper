@@ -1,0 +1,37 @@
+namespace converter
+
+test "owned Text branch join emits both mutually exclusive mutations and observes once"{
+    let c=owned_text_test(r#"MutableComponent t=Component.literal("a"); if(client.isPaused()){t.append("b"); t.withStyle(ChatFormatting.BOLD);} else {t.append("c"); t.withStyle(ChatFormatting.ITALIC);} client.player.sendSystemMessage(t);"#)
+    assert c.converted==7u64&&c.statements==7u64&&c.sunrise.keys_cloned().len()==0u64
+    let lines=tick_lines(c)
+    assert lines[0]=="let mut t = Text::literal(\"a\");"
+    assert lines.contains("if host.is_paused() {")&&lines.contains("    t = t.append(Text::literal(\"b\"));")&&lines.contains("    t = t.append(Text::literal(\"c\"));")
+    assert std.text.join(lines,"\n").contains("t.style.bold = Some(true)")&&std.text.join(lines,"\n").contains("t.style.italic = Some(true)")
+    assert lines[lines.len()-1u64]=="let _ = host.chat_line(t);"
+    let one=owned_text_test(r#"MutableComponent t=Component.literal("x"); if(!client.isPaused())t.append("y"); client.player.sendSystemMessage(t);"#)
+    assert one.converted==4u64&&one.statements==4u64&&tick_lines(one).contains("if !host.is_paused() {")
+    let nested=owned_text_test(r#"MutableComponent t=Component.empty(); if(client.isPaused()){if(!client.isPaused()){t.append("x");}else{t.append("y");}}else{} client.player.sendSystemMessage(t);"#)
+    assert nested.converted==nested.statements&&nested.converted>=6u64
+}
+test "owned Text inside closed sibling scopes never binds an expired local"{
+    let c=owned_text_test(r#"{ MutableComponent t=Component.literal("a"); if(client.isPaused())t.append("b"); else t.append("c"); client.player.sendSystemMessage(t); } { MutableComponent t=Component.literal("d"); t.append("e"); client.player.sendSystemMessage(t); }"#)
+    assert c.converted==c.statements&&c.converted==8u64
+    let lines=tick_lines(c)
+    assert lines.contains("    let mut t = Text::literal(\"a\");")&&lines.contains("    let mut t = Text::literal(\"d\");")
+    let scoped=owned_text_test(r#"if (client.isPaused()) { MutableComponent t=Component.literal("a"); t.append("b"); client.player.sendSystemMessage(t); } else { MutableComponent t=Component.literal("c"); t.append("d"); client.player.sendSystemMessage(t); }"#)
+    assert scoped.converted==scoped.statements&&scoped.converted==7u64
+}
+test "owned Text branch proof rejects aliases escape observations or unknown side effects"{
+    for code in [
+        r#"MutableComponent t=Component.literal("a"); if(client.isPaused()){t.append("b");}else{sendSomewhere(t);} client.player.sendSystemMessage(t);"#,
+        r#"MutableComponent t=Component.literal("a"); if(client.isPaused()){t.append("b"); client.player.sendSystemMessage(t);}else{t.append("c");} client.player.sendSystemMessage(t);"#,
+        r#"MutableComponent t=Component.literal("a"); if(client.isPaused()){t.append("b");}else{MutableComponent alias=t; alias.append("c");} client.player.sendSystemMessage(t);"#,
+        r#"MutableComponent t=Component.literal("a"); if(client.isPaused()){t.append("b");}else{unknown();} client.player.sendSystemMessage(t);"#,
+        r#"MutableComponent t=Component.literal("a"); if(unknown()){t.append("b");}else{t.append("c");} client.player.sendSystemMessage(t);"#,
+        r#"MutableComponent t=Component.literal("a"); if(client.isPaused()){t.append("b");}else{t.append("c");return;} client.player.sendSystemMessage(t);"#,
+        r#"MutableComponent t=Component.literal("a"); if(client.isPaused()){t.append("b");}else{t.append(t);} client.player.sendSystemMessage(t);"#
+    ]{
+        let c=owned_text_test(code)
+        assert !rich_lines(c).contains("let mut t =")&&rich_lines(c).contains("// TODO (Java):")
+    }
+}

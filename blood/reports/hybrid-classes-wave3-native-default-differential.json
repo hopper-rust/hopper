@@ -1,0 +1,462 @@
+{
+  "scope": "Representative actual native converter and original Rust CLI output, generated Rust compile/execute; no full SDK or arbitrary Java behavior claim.",
+  "original_revision": "1b56e8e4c828aed9278654a4b96b7e7e9021c1de",
+  "original_cli_sha256": "7eb627ea519e63d456f5059e68f45eda5cfa4f09238769e861ac81358e772a96",
+  "native_entry": "hopper.java_apps.java_converter.main",
+  "native_binary_sha256": "4bf1b18bd5dec126165bcb7f858fedbd320be09ebe3a1be528ca88d985431484",
+  "source_sha256": {
+    "blood/java-ast/class_writer_core.blood": "786afe8aa7efc5bd21215102040c93c520b9e9567875cc94d4bbbbcf96f88d9b",
+    "blood/java-ast/class_writer_members.blood": "8cffa9b74c21734c287639ece9afd87feb2c8745c8b3b383e2da0f67bbe4b9f2",
+    "blood/java-ast/class_writer_switch.blood": "72cd5cb3027b1d6786d5b8d4594d976c475593d8286ac56081c634c5e98abe8c",
+    "blood/java-ast/class_writer_collections.blood": "cddb894f150b85fbfdd904f9797f2a9d457afe1fd029aad0651a95ce99a562ac",
+    "blood/java-apps/java_class_core.blood": "904cc5b5c5e1b318e0c82531f81352bca9013591ce42ff2c16e6da639f6e0d97",
+    "blood/java-apps/java_converter.blood": "1fff636b5bbc2429cc4ecf39042f1ae995910134996b56fb6c1e90f5e3f18565"
+  },
+  "cases": {
+    "Meter": {
+      "request": [
+        {
+          "path": "Meter.java",
+          "text": "package demo; class Meter { static final int BIAS=2; int value; Meter(int v){this.value=v;} int advance(int x){int z=x+BIAS; this.value += z; return value;} String label(){return String.format(\"n=%03d\", this.value);} int total(int x){return value+x;} int calc(int x){return this.total(x)+1;} static int plus(int x){return x+BIAS;} static int twice(int x){return plus(x)+plus(x);} static int sum(int n){int s=0;for(int i=0;i<n;i++){if(i==2)continue;s+=i;}return s;} static int sum2(int n){int s=0;for(int i=0;i<n;i+=2){if(i==2)continue;s+=i;}return s;} }"
+        }
+      ],
+      "native_classes": {
+        "files": [
+          [
+            "meter",
+            "//! Converted from Meter.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Meter {\n    pub value: i32,\n}\n\nimpl Meter {\n    pub const BIAS: i32 = 2;\n\n    pub fn new(v: i32) -> Self {\n        let mut this = Self { value: 0 };\n        this.value = v;\n        this\n    }\n\n    pub fn advance(&mut self, x: i32) -> i32 {\n        let z = x + Self::BIAS;\n        self.value += z;\n        self.value\n    }\n\n    pub fn label(&self) -> String {\n        format!(\"n={:03}\", self.value)\n    }\n\n    pub fn total(&self, x: i32) -> i32 {\n        self.value + x\n    }\n\n    pub fn calc(&self, x: i32) -> i32 {\n        self.total(x) + 1\n    }\n\n    pub fn plus(x: i32) -> i32 {\n        x + Self::BIAS\n    }\n\n    pub fn twice(x: i32) -> i32 {\n        Self::plus(x) + Self::plus(x)\n    }\n\n    pub fn sum(n: i32) -> i32 {\n        let mut s = 0;\n        for i in 0..n {\n            if i == 2 {\n                continue;\n            }\n            s += i;\n        }\n        s\n    }\n\n    pub fn sum2(n: i32) -> i32 {\n        let mut s = 0;\n        {\n            let mut i = 0;\n            while i < n {\n                if i == 2 {\n                    i += 2;\n                    continue;\n                }\n                s += i;\n                i += 2;\n            }\n        }\n        s\n    }\n}\n"
+          ]
+        ],
+        "keeps": false,
+        "draws": false,
+        "statements": 23,
+        "methods": 9,
+        "left": 0
+      },
+      "original_classes": [
+        [
+          "meter",
+          "//! Converted from Meter.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Meter {\n    pub value: i32,\n}\n\nimpl Meter {\n    pub const BIAS: i32 = 2;\n\n    pub fn new(v: i32) -> Self {\n        Self { value: v }\n    }\n\n    pub fn advance(&mut self, x: i32) -> i32 {\n        let z = x + Self::BIAS;\n        self.value += z;\n        self.value\n    }\n\n    pub fn label(&self) -> String {\n        format!(\"n={:03}\", self.value)\n    }\n\n    pub fn total(&self, x: i32) -> i32 {\n        self.value + x\n    }\n\n    pub fn calc(&self, x: i32) -> i32 {\n        self.total(x) + 1\n    }\n\n    pub fn plus(x: i32) -> i32 {\n        x + Self::BIAS\n    }\n\n    pub fn twice(x: i32) -> i32 {\n        Self::plus(x) + Self::plus(x)\n    }\n\n    pub fn sum(n: i32) -> i32 {\n        let mut s = 0;\n        for i in 0..n {\n            if i == 2 {\n                continue;\n            }\n            s += i;\n        }\n        s\n    }\n\n    pub fn sum2(n: i32) -> i32 {\n        let mut s = 0;\n        {\n            let mut i = 0;\n            while i < n {\n                if i == 2 {\n                    i += 2;\n                    continue;\n                }\n                s += i;\n                i += 2;\n            }\n        }\n        s\n    }\n}\n"
+        ]
+      ],
+      "previous_native_classes": {
+        "files": [
+          [
+            "meter",
+            "//! Converted from Meter.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Meter {\n    pub value: i32,\n}\n\nimpl Meter {\n    pub const BIAS: i32 = 2;\n\n    pub fn new(v: i32) -> Self {\n        let mut this = Self { value: 0 };\n        this.value = v;\n        this\n    }\n\n    pub fn advance(&mut self, x: i32) -> i32 {\n        let z = x + Self::BIAS;\n        self.value += z;\n        self.value\n    }\n\n    pub fn label(&self) -> String {\n        format!(\"n={:03}\", self.value)\n    }\n\n    pub fn total(&self, x: i32) -> i32 {\n        self.value + x\n    }\n\n    pub fn calc(&self, x: i32) -> i32 {\n        self.total(x) + 1\n    }\n\n    pub fn plus(x: i32) -> i32 {\n        x + Self::BIAS\n    }\n\n    pub fn twice(x: i32) -> i32 {\n        Self::plus(x) + Self::plus(x)\n    }\n\n    pub fn sum(n: i32) -> i32 {\n        let mut s = 0;\n        for i in 0..n {\n            if i == 2 {\n                continue;\n            }\n            s += i;\n        }\n        s\n    }\n\n    pub fn sum2(n: i32) -> i32 {\n        let mut s = 0;\n        {\n            let mut i = 0;\n            while i < n {\n                if i == 2 {\n                    i += 2;\n                    continue;\n                }\n                s += i;\n                i += 2;\n            }\n        }\n        s\n    }\n}\n"
+          ]
+        ],
+        "keeps": false,
+        "draws": false,
+        "statements": 23,
+        "methods": 9,
+        "left": 0
+      },
+      "exact_module_source": false,
+      "previous_left": 0,
+      "current_left": 0,
+      "runtime_stdout": "9 n=009 12 12 19 10\n",
+      "runtime_exact": true,
+      "native_rust_compile_exit": 0,
+      "original_rust_compile_exit": 0,
+      "native_rust_diagnostics": "",
+      "original_rust_diagnostics": "",
+      "native_rust_binary_sha256": "16dedfdca26aa74a4b965389f7680467d858088e1f656ef9dcf2802d699b6db9",
+      "original_rust_binary_sha256": "2b468be7cd746d2f27e80e174fa1e55da680f1da60a7504cad9bb53de122aa06"
+    },
+    "Switches": {
+      "request": [
+        {
+          "path": "Switches.java",
+          "text": "class Switches { static int route(int x){int n=1;switch(x){case 1,2 -> n+=3; default -> n=8;}switch(x){case 1:case 2:n*=2;break;default:n+=1;}return n+switch(x){case 1 -> 10;default -> 2;};}static String label(String x){return String.format(\"%03d\",switch(x){case \"a\" -> 1;default -> 2;});}}"
+        }
+      ],
+      "native_classes": {
+        "files": [
+          [
+            "switches",
+            "//! Converted from Switches.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Switches {}\n\nimpl Switches {\n    pub fn route(x: i32) -> i32 {\n        let mut n = 1;\n        match x {\n            1 | 2 => {\n                n += 3;\n            }\n            _ => {\n                n = 8;\n            }\n        }\n        match x {\n            1 | 2 => {\n                n *= 2;\n            }\n            _ => {\n                n += 1;\n            }\n        }\n        n + (match x {\n            1 => 10,\n            _ => 2,\n        })\n    }\n\n    pub fn label(x: &str) -> String {\n        format!(\"{:03}\", match x {\n            \"a\" => 1,\n            _ => 2,\n        })\n    }\n}\n"
+          ]
+        ],
+        "keeps": false,
+        "draws": false,
+        "statements": 12,
+        "methods": 2,
+        "left": 0
+      },
+      "original_classes": [
+        [
+          "switches",
+          "//! Converted from Switches.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Switches {}\n\nimpl Switches {\n    pub fn route(x: i32) -> i32 {\n        let mut n = 1;\n        match x {\n            1 | 2 => {\n                n += 3;\n            }\n            _ => {\n                n = 8;\n            }\n        }\n        match x {\n            1 | 2 => {\n                n *= 2;\n            }\n            _ => {\n                n += 1;\n            }\n        }\n        n + (match x {\n            1 => 10,\n            _ => 2,\n        })\n    }\n\n    pub fn label(x: &str) -> String {\n        format!(\"{:03}\", match x {\n            \"a\" => 1,\n            _ => 2,\n        })\n    }\n}\n"
+        ]
+      ],
+      "previous_native_classes": {
+        "files": [
+          [
+            "switches",
+            "//! Converted from Switches.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Switches {}\n\nimpl Switches {\n    pub fn route(x: i32) -> i32 {\n        let mut n: i32 = 1;\n        match x {\n            1 | 2 => {\n                n = i32::wrapping_add(n, 3);\n            },\n            _ => {\n                n = 8;\n            },\n        }\n        match x {\n            1 | 2 => {\n                n = i32::wrapping_mul(n, 2);\n            },\n            _ => {\n                n = i32::wrapping_add(n, 1);\n            },\n        }\n        i32::wrapping_add(n, match x {\n            1 => 10_i32,\n            _ => 2_i32,\n        })\n    }\n\n    // Still to port from the Java class:\n    // TODO (Java): label (unsupported whole method)\n}\n"
+          ]
+        ],
+        "keeps": false,
+        "draws": false,
+        "statements": 8,
+        "methods": 1,
+        "left": 1
+      },
+      "exact_module_source": true,
+      "previous_left": 1,
+      "current_left": 0,
+      "runtime_stdout": "18 10 11 001\n",
+      "runtime_exact": true,
+      "native_rust_compile_exit": 0,
+      "original_rust_compile_exit": 0,
+      "native_rust_diagnostics": "",
+      "original_rust_diagnostics": "",
+      "native_rust_binary_sha256": "78b35a703309ea46c8f9ba1e73b5b326c12827c555485a99c9728628c78a9c78",
+      "original_rust_binary_sha256": "0512e0a19b1e96fb0111c53b1df993c467e7696348981c4ddaa21161eb2f2697"
+    },
+    "Bag": {
+      "request": [
+        {
+          "path": "Bag.java",
+          "text": "import java.util.ArrayList;import java.util.List;class Bag {static int compute(int x){List<Integer> vals=new ArrayList<>();vals.add(x);vals.add(4);vals.set(1,vals.get(0)+2);int total=0;for(int y:vals)total+=y;int[] nums={1,2,3};nums[1]=total;return nums[1]+vals.size();}static String label(int v){StringBuilder b=new StringBuilder();b.append(\"n=\").append(v).append('!');return b.toString()+String.format(\":%03d\",v);}}"
+        }
+      ],
+      "native_classes": {
+        "files": [
+          [
+            "bag",
+            "//! Converted from Bag.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Bag {}\n\nimpl Bag {\n    pub fn compute(x: i32) -> i32 {\n        let mut vals: Vec<i32> = Vec::new();\n        vals.push(x);\n        vals.push(4);\n        vals[1] = vals[0] + 2;\n        let mut total = 0;\n        for y in vals.iter().copied() {\n            total += y;\n        }\n        let mut nums = vec![1, 2, 3];\n        nums[1] = total;\n        nums[1] + vals.len() as i32\n    }\n\n    pub fn label(v: i32) -> String {\n        let mut b: String = String::new();\n        b.push_str(\"n=\");\n        b.push_str(&format!(\"{}\", v));\n        b.push('!');\n        format!(\"{}:{:03}\", b.clone(), v)\n    }\n}\n"
+          ]
+        ],
+        "keeps": false,
+        "draws": false,
+        "statements": 13,
+        "methods": 2,
+        "left": 0
+      },
+      "original_classes": [
+        [
+          "bag",
+          "//! Converted from Bag.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Bag {}\n\nimpl Bag {\n    pub fn compute(x: i32) -> i32 {\n        let mut vals: Vec<i32> = Vec::new();\n        vals.push(x);\n        vals.push(4);\n        vals[1] = vals[0] + 2;\n        let mut total = 0;\n        for y in vals.iter().copied() {\n            total += y;\n        }\n        let mut nums = vec![1, 2, 3];\n        nums[1] = total;\n        nums[1] + vals.len() as i32\n    }\n\n    pub fn label(v: i32) -> String {\n        let mut b: String = String::new();\n        b.push_str(\"n=\");\n        b.push_str(&format!(\"{}\", v));\n        b.push('!');\n        format!(\"{}:{:03}\", b.clone(), v)\n    }\n}\n"
+        ]
+      ],
+      "previous_native_classes": {
+        "files": [
+          [
+            "bag",
+            "//! Converted from Bag.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Bag {}\n\nimpl Bag {\n    pub fn compute(x: i32) -> i32 {\n        let mut vals: Vec<i32> = Vec::new();\n        { let hopper_value = x; vals.push(hopper_value); }\n        { let hopper_value = 4; vals.push(hopper_value); }\n        { let (hopper_at, hopper_value) = (1, i32::wrapping_add({ let hopper_at = 0; vals[hopper_at as usize] }, 2)); vals[hopper_at as usize] = hopper_value; }\n        let mut total: i32 = 0;\n        for y in vals.iter().copied() {\n            total = i32::wrapping_add(total, y);\n        }\n        let mut nums: Vec<i32> = vec![1, 2, 3];\n        { let hopper_array_index = usize::try_from(1).expect(\"negative Java array index\"); let hopper_array_value = total; nums[hopper_array_index] = hopper_array_value; }\n        i32::wrapping_add({ let hopper_array_source = &nums; let hopper_array_index = usize::try_from(1).expect(\"negative Java array index\"); hopper_array_source[hopper_array_index] }, vals.len() as i32)\n    }\n\n    // Still to port from the Java class:\n    // TODO (Java): label (unsupported whole method)\n}\n"
+          ]
+        ],
+        "keeps": false,
+        "draws": false,
+        "statements": 10,
+        "methods": 1,
+        "left": 1
+      },
+      "exact_module_source": true,
+      "previous_left": 1,
+      "current_left": 0,
+      "runtime_stdout": "14 n=5!:005\n",
+      "runtime_exact": true,
+      "native_rust_compile_exit": 0,
+      "original_rust_compile_exit": 0,
+      "native_rust_diagnostics": "",
+      "original_rust_diagnostics": "",
+      "native_rust_binary_sha256": "4dfc59f8666ec099b34c719e2f306d3f199abcef6d1e2695d7c773cfe79f8e0c",
+      "original_rust_binary_sha256": "4a22648a43dff40af31c66598d4417270a1673b486066de30fac2e939308d204"
+    }
+  },
+  "negative_exact_preservation": {
+    "alias": {
+      "source": [
+        {
+          "path": "alias.java",
+          "text": "class Alias { static int g(){ int[] a={1}; int[] b=a; b[0]=9;return a[0];} static String f(int n){return String.format(\"%03d\",n);}}"
+        }
+      ],
+      "previous": {
+        "classes": {
+          "files": [],
+          "keeps": false,
+          "draws": false,
+          "statements": 0,
+          "methods": 0,
+          "left": 0
+        },
+        "hooks": {},
+        "sunrise": {},
+        "key_defaults": {},
+        "keys": [],
+        "key_ids": {},
+        "variables": [],
+        "settings": [],
+        "statements": 0,
+        "converted": 0,
+        "kept": 0,
+        "warnings": [],
+        "resource_fragments": [],
+        "complete": false
+      },
+      "native": {
+        "classes": {
+          "files": [],
+          "keeps": false,
+          "draws": false,
+          "statements": 0,
+          "methods": 0,
+          "left": 0
+        },
+        "hooks": {},
+        "sunrise": {},
+        "key_defaults": {},
+        "keys": [],
+        "key_ids": {},
+        "variables": [],
+        "settings": [],
+        "statements": 0,
+        "converted": 0,
+        "kept": 0,
+        "warnings": [],
+        "resource_fragments": [],
+        "complete": false
+      },
+      "exact_preservation": true
+    },
+    "fallthrough": {
+      "source": [
+        {
+          "path": "fallthrough.java",
+          "text": "class Fall { static int route(int x){int n=1;switch(x){case 1:n++;case 2:n+=2;break;default:n=8;}return n;}static String label(int x){return String.format(\"%03d\",x);}}"
+        }
+      ],
+      "previous": {
+        "classes": {
+          "files": [],
+          "keeps": false,
+          "draws": false,
+          "statements": 0,
+          "methods": 0,
+          "left": 0
+        },
+        "hooks": {},
+        "sunrise": {},
+        "key_defaults": {},
+        "keys": [],
+        "key_ids": {},
+        "variables": [],
+        "settings": [],
+        "statements": 0,
+        "converted": 0,
+        "kept": 0,
+        "warnings": [],
+        "resource_fragments": [],
+        "complete": false
+      },
+      "native": {
+        "classes": {
+          "files": [],
+          "keeps": false,
+          "draws": false,
+          "statements": 0,
+          "methods": 0,
+          "left": 0
+        },
+        "hooks": {},
+        "sunrise": {},
+        "key_defaults": {},
+        "keys": [],
+        "key_ids": {},
+        "variables": [],
+        "settings": [],
+        "statements": 0,
+        "converted": 0,
+        "kept": 0,
+        "warnings": [],
+        "resource_fragments": [],
+        "complete": false
+      },
+      "exact_preservation": true
+    },
+    "yield": {
+      "source": [
+        {
+          "path": "yield.java",
+          "text": "class Yield { static int route(int x){return switch(x){case 1->{yield 2;}default->3;};}static String label(int x){return String.format(\"%03d\",x);}}"
+        }
+      ],
+      "previous": {
+        "classes": {
+          "files": [],
+          "keeps": false,
+          "draws": false,
+          "statements": 0,
+          "methods": 0,
+          "left": 0
+        },
+        "hooks": {},
+        "sunrise": {},
+        "key_defaults": {},
+        "keys": [],
+        "key_ids": {},
+        "variables": [],
+        "settings": [],
+        "statements": 0,
+        "converted": 0,
+        "kept": 0,
+        "warnings": [],
+        "resource_fragments": [],
+        "complete": false
+      },
+      "native": {
+        "classes": {
+          "files": [],
+          "keeps": false,
+          "draws": false,
+          "statements": 0,
+          "methods": 0,
+          "left": 0
+        },
+        "hooks": {},
+        "sunrise": {},
+        "key_defaults": {},
+        "keys": [],
+        "key_ids": {},
+        "variables": [],
+        "settings": [],
+        "statements": 0,
+        "converted": 0,
+        "kept": 0,
+        "warnings": [],
+        "resource_fragments": [],
+        "complete": false
+      },
+      "exact_preservation": true
+    },
+    "unknown": {
+      "source": [
+        {
+          "path": "unknown.java",
+          "text": "class Unknown { static int route(int x){return unknown(x);}static String label(int x){return String.format(\"%03d\",x);}}"
+        }
+      ],
+      "previous": {
+        "classes": {
+          "files": [],
+          "keeps": false,
+          "draws": false,
+          "statements": 0,
+          "methods": 0,
+          "left": 0
+        },
+        "hooks": {},
+        "sunrise": {},
+        "key_defaults": {},
+        "keys": [],
+        "key_ids": {},
+        "variables": [],
+        "settings": [],
+        "statements": 0,
+        "converted": 0,
+        "kept": 0,
+        "warnings": [],
+        "resource_fragments": [],
+        "complete": false
+      },
+      "native": {
+        "classes": {
+          "files": [],
+          "keeps": false,
+          "draws": false,
+          "statements": 0,
+          "methods": 0,
+          "left": 0
+        },
+        "hooks": {},
+        "sunrise": {},
+        "key_defaults": {},
+        "keys": [],
+        "key_ids": {},
+        "variables": [],
+        "settings": [],
+        "statements": 0,
+        "converted": 0,
+        "kept": 0,
+        "warnings": [],
+        "resource_fragments": [],
+        "complete": false
+      },
+      "exact_preservation": true
+    },
+    "old_complete": {
+      "source": [
+        {
+          "path": "old_complete.java",
+          "text": "class Already{static int f(int n){return n*2;}}"
+        }
+      ],
+      "previous": {
+        "classes": {
+          "files": [
+            [
+              "old_complete",
+              "//! Converted from old_complete.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Already {}\n\nimpl Already {\n    pub fn f(n: i32) -> i32 {\n        i32::wrapping_mul(n, 2)\n    }\n}\n"
+            ]
+          ],
+          "keeps": false,
+          "draws": false,
+          "statements": 1,
+          "methods": 1,
+          "left": 0
+        },
+        "hooks": {},
+        "sunrise": {},
+        "key_defaults": {},
+        "keys": [],
+        "key_ids": {},
+        "variables": [],
+        "settings": [],
+        "statements": 0,
+        "converted": 0,
+        "kept": 0,
+        "warnings": [],
+        "resource_fragments": [],
+        "complete": false
+      },
+      "native": {
+        "classes": {
+          "files": [
+            [
+              "old_complete",
+              "//! Converted from old_complete.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Already {}\n\nimpl Already {\n    pub fn f(n: i32) -> i32 {\n        i32::wrapping_mul(n, 2)\n    }\n}\n"
+            ]
+          ],
+          "keeps": false,
+          "draws": false,
+          "statements": 1,
+          "methods": 1,
+          "left": 0
+        },
+        "hooks": {},
+        "sunrise": {},
+        "key_defaults": {},
+        "keys": [],
+        "key_ids": {},
+        "variables": [],
+        "settings": [],
+        "statements": 0,
+        "converted": 0,
+        "kept": 0,
+        "warnings": [],
+        "resource_fragments": [],
+        "complete": false
+      },
+      "exact_preservation": true
+    }
+  },
+  "existing_native_java_apps_tests": {
+    "passed": 8,
+    "failed": 0,
+    "receipt": "hybrid-classes-wave3-native-app-tests.json"
+  }
+}

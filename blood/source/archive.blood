@@ -1,0 +1,295 @@
+namespace hopper.source.archive
+
+pub const SLIM_VERSION:u32=4
+pub const SERVICES:str="META-INF/services/"
+pub const MAX_SOURCE:u64=1<<20
+pub const MAX_DOWNLOAD:u64=200<<20
+pub const MAX_BUNDLED:u64=8
+
+@derive(Eq,Show)
+pub struct SourceError {message:str}
+
+pub fn license_file(name:str)->bool {
+    let upper=name.ascii_upper_str()
+    !name.contains("/") && !name.ends_with(".class") && (upper.starts_with("LICENSE") || upper.starts_with("LICENCE") || upper.starts_with("COPYING"))
+}
+
+pub fn kept(name:str)->bool {
+    (name.ends_with(".class") && !name.starts_with("META-INF/")) ||
+    hopper_metadata.meta.Files.wants(name) || license_file(name) || name.starts_with(SERVICES) ||
+    (name.starts_with("assets/") && name.ends_with("/lang/en_us.json"))
+}
+
+pub fn own_code(names:[str])->bool {
+    for n in names {if n.ends_with(".class") && !n.starts_with("META-INF/"){return true}}
+    false
+}
+
+fn safe_path(name:str,dir:bool)->bool {
+    if name=="" || name.starts_with("/") || name.contains("\\") || name.contains(":") {return false}
+    let path=if dir && name.ends_with("/") {name[..name.len()-1].clone()}else{name.clone()}
+    for segment in path.split("/") {
+        if segment=="" || segment=="." || segment==".." {return false}
+        for c in segment.chars(){if c<=31 || (c>=127 && c<=159) {return false}}
+    }
+    true
+}
+
+fn solid_path(path:str,version_made_by:u16,external_attrs:u32)->bool {
+    let host=version_made_by>>8
+    if host==3 || host==19 {
+        let typ=(external_attrs>>16)&0xf000
+        if typ!=0 && typ!=0x8000 && !(typ==0x4000 && path.ends_with("/")){return false}
+    }
+    safe_path(path,path.ends_with("/"))
+}
+
+fn names_of(a:zip.IndexedArchive)->Vec<str> {
+    let out:Vec<str>=[]
+    for e in a.entries(){out.push(e.path.clone())}
+    out
+}
+
+fn metadata(a:zip.IndexedArchive,data:[u8],name:str,mut l:hopper.limits.Limits)->Option<str> {
+    if a.find(name) is .Some(i) {
+        let bytes:Option<Vec<u8>>=try hopper.limits.extract_metadata_indexed(a,data,i,mut l)
+        if bytes is .Some(value) {return .Some(std.text.from_utf8_lossy(value))}
+    }
+    .None
+}
+
+fn analysis_allowed(license:str,private:bool)->bool {
+    let checked=hopper_metadata.license.check(license)
+    checked.verdict!=.Stop || (private && checked.private)
+}
+
+/// Slim a JAR for internal analysis. This is not a distributable or playable mod and
+/// the retained class bytes are never translated into reconstructed source.
+pub fn slim_for_analysis(data:[u8],license:str,private:bool)->Vec<u8> fails {SourceError,hopper.limits.LimitError,zip.Error} {
+    let l=hopper.limits.Limits.default()
+    slim_for_analysis_within(data,license,private,mut l)?
+}
+
+/// Reuse a single caller budget across outer archives and their bundles.
+pub fn slim_for_analysis_within(data:[u8],license:str,private:bool,mut l:hopper.limits.Limits)->Vec<u8> fails {SourceError,hopper.limits.LimitError,zip.Error} {
+    if !analysis_allowed(license,private){fail SourceError{message:"License does not allow analysis for this port"}}
+    let a=hopper.limits.open_indexed(data,mut l)?
+    let names=names_of(a)
+    let loader=hopper_metadata.meta.loader_in(names) ?? hopper_metadata.meta.Loader.Fabric
+    let text=metadata(a,data,loader.metadata_file(),mut l) ?? ""
+    let out=copy(a,data,loader,text,true,0,mut l)?
+    l.check()?
+    out
+}
+
+fn copy(a:zip.IndexedArchive,data:[u8],loader:hopper_metadata.meta.Loader,text:str,code:bool,depth:u64,mut l:hopper.limits.Limits)->Vec<u8> fails {SourceError,hopper.limits.LimitError,zip.Error} {
+    let names=names_of(a)
+    let parts:Option<hopper_metadata.meta.Parts>=if depth==0 {.Some(hopper_metadata.meta.Parts.of(loader,own_code(names),text))}else{.None}
+    let bundles=hopper_metadata.meta.BundlePaths.new(loader,text)
+    let configs:Vec<str>=if code && loader==.Fabric {hopper_metadata.meta.starts(text).configs}else{[]}
+    let out=zip.Archive.new()
+    if depth==0 {
+        let folders:Vec<str>=[]
+        let seen=Set.new<str>()
+        for name in names {
+            if name.ends_with("/"){continue}
+            if hopper.source.original.folder(name) is .Some(f) && !seen.contains(f) {
+                seen.insert(f.clone());folders.push(f)
+            }
+        }
+        folders.sort()
+        for f in folders {
+            out.put_entry(zip.Entry{
+                path:"${f}/",method:.Stored,crc32:0,uncompressed_size:0,raw_compressed:[],
+                version_made_by:0x0314,external_attrs:0x41ed0010
+            })?
+        }
+    }
+    let entries=a.entries()
+    for i in 0..entries.len() {
+        let e=entries[i]
+        let name=e.path.clone()
+        let bundle=bundles.has(name)
+        let config=configs.contains(name) && !bundle
+        let keep=if code {!bundle && (config || kept(name))}else{name==loader.metadata_file()}
+        if keep {
+            if !solid_path(e.path,e.version_made_by,e.external_attrs){fail SourceError{message:"Unsafe retained archive entry: ${name}"}}
+            // The retained compressed payload is a read just as raw_copy_file
+            // is in upstream. Charge the actual bytes, but never inflate it.
+            let _=l.read(e.compressed_size)
+            l.check()?
+            // Only a retained entry gets an owned payload in the outgoing ZIP.
+            let raw=a.raw(data,i)?
+            out.put_entry(zip.Entry{path:e.path.clone(),method:e.method,crc32:e.crc32,
+                uncompressed_size:e.uncompressed_size,raw_compressed:raw.to_vec(),
+                version_made_by:e.version_made_by,external_attrs:e.external_attrs})?
+        } else if bundle {
+            if !solid_path(e.path,e.version_made_by,e.external_attrs){fail SourceError{message:"Unsafe bundled archive entry: ${name}"}}
+            let slimmed=bundled_mod(a,data,i,loader,parts,depth+1,mut l)?
+            let bytes:Vec<u8>=slimmed??[]
+            out.put(name,bytes,.Stored)?
+        }
+    }
+    l.check()?
+    out.to_bytes()
+}
+
+/// Read a selected nested mod using the same limits as the parent. Missing or
+/// foreign/malformed bundles keep their name-only placeholder; a crossed
+/// resource budget remains sticky and cannot be hidden by a fallback.
+fn bundled_mod(a:zip.IndexedArchive,data:[u8],i:u64,loader:hopper_metadata.meta.Loader,parts:Option<hopper_metadata.meta.Parts>,depth:u64,mut l:hopper.limits.Limits)->Option<Vec<u8>> fails {hopper.limits.LimitError}{
+    if depth>MAX_BUNDLED{return .None}
+    let inner_bytes:Option<Vec<u8>>=try hopper.limits.extract_indexed(a,data,i,mut l,std.u64.MAX)
+    l.check()?
+    let .Some(value)=inner_bytes else{return .None}
+    let inner:Option<zip.IndexedArchive>=try hopper.limits.open_indexed(value,mut l)
+    l.check()?
+    let .Some(inner_a)=inner else{return .None}
+    let inner_text=metadata(inner_a,value,loader.metadata_file(),mut l)
+    let read_code=false
+    if inner_text is .Some(s)&&parts is .Some(p){read_code=p.read(a.entries()[i].path,s) is .Some}
+    let slimmed:Option<Vec<u8>>=try copy(inner_a,value,loader,inner_text??"",read_code,depth,mut l)
+    l.check()?
+    slimmed
+}
+
+fn add_class(mut names:Set<str>,name:str) {
+    if name.ends_with(".class") {
+        let bare=name[..name.len()-6].clone()
+        if !bare.contains("$"){let _=names.insert(bare)}
+    }
+}
+
+/// Class paths from the outer analysis JAR and directly bundled JARs only; no class body is decoded.
+pub fn classes(data:[u8],license:str,private:bool)->Vec<str> fails {SourceError,hopper.limits.LimitError,zip.Error} {
+    if !analysis_allowed(license,private){fail SourceError{message:"License does not allow analysis for this port"}}
+    let l=hopper.limits.Limits.default()
+    let a=hopper.limits.open(data,mut l)?
+    classes_within(a,license,private,mut l)?
+}
+/// Same class-path policy for an already opened archive; the caller supplies
+/// the resource budget from that exact validated open. Still reads and
+/// checks every directly bundled JAR: do not stop at the first class.
+pub fn classes_within(a:zip.Archive,license:str,private:bool,mut l:hopper.limits.Limits)->Vec<str> fails {SourceError,hopper.limits.LimitError,zip.Error} {
+    if !analysis_allowed(license,private){fail SourceError{message:"License does not allow analysis for this port"}}
+    let found=Set.new<str>()
+    let entries=a.entries()
+    for i in 0..entries.len() {
+        let e=entries[i]
+        add_class(mut found,e.path)
+        if !e.path.ends_with(".jar"){continue}
+        if e.uncompressed_size==0 {continue}
+        // A slimmed dependency may be empty, and a broken inner archive contributes nothing.
+        let inner_bytes=hopper.limits.extract(a,i,mut l,std.u64.MAX)?
+        let inner:Option<zip.Archive>=try hopper.limits.open(inner_bytes,mut l)
+        l.check()?
+        if inner is .Some(value) {
+            for item in value.entries(){add_class(mut found,item.path)}
+        }
+    }
+    l.check()?
+    let out:Vec<str>=[]
+    for n in found.items_view(){out.push(n.clone())}
+    out.sort()
+    out
+}
+
+/// Recognizes folders that belong to other loaders in an upstream multi-loader repository.
+pub fn other_loader_folder(segment:str,loader:hopper_metadata.meta.Loader)->bool {
+    match loader {
+        .Fabric=>segment=="forge" || segment=="neoforge",
+        .NeoForge=>segment=="forge" || segment=="fabric" || segment=="quilt"
+    }
+}
+
+/// Strip GitHub's repository-root folder and reject tests, other-loader paths and unsafe paths.
+pub fn java_path(archive_name:str,loader:hopper_metadata.meta.Loader,size:u64)->Option<str> {
+    if size>MAX_SOURCE || !archive_name.ends_with(".java") || !safe_path(archive_name,false){return .None}
+    let segments=archive_name.splitn("/",2)
+    if segments.len()!=2 || segments[1]=="" {return .None}
+    let name=segments[1]
+    for part in name.split("/") {
+        if part=="test" || part=="tests" || other_loader_folder(part,loader){return .None}
+    }
+    .Some(name.clone())
+}
+
+@derive(Eq,Show,std.Json)
+pub struct JavaFile {path:str,text:str}
+
+// Root license text must not directly contradict the supplied source licence. UTF-16
+// BOMs are common with archived notices. This does not infer a licence from an absent
+// or unfamiliar notice; the source licence must already have been verified by caller.
+fn source_license_text(bytes:[u8])->str {
+    if bytes.len()<2{return std.text.from_utf8_lossy(bytes)}
+    let le=bytes[0]==255u8 && bytes[1]==254u8
+    let be=bytes[0]==254u8 && bytes[1]==255u8
+    if !le && !be {return std.text.from_utf8_lossy(bytes)}
+    let units:Vec<u16>=[]
+    for i in 1u64..bytes.len()/2u64 {
+        let at=i*2u64
+        units.push(if le {std.bytes.load_u16_le(bytes,at)}else{std.bytes.load_u16_be(bytes,at)})
+    }
+    std.utf16.utf16_to_utf8_lossy(units)
+}
+
+fn validate_root_licenses(a:zip.IndexedArchive,data:[u8],mut l:hopper.limits.Limits) fails {SourceError,hopper.limits.LimitError,zip.Error} {
+    let total:u64=0
+    let entries=a.entries()
+    for i in 0..entries.len() {
+        let e=entries[i]
+        if !solid_path(e.path,e.version_made_by,e.external_attrs){fail SourceError{message:"Unsafe source archive entry: ${e.path}"}}
+        let segments=e.path.split("/")
+        if segments.len()!=2 || !license_file(segments[1]){continue}
+        if e.uncompressed_size>(512u64<<10) || e.uncompressed_size>(2u64<<20)-total {
+            fail SourceError{message:"An archive license file is oversized"}
+        }
+        let bytes=hopper.limits.extract_indexed(a,data,i,mut l,512u64<<10)?
+        total+=bytes.len()
+        if hopper_metadata.license.closed_text(source_license_text(bytes)) {
+            fail SourceError{message:"The archive contains an all-rights-reserved license file"}
+        }
+    }
+    l.check()?
+}
+
+priv struct CandidateSource { index:u64, at:u64, path:str }
+
+/// Select bounded UTF-8 Java sources from an already downloaded licensed GitHub source ZIP.
+/// Caller must supply a verified source licence. A private/restricted port cannot read source.
+pub fn java_files(data:[u8],loader:hopper_metadata.meta.Loader,license:str,private:bool,max:u64)->Vec<JavaFile> fails {SourceError,hopper.limits.LimitError,zip.Error} {
+    let gate=hopper_metadata.license.check(license)
+    if private || gate.verdict==.Stop {fail SourceError{message:"The license or private-port mode prohibits reading source code"}}
+    if data.len()>=std.num.min<u64>(max,MAX_DOWNLOAD) {fail SourceError{message:"the source is larger than Hopper downloads"}}
+    let l=hopper.limits.Limits.default()
+    // Validate every record, but borrow its compressed bytes from the immutable
+    // source. Large unrelated assets need not be copied into an owning ZIP.
+    let a=hopper.limits.open_indexed(data,mut l)?
+    validate_root_licenses(a,data,mut l)?
+    let es=a.entries()
+    let candidates:Vec<CandidateSource>=[]
+    let ordered=true
+    let previous=0u64
+    for i in 0..es.len() {
+        let e=es[i]
+        if java_path(e.path,loader,e.uncompressed_size) is .Some(path) {
+            let at=e.backing_start()
+            if at<previous {ordered=false}
+            candidates.push(CandidateSource{index:i,at,path});previous=at
+        }
+    }
+    // Rust's streaming ZIP reader sees physical local records, not central
+    // directory order. Preserve that observable order before charging reads.
+    if !ordered {candidates.sort_by(|x:CandidateSource,y:CandidateSource|->std.Ordering{x.at.cmp(y.at)})}
+    let out:Vec<JavaFile>=[]
+    for pick in candidates {
+        let bytes:Option<Vec<u8>>=try hopper.limits.extract_indexed(a,data,pick.index,mut l,MAX_SOURCE)
+        l.check()?
+        if bytes is .Some(value) {
+            let text=try std.text.from_utf8_slice(value)
+            if text is .Ok{value:source} {out.push(JavaFile{path:pick.path.clone(),text:source})}
+        }
+    }
+    l.check()?
+    out
+}

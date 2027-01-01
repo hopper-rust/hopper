@@ -1,0 +1,251 @@
+namespace hopper.server_data
+
+pub struct Item { checked: Option<bool>, text: str }
+pub enum Block { Text(str), List(Vec<Item>) }
+pub struct Step { title: str, id: str, blocks: Vec<Block> = [] }
+pub struct Section { title: str, id: str, blocks: Vec<Block> = [], steps: Vec<Step> = [] }
+pub struct Roadmap { intro: Vec<Block> = [], sections: Vec<Section> = [] }
+
+pub fn slug(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let dash = false
+    let bytes: [u8] = s
+    for c in bytes {
+        // Iterating bytes preserves Rust's ASCII-only slug normalization.
+        if std.text.is_ascii_alnum(c) {
+            if dash && out.len() > 0u64 { out.push_byte(45u8) }
+            out.push_byte(std.text.ascii_lower(c))
+            dash = false
+        } else {
+            dash = true
+        }
+    }
+    out.to_str() ?? ""
+}
+
+pub fn push_line(mut blocks: Vec<Block>, original: str) {
+    let line = original.trim()
+    if line.starts_with("- ") {
+        let rest = line[2..line.len()].clone()
+        let checked: Option<bool> = if rest.starts_with("[x] ") || rest.starts_with("[X] ") { .Some(true) } else if rest.starts_with("[ ] ") { .Some(false) } else { .None }
+        let text = if checked is .Some { rest[4..rest.len()].clone() } else { rest.clone() }
+        let item = Item { checked, text }
+        if blocks.len() > 0u64 {
+            let i = blocks.len() - 1u64
+            if blocks[i] is .List {
+                let tail = blocks.pop() ?? .Text("")
+                match move tail {
+                    .List(rows) => {
+                        rows.push(move item)
+                        blocks.push(.List(move rows))
+                        return
+                    },
+                    _ => {}
+                }
+            }
+        }
+        blocks.push(.List([move item]))
+    } else {
+        blocks.push(.Text(move line))
+    }
+}
+
+pub fn parse_roadmap(md: str) -> Roadmap {
+    let map = Roadmap {}
+    for raw in std.text.lines(md) {
+        let line = std.text.trim_end(raw)
+        if line.trim() == "" || line.starts_with("# ") { continue }
+        if line.starts_with("## ") {
+            let title = line[3..line.len()].clone()
+            map.sections.push(Section { title: title.clone(), id: slug(title) })
+        } else if line.starts_with("### ") {
+            if map.sections.len() == 0u64 { continue }
+            let title = line[4..line.len()].clone()
+            if (try std.text.split_once(title, ". ")) is .Ok(p) {
+                let digits = true
+                let digits_bytes: [u8] = p.before
+                for c in digits_bytes { if !std.text.is_ascii_digit(c) { digits = false; break } }
+                if digits { title = p.after.clone() }
+            }
+            let i = map.sections.len() - 1u64
+            map.sections[i].steps.push(Step { title: title.clone(), id: slug(title) })
+        } else if map.sections.len() == 0u64 {
+            push_line(mut map.intro, line)
+        } else {
+            let i = map.sections.len() - 1u64
+            if map.sections[i].steps.len() == 0u64 {
+                push_line(mut map.sections[i].blocks, line)
+            } else {
+                let j = map.sections[i].steps.len() - 1u64
+                push_line(mut map.sections[i].steps[j].blocks, line)
+            }
+        }
+    }
+    move map
+}
+
+pub fn escape(s: str) -> str {
+    s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+}
+
+// Advance over one valid UTF-8 scalar without ever slicing inside it.
+fn utf8_width(b: u8) -> u64 {
+    if b < 128u8 { 1u64 } else if b < 224u8 { 2u64 } else if b < 240u8 { 3u64 } else { 4u64 }
+}
+
+pub fn inline(s: str) -> str {
+    let out = ""
+    let pos: u64 = 0
+    let bold = false
+    let italic = false
+    while pos < s.len() {
+        let b = s.byte(pos)
+        if b == 96u8 {
+            if (try std.text.find_from(s, "`", pos + 1u64)) is .Ok(end) {
+                out.push("<code>")
+                out.push(escape(s[pos + 1u64..end].clone()))
+                out.push("</code>")
+                pos = end + 1u64
+                continue
+            }
+        } else if b == 91u8 {
+            if (try std.text.find_from(s, "](", pos)) is .Ok(mid) {
+                if (try std.text.find_from(s, ")", mid)) is .Ok(end) {
+                    let url = s[mid + 2u64..end]
+                    if url.starts_with("https://") || url.starts_with("/") {
+                        out.push("<a href=\"")
+                        out.push(escape(url.clone()))
+                        out.push("\">")
+                        out.push(inline(s[pos + 1u64..mid].clone()))
+                        out.push("</a>")
+                        pos = end + 1u64
+                        continue
+                    }
+                }
+            }
+        } else if b == 42u8 && pos + 1u64 < s.len() && s.byte(pos + 1u64) == 42u8 {
+            out.push(if bold { "</strong>" } else { "<strong>" })
+            bold = !bold
+            pos += 2u64
+            continue
+        } else if b == 42u8 {
+            out.push(if italic { "</em>" } else { "<em>" })
+            italic = !italic
+            pos += 1u64
+            continue
+        }
+        let width = utf8_width(b)
+        out.push(escape(s[pos..pos+width].clone()))
+        pos += width
+    }
+    if italic { out.push("</em>") }
+    if bold { out.push("</strong>") }
+    move out
+}
+
+fn kind(id: str) -> str {
+    match id {
+        "done" => "done", "next" => "next", "all-the-time" => "always",
+        "maybe-later" => "maybe", "not-planned" => "no", _ => "other"
+    }
+}
+
+fn render_blocks(mut out: str, blocks: [Block], k: str) {
+    for b in blocks {
+        match b {
+            .Text(t) => { out.push("<p>${inline(t)}</p>\n") },
+            .List(rows) => {
+                out.push("<ul class=\"rm-list rm-list-${k}\">\n")
+                for item in rows {
+                    let state = match item.checked {
+                        .Some(true) => " class=\"is-done\"",
+                        .Some(false) => " class=\"is-todo\"",
+                        .None => "",
+                    }
+                    out.push("<li${state}><span class=\"rm-icon\" aria-hidden=\"true\"></span><span>${inline(item.text)}</span></li>\n")
+                }
+                out.push("</ul>\n")
+            }
+        }
+    }
+}
+
+pub fn progress(step: Step) -> (u64, u64) {
+    let d: u64 = 0
+    let t: u64 = 0
+    for b in step.blocks {
+        if b is .List(rows) {
+            for item in rows {
+                if item.checked is .Some(c) {
+                    t += 1u64
+                    if c { d += 1u64 }
+                }
+            }
+        }
+    }
+    (d,t)
+}
+
+pub fn item_count(section: Section) -> u64 {
+    let n = section.steps.len()
+    for b in section.blocks { if b is .List(rows) { n += rows.len() } }
+    n
+}
+
+fn state(done: u64, total: u64, current: bool) -> (str,str) {
+    if total > 0u64 && done == total { ("done","Done") } else if current { ("now","Working on it") } else { ("later","Up next") }
+}
+
+@derive(std.Json)
+pub struct Page { intro: str = "", menu: str = "", now: str = "", body: str = "" }
+pub fn Page.fill(p: Page, template: str) -> str {
+    template.replace("<!--RM-INTRO-->", p.intro).replace("<!--RM-MENU-->", p.menu).replace("<!--RM-NOW-->", p.now).replace("<!--RM-BODY-->", p.body)
+}
+
+pub fn render(md: str) -> Page {
+    let map = parse_roadmap(md)
+    let p = Page {}
+    render_blocks(mut p.intro, map.intro, "intro")
+    for s in map.sections {
+        let k = kind(s.id)
+        let title = escape(s.title)
+        let id = s.id
+        let items = item_count(s)
+        p.menu.push("<a href=\"#${id}\" class=\"rm-k-${k}\"><span class=\"rm-dot\"></span><span class=\"rm-name\">${title}</span><span class=\"rm-n\">${items}</span></a>")
+        p.body.push("<section id=\"${id}\" class=\"rm-sec rm-k-${k}\">\n<h2><span class=\"rm-dot\"></span>${title}</h2>\n")
+        render_blocks(mut p.body,s.blocks,k)
+        if s.steps.len() > 0u64 {
+            let current: Option<u64> = .None
+            for i in 0..s.steps.len() {
+                let (d,t) = progress(s.steps[i])
+                if t == 0u64 || d < t { current = .Some(i); break }
+            }
+            p.menu.push("<div class=\"rm-sub\">")
+            p.body.push("<ol class=\"rm-steps\">\n")
+            for n in 0..s.steps.len() {
+                let st = s.steps[n]
+                let (done,total) = progress(st)
+                let is_current = current == .Some(n)
+                let (cls,label) = state(done,total,is_current)
+                let pct = if total > 0u64 { done * 100u64 / total } else { 0u64 }
+                let num = n + 1u64
+                let t = escape(st.title)
+                p.menu.push("<a href=\"#${st.id}\" class=\"rm-s-${cls}\">${num}. ${t}</a>")
+                p.body.push("<li id=\"${st.id}\" class=\"rm-step rm-s-${cls}\">\n<div class=\"rm-num\" aria-hidden=\"true\">${num}</div>\n<div class=\"rm-card\">\n<div class=\"rm-head\"><h3>${t}</h3><span class=\"rm-badge\">${label}</span></div>\n")
+                if total > 0u64 {
+                    p.body.push("<div class=\"rm-bar\" role=\"progressbar\" aria-valuemin=\"0\" aria-valuemax=\"${total}\" aria-valuenow=\"${done}\" aria-label=\"${t}: ${done} of ${total} done\"><span style=\"width:${pct}%\"></span></div><p class=\"rm-pct\">${done} of ${total} done</p>\n")
+                }
+                render_blocks(mut p.body,st.blocks,"step")
+                p.body.push("</div>\n</li>\n")
+                if is_current {
+                    let bar = if total > 0u64 { " · ${done} of ${total} done" } else { "" }
+                    p.now.push("<a class=\"rm-now\" href=\"#${st.id}\"><span class=\"rm-pulse\" aria-hidden=\"true\"></span><span>Working on now: <strong>${t}</strong>${bar}</span></a>")
+                }
+            }
+            p.body.push("</ol>\n")
+            p.menu.push("</div>")
+        }
+        p.body.push("</section>\n")
+    }
+    move p
+}

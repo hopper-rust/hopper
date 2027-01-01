@@ -1,0 +1,379 @@
+namespace converter
+
+// Known hook text/value rules only. Java mutable text receivers may alias; a chain
+// that changes a component is legal here only on a fresh factory/copy result.
+priv struct HookTextPolicy {
+    moj:bool=false,yarn:bool=false,moj_mutable:bool=false,yarn_mutable:bool=false,
+    chat_format:bool=false,yarn_format:bool=false,qualified_net:bool=false,draw_safe:bool=true,logger:Vec<str>=[],
+}
+priv fn known_type(ts:Vec<Token>,imp:std.BTreeMap<str,str>,name:str,full:str)->bool {
+    (imp.get_cloned(name)??full)==full&&hook_unshadowed(ts,name)
+}
+priv fn rich_policy(ts:Vec<Token>,l:Listener)->HookTextPolicy {
+    let imp=imports(ts)
+    let policy=HookTextPolicy{
+        moj:known_type(ts,imp,"Component","net.minecraft.network.chat.Component"),
+        yarn:known_type(ts,imp,"Text","net.minecraft.text.Text"),
+        moj_mutable:known_type(ts,imp,"MutableComponent","net.minecraft.network.chat.MutableComponent"),
+        yarn_mutable:known_type(ts,imp,"MutableText","net.minecraft.text.MutableText"),
+        chat_format:known_type(ts,imp,"ChatFormatting","net.minecraft.ChatFormatting"),
+        yarn_format:known_type(ts,imp,"Formatting","net.minecraft.util.Formatting"),
+        qualified_net:hook_unshadowed(ts,"net"),
+    }
+    let unsupported_draw:Vec<str>=["pose","pushPose","popPose","pushMatrix","popMatrix","push","pop","translate","scale","rotate","enableScissor","disableScissor","nextStratum"]
+    for i in l.a..l.b {if unsupported_draw.contains(t(ts,i))&&t(ts,i+1u64)=="("&&i>0u64&&t(ts,i-1u64)=="."{policy.draw_safe=false}}
+    let imported=imp.get_cloned("Logger")??""
+    if imported!="org.slf4j.Logger"&&imported!="org.apache.logging.log4j.Logger"{return policy}
+    for site in class_sites(ts){if site.name=="Logger"{return policy}}
+    let attempts:u64=0u64
+    for i in 2u64..ts.len(){
+        if attempts>=32u64||policy.logger.len()>=16u64{break}
+        if ts[i].braces!=1u64||t(ts,i)!="Logger"||t(ts,i-1u64)!="final"||t(ts,i-2u64)!="static"||!ident(t(ts,i+1u64))||t(ts,i+2u64)!="="{continue}
+        attempts+=1u64
+        let name=t(ts,i+1u64)
+        if name_changed(ts,l.a,l.b,name){continue}
+        let duplicate=false
+        for j in 0u64..ts.len(){
+            if j==i+1u64||t(ts,j)!=name{continue}
+            let prior=if j>0u64{t(ts,j-1u64)}else{""}
+            let next=t(ts,j+1u64)
+            if (ident(prior)&&prior!="return")||next=="="||next=="++"||next=="--"{duplicate=true;break}
+        }
+        if !duplicate&&!policy.logger.contains(name)&&policy.logger.len()<16u64{policy.logger.push(name.clone())}
+    }
+    policy
+}
+priv fn known_text_class(name:str,ctx:Context)->bool {
+    name=="Component"&&ctx.rich.moj||name=="Text"&&ctx.rich.yarn||name=="MutableComponent"&&ctx.rich.moj_mutable||name=="MutableText"&&ctx.rich.yarn_mutable||
+        ctx.rich.qualified_net&&(name=="net.minecraft.network.chat.Component"||name=="net.minecraft.text.Text"||name=="net.minecraft.network.chat.MutableComponent"||name=="net.minecraft.text.MutableText")
+}
+priv fn text_factory_class(name:str,ctx:Context)->bool {
+    name=="Component"&&ctx.rich.moj||name=="Text"&&ctx.rich.yarn||ctx.rich.qualified_net&&(name=="net.minecraft.network.chat.Component"||name=="net.minecraft.text.Text")
+}
+priv fn text_known_type(name:str,ctx:Context)->bool {known_text_class(name,ctx)}
+priv fn hook_text_borrow(v:HookValue)->str {
+    if v.rust=="event.message.clone()"{"event.message"}else{v.rust.clone()}
+}
+priv fn hook_text_arg(ts:Vec<Token>,r:Range,ctx:Context)->Option<str>{
+    let v=hook_expression(ts,r,ctx)?
+    if v.kind!="Text"{return .None}
+    .Some(howned_transfer(ts,r,ctx,v))
+}
+priv fn text_from_arg(ts:Vec<Token>,r:Range,ctx:Context,depth:u64)->Option<str>{
+    let v=hook_expression(ts,r,ctx,depth+1u64,true)?
+    if v.kind=="Text"{return .Some(howned_transfer(ts,r,ctx,v))}
+    if v.kind=="String"{return .Some("Text::literal(${howned_transfer(ts,r,ctx,v)})")}
+    // Text components in translatable argument lists can hold a plain, unambiguous
+    // Java integral or Boolean textual value; no floating/unknown object formatting.
+    if v.kind=="int"||v.kind=="long"||v.kind=="boolean"{return .Some("Text::literal(format!(\"{}\", ${v.rust}))")}
+    .None
+}
+priv fn rich_factory(ts:Vec<Token>,receiver:str,method:str,args:Vec<Range>,ctx:Context,depth:u64)->Option<HookValue>{
+    if !text_factory_class(receiver,ctx){return .None}
+    if method=="empty"&&args.len()==0u64{return .Some(HookValue{rust:"Text::literal(\"\")",kind:"Text",owned:true,text_fresh:true})}
+    if method=="literal"&&args.len()==1u64{
+        let v=hook_expression(ts,args[0],ctx,depth+1u64,true)?
+        if v.kind!="String"{return .None}
+        let arg=string_arg(ts,args[0],ctx)?
+        return .Some(HookValue{rust:"Text::literal($arg)",kind:"Text",owned:true,text_fresh:true,repeatable:v.repeatable})
+    }
+    if method=="translatable"&&args.len()>0u64&&args.len()<=16u64{
+        let key=hook_expression(ts,args[0],ctx,depth+1u64,true)?
+        if key.kind!="String"{return .None}
+        let items:Vec<str>=[]
+        for i in 1u64..args.len(){items.push(text_from_arg(ts,args[i],ctx,depth+1u64)?)}
+        let rest=if items.len()==0u64{"Vec::new()"}else{"vec![${std.text.join(items,", ")}]"}
+        return .Some(HookValue{rust:"Text::translate(${howned_transfer(ts,args[0],ctx,key)}, $rest)",kind:"Text",owned:true,text_fresh:true})
+    }
+    .None
+}
+priv fn known_text_style(ts:Vec<Token>,r:Range,ctx:Context)->Option<str>{
+    if r.b!=r.a+3u64||t(ts,r.a+1)!="."{return .None}
+    let class=t(ts,r.a)
+    if !(class=="ChatFormatting"&&ctx.rich.chat_format||class=="Formatting"&&ctx.rich.yarn_format){return .None}
+    let name=t(ts,r.a+2u64)
+    let field=match name {
+        "BOLD"=>"bold","ITALIC"=>"italic","UNDERLINE"=>"underlined","STRIKETHROUGH"=>"strikethrough","OBFUSCATED"=>"obfuscated",
+        _=>"",
+    }
+    if field!=""{return .Some("t.style.$field = Some(true)")}
+    let colors:Vec<str>=["BLACK","DARK_BLUE","DARK_GREEN","DARK_AQUA","DARK_RED","DARK_PURPLE","GOLD","GRAY","DARK_GRAY","BLUE","GREEN","AQUA","RED","LIGHT_PURPLE","YELLOW","WHITE"]
+    if colors.contains(name){return .Some("t.style.color = Some(\"${lower_ascii(name)}\".into())")}
+    .None
+}
+priv fn rich_styled(text:str,style:str)->str {
+    let start=if text.starts_with("{ let mut t = ")&&text.ends_with("; t }"){text[..text.len-5u64].clone()}else{"{ let mut t = $text"}
+    "$start; $style; t }"
+}
+priv fn rich_text_method(ts:Vec<Token>,v:HookValue,method:str,args:Vec<Range>,ctx:Context,depth:u64)->Option<HookValue>{
+    if v.kind!="Text"{return .None}
+    if method=="getString"&&args.len()==0u64 {
+        if !rich_client_hook(ctx){return .None}
+        let txt=hook_text_borrow(v)
+        let rust=if ctx.sunrise{"host.text_string(&$txt)"}else{"host.text_string(&$txt).unwrap_or_default()"}
+        return .Some(HookValue{rust,kind:"String",owned:true,repeatable:v.repeatable})
+    }
+    if method=="copy"&&args.len()==0u64 {
+        let code=if v.rust=="event.message.clone()"{v.rust.clone()}else{"${hwrap(v,8u64)}.clone()"}
+        return .Some(HookValue{rust:code,kind:"Text",owned:true,text_fresh:true,repeatable:v.repeatable})
+    }
+    if !v.text_fresh{return .None}
+    if method=="append"&&args.len()==1u64 {
+        let other=hook_expression(ts,args[0],ctx,depth+1u64,true)?
+        // Component/MutableComponent append supports strings or components, not guessed primitives.
+        if other.kind!="String"&&other.kind!="Text"{return .None}
+        let arg=text_from_arg(ts,args[0],ctx,depth+1u64)?
+        return .Some(HookValue{rust:"${hwrap(v,8u64)}.append($arg)",kind:"Text",owned:true,text_fresh:true,repeatable:v.repeatable&&other.repeatable})
+    }
+    if (method=="withStyle"||method=="formatted")&&args.len()>0u64&&args.len()<=16u64 {
+        let code=v.rust.clone()
+        for arg in args {code=rich_styled(code,known_text_style(ts,arg,ctx)?)}
+        return .Some(HookValue{rust:code,kind:"Text",owned:true,text_fresh:true,repeatable:v.repeatable})
+    }
+    .None
+}
+priv fn rich_client(name:str,ctx:Context)->bool{
+    ctx.client!=""&&name==ctx.client||ctx.client_singleton!=""&&name==ctx.client_singleton||ctx.minecraft_known&&ctx.hook_minecraft&&(name=="Minecraft.getInstance()"||name=="MinecraftClient.getInstance()")
+}
+priv fn rich_player(name:str,ctx:Context)->bool{
+    ctx.client!=""&&name=="${ctx.client}.player"||ctx.client_singleton!=""&&name=="${ctx.client_singleton}.player"||role_player(ctx,name)||ctx.shape.mixin_player&&(name=="player"||name=="this.player")||
+        ctx.minecraft_known&&ctx.hook_minecraft&&(name=="Minecraft.getInstance().player"||name=="MinecraftClient.getInstance().player")
+}
+priv fn rich_level(name:str,ctx:Context)->bool{
+    ctx.client!=""&&(name=="${ctx.client}.level"||name=="${ctx.client}.world")||ctx.client_singleton!=""&&(name=="${ctx.client_singleton}.level"||name=="${ctx.client_singleton}.world")||role_level(ctx,name)||
+        ctx.minecraft_known&&ctx.hook_minecraft&&(name=="Minecraft.getInstance().level"||name=="MinecraftClient.getInstance().world")
+}
+priv fn rich_font(name:str,ctx:Context)->bool{
+    ctx.client!=""&&(name=="${ctx.client}.font"||name=="${ctx.client}.textRenderer")||ctx.client_singleton!=""&&(name=="${ctx.client_singleton}.font"||name=="${ctx.client_singleton}.textRenderer")||ctx.minecraft_known&&ctx.hook_minecraft&&(name=="Minecraft.getInstance().font"||name=="MinecraftClient.getInstance().textRenderer")
+}
+priv fn rich_client_hook(ctx:Context)->bool {
+    let hooks:Vec<str>=["client_tick_pre","client_tick_post","client_chat_received","client_chat","client_setup","client_stopping","client_player_logging_in","client_player_logging_out","render_gui_post","render_gui_pre","gui_layer_post","gui_layer_pre","gui_layer_draw"]
+    hooks.contains(ctx.shape.hook)
+}
+priv fn rich_draw_hook(ctx:Context)->bool {
+    ctx.rich.draw_safe&&(ctx.shape.hook=="render_gui_post"||ctx.shape.hook=="gui_layer_post"||ctx.shape.hook=="gui_layer_pre")
+}
+priv fn rich_draw_receiver(name:str,ctx:Context)->bool {
+    rich_draw_hook(ctx)&&(ctx.draw!=""&&name==ctx.draw||ctx.event!=""&&ctx.shape.neo&&name=="${ctx.event}.getGuiGraphics()")
+}
+priv fn rich_leave(ctx:Context)->str{if ctx.shape.flow{"return Flow::Continue;"}else{"return;"}}
+priv fn rich_getter(ts:Vec<Token>,r:Range,ctx:Context)->Option<HookValue>{
+    if !rich_client_hook(ctx){return .None}
+    let x=compact(ts,r.a,r.b)
+    // The received event message is borrowed input, not a mutable new component.
+    if ctx.shape.hook=="client_chat_received"&&(ctx.message!=""&&x==ctx.message||ctx.event!=""&&x=="${ctx.event}.getMessage()"){
+        return .Some(HookValue{rust:"event.message.clone()",kind:"Text",owned:true})
+    }
+    // Null screen means playing. These are exact known receiver patterns, not
+    // guesses for fields that merely end with another mod's "screen" name.
+    let clients=[ctx.client.clone(),ctx.client_singleton.clone(),"Minecraft.getInstance()","MinecraftClient.getInstance()"]
+    for c in clients{
+        if !rich_client(c,ctx){continue}
+        for screen in ["$c.screen","$c.currentScreen","$c.gui.screen()"]{
+            if x=="$screen==null"||x=="null==$screen"{return .Some(hvalue("host.playing()","boolean"))}
+            if x=="$screen!=null"||x=="null!=$screen"{return .Some(hvalue("!host.playing()","boolean"))}
+        }
+    }
+    // New numeric world reads are explicit checked Option retrievals, ending only
+    // this hook when no current entity/level handle can be read, rather than
+    // inventing zero coordinates/time or panicking on stale world state.
+    let exit=rich_leave(ctx)
+    if r.b<=r.a+3u64||t(ts,r.b-1u64)!=")"{return .None}
+    let opening=ts[r.b-1u64].pair
+    if opening<=r.a+1u64||opening+1u64!=r.b-1u64||t(ts,opening-2u64)!="."{return .None}
+    let name=t(ts,opening-1u64);let recv=compact(ts,r.a,opening-2u64)
+    if rich_player(recv,ctx){
+        let pos=match name{"getX"=>0u64,"getY"=>1u64,"getZ"=>2u64,_=>3u64}
+        if pos<3u64{return .Some(HookValue{rust:"{ let Some(p) = host.local_player().and_then(|p| p.entity().position(host)) else { $exit }; p[$pos] }",kind:"double",repeatable:false})}
+        let axis=match name{"getYRot"=>0u64,"getXRot"=>1u64,_=>2u64}
+        if axis<2u64{return .Some(HookValue{rust:"{ let Some(r) = host.local_player().and_then(|p| p.entity().rotation(host)) else { $exit }; r[$axis] }",kind:"float",repeatable:false})}
+        if name=="isAlive"{return .Some(HookValue{rust:"{ let Some(alive) = host.local_player().and_then(|p| p.entity().is_alive(host)) else { $exit }; alive }",kind:"boolean",repeatable:false})}
+    }
+    if rich_level(recv,ctx){
+        let method=match name{"getGameTime"=>"game_time","getOverworldClockTime"=>"day_time",_=>""}
+        if method!=""{return .Some(HookValue{rust:"{ let Some(time) = host.local_player().and_then(|p| p.entity().level(host)).and_then(|l| l.$method(host)) else { $exit }; time }",kind:"long",repeatable:false})}
+    }
+    .None
+}
+priv fn rich_width(ts:Vec<Token>,receiver:str,method:str,args:Vec<Range>,ctx:Context,depth:u64)->Option<HookValue>{
+    if !rich_draw_hook(ctx)||!rich_font(receiver,ctx)||method!="width"||args.len()!=1u64{return .None}
+    let value=hook_expression(ts,args[0],ctx,depth+1u64,true)?
+    if value.kind=="String"{
+        let arg=if value.owned{"&*${hwrap(value,8u64)}"}else{value.rust.clone()}
+        return .Some(HookValue{rust:"(event.draw.text_width($arg) as i32)",kind:"int",repeatable:value.repeatable})
+    }
+    if value.kind=="Text"{
+        let txt=hook_text_borrow(value)
+        let code=if ctx.sunrise{"host.text_width(&$txt)"}else{"{ let Ok(w) = host.text_width(&$txt) else { ${rich_leave(ctx)} }; w }"}
+        return .Some(HookValue{rust:code,kind:"int",repeatable:false})
+    }
+    .None
+}
+priv fn hook_log_stmt(ts:Vec<Token>,receiver:str,method:str,args:Vec<Range>,ctx:Context)->Option<str>{
+    if !ctx.rich.logger.contains(receiver)||args.len()==0u64||args.len()>16u64{return .None}
+    let levels:Vec<str>=["info","warn","error","debug","trace"]
+    if !levels.contains(method){return .None}
+    let first=args[0];let values:Vec<str>=[]
+    for i in 1u64..args.len(){
+        let v=hook_expression(ts,args[i],ctx)?
+        if v.kind=="Text"||v.kind=="float"||v.kind=="double"{return .None}
+        if !(v.kind=="String"||v.kind=="boolean"||v.kind=="int"||v.kind=="long"){return .None}
+        values.push(v.rust.clone())
+    }
+    if hstring_literal(ts,first) is .Some(fmt){
+        let slots=fmt.split("{}").len()-1u64
+        let stripped=fmt.replace("{}","")
+        if slots!=values.len()||stripped.contains("{")||stripped.contains("}")||fmt.contains("\\\\"){return .None}
+        let all:Vec<str>=[fmt.clone()];for v in values{all.push(v.clone())}
+        return .Some("log::$method!(${std.text.join(all,", ")});")
+    }
+    if values.len()!=0u64{return .None}
+    let v=hook_expression(ts,first,ctx)?
+    if v.kind!="String"{return .None}
+    .Some("log::$method!(\"{}\", ${v.rust});")
+}
+priv fn rich_connection(receiver:str,ctx:Context)->bool{
+    for root in [ctx.client.clone(),ctx.client_singleton.clone(),"Minecraft.getInstance()","MinecraftClient.getInstance()"]{
+        if !rich_client(root,ctx){continue}
+        if receiver=="$root.getConnection()"||receiver=="$root.getNetworkHandler()"||receiver=="$root.player.connection"||receiver=="$root.player.networkHandler"{return true}
+    }
+    for name in role_names(ctx){if role_player(ctx,name)&&(receiver=="$name.connection"||receiver=="$name.networkHandler"){return true}}
+    false
+}
+priv fn rich_effect_stmt(ts:Vec<Token>,receiver:str,method:str,args:Vec<Range>,ctx:Context)->Option<str>{
+    if hook_log_stmt(ts,receiver,method,args,ctx) is .Some(line){return .Some(line)}
+    if read_only(ctx)||!rich_client_hook(ctx){return .None}
+    if method=="setScreen"&&args.len()==1u64{
+        let client=rich_client(receiver,ctx)
+        for root in [ctx.client.clone(),ctx.client_singleton.clone(),"Minecraft.getInstance()","MinecraftClient.getInstance()"]{
+            if rich_client(root,ctx)&&receiver=="$root.gui"{client=true}
+        }
+        if !client{return .None}
+        let screen=args[0]
+        if compact(ts,screen.a,screen.b)=="null"{return .Some("host.close_screen();")}
+        // Only a recognized settings screen constructor with no evaluated argument or a null
+        // parent is safe to replace. The generated settings page must actually contain options.
+        if !ctx.sunrise&&ctx.has_config&&screen.b>=screen.a+4u64&&t(ts,screen.a)=="new"&&ident(t(ts,screen.a+1))&&t(ts,screen.a+2)=="("&&ts[screen.a+2].pair==screen.b-1u64{
+            let name=t(ts,screen.a+1)
+            let parent=compact(ts,screen.a+3,screen.b-1)
+            if (name=="ConfigScreen"||name=="SettingsScreen")&&(parent==""||parent=="null"){return .Some("host.open_mod_settings(ID);")}
+        }
+    }
+    if rich_player(receiver,ctx){
+        if (method=="sendSystemMessage"||method=="sendOverlayMessage")&&args.len()==1u64 {
+            let to=if method=="sendSystemMessage"{"chat_line"}else{"show_action_bar"}
+            if ctx.sunrise&&to=="show_action_bar"{return .None}
+            let v=text_expr(ts,args[0],ctx)?
+            return .Some("let _ = host.$to($v);")
+        }
+        if (method=="sendMessage"||method=="displayClientMessage")&&args.len()==2u64{
+            let overlay=compact(ts,args[1].a,args[1].b)
+            if overlay!="true"&&overlay!="false"{return .None}
+            let to=if overlay=="true"{"show_action_bar"}else{"chat_line"}
+            if ctx.sunrise&&to=="show_action_bar"{return .None}
+            let v=text_expr(ts,args[0],ctx)?
+            return .Some("let _ = host.$to($v);")
+        }
+    }
+    if !ctx.sunrise&&method=="setOverlayMessage"&&args.len()==2u64&&compact(ts,args[1].a,args[1].b)=="false"{
+        for root in [ctx.client.clone(),ctx.client_singleton.clone(),"Minecraft.getInstance()","MinecraftClient.getInstance()"]{
+            if rich_client(root,ctx)&&(receiver=="$root.gui"||receiver=="$root.gui.hud"||receiver=="$root.inGameHud"){
+                let v=text_expr(ts,args[0],ctx)?
+                return .Some("let _ = host.show_action_bar($v);")
+            }
+        }
+    }
+    if rich_connection(receiver,ctx)&&args.len()==1u64{
+        let names:Vec<str>=["sendChatMessage","sendChat","sendChatCommand","sendCommand"]
+        if !names.contains(method){return .None}
+        let v=hook_expression(ts,args[0],ctx)?
+        if v.kind!="String"{return .None}
+        if method=="sendChatMessage"||method=="sendChat"{return .Some("let _ = host.send_chat(&${v.rust});")}
+        return .Some("let _ = host.send_chat(&format!(\"/{}\", ${v.rust}));")
+    }
+    .None
+}
+// Rich rendering uses the native SDK command that retains structured Text rather
+// than flattening style/translation. The original graphics wrapper uses these same
+// target-specific methods. Tuple evaluation keeps Java left-to-right argument order.
+priv fn rich_draw_stmt(ts:Vec<Token>,receiver:str,method:str,args:Vec<Range>,ctx:Context)->Option<str>{
+    if !rich_draw_receiver(receiver,ctx){return .None}
+    if method=="fillGradient"&&args.len()==6u64{
+        let x=hook_draw_num(ts,args[0],ctx)?;let y=hook_draw_num(ts,args[1],ctx)?
+        let x2=hook_draw_num(ts,args[2],ctx)?;let y2=hook_draw_num(ts,args[3],ctx)?
+        let top=hook_draw_color(ts,args[4],ctx)?;let bottom=hook_draw_color(ts,args[5],ctx)?
+        // DrawContext documents the exact vanilla gradient bounds/colour ordering.
+        return .Some("{ let (x, y, x2, y2, top, bottom) = (($x) as f32, ($y) as f32, ($x2) as f32, ($y2) as f32, $top, $bottom); event.draw.fill_gradient([x, y, x2 - x, y2 - y], top, bottom); }")
+    }
+    let centered=method=="centeredText"||method=="drawCenteredString"||method=="drawCenteredTextWithShadow"
+    let normal=method=="drawString"||method=="text"||method=="drawText"||method=="drawTextWithShadow"
+    if !(centered||normal)||!(args.len()==5u64||args.len()==6u64&&!centered){return .None}
+    let font=compact(ts,args[0].a,args[0].b)
+    if !rich_font(font,ctx)&&!(args[0].b==args[0].a+1u64&&ident(font)){return .None}
+    let value=hook_expression(ts,args[1],ctx)?
+    if value.kind!="String"&&value.kind!="Text"{return .None}
+    let x=hook_draw_num(ts,args[2],ctx)?;let y=hook_draw_num(ts,args[3],ctx)?;let color=hook_draw_color(ts,args[4],ctx)?
+    let shadow=if args.len()==6u64{let flag=hook_expression(ts,args[5],ctx)?;if flag.kind!="boolean"{return .None};flag.rust.clone()}else{"true"}
+    if value.kind=="String"&&!centered {
+        // Keep the old exact output for simple literal/font calls. Borrow dynamic
+        // strings, and stage coordinates before the draw's mutable borrow.
+        let borrowed=if value.owned{"&*${hwrap(value,8u64)}"}else{value.rust.clone()}
+        if !value.owned&&hstring_literal(ts,args[1]) is .Some&&!x.contains("event.draw")&&!y.contains("event.draw")&&!color.contains("event.draw")&&!shadow.contains("event.draw"){
+            return .Some("event.draw.text($borrowed, [($x) as f32, ($y) as f32], $color, $shadow);")
+        }
+        return .Some("{ let (text, x, y, color, shadow) = ($borrowed, ($x) as f32, ($y) as f32, $color, $shadow); event.draw.text(text, [x, y], color, shadow); }")
+    }
+    let text=if value.kind=="Text"{howned_transfer(ts,args[1],ctx,value)}else{"Text::literal(${howned_transfer(ts,args[1],ctx,value)})"}
+    let start="{ let (text, x, y, color, shadow) = ($text, ($x) as i32, ($y) as i32, $color, $shadow);"
+    let paint=if ctx.sunrise{
+        "let _ = event.draw.draw_gui(&mut |all| all.text(&text, [x as f32, y as f32], color, shadow));"
+    }else{"let _ = event.draw.gui_paint(&[mod_api::GuiDraw::Text { text, x, y, color, shadow }]);"}
+    if centered {
+        if ctx.sunrise{return .Some("$start let x = x.wrapping_sub(host.text_width(&text) / 2); if color >> 24 != 0 { $paint } }")}
+        return .Some("$start if let Ok(width) = host.text_width(&text) { let x = x.wrapping_sub(width / 2); if color >> 24 != 0 { $paint } } }")
+    }
+    .Some("$start if color >> 24 != 0 { $paint } }")
+}
+
+// TODO wrappers may contain complete or partial Java lines. Match an identifier at
+// lexical word boundaries; a local named `s` is not a use in `setOverlayMessage`.
+priv fn rich_mentions_local(line:str,name:str)->bool {
+    let hay=byte_vec(line);let needle=byte_vec(name)
+    if needle.len()==0u64||needle.len()>hay.len(){return false}
+    for i in 0u64..hay.len()-needle.len()+1u64{
+        if i>0u64&&word(hay[i-1u64]){continue}
+        let end=i+needle.len()
+        if end<hay.len()&&word(hay[end]){continue}
+        let same=true
+        for j in 0u64..needle.len(){if hay[i+j]!=needle[j]{same=false;break}}
+        if same{return true}
+    }
+    false
+}
+
+
+// Hopper drops production Java assertions. Only a side-effect-free literal
+// or the exact admitted client/local-player non-null test is safe to omit.
+// Unknown assertion bodies remain explicit TODOs: no call or mutation erased.
+priv fn rich_assert_noop(ts:Vec<Token>,a:u64,b:u64,ctx:Context)->bool{
+    if a>=b{return false}
+    let r=Range{a,b}
+    for _ in 0u64..24u64{
+        if r.b<=r.a+2u64||t(ts,r.a)!="("||ts[r.a].pair!=r.b-1u64{break}
+        r.a+=1u64;r.b-=1u64
+    }
+    if r.b==r.a+1u64&&t(ts,r.a)=="true"{return true}
+    if !rich_client_hook(ctx){return false}
+    let split=r.a
+    for i in r.a..r.b{
+        if t(ts,i)=="!="{
+            if split!=r.a{return false};split=i
+        }
+    }
+    if split<=r.a||split+1u64>=r.b{return false}
+    let known=""
+    if split+2u64==r.b&&t(ts,split+1u64)=="null"{known=compact(ts,r.a,split)}
+    else if split==r.a+1u64&&t(ts,r.a)=="null"{known=compact(ts,split+1u64,r.b)}
+    else{return false}
+    rich_client(known,ctx)||rich_player(known,ctx)
+}

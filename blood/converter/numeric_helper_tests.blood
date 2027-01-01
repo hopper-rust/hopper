@@ -1,0 +1,43 @@
+namespace converter
+
+test "private scalar helper inlining preserves Java numeric parameter types and return boundary"{
+    let source=r#"
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+class A {
+    void init() { ClientTickEvents.END_CLIENT_TICK.register(client -> tick(7, 3)); }
+    private void tick(float width, int count) {
+        double x = 5;
+        float half = -count / 2;
+        x += 1;
+        x++;
+        x += 0.5;
+        long big = 5000000000L;
+        while (width / 2 > x - 1 && count / 2 < half && big > 10L) return;
+    }
+}"#
+    let c=convert([JavaFile{path:"Test.java",text:source}])
+    assert c.converted==9u64&&c.statements==9u64
+    let lines=(c.hooks.get_cloned("client_tick_post")??[])[0].lines
+    assert lines[0]=="// tick(7, 3):"&&lines[1]=="'in_tick: {"
+    assert lines.contains("    let width: f32 = 7.0;")
+    assert lines.contains("    let count: i32 = 3;")
+    assert lines.contains("    let half: f32 = i32::wrapping_div(i32::wrapping_neg(count), 2) as f32;")
+    assert lines.contains("        break 'in_tick;")
+    assert lines[lines.len()-1u64]=="}"
+}
+test "private scalar helper refuses recursive overloaded receiver and impure arguments"{
+    let prefix="import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; class A {"
+    let cases=[
+        "void init(){ClientTickEvents.END_CLIENT_TICK.register(c -> helper(7));} private void helper(int n){helper(n-1);}",
+        "void init(){ClientTickEvents.END_CLIENT_TICK.register(c -> helper(7));} private void helper(int n){int x=n+1;} private void helper(long n){long x=n+1;}",
+        "int state;void init(){ClientTickEvents.END_CLIENT_TICK.register(c -> helper(7));} private void helper(int n){state=n;}",
+        "void init(){ClientTickEvents.END_CLIENT_TICK.register(c -> helper(effect()));} private int effect(){return 7;} private void helper(int n){int x=n+1;}",
+        "void init(){ClientTickEvents.END_CLIENT_TICK.register(c -> helper(7));} public void helper(int n){int x=n+1;}"
+    ]
+    for body in cases{
+        let c=convert([JavaFile{path:"Test.java",text:"$prefix$body}"}])
+        assert c.converted==0u64&&c.statements==1u64
+        let lines=(c.hooks.get_cloned("client_tick_post")??[])[0].lines
+        assert lines.len()==1u64&&lines[0].starts_with("// TODO (Java)")
+    }
+}

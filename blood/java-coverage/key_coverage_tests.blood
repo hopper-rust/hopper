@@ -1,0 +1,77 @@
+namespace java_coverage
+
+priv fn key_example()->str {
+    "package demo; import net.fabricmc.api.ClientModInitializer; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper; import net.minecraft.client.KeyMapping; import com.mojang.blaze3d.platform.InputConstants; import net.minecraft.network.chat.Component; public final class Main implements ClientModInitializer { private static final KeyMapping OPEN=new KeyMapping(\"key.autoport_fixture.open\",InputConstants.Type.KEYBOARD,InputConstants.KEY_O,KeyMapping.Category.MISC); @Override public void onInitializeClient(){ KeyMappingHelper.registerKeyMapping(OPEN); ClientTickEvents.END_CLIENT_TICK.register(client->{ if(client.player==null)return; while(OPEN.consumeClick()){client.player.sendSystemMessage(Component.literal(\"Autoport key\"));} }); } }"
+}
+priv fn key_files(text:str)->Vec<java_ast.SourceFile> { [java_ast.SourceFile{path:"src/main/java/demo/Main.java",text:text.clone()}] }
+
+test "official Fabric key registration AST accounts for field initializer and loop" {
+    provide {java_ast.ParserC} {
+        let input=key_files(key_example())
+        let .Ok(c)=certify_fabric_key(input) else {assert false; return}
+        assert c.class_name=="demo.Main" && c.class_path=="demo/Main"
+        assert c.key.field_name=="OPEN" && c.key.lang_key=="key.autoport_fixture.open" && c.key.key_id=="open"
+        assert c.key.default_key=="key.keyboard.o" && c.key.sdl_scancode==18 && c.key.category=="MISC"
+        assert c.messages==["Autoport key"]
+        assert c.coverage.source_complete && c.coverage.claims.len()==265
+        assert c.coverage.files[0].leaf_bytes+c.coverage.files[0].whitespace_bytes==input[0].text.len()
+        assert certify_fabric(input) is .Err(_)
+        let fields=0u64
+        let loops=0u64
+        for claim in c.coverage.claims {
+            if claim.kind=="field_declaration" {assert claim.role=="declaration" && claim.rule=="fabric.key.static-field.v1";fields+=1}
+            if claim.kind=="while_statement" {assert claim.role=="control" && claim.rule=="fabric.key.consume-click.v1";loops+=1}
+        }
+        assert fields==1 && loops==1
+    }
+}
+test "SDL letter bounds, field and key ID binding, multiple literal messages" {
+    provide {java_ast.ParserC} {
+        let src=key_example()
+        let .Ok(a)=certify_fabric_key(key_files(src.replace("KEY_O","KEY_A"))) else {assert false;return}
+        assert a.key.sdl_scancode==4 && a.key.default_key=="key.keyboard.a"
+        let .Ok(z)=certify_fabric_key(key_files(src.replace("KEY_O","KEY_Z").replace("key.autoport_fixture.open","key.abc.open_now").replace("OPEN","KEY").replace("Component.literal(\"Autoport key\"));","Component.literal(\"first\")); client.player.sendSystemMessage(Component.literal(\"\"));"))) else {assert false;return}
+        assert z.key.sdl_scancode==29 && z.key.default_key=="key.keyboard.z"
+        assert z.key.field_name=="KEY" && z.key.key_id=="open_now"
+        assert z.messages==["first",""]
+    }
+}
+test "legacy wrong or unproved key registration grammar remains rejected" {
+    provide {java_ast.ParserC} {
+        let src=key_example()
+        let bad:Vec<str>=[
+            src.replace("keymapping.v1.KeyMappingHelper","keybinding.v1.KeyBindingHelper").replace("KeyMappingHelper.registerKeyMapping","KeyBindingHelper.registerKeyBinding"),
+            src.replace("Type.KEYBOARD","Type.KEYSYM"),
+            src.replace("import net.minecraft.network.chat.Component;","import org.lwjgl.glfw.GLFW; import net.minecraft.network.chat.Component;").replace("InputConstants.KEY_O","GLFW.GLFW_KEY_O"),
+            src.replace("InputConstants.KEY_O","GLFW.GLFW_KEY_O"),
+            src.replace("KEY_O","KEY_SPACE"),
+            src.replace("KEY_O","KEY_1"),
+            src.replace("KEY_O","79"),
+            src.replace("Category.MISC","Category.MOVEMENT"),
+            src.replace("key.autoport_fixture.open","key.autoport_fixture.open.extra"),
+            src.replace("key.autoport_fixture.open","key.autoport_fixture.Open"),
+            src.replace("key.autoport_fixture.open","key.autoport_fixture.1open"),
+            src.replace("private static final","private static"),
+            src.replace("registerKeyMapping(OPEN)","registerKeyMapping(WRONG)"),
+            src.replace("while(OPEN.consumeClick())","while(WRONG.consumeClick())"),
+            src.replace("registerKeyMapping(OPEN);","registerKeyMapping(OPEN);KeyMappingHelper.registerKeyMapping(OPEN);"),
+            src.replace("KeyMappingHelper.registerKeyMapping(OPEN);",""),
+            src.replace("while(OPEN.consumeClick())","if(OPEN.consumeClick())"),
+            src.replace("if(client.player==null)return;",""),
+            src.replace("while(OPEN.consumeClick()){","while(OPEN.consumeClick()){System.out.println(\"x\");"),
+            src.replace("client->","OPEN->").replace("client.player","OPEN.player"),
+            src.replace("@Override","private static int other=5; @Override"),
+            src.replace("Component.literal(\"Autoport key\"));","Component.translatable(\"Autoport key\"));")
+        ]
+        for item in bad {assert certify_fabric_key(key_files(item)) is .Err(_)}
+    }
+}
+test "guard and key certificates cannot be substituted for each other" {
+    provide {java_ast.ParserC} {
+        let plain=example()
+        assert certify_fabric(files(plain)) is .Ok(_)
+        assert certify_fabric_key(files(plain)) is .Err(_)
+        assert certify_fabric(key_files(key_example())) is .Err(_)
+        assert certify_fabric_key(key_files(key_example())) is .Ok(_)
+    }
+}

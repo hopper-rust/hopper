@@ -1,0 +1,63 @@
+namespace hopper.native_converter
+
+// The original lexical blocks correspond to the portable converter's exact
+// output. Only replace an entirely inert group with a fully converted group;
+// do not overwrite a partially converted scope or another callback.
+priv fn sibling_baseline(legacy:converter.Converted,hook:str,path:str)->Option<converter.Block>{
+    if legacy.complete||legacy.kept!=0u64||legacy.warnings.len()!=0u64||legacy.settings.len()!=0u64||
+        legacy.classes.files.len()!=0u64||legacy.variables.len()!=0u64||legacy.keys.len()!=0u64||
+        legacy.key_defaults.keys_cloned().len()!=0u64||legacy.key_ids.keys_cloned().len()!=0u64||
+        legacy.sunrise.keys_cloned().len()!=0u64||legacy.resource_fragments.len()!=0u64||
+        legacy.hooks.keys_cloned()!=[hook.clone()]{return .None}
+    let blocks=legacy.hooks.get_cloned(hook)?
+    if blocks.len()!=1u64||blocks[0].file!=path{return .None}
+    .Some(blocks[0].clone())
+}
+priv fn sibling_prefix(lines:Vec<str>,at:u64,piece:Vec<str>)->bool{
+    if at>lines.len()||piece.len()>lines.len()-at{return false}
+    for i in 0u64..piece.len(){if lines[at+i]!=piece[i]{return false}}
+    true
+}
+priv fn sibling_wrap(lines:Vec<str>)->Vec<str>{
+    let out:Vec<str>=["{"]
+    for line in lines{out.push("    $line")}
+    out.push("}");out
+}
+priv fn augment_sibling_scopes_cached(legacy:converter.Converted,request:converter.ParsedRequest,mut cache:NativeSourceCache)->converter.Converted needs {java_ast.ParserC}{
+    if request.files.len()!=1u64||legacy.converted>=legacy.statements||legacy.settings.len()!=0u64||legacy.variables.len()!=0u64||
+        legacy.classes.files.len()!=0u64||legacy.sunrise.keys_cloned().len()!=0u64{return legacy.clone()}
+    let hooks=legacy.hooks.keys_cloned()
+    if hooks.len()!=1u64||!(hooks[0]=="client_tick_post"||hooks[0]=="client_tick_pre"){return legacy.clone()}
+    let .Some(before)=sibling_baseline(legacy,hooks[0],request.files[0].path) else{return legacy.clone()}
+    if !has_todo(before)||before.lines.len()==0u64||before.lines[0]!="{"{return legacy.clone()}
+    if !ensure_native_project(mut cache,request.files){return legacy.clone()}
+    let .Some(project)=cache.project else{return legacy.clone()}
+    let .Some(plan)=java_ast.java_sibling_scope_plan(project.files[0]) else{return legacy.clone()}
+    if plan.hook!=hooks[0]||plan.file!=request.files[0].path{return legacy.clone()}
+    let file=request.files[0]
+    let lines:Vec<str>=[]
+    let at=0u64;let count=0u64;let newly=0u64
+    for scope in plan.scopes{
+        // Retain actual source/import/class/registration context. Restrict
+        // the scoped view to the proven noncapturing block body.
+        let prefix=file.text[..plan.body_start].clone();let suffix=file.text[plan.body_end..].clone()
+        let text="$prefix${scope.source}$suffix"
+        let candidate=converter.convert([converter.JavaFile{path:file.path.clone(),text}])
+        let .Some(block)=sibling_baseline(candidate,plan.hook,plan.file) else{return legacy.clone()}
+        if has_todo(block)||candidate.converted!=candidate.statements||candidate.statements!=scope.statements.len(){return legacy.clone()}
+        let rendered=sibling_wrap(block.lines)
+        let inert:Vec<str>=[]
+        for statement in scope.statements{inert.push("// TODO (Java): ${statement.trim()}")}
+        let old=sibling_wrap(inert)
+        if sibling_prefix(before.lines,at,rendered){at+=rendered.len()}
+        else if sibling_prefix(before.lines,at,old){at+=old.len();newly+=candidate.statements}
+        else{return legacy.clone()}
+        count+=candidate.statements
+        for line in rendered{lines.push(line.clone())}
+    }
+    if at!=before.lines.len()||count!=legacy.statements||legacy.converted+newly!=count||newly==0u64{return legacy.clone()}
+    let out=legacy.clone()
+    out.hooks.insert(plan.hook.clone(),[converter.Block{file:plan.file.clone(),lines}])
+    out.converted=count
+    out
+}

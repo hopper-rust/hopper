@@ -1,0 +1,17 @@
+# Hybrid converter wave 2 compile-first candidates
+
+This is a second isolated candidate, extending the first 21-row ledger rather than replacing it.
+The 16 additional rows are **candidate-compile-only** against upstream 1b56e8e4c828aed9278654a4b96b7e7e9021c1de. The aggregate ledger contains 37 distinct baseline-partial declarations. No original implemented-tested row is counted. This is not a general Java frontend, source or runtime parity claim.
+
+Changes:
+- Qualified and exact statically imported Brigadier builder and argument type/getter calls, with conflict checks and the prior limited bare-name fixture fallback retained. Builder-chain .requires is parsed before traversing final children (literal-true predicates and previously supported local-player availability shape only). Aliased typed/var/final local getters can safely use their matched argument binding; wrong getter type and arbitrary code remain inert. This extends original kind, base, condition, usage.
+- Java configuration keys map UTF-8 scalars rather than bytes, with pinned Rust lowercase/uppercase property intervals generated from actual Rust char APIs. Key lowercase projection uses the scalar output consumed by original ASCII key policy. Direct field/enum identifiers now recognize bounded alphabetic Unicode and dollar sign, and same-package fully-qualified setting reads are visible. The broader Java identifier grammar, external/private cross-file access, and arbitrary config graph remain out of scope. Explicit nonzero literals that underflow to zero are refused.
+- Mixin argument malformed interior-empty array values and empty named/default arguments vetoed; a trailing comma remains legal. This is safety hardening on previously counted wave1 implementation, not an extra ledger row.
+- Event hook mapping detects actual Unicode initial uppercase class scalars. Static explicit VanillaHudElements imports and top-level interface/enum/record class sites participate in existing closed-world listener lookup. Unverified or ambiguous imports/type targets remain guarded. Do and synchronized registration wrappers, and ternary/boolean expression-wrapped registrations, preserve inert entire containing condition rather than activating a nested call.
+- State constant names use original scalar casing/property policy (Rust Unicode property intervals, multi-scalar uppercase from pinned Rust, Blood std simple scalar uppercase otherwise). State references resolve parenthesized ranges and refuse multiple matched fields; both constant and atomic variable lookups share that boundary. Compound Java int assignments from long RHS emit explicit i32 narrowing, exact low-bit behavior; simple illegal widening assignments refused. No broader arbitrary state flow/ownership proof.
+
+Actual commands, run inside candidate blood workspace:
+    BLOOD_JOBS=1 blood check converter --offline
+    BLOOD_JOBS=1 blood test converter --offline --engine native -k 'hybrid converter'
+
+Both passed. Targeted native suite: 10/10, includes the prior 5, five new grouped fixtures. Retained artifacts: hybrid-converter-wave2-check.txt, hybrid-converter-wave2-native-tests.txt, hybrid-converter-wave2-candidates.tsv, combined hybrid-converter-candidates.tsv. Raw translator drafts or omitted/unported symbols not counted. Full differential corpus and source SDK packages not rerun; the prior stock package proof remains a separately pinned baseline result.

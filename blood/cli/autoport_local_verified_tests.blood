@@ -1,0 +1,23 @@
+namespace hopper.cli
+test "local verified autoport: pinned build selection and explicit shortcut dispatch" {
+    let h=fixture_pin("horizon");let s=fixture_pin("sunrise")
+    let hb=local_verified_build(h)??Build{commit:"",date:"",game:""}
+    let sb=local_verified_build(s)??Build{commit:"",date:"",game:""}
+    assert hb.commit==h.sdk && hb.game==h.game && hb.date=="2026-12-31"
+    assert sb.commit==s.sdk && sb.game==s.game && sb.date=="2026-12-02"
+    let a=parse(["autoport-local-verified","horizon","library","jar","hash","source","hash","capture","hash","out","--stock-tool","/tool/cargo-horizon-mod","hash"])?
+    assert a.verb==.AutoportLocalVerified
+    assert (try parse(["autoport-local-verified","horizon"])) is .Err
+}
+
+test "local verified autoport: candidate must retain exact offline notice" {
+    let digest="a".repeat(128u64)
+    let z=zip.Archive.new()
+    z.put("NOTICE-Port.txt","prior notice",.Stored)?
+    assert !local_candidate_notice(z.to_bytes(),digest)?
+    let text="Original notices retained.\nAnalysis origin: caller-supplied offline captured metadata. Reported capture SHA-512: $digest. The trusted-local exporter/wrapper verifies capture bytes against the caller-supplied digest; this source generator independently verifies the original JAR and source ZIP but does not receive or rehash the capture. No live remote registry/repository lookup or independent publication verification was performed. Source ref and license are reported by the trusted capture.\n"
+    let with_note=zip.Archive.new()
+    with_note.put("NOTICE-Port.txt",text,.Stored)?
+    assert local_candidate_notice(with_note.to_bytes(),digest)?
+    assert !local_candidate_notice(with_note.to_bytes(),"b".repeat(128u64))?
+}

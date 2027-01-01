@@ -1,0 +1,82 @@
+namespace java_ast
+
+// Original hook-call rules consume only already approved expression renderings.
+// The semantic graph caller still proves the receiver and discarded font.
+pub fn java_hook_color(file:AstFile,node:u64,facts:JavaHookFacts)->Option<str>{
+    if node>=file.nodes.len(){return .None}
+    if file.nodes[node].kind=="hex_integer_literal"{
+        let t=source_text(file,node)
+        while t.ends_with("L")||t.ends_with("l"){t=t[..t.len()-1u64].clone()}
+        return .Some(t)
+    }
+    let x=facts.rendered.get_cloned(node)?
+    let n:Option<i64>=try std.num.parse_i64(x)
+    if n is .Some(v)&&v>= -2147483648&&v<0{return .Some("(${x}_i32) as u32")}
+    .Some("($x) as u32")
+}
+pub fn java_hook_draw_call(file:AstFile,name:str,args:[u64],facts:JavaHookFacts)->Option<str>{
+    if name=="fill"&&args.len()==5{
+        let x1=facts.rendered.get_cloned(args[0])?;let y1=facts.rendered.get_cloned(args[1])?
+        let x2=facts.rendered.get_cloned(args[2])?;let y2=facts.rendered.get_cloned(args[3])?
+        let color=java_hook_color(file,args[4],facts)?
+        return .Some("event.draw.fill([($x1) as f32, ($y1) as f32, ($x2) as f32 - ($x1) as f32, ($y2) as f32 - ($y1) as f32], $color)")
+    }
+    if (name=="drawString"||name=="text"||name=="drawText"||name=="drawTextWithShadow")&&(args.len()==5||args.len()==6){
+        if args[1]>=file.nodes.len()||file.nodes[args[1]].kind!="string_literal"{return .None}
+        let s=facts.rendered.get_cloned(args[1])?
+        let x=facts.rendered.get_cloned(args[2])?;let y=facts.rendered.get_cloned(args[3])?
+        let color=java_hook_color(file,args[4],facts)?
+        let shadow=if args.len()==6{facts.rendered.get_cloned(args[5])?}else{"true"}
+        return .Some("event.draw.text($s, [($x) as f32, ($y) as f32], $color, $shadow)")
+    }
+    .None
+}
+pub fn java_hook_is_code(file:AstFile,node:u64)->bool{
+    for id in original_walk(file,node){
+        let k=file.nodes[id].kind
+        if k=="assignment_expression"||k=="update_expression"||k=="lambda_expression"||k=="method_reference"||k=="class_body"{return true}
+    }
+    false
+}
+pub fn java_hook_is_players(file:AstFile,node:u64)->bool{
+    let java=source_text(file,node)
+    !java.contains("new ")&&!java.lower().contains("default")
+}
+pub fn java_hook_sets_screen(file:AstFile,node:u64,frame:JavaHookFrame,facts:JavaRoleFacts,read_only:bool,on_client:bool,has_config:bool)->Option<str>{
+    if read_only||!on_client||node>=file.nodes.len(){return .None}
+    let name=child_by_field(file,node,"name")?
+    if source_text(file,name)!="setScreen"{return .None}
+    let object=child_by_field(file,node,"object")?
+    let client=java_hook_is_client(file,object,frame,facts)
+    if !client&&file.nodes[object].kind=="field_access"{
+        let field=child_by_field(file,object,"field")?
+        let receiver=child_by_field(file,object,"object")?
+        client=source_text(file,field)=="gui"&&java_hook_is_client(file,receiver,frame,facts)
+    }
+    let args=java_hook_arg_nodes(file,node)
+    if !client||args.len()!=1{return .None}
+    if file.nodes[args[0]].kind=="null_literal"{return .Some("host.close_screen();")}
+    let java=source_text(file,args[0]);let start=java.split("(")[0]
+    if has_config&&(start.contains("Config")||start.contains("Settings")){return .Some("host.open_mod_settings(ID);")}
+    .None
+}
+pub fn java_hook_text_call(file:AstFile,name:str,object:u64,args:[u64],facts:JavaHookFacts,sunrise:bool)->Option<str>{
+    let kind=java_hook_kind(file,object,facts)?
+    if kind==.Text&&name=="getString"&&args.len()==0{
+        let text=facts.rendered.get_cloned(object)?
+        if text.ends_with(".clone()"){text=text[..text.len()-8u64].clone()}
+        let or=if sunrise{""}else{".unwrap_or_default()"}
+        return .Some("host.text_string(&$text)$or")
+    }
+    if kind!=.String{return .None}
+    let text=java_hook_kind_looked_at(file,object,facts)?
+    if args.len()==0{return match name{
+        "isEmpty"=>.Some("$text.is_empty()"),"toLowerCase"=>.Some("$text.to_lowercase()"),"toUpperCase"=>.Some("$text.to_uppercase()"),_=>.None,
+    }}
+    if args.len()!=1||java_hook_kind(file,args[0],facts)!=.Some(.String){return .None}
+    let other=java_hook_kind_looked_at(file,args[0],facts)?
+    if name=="equals"{return .Some("($text == $other)")}
+    let asked=match name{"contains"=>"contains","startsWith"=>"starts_with","endsWith"=>"ends_with",_=>return .None}
+    let borrow=if java_hook_is_moved(file,args[0],facts){"&*"}else{""}
+    .Some("$text.$asked($borrow$other)")
+}

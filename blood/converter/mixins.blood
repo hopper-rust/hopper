@@ -1,0 +1,351 @@
+namespace converter
+
+// Bounded structural Mixin discovery, using the same token spans as the listener converter.
+// A precise target, method and injection point are required before emitting executable Rust.
+// Library-only matches that cannot establish the injection position never execute.
+priv struct Annotation { name:str, params:Range, next:u64 }
+priv fn annotation_at(ts:Vec<Token>,i:u64)->Option<Annotation>{
+    if t(ts,i)!="@"||!ident(t(ts,i+1)){return .None}
+    let j=i+2
+    while t(ts,j)=="."&&ident(t(ts,j+1)){j+=2}
+    let name=compact(ts,i+1,j)
+    if t(ts,j)=="("{
+        let close=ts[j].pair
+        return .Some(Annotation{name,params:Range{a:j+1,b:close},next:close+1})
+    }
+    .Some(Annotation{name,params:Range{a:j,b:j},next:j})
+}
+priv fn annotation_name(a:Annotation)->str{last_part(a.name,".")}
+priv fn compatible_annotation(a:Annotation,imp:std.BTreeMap<str,str>)->bool{
+    let name=annotation_name(a)
+    let full=if a.name==name{imp.get_cloned(name)??name.clone()}else{a.name.clone()}
+    if full==name{return true}
+    if name=="Mixin"||name=="Shadow"||name=="Unique"||name=="Overwrite"{return full=="org.spongepowered.asm.mixin.$name"}
+    if name=="At"||name=="Inject"||name=="Redirect"||name=="ModifyArg"||name=="ModifyArgs"||name=="ModifyConstant"||name=="ModifyVariable"{
+        return full=="org.spongepowered.asm.mixin.injection.$name"
+    }
+    full.starts_with("com.llamalad7.mixinextras.")
+}
+priv fn annotation_arg(ts:Vec<Token>,a:Annotation,key:str)->Option<Range>{
+    let found:Option<Range>=.None
+    for arg in split_args(ts,a.params.a,a.params.b){
+        let named=t(ts,arg.a+1)=="="
+        let matches=if named{t(ts,arg.a)==key}else{key=="value"}
+        if matches{
+            if found is .Some(_){return .None}
+            let at=if named{arg.a+2}else{arg.a}
+            if at>=arg.b{return .None}
+            found=.Some(Range{a:at,b:arg.b})
+        }
+    }
+    found
+}
+priv fn annotation_has(ts:Vec<Token>,a:Annotation,key:str)->bool{
+    for arg in split_args(ts,a.params.a,a.params.b){if t(ts,arg.a)==key&&t(ts,arg.a+1)=="="{return true}}
+    false
+}
+priv fn single_value(ts:Vec<Token>,r:Range)->Option<Range>{
+    if t(ts,r.a)=="{"&&ts[r.a].pair==r.b-1{
+        let items=split_args(ts,r.a+1,r.b-1)
+        if items.len()!=1{return .None}
+        return .Some(items[0])
+    }
+    .Some(r)
+}
+priv fn annotated_string(ts:Vec<Token>,r:Range)->Option<str>{
+    let s=literal(ts,single_value(ts,r)?)?
+    .Some(s[1..s.len()-1].clone())
+}
+// Collect a direct annotation/class/string or its array initializer. A
+// multi-target injector is never admitted as executable on one arbitrary target.
+priv fn annotation_values(ts:Vec<Token>,r:Range,depth:u64=0)->Option<Vec<Range>>{
+    if r.a>=r.b||r.b>ts.len()||depth>4u64{return .None}
+    if t(ts,r.a)=="{"&&ts[r.a].pair==r.b-1u64{
+        let values:Vec<Range>=[]
+        let items=split_args(ts,r.a+1u64,r.b-1u64)
+        for index in 0u64..items.len(){
+            let item=items[index]
+            if item.a==item.b{if index+1u64==items.len()&&index>0u64{continue};return .None}
+            let nested=annotation_values(ts,item,depth+1u64)?
+            for value in nested{if values.len()>=64u64{return .None};values.push(value)}
+        }
+        return if values.is_empty(){.None}else{.Some(values)}
+    }
+    .Some([r])
+}
+priv fn mixin_targets(ts:Vec<Token>,a:Annotation,imp:std.BTreeMap<str,str>)->Option<Vec<str>>{
+    let out:Vec<str>=[]
+    if annotation_arg(ts,a,"value") is .Some(value){
+        for r in annotation_values(ts,value)?{
+            if r.b<r.a+3u64||t(ts,r.b-2u64)!="."||t(ts,r.b-1u64)!="class"{return .None}
+            let name=resolve_type(imp,compact(ts,r.a,r.b-2u64))
+            if name==""||name.contains(" ")||out.len()>=64u64{return .None}
+            out.push(name)
+        }
+    }
+    if annotation_arg(ts,a,"targets") is .Some(value){
+        for r in annotation_values(ts,value)?{
+            let raw=annotated_string(ts,r)?
+            let name=raw.replace("/",".").replace("$$",".")
+            if name==""||name.contains(" ")||out.len()>=64u64{return .None}
+            out.push(name)
+        }
+    }
+    if out.is_empty(){.None}else{.Some(out)}
+}
+priv fn mixin_method_targets(ts:Vec<Token>,a:Annotation,kind:str,name:str)->Option<Vec<str>>{
+    if kind=="Overwrite"{return .Some([name.clone()])}
+    let arg=annotation_arg(ts,a,"method")?
+    let names:Vec<str>=[]
+    for r in annotation_values(ts,arg)?{
+        let method=mixin_method(annotated_string(ts,r)?)
+        if method==""||names.len()>=64u64{return .None}
+        names.push(method)
+    }
+    if names.is_empty(){.None}else{.Some(names)}
+}
+priv fn mixin_method(written:str)->str{
+    let end=written.len()
+    for part in ["(",":","*"]{if (try written.find(part)) is .Ok(n){end=std.num.min(end,n)}}
+    let head=written[..end].clone()
+    last_part(head,";")
+}
+priv fn mixin_layer(method:str)->Option<str>{
+    let suffix=if method.starts_with("extract"){method[7..].clone()}else if method.starts_with("render"){method[6..].clone()}else{""}
+    match suffix{
+        "Crosshair"=>.Some("crosshair"),"ItemHotbar"=>.Some("hotbar"),"Effects"=>.Some("effects"),"BossOverlay"=>.Some("boss_overlay"),
+        "SleepOverlay"=>.Some("sleep_overlay"),"OverlayMessage"=>.Some("overlay_message"),"Title"=>.Some("title"),"Chat"=>.Some("chat"),
+        "ScoreboardSidebar"=>.Some("scoreboard_sidebar"),"SelectedItemName"=>.Some("selected_item_name"),"VehicleHealth"=>.Some("vehicle_health"),_=>.None
+    }
+}
+priv fn precise_mixin(target:str,method:str,point:str,draws:bool,cancels:bool)->Option<Shape>{
+    if point!="HEAD"&&point!="TAIL"&&point!="RETURN"{return .None}
+    let start=point=="HEAD"
+    if target=="net.minecraft.client.Minecraft"&&method=="tick"&&!(start&&cancels){
+        return .Some(Shape{hook:if start{"client_tick_pre"}else{"client_tick_post"},roles:[]})
+    }
+    if target=="net.minecraft.client.multiplayer.ClientPacketListener"&&method=="handleLogin"&&!start{
+        return .Some(Shape{hook:"client_player_logging_in",roles:[]})
+    }
+    if (target=="net.minecraft.client.gui.Hud"||target=="net.minecraft.client.gui.Gui")&&draws{
+        if method=="extractRenderState"||method=="render"{
+            if !start{return .Some(Shape{hook:"render_gui_post",roles:[]})}
+            if cancels{return .Some(Shape{hook:"render_gui_pre",roles:[],flow:true,cancel:true})}
+            return .Some(Shape{hook:"gui_layer_pre",roles:[],flow:true,cancel:true,guard:"event.layer.ends_with(\"crosshair\")"})
+        }
+        let layer=mixin_layer(method)?
+        return .Some(Shape{hook:if start{"gui_layer_pre"}else{"gui_layer_post"},roles:[],flow:start,cancel:start,guard:"event.layer.ends_with(\"$layer\")"})
+    }
+    .None
+}
+// A small, explicitly known subset of the upstream library's hook-only associations.
+// These associations are used solely to preserve TODOs, never to translate their bodies.
+priv fn kept_mixin(target:str,method:str,point:str,hooks:Vec<EventHook>,mut influence:EventMapInfluence)->Option<str>{
+    // Mapping association only, never executable code.
+    if mapped_event(hooks,target,.Some(method.clone()),mut influence) is .Some(shape){
+        let hook=shape.hook.clone()
+        let other=if point=="HEAD"&&hook.ends_with("_post"){"${hook[..hook.len()-5u64]}_pre"}
+            else if (point=="TAIL"||point=="RETURN")&&hook.ends_with("_pre"){"${hook[..hook.len()-4u64]}_post"}else{""}
+        return .Some(if other!=""&&allowed_event_hook(other){other}else{hook})
+    }
+    if target=="net.minecraft.client.Minecraft"&&method=="tick"{return .Some(if point=="HEAD"{"client_tick_pre"}else{"client_tick_post"})}
+    if target=="net.minecraft.client.multiplayer.ClientPacketListener"&&method=="handleLogin"{return .Some("client_player_logging_in")}
+    if target=="net.minecraft.client.gui.Hud"||target=="net.minecraft.client.gui.Gui"{
+        if method=="extractRenderState"||method=="render"{return .Some(if point=="HEAD"{"render_gui_pre"}else{"render_gui_post"})}
+        if mixin_layer(method) is .Some(_){return .Some(if point=="HEAD"{"gui_layer_pre"}else{"gui_layer_post"})}
+        if method=="extractFood"||method=="renderFood"{return .Some(if point=="HEAD"{"gui_layer_pre"}else{"gui_layer_post"})}
+    }
+    .None
+}
+priv fn mixin_player_field(ts:Vec<Token>,a:u64,b:u64,imp:std.BTreeMap<str,str>)->bool{
+    let fields=0u64
+    for i in a..b{
+        if ts[i].braces!=1||t(ts,i)!="@"{continue}
+        if annotation_at(ts,i) is .Some(s){
+            if annotation_name(s)!="Shadow"||!compatible_annotation(s,imp){continue}
+            let j=s.next
+            while j<b{
+                if t(ts,j)=="@"{if annotation_at(ts,j) is .Some(extra){j=extra.next;continue}}
+                if t(ts,j)=="public"||t(ts,j)=="protected"||t(ts,j)=="private"||t(ts,j)=="final"{j+=1;continue}
+                break
+            }
+            if t(ts,j)=="LocalPlayer"&&(imp.get_cloned("LocalPlayer")??"net.minecraft.client.player.LocalPlayer")=="net.minecraft.client.player.LocalPlayer"&&t(ts,j+1)=="player"&&t(ts,j+2)==";"{fields+=1}
+        }
+    }
+    fields==1
+}
+priv fn preserve_mixin(mut out:Converted,file:JavaFile,ts:Vec<Token>,hook:str,origin:str,a:u64,b:u64){
+    let lines:Vec<str>=["// $origin:"]
+    let i=a
+    while i<b{
+        let end=stmt_end(ts,i,b,0)
+        if end<=i{break}
+        let kept=Output{}
+        todo(mut kept,raw(file.text,ts,i,end))
+        for line in kept.lines{lines.push(line.clone())}
+        out.kept+=1
+        i=end
+    }
+    emit_block(mut out,hook,file.path,lines)
+    emit_sunrise(mut out,hook,file.path,lines)
+}
+priv fn injection_kind(name:str)->bool{
+    let kinds:Vec<str>=["Inject","Redirect","Overwrite","ModifyArg","ModifyArgs","ModifyConstant","ModifyExpressionValue","ModifyReturnValue","ModifyVariable","WrapMethod","WrapOperation","WrapWithCondition"]
+    kinds.contains(name)
+}
+priv fn convert_injections(mut out:Converted,file:JavaFile,ts:Vec<Token>,targets:Vec<str>,open:u64,keys:std.BTreeMap<str,str>,toggles:std.BTreeMap<str,Toggle>,imp:std.BTreeMap<str,str>,hooks:Vec<EventHook>,force_inert:bool,mut influence:EventMapInfluence,exact_class:bool=false){
+    let end=ts[open].pair
+    let shadow=mixin_player_field(ts,open+1,end,imp)
+    let i=open+1
+    let count=0u64
+    while i<end{
+        if ts[i].braces!=1||t(ts,i)!="@"{i+=1;continue}
+        let a=match annotation_at(ts,i){.Some(v)=>v,.None=>{i+=1;continue}}
+        i=a.next
+        let kind=annotation_name(a)
+        if !injection_kind(kind)||!compatible_annotation(a,imp){continue}
+        if count>=128{out.warnings.push("${file.path}: Mixin injection count exceeds converter budget");return}
+        count+=1
+        let j=a.next
+        let unsure=force_inert
+        while j<end{
+            if t(ts,j)=="@"&&annotation_at(ts,j) is .Some(other){
+                if injection_kind(annotation_name(other)){unsure=true}
+                j=other.next;continue
+            }
+            if t(ts,j)=="public"||t(ts,j)=="private"||t(ts,j)=="protected"||t(ts,j)=="final"{j+=1;continue}
+            if t(ts,j)=="static"{unsure=true;j+=1;continue}
+            break
+        }
+        if !ident(t(ts,j))||!mixin_java_ident(t(ts,j+1))||t(ts,j+2)!="("{
+            out.warnings.push("${file.path}: unsupported Mixin handler signature; original source retained")
+            continue
+        }
+        if t(ts,j)!="void"{unsure=true}
+        let close=ts[j+2].pair
+        if t(ts,close+1)!="{"{out.warnings.push("${file.path}: Mixin handler body missing");continue}
+        let body_start=close+2;let body_end=ts[close+1].pair
+        i=body_end+1
+        let methods=mixin_method_targets(ts,a,kind,t(ts,j+1))
+        let at=""
+        let precise_at=false
+        let exact_point:Option<Annotation>=.None
+        if annotation_arg(ts,a,"at") is .Some(value){
+            if annotation_values(ts,value) is .Some(points)&&points.len()==1u64{
+                let item=points[0]
+                if annotation_at(ts,item.a) is .Some(point){
+                    if annotation_name(point)=="At"&&compatible_annotation(point,imp)&&point.next==item.b{
+                        if annotation_arg(ts,point,"value") is .Some(v){
+                            at=annotated_string(ts,v)??""
+                            precise_at=split_args(ts,point.params.a,point.params.b).len()==1u64
+                            exact_point=.Some(point.clone())
+                        }
+                    }
+                }
+            }
+        }
+        let .Some(names)=methods else{out.warnings.push("${file.path}: ambiguous Mixin method target; original source retained");continue}
+        if names.len()*targets.len()>128u64{out.warnings.push("${file.path}: Mixin target/method association budget exhausted");continue}
+        let arg_ranges=split_args(ts,j+3,close)
+        let params:Vec<str>=[];let roles:Vec<str>=[]
+        let param_ok=true
+        let draws=false
+        let callback_seen=false
+        let cancels=false
+        for p in arg_ranges{
+            if p.b<=p.a+1||!ident(t(ts,p.b-1)){param_ok=false;break}
+            let name=t(ts,p.b-1)
+            let start=if t(ts,p.a)=="final"{p.a+1u64}else{p.a}
+            let written=compact(ts,start,p.b-1)
+            let ty=last_part(written,".")
+            let full=if ty==written{imp.get_cloned(ty)??ty.clone()}else{written.clone()}
+            if params.contains(name){param_ok=false;break}
+            params.push(name.clone())
+            let role=if (ty=="GuiGraphicsExtractor"||ty=="GuiGraphics")&&(full==ty||full=="net.minecraft.client.gui.$ty"){"draw"}else if ty=="CallbackInfo"&&(full==ty||full=="org.spongepowered.asm.mixin.injection.callback.CallbackInfo"){"callback"}else{"other"}
+            roles.push(role.clone())
+            if role=="draw"{if draws{param_ok=false;break};draws=true}
+            if role=="callback"{
+                if callback_seen{param_ok=false;break};callback_seen=true
+                for k in body_start..body_end{
+                    if t(ts,k)==name&&t(ts,k+1)=="."&&t(ts,k+2)=="cancel"&&t(ts,k+3)=="("&&t(ts,k+4)==")"{cancels=true}
+                }
+            }
+        }
+        for target in targets{for method in names{
+        let from=if at==""{""}else{", at $at"}
+        let simple=last_part(target,".")
+        let origin="@$kind in $simple.$method$from"
+        let cancellation_declared=!cancels||(annotation_arg(ts,a,"cancellable") is .Some(flag)&&compact(ts,flag.a,flag.b)=="true")
+        let exact=exact_class&&(if exact_point is .Some(point){mixin_exact_inject(ts,a,point,target,method,arg_ranges)}else{false})
+        // The legacy literal-name compatibility route remains bounded.
+        // Newly admitted '$' handlers and explicit JVM descriptors must
+        // not bypass exact target/signature or import proof.
+        let dollar=!ident(t(ts,j+1))
+        let strict=if exact_point is .Some(point){mixin_strict_requested(ts,a,point,exact_class,arg_ranges)}else{false}
+        let sure=kind=="Inject"&&targets.len()==1u64&&names.len()==1u64&&precise_at&&param_ok&&!unsure&&cancellation_declared&&!annotation_has(ts,a,"slice")&&mixin_selector_safe(ts,a,target,method)&&(!(dollar||strict)||exact)
+        if sure&&precise_mixin(target,method,at,draws,cancels) is .Some(shape){
+            shape.origin=origin.clone()
+            shape.mixin_mc=target=="net.minecraft.client.Minecraft"
+            shape.mixin_player=shape.mixin_mc&&shadow&&!params.contains("player")
+            shape.mixin_lookup=(imp.get_cloned("Minecraft")??"")=="net.minecraft.client.Minecraft"
+            for role in roles{shape.roles.push(if role=="draw"&&shape.hook=="render_gui_pre"{"other"}else{role.clone()})}
+            if exact&&method=="extractRenderState"&&shape.hook=="gui_layer_pre"{
+                preserve_mixin(mut out,file,ts,"render_gui_pre",origin,body_start,body_end)
+                out.warnings.push("${file.path}: whole HUD HEAD draw has no exact whole-HUD pre-draw context; original retained as TODO")
+                continue
+            }
+            if exact&&shape.guard!=""{
+                let layer=mixin_layer(method)??""
+                if layer!=""{shape.guard="event.layer == \"minecraft:$layer\""}
+            }
+            let listener=Listener{params:params.clone(),a:body_start,b:body_end}
+            if exact&&mixin_tick_record(mut out,file,ts,shape,listener,open,t(ts,j+1)){continue}
+            if exact&&mixin_cancel_record(mut out,file,ts,shape,listener){continue}
+            if exact&&dollar&&cancels&&shape.flow{
+                // This hook has no draw context. A failed closed-cancel
+                // proof may be a replacement HUD body; never suppress the
+                // HUD while silently losing its unknown drawing/effects.
+                preserve_mixin(mut out,file,ts,shape.hook,origin,body_start,body_end)
+                continue
+            }
+            record(mut out,file,ts,shape,listener,keys,toggles)
+        }else if kept_mixin(target,method,at,hooks,mut influence) is .Some(hook){
+            preserve_mixin(mut out,file,ts,hook,origin,body_start,body_end)
+            out.warnings.push("${file.path}: Mixin $kind $method has no exact injection rule; body retained as TODO")
+        }else{
+            out.warnings.push("${file.path}: unsupported Mixin target $target.$method; original source retained")
+        }
+        }}
+
+    }
+}
+priv fn convert_mixins(mut out:Converted,file:JavaFile,ts:Vec<Token>,keys:std.BTreeMap<str,str>,toggles:std.BTreeMap<str,Toggle>,hooks:Vec<EventHook>,mut influence:EventMapInfluence){
+    let imp=imports(ts)
+    let found=false
+    let i=0u64
+    while i<ts.len(){
+        if ts[i].braces!=0||t(ts,i)!="@"{i+=1;continue}
+        let a=match annotation_at(ts,i){.Some(v)=>v,.None=>{i+=1;continue}}
+        i=a.next
+        if annotation_name(a)!="Mixin"||!compatible_annotation(a,imp){continue}
+        found=true
+        let j=a.next
+        while j<ts.len(){
+            if t(ts,j)=="@"&&annotation_at(ts,j) is .Some(other){j=other.next;continue}
+            if t(ts,j)=="public"||t(ts,j)=="abstract"||t(ts,j)=="final"{j+=1;continue}
+            break
+        }
+        if (t(ts,j)!="class"&&t(ts,j)!="interface")||!ident(t(ts,j+1)){out.warnings.push("${file.path}: unsupported Mixin class declaration");continue}
+        let open=j+2
+        while open<ts.len()&&t(ts,open)!="{"&&t(ts,open)!=";"&&ts[open].braces==0{open+=1}
+        if t(ts,open)!="{"{continue}
+        i=ts[open].pair+1
+        if mixin_targets(ts,a,imp) is .Some(targets){
+            let exact=mixin_exact_class_target(ts,a,targets)
+            convert_injections(mut out,file,ts,targets,open,keys,toggles,imp,hooks,t(ts,j)=="interface",mut influence,exact)
+        }else{out.warnings.push("${file.path}: ambiguous or unsupported Mixin class targets; original source retained")}
+    }
+    if !found{
+        for j in 0..ts.len(){if t(ts,j)=="@"&&(t(ts,j+1)=="Inject"||t(ts,j+1)=="Mixin"){out.warnings.push("${file.path}: unresolved Mixin declaration; original source retained");break}}
+    }
+}

@@ -1,0 +1,116 @@
+namespace hopper.native_converter
+
+priv fn ncp_classes(source:str,extra:Vec<converter.JavaFile>=[])->converter.Classes needs {java_ast.ParserC}{
+    let files:Vec<converter.JavaFile>=[converter.JavaFile{path:"demo/Demo.java",text:source.clone()}]
+    for f in extra{files.push(f.clone())}
+    let base=converter.convert(files)
+    augment_native_classes(base,files,false).classes
+}
+priv fn ncp_code(c:converter.Classes,module:str)->str{
+    for (name,code) in c.files{if name==module{return code.clone()}}
+    ""
+}
+test "Native nested class projection retains enum and emits independent record and mutable methods"{
+    provide {java_ast.ParserC}{
+        let source=r#"package demo; import net.minecraft.world.item.ItemStack;
+class Demo {
+ enum Side { LEFT(1), FAR_RIGHT(2); final int at; Side(int at) { this.at = at; } Side other() { return this == LEFT ? FAR_RIGHT : LEFT; } }
+ record Point(int x,int y){Point plus(Point o){return new Point(x+o.x,y+o.y());}}
+ static class Counter{private int count;private ItemStack stack;int add(int n){count+=n;return count;}void none(){stack=null;}}
+ static int all(Side side){int n=0;for(Side s:Side.values())n+=s.at;return n+side.at;}
+}"#
+        let c=ncp_classes(source)
+        let code=ncp_code(c,"demo")
+        assert c.files.len()==1&&c.methods==4&&c.left==2
+        assert code.contains("pub enum Side")&&code.contains("pub fn other(")
+        assert code.contains("pub fn all(side: Side) -> i32")&&code.contains("Side::ALL.iter().copied()")
+        assert code.contains("pub struct Point")&&code.contains("pub fn plus(&self, o: &Self) -> Self")
+        assert code.contains("pub struct Counter")&&code.contains("pub fn add(&mut self, n: i32) -> i32")
+        assert code.contains("TODO (Java): stack")&&code.contains("TODO (Java): none")&&!code.contains("pub fn none(")
+    }
+}
+test "Native nested class projection preserves constructor field and value receiver with other source"{
+    provide {java_ast.ParserC}{
+        let source=r#"package demo; public class Demo {
+ public static final class Counter {
+  private int count; public Counter(int initial){this.count=initial;}
+  public int add(int n){count+=n;return count;}
+  public int current(){return count;}
+ }
+ public record Point(int x,int y){public Point plus(Point o){return new Point(x+o.x,y+o.y());}}
+}"#
+        let files:Vec<converter.JavaFile>=[converter.JavaFile{path:"witness/Other.java",text:"package witness;class Other{static int probe(int n){return n+1;}}"}]
+        let c=ncp_classes(source,files)
+        let code=ncp_code(c,"demo")
+        assert code.contains("pub fn new(initial: i32) -> Self")&&code.contains("hopper_this.count = initial")
+        assert code.contains("pub fn current(&self)")&&code.contains("pub fn plus(&self")
+        assert ncp_code(c,"other").contains("pub fn probe(")
+    }
+}
+test "Native nested class projection refuses outer receiver and unproved provider resolution"{
+    provide {java_ast.ParserC}{
+        let variants:Vec<str>=[
+            "class Demo{class Inner{int add(int a){return a+1;}}}",
+            "class Demo{static class Inner extends Parent{int add(int a){return a+1;}}}",
+            "import java.util.*;class Demo{static class Inner{int add(int a){return a+1;}}}",
+            "class Demo{static class String{} static class Inner{String f(String s){return s+\"x\";}}}",
+            "class Demo{static class Inner{int x;int add(int n){x+=n;return x;}} static class Sibling{static class Inner{int add(int n){return n+1;}}}}",
+            "class Demo{static int outer;static class Inner{int f(int n){return outer+n;}}}",
+        ]
+        for source in variants{
+            let code=ncp_code(ncp_classes(source),"demo")
+            assert !code.contains("pub struct Inner")
+        }
+    }
+}
+test "Native nested class projection does not preempt existing hook-owned nested source"{
+    provide {java_ast.ParserC}{
+        let source=r#"import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+class Demo{static final class Item{final int n;Item(int n){this.n=n;}int read(){return n;}}void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{Item v=new Item(2);if(v.read()==2)c.player.sendSystemMessage(Component.literal("Hi"));});}}"#
+        let files:Vec<converter.JavaFile>=[converter.JavaFile{path:"Demo.java",text:source}]
+        let before=converter.convert(files)
+        let after=augment_native_classes(before,files,false)
+        assert std.json.encode(after)==std.json.encode(before)
+    }
+}
+test "Native public nested record projection links exact explicit other-package import"{
+    provide {java_ast.ParserC}{
+        let src=r#"package demo;public class Demo{public record Point(int x,int y){public Point plus(Point p){return new Point(x+p.x,y+p.y());}}public static final class Counter{private int count;public Counter(int n){this.count=n;}public int add(int n){count+=n;return count;}}}"#
+        let imports=converter.JavaFile{path:"witness/Witness.java",text:r#"package witness;import demo.Demo.Point;import demo.Demo.Counter;public class Witness{public static int point(int n){Point p=new Point(n,2);return p.plus(new Point(3,4)).x();}public static int mutable(int n){Counter c=new Counter(n);return c.add(1);}}"#}
+        let c=ncp_classes(src,[imports])
+        let code=ncp_code(c,"witness")
+        assert code.contains("use super::demo::Point as HopperForeign1Value")&&code.contains("pub fn point(")
+        assert code.contains("HopperForeign1Value::new(")&&code.contains(".plus(")
+        assert !code.contains("pub fn mutable(")
+    }
+}
+test "Native nested record link rejects unresolved import package private and mutable identity"{
+    provide {java_ast.ParserC}{
+        let src=r#"package demo;public class Demo{public record Point(int x,int y){public Point plus(Point p){return new Point(x+p.x,y+p.y());}}}"#
+        let exact=r#"package witness;import demo.Demo.Point;public class Witness{public static int point(int n){Point p=new Point(n,2);return p.plus(new Point(3,4)).x();}}"#
+        for bad in [exact.replace("import demo.Demo.Point;","import other.Demo.Point;"), exact.replace("import demo.Demo.Point;","import demo.Demo.*;"),exact.replace("import demo.Demo.Point;","import demo.Demo.Point;import other.Point;")]{
+            let c=ncp_classes(src,[converter.JavaFile{path:"witness/Witness.java",text:bad.clone()}])
+            assert !ncp_code(c,"witness").contains("pub fn point(")
+        }
+        let hidden=ncp_classes(src.replace("public record Point","record Point"),[converter.JavaFile{path:"witness/Witness.java",text:exact.clone()}])
+        assert !ncp_code(hidden,"witness").contains("pub fn point(")
+        let private_owner=ncp_classes(src.replace("public class Demo","class Demo"),[converter.JavaFile{path:"witness/Witness.java",text:exact.clone()}])
+        assert !ncp_code(private_owner,"witness").contains("pub fn point(")
+    }
+}
+test "Native nested record self-construction does not weaken original record refusals"{
+    provide {java_ast.ParserC}{
+        for text in [
+            "class Demo{record R(int x){R{if(x<0)throw new RuntimeException();}R f(R o){return new R(x+o.x);}}}",
+            "class Demo{record R(int x){R f(R o){return new R(x/o.x);}}}",
+            "class Demo{record R(int x){R f(R o){return new R((100000*100000)+o.x);}}}",
+            "class Demo{record R(int x){R f(R o){return new R(x+o.x);}Object g(){return unknown();}}}",
+            "class Demo{record R(int x){R f(R o){return new R(o.unknown());}int unknown(){return x;}}}",
+        ]{
+            let files:Vec<converter.JavaFile>=[converter.JavaFile{path:"Demo.java",text:text.clone()}]
+            let before=converter.convert(files)
+            let after=augment_native_classes(before,files,false)
+            assert std.json.encode(before)==std.json.encode(after)
+        }
+    }
+}

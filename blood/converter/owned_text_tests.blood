@@ -1,0 +1,37 @@
+namespace converter
+
+priv fn owned_text_test(code:str,extra:str="")->Converted{
+    let source="import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.network.chat.Component; import net.minecraft.network.chat.MutableComponent; import net.minecraft.ChatFormatting; $extra class Main {void init(){ClientTickEvents.END_CLIENT_TICK.register(client->{ $code });}}"
+    convert([JavaFile{path:"Main.java",text:source}])
+}
+test "owned text append chain and style mutate a single fresh local before its only chat observation"{
+    let c=owned_text_test(r#"MutableComponent t=Component.literal("a"); t.append("b").append(Component.literal("c")); t.withStyle(ChatFormatting.BOLD,ChatFormatting.RED); client.player.sendSystemMessage(t);"#)
+    assert !c.complete&&c.converted==4u64&&c.statements==4u64
+    assert c.sunrise.keys_cloned().len()==0u64
+    let lines=tick_lines(c)
+    assert lines[0]=="let mut t = Text::literal(\"a\");"
+    assert lines[1]=="t = t.append(Text::literal(\"b\")).append(Text::literal(\"c\"));"
+    assert lines[2].contains("t = { let mut t = t;")&&lines[2].contains("t.style.bold = Some(true)")&&lines[2].contains("t.style.color = Some(\"red\".into())")
+    assert lines[3]=="let _ = host.chat_line(t);"
+    let yarn=rich_tick(r#"MutableText x=Text.literal("a"); x.append("b").formatted(Formatting.ITALIC); client.player.sendMessage(x,false);"#,"import net.minecraft.text.Text; import net.minecraft.text.MutableText; import net.minecraft.util.Formatting;")
+    assert yarn.converted==3u64&&yarn.statements==3u64&&rich_lines(yarn).contains("t.style.italic = Some(true)")
+}
+test "owned text mutation refuses aliases escapes repeated observation or unknown imports and calls"{
+    for code in [
+        r#"MutableComponent t=Component.literal("a"); t.append("b"); client.player.sendSystemMessage(t); client.player.sendSystemMessage(t);"#,
+        r#"MutableComponent t=Component.literal("a"); client.player.sendSystemMessage(t); t.append("b"); client.player.sendSystemMessage(t);"#,
+        r#"MutableComponent t=Component.literal("a"); MutableComponent x=t; t.append("b"); client.player.sendSystemMessage(x);"#,
+        r#"MutableComponent t=Component.literal("a"); unknown(t); t.append("b"); client.player.sendSystemMessage(t);"#,
+        r#"MutableComponent t=Component.literal("a"); t.append(t); client.player.sendSystemMessage(t);"#,
+        r#"MutableComponent t=Component.literal("a"); t.withStyle(ChatFormatting.RESET); client.player.sendSystemMessage(t);"#,
+        r#"MutableComponent t=Component.literal("a"); if(unknown()){t.append("b");} client.player.sendSystemMessage(t);"#,
+        r#"MutableComponent t=Component.literal("a"); t.append(other); client.player.sendSystemMessage(t);"#,
+        r#"MutableComponent t=existing(); t.append("b"); client.player.sendSystemMessage(t);"#
+    ]{
+        let c=owned_text_test(code)
+        let lines=rich_lines(c)
+        assert !lines.contains("let mut t =")&&!lines.contains("t = t.append")&&lines.contains("// TODO (Java):")
+    }
+    let fake=rich_tick(r#"MutableComponent t=Component.literal("a"); t.append("b"); client.player.sendSystemMessage(t);"#,"import fake.MutableComponent; import net.minecraft.network.chat.Component;")
+    assert fake.converted==0u64
+}

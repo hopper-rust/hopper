@@ -1,0 +1,20 @@
+namespace generator
+
+/// Whole-class structural reconnaissance (independent of the exact symbolic
+/// bytecode profile). Every complete-only class in current admitted profiles
+/// has ordinary Code, no exception regions or dead executable instructions.
+/// More general profiles must explicitly certify their own exception/dead-code
+/// semantics rather than treating this gate as a complete Java verifier.
+priv fn bc_check_class_layout(data:[u8],expected_class:str,expected_methods:u64) fails {Invalid} {
+    let inventory=match try hopper.bytecode_layout.class_layout(data) {
+        .Ok(v)=>v.clone(),
+        .Err(e)=>fail Invalid{message:"Original class layout rejected at ${e.at}: ${e.message}"}
+    }
+    if inventory.name!=expected_class || inventory.methods.len()!=expected_methods || inventory.major<65 || inventory.major>69 || inventory.minor!=0 {fail Invalid{message:"Independent class inventory differs from certified class or method identity"}}
+    for method in inventory.methods {
+        if method.exceptions.len()!=0 {fail Invalid{message:"Original method exception handling outside complete profile"}}
+        if method.layout is .Some(layout) {
+            if layout.unreachable.len()!=0 {fail Invalid{message:"Original method has unaccounted executable instructions"}}
+        }else{fail Invalid{message:"Original method missing ordinary executable Code"}}
+    }
+}

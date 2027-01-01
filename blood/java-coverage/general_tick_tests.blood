@@ -1,0 +1,139 @@
+namespace java_coverage
+
+priv fn window_text()->str{
+    "package demo; import net.fabricmc.api.ClientModInitializer; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.network.chat.Component; public final class Main implements ClientModInitializer {private static int ticks=0; @Override public void onInitializeClient(){ClientTickEvents.END_CLIENT_TICK.register(client->{if(client.player==null)return; int next=ticks+1; boolean reached=next>=3 && next<=5; if(reached){client.player.sendSystemMessage(Component.literal(\"Autoport typed\")); ticks=0;}else{ticks=next;}});}}"
+}
+priv fn gfiles(src:str)->Vec<java_ast.SourceFile>{[java_ast.SourceFile{path:"src/main/java/demo/Main.java",text:src.clone()}]}
+priv fn generic_source(fields:str,registrations:str)->str{
+    "package demo; import net.fabricmc.api.ClientModInitializer; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.network.chat.Component; public final class Main implements ClientModInitializer {$fields @Override public void onInitializeClient() {$registrations}}"
+}
+test "strict window gate is exactly a typed source operation sequence" {
+    provide {java_ast.ParserC} {
+        let input=gfiles(window_text())
+        for game in ["26.3","26.4.1"]{
+            let .Ok(g)=classify_fabric_general_tick(input,game) else{assert false;return}
+            let .Ok(w)=certify_fabric_window_tick(input,game) else{assert false;return}
+            assert !g.target_admitted && w.callback==g.callbacks[0] && w.fields==g.fields
+            assert w.low==3 && w.high==5 && w.initial==0 && w.reset==0 && w.messages==["Autoport typed"]
+            assert w.callback.expressions.len()==15 && w.callback.statements.len()==8
+            assert w.coverage.source_complete && w.coverage.claims.len()==208
+            assert w.callback.locals[w.next_local_id].ty=="i32" && w.callback.locals[w.reached_local_id].ty=="bool"
+            assert w.callback.effects.len()==3 && w.callback.effects[0].access=="read" && w.callback.effects[1].access=="write" && w.callback.effects[2].access=="write"
+            assert w.callback.effects[0].guards.len()==1 && w.callback.effects[0].guards[0].condition=="normal_continuation"
+            assert w.callback.effects[1].guards[1].condition=="then" && w.callback.effects[2].guards[1].condition=="else"
+        }
+    }
+}
+test "multiple registrations preserve distinct local bindings, per-field effects and hook order" {
+    provide {java_ast.ParserC} {
+        let reg="ClientTickEvents.START_CLIENT_TICK.register(a->{int next=ticks+1; boolean ready=next>=3 && other<5; if(ready){ticks=next;}else{other-=1;}}); ClientTickEvents.END_CLIENT_TICK.register(b->{if(b.player==null)return; int next=ticks+other; boolean ready=next>0 || ticks<0; if(ready){ticks+=other;}else{other++;}});"
+        let input=gfiles(generic_source("private static int ticks=0; private static int other=2;",reg))
+        let .Ok(c)=classify_fabric_general_tick(input,"26.4.1") else{assert false;return}
+        assert c.callbacks.len()==2 && c.fields.len()==2 && !c.target_admitted
+        assert c.callbacks[0].event=="START_CLIENT_TICK" && c.callbacks[0].hook=="client_tick_pre"
+        assert c.callbacks[1].event=="END_CLIENT_TICK" && c.callbacks[1].hook=="client_tick_post"
+        assert c.callbacks[0].locals[0].name=="next" && c.callbacks[1].locals[0].name=="next"
+        assert c.callbacks[0].locals[0].declaration!=c.callbacks[1].locals[0].declaration
+        assert c.callbacks[0].state_fields==[0,1] && c.callbacks[1].state_fields==[0,1]
+        let and_guard=false
+        let or_guard=false
+        for eff in c.callbacks[0].effects{for g in eff.guards{if g.condition=="rhs_if_lhs_true"{and_guard=true}}}
+        for eff in c.callbacks[1].effects{for g in eff.guards{if g.condition=="rhs_if_lhs_false"{or_guard=true}}}
+        assert and_guard && or_guard
+        assert certify_fabric_window_tick(input,"26.4.1") is .Err(_)
+    }
+}
+test "scope resolution distinguishes same-name static field from sibling block locals" {
+    provide {java_ast.ParserC} {
+        let reg="ClientTickEvents.END_CLIENT_TICK.register(client->{if(client.player==null)return; {int ticks=1; ticks++;} {boolean ready=false; if(!ready){int v=ticks+1; ticks=v;}} {int v=3; v*=2;}});"
+        let .Ok(c)=classify_fabric_general_tick(gfiles(generic_source("private static int ticks=0;",reg)),"26.3") else{assert false;return}
+        let cb=c.callbacks[0]
+        assert cb.locals.len()==4 && cb.locals[0].name=="ticks" && cb.locals[2].name=="v" && cb.locals[3].name=="v"
+        assert cb.locals[2].scope!=cb.locals[3].scope
+        assert cb.effects.len()==2 && cb.effects[0].access=="read" && cb.effects[1].access=="write"
+        let local_add=false
+        for stmt in cb.statements{if stmt.op=="local_add" && stmt.local_id==.Some(0){local_add=true}}
+        assert local_add
+    }
+}
+test "general typed expression arena preserves wrapping arithmetic boolean short circuit and ternary choice" {
+    provide {java_ast.ParserC} {
+        let reg="ClientTickEvents.END_CLIENT_TICK.register(client->{int a=-(-2147483648); int b=a*2+1; boolean ok=(true||ticks>0)&&!(b==0); int n=ok?b:ticks; ticks=n;});"
+        let .Ok(c)=classify_fabric_general_tick(gfiles(generic_source("private static int ticks=0;",reg)),"26.4.1") else{assert false;return}
+        let cb=c.callbacks[0]
+        let min=false
+        let select=false
+        let mul=false
+        let short_guard=false
+        let ternary_guard=false
+        for e in cb.expressions{
+            if e.op=="int_literal" && e.integer==.Some(-2147483648i64){min=true}
+            if e.op=="mul"{mul=true}
+            if e.op=="select"{assert e.args.len()==3;select=true}
+        }
+        for eff in cb.effects{
+            for guard in eff.guards{
+                if guard.condition=="rhs_if_lhs_false"{short_guard=true}
+                if guard.condition=="selected_false"{ternary_guard=true}
+            }
+        }
+        assert min && select && mul && short_guard && ternary_guard
+        assert cb.effects.len()==3
+    }
+}
+test "general known semantics remain classified but non-window source is refused" {
+    provide {java_ast.ParserC} {
+        let src=window_text()
+        let broader:Vec<str>=[
+            src.replace("next>=3 && next<=5","next>=3 || next<=5"),
+            src.replace("next>=3 && next<=5","next>=5 && next<=3"),
+            src.replace("ticks+1","ticks+2"),
+            src.replace("ticks=0;}else","ticks=1;}else"),
+            src.replace("ticks=next;","ticks=next+1;"),
+            src.replace("int next=ticks+1;","int next=ticks+1; next++;"),
+            src.replace("boolean reached=","int extra=1; boolean reached="),
+            src.replace("private static int ticks=0;","private static int ticks=0; private static int other=1;"),
+            src.replace("if(client.player==null)return;","")
+        ]
+        for text in broader{
+            assert classify_fabric_general_tick(gfiles(text),"26.3") is .Ok(_)
+            assert certify_fabric_window_tick(gfiles(text),"26.3") is .Err(_)
+        }
+    }
+}
+test "unverified scope type operator and hidden declarations fail classification" {
+    provide {java_ast.ParserC} {
+        let body:Vec<str>=[
+            "int n=n+1;",
+            "{int n=1;} n++;",
+            "int n=1; {int n=2; n++;}",
+            "int n=1; int n=2;",
+            "int client=1;",
+            "boolean ok=1;",
+            "int n=true;",
+            "boolean ok=true; ok+=1;",
+            "int n=ticks/2;",
+            "int n=ticks<<1;",
+            "int n=someCall();",
+            "int n=1, m=2;",
+            "int n;",
+            "long n=1L;",
+            "final int n=1;",
+            "if(true){return;}else{return;} ticks++;",
+            "return; ticks++;",
+            "ticks*=2;",
+            "this.ticks++;",
+            "ticks=other;",
+            "while(true){ticks++;}",
+            "int n=1; n=ticks++;"
+        ]
+        for b in body{
+            let reg="ClientTickEvents.END_CLIENT_TICK.register(client->{$b});"
+            assert classify_fabric_general_tick(gfiles(generic_source("private static int ticks=0;",reg)),"26.3") is .Err(_)
+        }
+        let src=window_text()
+        for bad in [src.replace("@Override","static{ticks=2;} @Override"),src.replace("@Override","void other(){ticks++;} @Override"),src.replace("private static int","private int"),src.replace("net.minecraft.network.chat.Component","foreign.Component")]{
+            assert classify_fabric_general_tick(gfiles(bad),"26.3") is .Err(_)
+        }
+    }
+}

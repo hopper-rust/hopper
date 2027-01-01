@@ -1,0 +1,60 @@
+namespace hopper.native_converter
+
+// The AST supplies owner identity and the preceding literal write. The
+// actual converter must already have emitted the matching Horizon setting
+// write; neither a config-looking name nor a naked save is enough.
+priv fn cp_setting_line(settings:Vec<std.json.Value>,proof:java_ast.ConfigPersistencePair)->Option<str>{
+    let result:Option<str>=.None
+    for s in settings{
+        let java:Option<std.json.Value>=try s.get("java")
+        if (java?).as_str()!=.Some("${proof.owner}.${proof.field}"){continue}
+        let kind:Option<std.json.Value>=try s.get("kind")
+        let toggle:Option<std.json.Value>=try (kind?).get("Toggle")
+        if (toggle?).as_bool() is .None{return .None}
+        let key_value:Option<std.json.Value>=try s.get("key")
+        let key=(key_value?).as_str()?
+        if result is .Some(_){return .None}
+        result=.Some("host.set_setting(ID, \"$key\", \"${proof.value}\");")
+    }
+    result
+}
+priv fn augment_config_persistence_cached(legacy:converter.Converted,request:converter.ParsedRequest,mut cache:NativeSourceCache)->converter.Converted needs {java_ast.ParserC}{
+    if legacy.settings.len()==0u64||legacy.complete||legacy.warnings.len()!=0u64||legacy.converted>=legacy.statements{return legacy.clone()}
+    let any_save=false
+    for hook in ["client_tick_pre","client_tick_post"]{
+        for b in legacy.hooks.get_cloned(hook)??[]{
+            if b.lines.len()==2u64&&b.lines[0].starts_with("host.set_setting(ID, ")&&b.lines[1].starts_with("// TODO (Java):")&&b.lines[1].ends_with(".save();"){any_save=true}
+        }
+    }
+    if !any_save||!ensure_native_project(mut cache,request.files){return legacy.clone()}
+    let .Some(project)=cache.project else{return legacy.clone()}
+    let proofs=java_ast.java_config_persistence_pairs(project)
+    let out=legacy.clone()
+    for p in proofs{
+        if p.save_java.contains("\n")||p.write_java.contains("\n"){continue}
+        let .Some(line)=cp_setting_line(out.settings,p) else{continue}
+        let before=[line.clone(),"// TODO (Java): ${p.save_java}"]
+        let expected_sun=["// TODO (Java): ${p.write_java}","// TODO (Java): ${p.save_java}"]
+        let blocks=out.hooks.get_cloned(p.hook)??[]
+        let sun=out.sunrise.get_cloned(p.hook)??[]
+        if sun.len()!=blocks.len(){continue}
+        let selected:Option<u64>=.None;let duplicate=false
+        for i in 0u64..blocks.len(){
+            if blocks[i].file!=p.file||blocks[i].lines!=before{continue}
+            if selected is .Some(_){duplicate=true;break};selected=.Some(i)
+        }
+        if duplicate{continue}
+        let .Some(i)=selected else{continue}
+        if sun[i].file!=p.file||sun[i].lines!=expected_sun{continue}
+        // Only remove a save having one unique proof within this source/hook.
+        let count=0u64
+        for q in proofs{if q.file==p.file&&q.hook==p.hook&&q.owner==p.owner&&q.field==p.field&&q.value==p.value&&q.save_java==p.save_java{count+=1u64}}
+        if count!=1u64||out.converted>=out.statements{continue}
+        blocks[i].lines=[line.clone()]
+        out.hooks.insert(p.hook.clone(),blocks)
+        // Sunrise retains both explicit TODOs: the original translator does
+        // not admit configuration writes there. No SDK parity claim.
+        out.converted+=1u64
+    }
+    out
+}

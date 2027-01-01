@@ -1,0 +1,35 @@
+namespace hopper.native_converter
+
+priv fn sibling_source(code:str)->converter.JavaFile{
+    converter.JavaFile{path:"Main.java",text:"import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.network.chat.Component; class Main {void init(){ClientTickEvents.END_CLIENT_TICK.register(client->{ $code });}}"}
+}
+priv fn sibling_convert(code:str)->converter.Converted needs {java_ast.ParserC}{
+    convert_native_selected(converter.ParsedRequest{files:[sibling_source(code)]})
+}
+test "Sibling scope frame forget preserves typed reused local and prior block bindings"{
+    provide {java_ast.ParserC}{
+        let src=r#"{ long n = 7L; client.player.sendSystemMessage(Component.literal("n=" + n)); } { String n = "second"; client.player.sendSystemMessage(Component.literal(n)); }"#
+        let old=converter.convert([sibling_source(src)])
+        let c=sibling_convert(src)
+        assert old.converted==0u64&&old.statements==4u64
+        assert c.converted==4u64&&c.statements==4u64&&!c.complete
+        assert (c.hooks.get_cloned("client_tick_post")??[])[0].lines==["{","    let n = 7i64;","    let _ = host.chat_line(Text::literal(format!(\"{}{}\", \"n=\", n)));","}","{","    let n = \"second\";","    let _ = host.chat_line(Text::literal(n));","}"]
+        let mix=r#"{ long n=3L; client.player.sendSystemMessage(Component.literal("n="+n)); } { int n=4; client.player.sendSystemMessage(Component.literal("n="+n)); }"#
+        assert sibling_convert(mix).converted==4u64
+    }
+}
+test "Sibling scope frame forget refuses captures unknown calls and conflicting names"{
+    provide {java_ast.ParserC}{
+        for src in [
+            r#"{ long n=3L; client.player.sendSystemMessage(Component.literal("n="+n)); } { String n=count(); client.player.sendSystemMessage(Component.literal(n)); }"#,
+            r#"{ long n=3L; client.player.sendSystemMessage(Component.literal("n="+n)); } { String m="x"+n; client.player.sendSystemMessage(Component.literal(m)); }"#,
+            r#"{ long maxFPS=3L; client.player.sendSystemMessage(Component.literal("n="+maxFPS)); } { String max_f_p_s="x"; client.player.sendSystemMessage(Component.literal(max_f_p_s)); }"#,
+            r#"{ long n=3L; client.player.sendSystemMessage(Component.literal("n="+n)); } { String n="x"; other.run(()->client.player.sendSystemMessage(Component.literal(n))); }"#,
+            r#"{ long n=3L; client.player.sendSystemMessage(Component.literal("n="+n)); } { long n=4L; long n=5L; client.player.sendSystemMessage(Component.literal("n="+n)); }"#,
+            r#"{ long n=3L; client.player.sendSystemMessage(Component.literal("n="+n)); } { String n="x"; return; }"#,
+            r#"{ long n=3L; client.player.sendSystemMessage(Component.literal("n="+n)); } { String n="x"; client.player.sendSystemMessage(Component.literal(n)); } int m=2;"#
+        ]{
+            assert std.json.encode(sibling_convert(src))==std.json.encode(converter.convert([sibling_source(src)]))
+        }
+    }
+}

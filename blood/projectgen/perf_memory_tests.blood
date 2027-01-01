@@ -1,0 +1,65 @@
+namespace projectgen
+
+// The optimized generator reuses a validated archive, but the original
+// metadata, class-path and notice operations had independent post-open
+// budgets. Check those exact accounting boundaries even for nested JARs.
+test "project memory reuse preserves independent metadata classes notice budgets" {
+    let nested=zip.Archive.new()
+    nested.put("demo/Nested.class","opaque",.Stored)?
+    let input=zip.Archive.new()
+    input.put("fabric.mod.json",r#"{"id":"demo","name":"Demo","version":"1","license":"MIT"}"#,.Stored)?
+    input.put("demo/Main.class","opaque",.Stored)?
+    input.put("META-INF/jars/nested.jar",nested.to_bytes(),.Stored)?
+    input.put("LICENSE","fixture notice",.Stored)?
+    let raw=input.to_bytes()
+    let limits=hopper.limits.Limits.default();limits.files=5u64
+    let archive=hopper.limits.open(raw,mut limits)?
+    assert limits.files==1u64
+    let metadata_limits=limits.clone();let class_limits=limits.clone()
+    let meta=hopper.checker.generation_metadata_within(archive,mut metadata_limits)?
+    let old_meta=hopper.checker.generation_metadata(raw)?
+    assert meta.id==old_meta.id&&meta.name==old_meta.name&&meta.version==old_meta.version&&meta.loader==old_meta.loader
+    let classes=hopper.source.archive.classes_within(archive,"MIT",false,mut class_limits)?
+    assert classes==["demo/Main","demo/Nested"]
+    assert classes==hopper.source.archive.classes(raw,"MIT",false)?
+    assert class_limits.files==0u64&&metadata_limits.files==1u64&&limits.files==1u64
+    assert metadata_limits.metadata_left<limits.metadata_left
+    assert class_limits.metadata_left==limits.metadata_left
+    assert metadata_limits.unpacked<limits.unpacked&&class_limits.unpacked<limits.unpacked
+    let notices=hopper.checker.generation_license_files_within(archive,mut limits)?
+    let old_notices=hopper.checker.generation_license_files(raw)?
+    assert notices.len()==1u64&&old_notices.len()==1u64
+    assert notices[0].name==old_notices[0].name&&notices[0].bytes==old_notices[0].bytes
+    // A failed independent metadata or class extraction cannot spend the
+    // notice budget or be hidden by the presence of an outer class.
+    let denied_meta=limits.clone();denied_meta.metadata_left=1u64
+    let m:Option<hopper_metadata.meta.Meta>=try hopper.checker.generation_metadata_within(archive,mut denied_meta)
+    assert m is .None&&(try denied_meta.check()) is .Err
+    let denied_classes=limits.clone();denied_classes.files=0u64
+    let c:Option<Vec<str>>=try hopper.source.archive.classes_within(archive,"MIT",false,mut denied_classes)
+    assert c is .None&&(try denied_classes.check()) is .Err
+    limits.check()?
+    let closed:Option<Vec<str>>=try hopper.source.archive.classes_within(archive,"ARR",false,mut limits)
+    assert closed is .None
+    limits.check()?
+}
+
+test "project memory reuse still checks nested crc after a valid outer class" {
+    let input=zip.Archive.new()
+    input.put("demo/Main.class","opaque",.Stored)?
+    input.put_entry(zip.Entry{path:"nested.jar",method:.Stored,crc32:0u32,uncompressed_size:3u64,raw_compressed:[1u8,2u8,3u8]})?
+    let raw=input.to_bytes()
+    let limits=hopper.limits.Limits.default();let archive=hopper.limits.open(raw,mut limits)?
+    let failed:Option<Vec<str>>=try hopper.source.archive.classes_within(archive,"MIT",false,mut limits)
+    let old:Option<Vec<str>>=try hopper.source.archive.classes(raw,"MIT",false)
+    assert failed is .None&&old is .None
+}
+
+test "project memory reuse preserves ASCII comment normalization and empty state text" {
+    // Same exact existing split_whitespace semantics, including non-ASCII
+    // whitespace and vertical-tab not being ASCII delimiters in Blood.
+    let old=" \talpha\r\nbeta  gamma\u{b}delta\u{a0}end\u{c} "
+    assert comment_line(old)==std.text.join(old.split_whitespace()," ")
+    assert comment_line("")==""&&comment_line(" \r\n\t")==""
+    assert up_variables(converter.Converted{},"// comment\nlet _ = host.call();\n")==("","")
+}

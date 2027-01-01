@@ -1,0 +1,87 @@
+namespace hopper.starters
+
+// Same-process native original source-project workflow. The pure projectgen
+// package shares the exact compatibility renderer with the generator CLI.
+// The generated projects remain original Hopper's incomplete Rust starters.
+@derive(std.Json)
+pub struct MatrixRow {folder:str,id:str,generated:bool,assertions_ok:bool,hooks:Option<u64>,reason:Option<str>}
+@derive(std.Json)
+pub struct MatrixReport {mode:str,renderer:str="hopper.projectgen",complete_matrix:bool,stock_compiled:bool=false,gameplay_tested:bool=false,rows:Vec<MatrixRow>}
+struct Prepared {folder:str,id:str,files:Vec<FixtureFile>}
+fn valid_relative(path:str)->bool{
+    if path.len()==0u64||path.len()>512u64{return false}
+    for part in path.split("/"){
+        if part==""||part=="."||part==".."{return false}
+        for i in 0u64..part.len(){let b=part.byte(i);if !(std.text.is_ascii_alnum(b)||b==95u8||b==45u8||b==46u8){return false}}
+    }
+    true
+}
+fn project_files(p:projectgen.Project)->Vec<FixtureFile> fails {FixtureError}{
+    let seen=Set.new<str>();let files:Vec<FixtureFile>=[];let total:u64=0u64
+    for f in p.files{
+        if !valid_relative(f.path)||!seen.insert(f.path.lower()){fail FixtureError{message:"Unsafe or colliding generated source path ${f.path}"}}
+        total+=f.bytes.len();if total>64u64<<20{fail FixtureError{message:"Generated source project exceeds budget"}}
+        files.push(FixtureFile{path:f.path.clone(),bytes:f.bytes.clone()})
+    }
+    files
+}
+fn materialize(root:str,all:Vec<Prepared>) needs {std.sys.Fs} fails {FixtureError,std.sys.IoError}{
+    // Create output only after all original fixture assertions have passed in
+    // strict mode. Diagnostic mode retains known incomplete projects separately.
+    std.sys.Fs.create_dir_mode(root,448u32)?
+    let created=Set.new<str>()
+    for p in all{
+        if !valid_relative(p.folder)||!valid_relative(p.id){fail FixtureError{message:"Unsafe synthetic fixture project path"}}
+        let folder=std.path.join(root,p.folder);if created.insert(folder.clone()){std.sys.Fs.create_dir(folder)?}
+        let dir=std.path.join(folder,p.id);std.sys.Fs.create_dir(dir)?
+        for f in p.files{
+            let parts=f.path.split("/");let sub=dir.clone()
+            for i in 0u64..parts.len()-1u64{sub=std.path.join(sub,parts[i]);if created.insert(sub.clone()){std.sys.Fs.create_dir(sub)?}}
+            write_new(std.path.join(sub,parts[parts.len()-1u64]),f.bytes)?
+        }
+    }
+}
+fn read_projection(path:str)->converter.Converted needs {std.sys.Fs} fails {FixtureError,std.sys.IoError}{
+    let raw=std.sys.Fs.read_regular_bounded_nofollow(path,16u64<<20)?
+    std.json.decode<converter.Converted>(raw.to_str()?) catch{_=>fail FixtureError{message:"Invalid explicit original converter projection"}}
+}
+fn generate_one(lib:hopper.checker.Library,cat:hopper.checker.BuildCatalog,b:BuildPlan,m:ModFixture,c:Option<converter.Converted>)->Vec<FixtureFile> fails {FixtureError}{
+    let .Some(index)=cat.find(b.commit) else{fail FixtureError{message:"Missing pinned starter build ${b.commit}"}}
+    let req=project_request(m,b,c)
+    let source=projectgen.UpstreamSource{target:req.target.clone(),build:req.build.clone(),title:req.title.clone(),url:req.url.clone(),license:req.license.clone(),converted:req.converted.clone(),converted_from:req.converted_from.clone(),unconverted:req.unconverted.clone(),source_code:req.source_code.clone(),sha512:.Some(req.sha512.clone()),private:req.private}
+    let project=try{projectgen.generate_upstream_project(lib,cat,index,source,fixture_zip(m.jar)?)?}catch{
+        projectgen.Invalid{message}=>fail FixtureError{message:"${m.id}: $message"},
+        hopper.checker.ScanError{message}=>fail FixtureError{message:"${m.id}: $message"},
+        _=>fail FixtureError{message:"${m.id}: upstream-compatible generation failed"}
+    }
+    project_files(project)?
+}
+
+pub fn generate_projects(out:str,libdir:str,data_dir:str,override_converted:Option<converter.Converted>,diagnostic:bool)->MatrixReport
+    needs {std.sys.Fs} fails {FixtureError,hopper.checker.LibraryError,std.sys.IoError,std.Malformed}{
+    let existing:Option<std.sys.Stat>=try std.sys.Fs.lstat(out)
+    if existing is .Some{fail FixtureError{message:"$out already exists"}}
+    let library=hopper.checker.Library.load(libdir)?;let all=mods(library)?
+    let cats=[load_catalog(data_dir,.Horizon)?,load_catalog(data_dir,.Sunrise)?]
+    let rows:Vec<MatrixRow>=[];let prepared:Vec<Prepared>=[]
+    let c=if override_converted is .Some{override_converted.clone()}else{convert_fixture(all[1],library)}
+    for cat in cats{for b in newest_per_game(cat){for m in all{
+        let attempt=if m.java is .Some{try generate_one(library,cat,b,m,c)}else{try generate_one(library,cat,b,m,.None)}
+        if attempt is .Err{error}{
+            if !diagnostic{fail FixtureError{message:error.message.clone()}}
+            rows.push(MatrixRow{folder:b.folder.clone(),id:m.id.clone(),generated:false,assertions_ok:false,hooks:.None,reason:.Some(error.message.clone())});continue
+        }
+        let .Ok(files)=attempt else{fail FixtureError{message:"Unavailable source project"}}
+        let checked=try verify_project(m,files)
+        if checked is .Err{error}{
+            if !diagnostic{fail FixtureError{message:error.message.clone()}}
+            rows.push(MatrixRow{folder:b.folder.clone(),id:m.id.clone(),generated:true,assertions_ok:false,hooks:.None,reason:.Some(error.message.clone())})
+        }else if checked is .Ok(hooks){rows.push(MatrixRow{folder:b.folder.clone(),id:m.id.clone(),generated:true,assertions_ok:true,hooks:.Some(hooks),reason:.None})}
+        prepared.push(Prepared{folder:b.folder.clone(),id:m.id.clone(),files})
+    }}}
+    let ok=for row in rows{if !row.assertions_ok{break false}}else{true}
+    let report=MatrixReport{mode:if override_converted is .Some{"explicit_original_projection_generator_isolation"}else if diagnostic{"native_converter_diagnostic_not_complete"}else{"native_converter_original_assertions"},complete_matrix:ok,rows}
+    materialize(out,prepared)?
+    if diagnostic{write_text(std.path.join(out,"MATRIX-REPORT.json"),std.json.encode(report))?}
+    report
+}

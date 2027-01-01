@@ -1,0 +1,401 @@
+namespace converter
+
+// Narrow structural flow rules. Anything not proved finite/scoped and fully translated
+// remains Java. Expressions and arithmetic remain in the existing typed helpers.
+priv struct CountedFlow {name:str,from:IntegerValue,to:IntegerValue,op:str,rust:str,iterations:u64}
+priv struct LoopProof {name:str,op:str,bound:i64,increment:bool,update:u64,iterations:Option<u64>=.None}
+priv struct SwitchArm {labels:Vec<str>,default_arm:bool=false,body:Range,break_at:Option<u64>=.None,arrow:bool=false}
+priv fn flow_body_range(ts:Vec<Token>,a:u64,b:u64)->Range{
+    if a<b&&t(ts,a)=="{"&&ts[a].pair==b-1{Range{a:a+1,b:b-1}}else{Range{a,b}}
+}
+priv fn flow_steps(ts:Vec<Token>,r:Range)->Option<(str,bool)>{
+    if r.b!=r.a+2{return .None}
+    let first=t(ts,r.a);let second=t(ts,r.a+1)
+    if (first=="++"||first=="--")&&ident(second){return .Some((second,first=="++"))}
+    if (second=="++"||second=="--")&&ident(first){return .Some((first,second=="++"))}
+    .None
+}
+priv fn flow_parts(ts:Vec<Token>,a:u64,b:u64,separator:str)->Vec<Range>{
+    let result:Vec<Range>=[];let start=a;let i=a
+    while i<b{
+        if t(ts,i)=="("||t(ts,i)=="{"||t(ts,i)=="["{i=ts[i].pair+1;continue}
+        if t(ts,i)==separator{result.push(Range{a:start,b:i});start=i+1}
+        i+=1
+    }
+    result.push(Range{a:start,b})
+    result
+}
+priv fn flow_bound_value(ts:Vec<Token>,r:Range,ctx:Context,before:u64,body:Range)->Option<IntegerValue>{
+    if decimal_integer(ts,r) is .Some(value){if value.kind=="int"{return .Some(value)};return .None}
+    if r.b!=r.a+1{return .None}
+    let name=t(ts,r.a)
+    let rust=ctx.ints.get_cloned(name)?
+    if flow_name_changed(ts,body.a,body.b,name){return .None}
+    let initial=flow_local_initial(ts,before,name)?
+    .Some(IntegerValue{value:initial,kind:"int",text:rust})
+}
+priv fn flow_bound(ts:Vec<Token>,r:Range,name:str,ctx:Context,before:u64,body:Range)->Option<(str,IntegerValue)>{
+    if r.b<=r.a+2||t(ts,r.a)!=name{return .None}
+    let first=t(ts,r.a+1)
+    if first!="<"&&first!=">"{return .None}
+    let inclusive=t(ts,r.a+2)=="="
+    let start=if inclusive{r.a+3}else{r.a+2}
+    let n=flow_bound_value(ts,Range{a:start,b:r.b},ctx,before,body)?
+    .Some((if inclusive{"$first="}else{first},n))
+}
+priv fn loop_iterations(from:i64,to:i64,op:str)->Option<u64>{
+    let up=op=="<"||op=="<="
+    let inclusive=op=="<="||op==">="
+    if (up&&inclusive&&to==2147483647i64)||(!up&&inclusive&&to==-2147483648i64){return .None}
+    let distance=if up{to-from}else{from-to}
+    let count=distance+(if inclusive{1i64}else{0i64})
+    let n=if count>0{count.to_u64()}else{0u64}
+    .Some(n)
+}
+priv fn flow_name_free(ctx:Context,name:str,rust:str)->bool{
+    if ctx.local_blocked.contains(name){return false}
+    if ctx.client==name||ctx.draw==name||ctx.event==name||ctx.callback==name||ctx.overlay==name||ctx.message==name||role_player(ctx,name)||role_level(ctx,name){return false}
+    if ctx.ints.get_cloned(name) is .Some(_)||ctx.bools.get_cloned(name) is .Some(_){return false}
+    for k in ctx.ints.keys_cloned(){if ctx.ints.get_cloned(k)==.Some(rust.clone()){return false}}
+    for k in ctx.bools.keys_cloned(){if ctx.bools.get_cloned(k)==.Some(rust.clone()){return false}}
+    for f in ctx.collections{if f.java==name||f.rust==rust{return false}}
+    for f in ctx.shape.state_fields{if f.java==name{return false}}
+    true
+}
+priv fn flow_other_write(ts:Vec<Token>,i:u64)->bool{
+    let next=t(ts,i+1);let second=t(ts,i+2)
+    next=="="||((next=="+"||next=="-"||next=="*"||next=="/"||next=="%"||next=="&"||next=="|"||next=="^")&&second=="=")||((next=="<"||next==">")&&second==next&&(t(ts,i+3)=="="||t(ts,i+3)==next&&t(ts,i+4)=="="))
+}
+priv fn flow_name_changed(ts:Vec<Token>,a:u64,b:u64,name:str)->bool{
+    if name_changed(ts,a,b,name){return true}
+    for i in a..b{if t(ts,i)==name&&flow_other_write(ts,i){return true}}
+    false
+}
+priv fn flow_local_initial(ts:Vec<Token>,before:u64,name:str)->Option<i64>{
+    let begin=if before>4096{before-4096}else{0u64}
+    let found:Option<i64>=.None
+    for i in begin..before{
+        if t(ts,i)!="int"||t(ts,i+1)!=name||t(ts,i+2)!="="{continue}
+        let end=i+3
+        while end<before&&end<=i+5&&t(ts,end)!=";"{end+=1}
+        if t(ts,end)!=";"{return .None}
+        let n=decimal_integer(ts,Range{a:i+3,b:end})?
+        if n.kind!="int"||found is .Some(_)||flow_name_changed(ts,end+1,before,name){return .None}
+        found=.Some(n.value)
+    }
+    found
+}
+// Java int increment wraps but plain emitted Rust += does not in all profiles.
+// Prove a worst-case bound for other outer locals changed within our new constructs.
+// Unknown mutation, nested loop amplification or uncertain initial value fails closed.
+priv fn flow_safe_updates(ts:Vec<Token>,before:u64,r:Range,ctx:Context,iterations:Option<u64>,counter:str)->bool{
+    let nested=false
+    for i in r.a..r.b{if t(ts,i)=="for"||t(ts,i)=="while"||t(ts,i)=="do"{nested=true}}
+    for name in ctx.ints.keys_cloned(){
+        if name==counter{continue}
+        let changes:u64=0;let other_write=false;let arithmetic_write=false
+        for i in r.a..r.b{
+            if t(ts,i)!=name{continue}
+            if flow_other_write(ts,i){other_write=true}
+            if t(ts,i+2u64)=="="&&ct_in(["+","-","*","/"],t(ts,i+1u64)){arithmetic_write=true}
+            if t(ts,i+1)=="++"||t(ts,i+1)=="--"||(i>0&&(t(ts,i-1)=="++"||t(ts,i-1)=="--")){changes+=1}
+        }
+        if changes==0{if arithmetic_write{return false};continue}
+        if nested||other_write{return false}
+        let n=match iterations{.Some(v)=>v,.None=>return false}
+        let initial=match flow_local_initial(ts,before,name){.Some(v)=>v,.None=>return false}
+        if n>1000000||changes>4096{return false}
+        let worst=n.to_i64()*changes.to_i64()
+        if initial-worst < -2147483648i64||initial+worst >2147483647i64{return false}
+    }
+    true
+}
+priv fn flow_counted(ts:Vec<Token>,a:u64,close:u64,body:Range,ctx:Context)->Option<CountedFlow>{
+    let header=flow_parts(ts,a,close,";")
+    if header.len()!=3{return .None}
+    let init=header[0]
+    if init.b<=init.a+3||t(ts,init.a)!="int"||!ident(t(ts,init.a+1))||t(ts,init.a+2)!="="{return .None}
+    let name=t(ts,init.a+1);let rust=variable(name)
+    if !flow_name_free(ctx,name,rust){return .None}
+    let before=if a>=2{a-2}else{a}
+    let from=flow_bound_value(ts,Range{a:init.a+3,b:init.b},ctx,before,body)?
+    if from.kind!="int"{return .None}
+    let (op,to)=flow_bound(ts,header[1],name,ctx,before,body)?
+    let (step,up)=flow_steps(ts,header[2])?
+    if step!=name||up!=(op=="<"||op=="<="){return .None}
+    if flow_name_changed(ts,body.a,body.b,name){return .None}
+    let iterations=loop_iterations(from.value,to.value,op)?
+    if iterations>1000000{return .None}
+    .Some(CountedFlow{name,from,to,op,rust,iterations})
+}
+priv fn loop_scope(ctx:Context,name:str,rust:str)->Context{
+    let out=ctx.clone()
+    out.loop_depth+=1
+    if name!=""{out.ints.insert(name.clone(),rust.clone())}
+    out
+}
+priv fn flow_for(s:str,ts:Vec<Token>,a:u64,b:u64,ctx:Context,depth:u64,tail:bool)->Option<Output>{
+    if depth>32||t(ts,a)!="for"||t(ts,a+1)!="("{return .None}
+    let close=ts[a+1].pair
+    if close+1>=b{return .None}
+    let r=flow_body_range(ts,close+1,b)
+    if flow_counted(ts,a+2,close,r,ctx) is .Some(f){
+        let scope=loop_scope(ctx,f.name,f.rust)
+        if !flow_safe_updates(ts,a,r,ctx,.Some(f.iterations),""){
+            scope=flow_wrap_scope(ts,r,scope)?
+        }
+        let inside=statement(s,ts,close+1,b,scope,depth+1,tail)
+        if inside.seen!=inside.done||inside.unsafe_flow{return .None}
+        let from=f.from.text;let to=f.to.text
+        let range=match f.op{"<"=>"$from..$to","<="=>"$from..=$to",">="=>"($to..=$from).rev()",_=>"($to + 1..=$from).rev()"}
+        let out=Output{lines:["for ${f.rust} in $range {"],seen:2,done:2}
+        append_lines(mut out,inside,"    ");out.lines.push("}")
+        return .Some(out)
+    }
+    if flow_mutating_for(s,ts,a,b,close,r,ctx,depth,tail) is .Some(proved){return .Some(proved)}
+    owned_live_collection_for(s,ts,a,b,ctx,depth,tail)
+}
+priv fn flow_while_proof(ts:Vec<Token>,a:u64,close:u64,start:u64,end:u64,ctx:Context,before:u64)->Option<LoopProof>{
+    let name=t(ts,a)
+    if !ctx.mutable_ints.contains(name)||ctx.ints.get_cloned(name) is .None{return .None}
+    let r=flow_body_range(ts,start,end)
+    let (op,to)=flow_bound(ts,Range{a,b:close},name,ctx,before,r)?
+    let i=r.a;let update=0u64
+    while i<r.b{
+        let e=stmt_end(ts,i,r.b,0)
+        if e<=i{return .None}
+        if e==r.b{update=i;break}
+        i=e
+    }
+    if update==0||t(ts,r.b-1)!=";"{return .None}
+    let (step,up)=flow_steps(ts,Range{a:update,b:r.b-1})?
+    if step!=name||up!=(op=="<"||op=="<="){return .None}
+    if flow_name_changed(ts,r.a,update,name){return .None}
+    for j in r.a..r.b{if t(ts,j)=="continue"{return .None}}
+    if (op=="<="&&to.value==2147483647i64)||(op==">="&&to.value==-2147483648i64){return .None}
+    let initial=flow_local_initial(ts,before,name)
+    let iterations:Option<u64>=if initial is .Some(v){loop_iterations(v,to.value,op)}else{.None}
+    .Some(LoopProof{name,op,bound:to.value,increment:up,update,iterations})
+}
+priv fn flow_terminal_exit(ts:Vec<Token>,r:Range)->bool{
+    let at=r.a;let terminal=0u64
+    while at<r.b{
+        let end=stmt_end(ts,at,r.b,0)
+        if end<=at{return false}
+        if end==r.b{terminal=at;break}
+        at=end
+    }
+    if terminal==0{return false}
+    for j in r.a..terminal{if t(ts,j)=="continue"{return false}}
+    t(ts,terminal)=="return"||t(ts,terminal)=="break"&&r.b==terminal+2&&t(ts,terminal+1)==";"
+}
+priv fn flow_click_condition(c:str,ctx:Context)->bool{
+    for key in ctx.keys.keys_cloned(){let id=ctx.keys.get_cloned(key)??"";if c=="host.consume_click(ID, \"$id\")"{return true}}
+    false
+}
+priv fn flow_while(s:str,ts:Vec<Token>,a:u64,b:u64,ctx:Context,depth:u64,tail:bool)->Option<Output>{
+    if depth>32||t(ts,a)!="while"||t(ts,a+1)!="("{return .None}
+    let close=ts[a+1].pair
+    if close+1>=b{return .None}
+    let c=cond(ts,a+2,close,ctx)?
+    let r=flow_body_range(ts,close+1,b)
+    let click=flow_click_condition(c,ctx)
+    let unconditional=c=="true"&&flow_terminal_exit(ts,r)
+    let proved=flow_while_proof(ts,a+2,close,close+1,b,ctx,a)
+    if !click&&!unconditional&&proved is .None{
+        return flow_mutating_condition(s,ts,a,b,Range{a:a+2u64,b:close},r,close+1u64,b,ctx,depth,tail,false)
+    }
+    let scope=loop_scope(ctx,"","")
+    if unconditional&&!flow_safe_updates(ts,a,r,ctx,.Some(1u64),""){scope=flow_wrap_scope(ts,r,scope)?}
+    if proved is .Some(proof){
+        if proof.iterations is .Some(count)&&count>1000000u64{return .None}
+        if !flow_safe_updates(ts,a,r,ctx,proof.iterations,proof.name){
+            let count=proof.iterations?
+            if count>1000000u64{return .None}
+            scope=flow_wrap_scope(ts,r,scope)?
+        }
+    }
+    let inside=statement(s,ts,close+1,b,scope,depth+1,tail)
+    if inside.unsafe_flow{return .None}
+    if inside.done<inside.seen{
+        if !click||compact(ts,a+2,close).contains("&&"){return .None}
+        // Preserve existing key-click partial rule, but no unverified break/continue.
+        for i in r.a..r.b{if t(ts,i)=="break"||t(ts,i)=="continue"{return .None}}
+    }
+    let out=Output{lines:[if unconditional{"loop {"}else{"while $c {"}],seen:1,done:1}
+    append_lines(mut out,inside,"    ");out.lines.push("}")
+    .Some(out)
+}
+priv fn flow_do(s:str,ts:Vec<Token>,a:u64,b:u64,ctx:Context,depth:u64,tail:bool)->Option<Output>{
+    if depth>32||t(ts,a)!="do"{return .None}
+    let end=stmt_end(ts,a+1,b,0)
+    if end>=b||t(ts,end)!="while"||t(ts,end+1)!="("||ts[end+1].pair!=b-2||t(ts,b-1)!=";"{return .None}
+    let close=b-2
+    let c=cond(ts,end+2,close,ctx)?
+    let r=flow_body_range(ts,a+1,end)
+    for j in r.a..r.b{if t(ts,j)=="continue"{return .None}}
+    let scope=loop_scope(ctx,"","")
+    if c=="false"{
+        if !flow_safe_updates(ts,a,r,ctx,.Some(1u64),""){scope=flow_wrap_scope(ts,r,scope)?}
+    }else{
+        let proof=flow_while_proof(ts,end+2,close,a+1,end,ctx,a)
+        let dynamic=if proof is .Some(p){
+            let initial=flow_local_initial(ts,a,p.name)?
+            (p.increment&&initial==2147483647i64)||(!p.increment&&initial==-2147483648i64)
+        }else{true}
+        if dynamic{return flow_mutating_condition(s,ts,a,b,Range{a:end+2u64,b:close},r,a+1u64,end,ctx,depth,tail,true)}
+        let p=proof?
+        let count=p.iterations?
+        let iterations=if count==0{1u64}else{count}
+        if iterations>1000000u64{return .None}
+        if !flow_safe_updates(ts,a,r,ctx,.Some(iterations),p.name){
+            if iterations>1000000u64{return .None}
+            scope=flow_wrap_scope(ts,r,scope)?
+        }
+    }
+    let inside=statement(s,ts,a+1,end,scope,depth+1,tail)
+    if inside.seen!=inside.done||inside.unsafe_flow{return .None}
+    let out=Output{lines:["loop {"],seen:1,done:1}
+    append_lines(mut out,inside,"    ")
+    if flow_terminal_exit(ts,r){out.lines.push("}");return .Some(out)}
+    let condition_code=if c=="true"||c=="false"{"!$c"}else{"!($c)"}
+    out.lines.push("    if $condition_code {");out.lines.push("        break;");out.lines.push("    }");out.lines.push("}")
+    .Some(out)
+}
+// Small integer switch statements. No fallthrough except stacked empty labels;
+// an unlabeled terminal break is removed from a colon arm (counted as converted).
+priv fn flow_switch_arms(ts:Vec<Token>,a:u64,b:u64)->Option<Vec<SwitchArm>>{
+    let result:Vec<SwitchArm>=[];let i=a;let labels:Vec<str>=[];let default_arm=false
+    let all_labels:Vec<str>=[];let had_default=false
+    let mode=""
+    while i<b{
+        if t(ts,i)!="case"&&t(ts,i)!="default"{return .None}
+        let d=t(ts,i)=="default";let marker=i+1
+        while marker<b&&t(ts,marker)!=":"&&t(ts,marker)!="->"{marker+=1}
+        if marker==b{return .None}
+        let arrow=t(ts,marker)=="->"
+        if mode!=""&&mode!=t(ts,marker){return .None};mode=t(ts,marker)
+        if d{
+            if marker!=i+1||had_default{return .None}
+            had_default=true;default_arm=true
+        }else{
+            for label in flow_parts(ts,i+1,marker,","){
+                let n=decimal_integer(ts,label)?
+                if n.kind!="int"||all_labels.contains(n.text)||all_labels.len()>=64{return .None}
+                all_labels.push(n.text.clone());labels.push(n.text.clone())
+            }
+        }
+        let start=marker+1;let end=start
+        if arrow{
+            if start>=b{return .None}
+            end=stmt_end(ts,start,b,0)
+            if end<=start{return .None}
+            if end<b&&t(ts,end)!="case"&&t(ts,end)!="default"{return .None}
+        }else{
+            while end<b&&t(ts,end)!="case"&&t(ts,end)!="default"{
+                let next=stmt_end(ts,end,b,0)
+                if next<=end{return .None};end=next
+            }
+            if start==end&&end<b{i=end;continue}
+        }
+        if labels.len()==0&&!default_arm{return .None}
+        let r=flow_body_range(ts,start,end)
+        let last=r.a;let j=r.a
+        while j<r.b{let after=stmt_end(ts,j,r.b,0);if after<=j{return .None};last=j;j=after}
+        let terminal_break=!arrow&&last<r.b&&t(ts,last)=="break"&&r.b==last+2&&t(ts,last+1)==";"
+        let terminal_return=last<r.b&&t(ts,last)=="return"
+        if !arrow&&end<b&&!terminal_break&&!terminal_return{return .None}
+        let body_end=if terminal_break{last}else{r.b}
+        for k in r.a..body_end{if t(ts,k)=="break"||t(ts,k)=="continue"||t(ts,k)=="yield"||t(ts,k)=="case"||t(ts,k)=="default"{return .None}}
+        if labels.len()>0&&default_arm{return .None}
+        result.push(SwitchArm{labels:labels.clone(),default_arm,body:Range{a:r.a,b:body_end},break_at:if terminal_break{.Some(last)}else{.None},arrow})
+        labels=[];default_arm=false;i=end
+    }
+    if result.len()==0{return .None}
+    .Some(result)
+}
+priv fn flow_switch(s:str,ts:Vec<Token>,a:u64,b:u64,ctx:Context,depth:u64,tail:bool)->Option<Output>{
+    if depth>32||t(ts,a)!="switch"||t(ts,a+1)!="("{return .None}
+    let close=ts[a+1].pair
+    if t(ts,close+1)!="{"||ts[close+1].pair!=b-1{return .None}
+    let subject=state_num(ts,Range{a:a+2,b:close},ctx)?
+    if subject.kind!="int"{return .None}
+    let arms=flow_switch_arms(ts,close+2,b-1)?
+    let out=Output{lines:["match ${subject.text} {"]}
+    let fallback:Vec<str>=[]
+    for arm in arms{
+        if !flow_safe_updates(ts,a,arm.body,ctx,.Some(1u64),""){return .None}
+        let scope=ctx.clone();scope.loop_depth=0
+        let code=body(s,ts,arm.body.a,arm.body.b,scope,depth+1,tail)
+        if code.seen!=code.done||code.unsafe_flow{return .None}
+        out.seen+=code.seen;out.done+=code.done
+        if arm.break_at is .Some(_){out.seen+=1;out.done+=1}
+        if arm.default_arm{
+            for line in code.lines{fallback.push("        $line")}
+        }else{
+            out.lines.push("    ${std.text.join(arm.labels," | ")} => {")
+            for line in code.lines{out.lines.push("        $line")}
+            out.lines.push("    }")
+        }
+    }
+    if fallback.len()==0{out.lines.push("    _ => {}")}
+    else{out.lines.push("    _ => {");for line in fallback{out.lines.push(line.clone())};out.lines.push("    }")}
+    out.lines.push("}")
+    if out.seen==0{out.seen=1;out.done=1}
+    .Some(out)
+}
+priv fn flow_scope_locals(ts:Vec<Token>,a:u64,b:u64,ctx:Context)->Context{
+    let out=ctx.clone();let i=a
+    while i<b{
+        let end=stmt_end(ts,i,b,0)
+        if end<=i{break}
+        if (t(ts,i)=="int"||t(ts,i)=="boolean")&&ident(t(ts,i+1)){
+            let name=t(ts,i+1);let rust=variable(name)
+            if flow_name_free(out,name,rust)&&end==i+5&&t(ts,i+2)=="="&&t(ts,i+4)==";"{
+                let safe=true
+                for j in a..b{
+                    if j==i+1||t(ts,j)!=name{continue}
+                    if j<i+1||ident(t(ts,j-1))&&t(ts,j-1)!="return"{safe=false;break}
+                }
+                if safe&&t(ts,i)=="int"&&numeric(ts,Range{a:i+3,b:i+4}) is .Some(_){
+                    let initial=decimal_integer(ts,Range{a:i+3,b:i+4})
+                    let changes:u64=0;let nested=false;let other_write=false
+                    for j in end..b{
+                        if t(ts,j)=="for"||t(ts,j)=="while"||t(ts,j)=="do"{nested=true}
+                        if t(ts,j)==name&&flow_other_write(ts,j){other_write=true}
+                        if t(ts,j)==name&&(t(ts,j+1)=="++"||t(ts,j+1)=="--"||(j>0&&(t(ts,j-1)=="++"||t(ts,j-1)=="--"))){changes+=1}
+                    }
+                    let wrap=false
+                    if changes>0{
+                        if nested||other_write||changes>4096{safe=false}
+                        if initial is .Some(v){wrap=v.value-changes.to_i64() < -2147483648i64||v.value+changes.to_i64()>2147483647i64}else{safe=false}
+                    }
+                    if safe{
+                        let candidate=out.clone()
+                        candidate.ints.insert(name.clone(),rust)
+                        if flow_name_changed(ts,end,b,name){candidate.mutable_ints.push(name.clone())}
+                        if wrap{
+                            if flow_wrap_names(ts,Range{a:end,b},candidate,[name.clone()]) is .Some(scoped){out=scoped}
+                        }else{out=candidate}
+                    }
+                }else if safe&&t(ts,i)=="boolean"&&(t(ts,i+3)=="true"||t(ts,i+3)=="false")&&!flow_name_changed(ts,end,b,name){
+                    out.bools.insert(name.clone(),rust)
+                }
+            }
+        }
+        i=end
+    }
+    out
+}
+
+priv fn flow_scope_lost(outer:Context,active:Context,out:Output)->bool{
+    for name in active.ints.keys_cloned(){
+        if outer.ints.get_cloned(name) is .Some(_){continue}
+        for line in out.lines{if line.trim().starts_with("// TODO")&&line.contains(name){return true}}
+    }
+    for name in active.bools.keys_cloned(){
+        if outer.bools.get_cloned(name) is .Some(_){continue}
+        for line in out.lines{if line.trim().starts_with("// TODO")&&line.contains(name){return true}}
+    }
+    false
+}

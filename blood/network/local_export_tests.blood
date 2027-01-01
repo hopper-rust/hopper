@@ -1,0 +1,65 @@
+namespace hopper.network
+
+fn local_test_hash(data:[u8])->str {std.enc.hex_str(std.crypto.sha512(data))}
+fn local_test_capture(hash:str)->str {
+    "{\"schema\":1,\"modrinth_url\":\"https://modrinth.com/mod/demo\",\"project\":{\"id\":\"Project1\",\"project_type\":\"mod\",\"slug\":\"demo\",\"title\":\"Demo\",\"license\":{\"id\":\"MIT\"},\"source_url\":\"https://github.com/demo/repo\",\"loaders\":[\"fabric\"],\"game_versions\":[\"26.4.1\"]},\"version\":{\"id\":\"Release1\",\"project_id\":\"Project1\",\"version_number\":\"1.0.0\",\"loaders\":[\"fabric\"],\"game_versions\":[\"26.4.1\"],\"files\":[{\"primary\":true,\"filename\":\"demo.jar\",\"url\":\"https://cdn.modrinth.com/data/demo.jar\",\"size\":3,\"hashes\":{\"sha512\":\"$hash\"}}]},\"source\":{\"repo\":\"https://github.com/demo/repo\",\"ref\":{\"name\":\"v1.0.0\",\"tag\":true},\"license\":\"MIT\"}}"
+}
+test "trusted-local SHA-512 independently binds input bytes and case" {
+    let good=local_test_hash(b"abc")
+    trusted_hash(b"abc",good,"JAR",3u64)?
+    assert (try trusted_hash(b"abd",good,"JAR",3u64)) is .Err
+    assert (try trusted_hash(b"abc",good.ascii_upper_str(),"JAR",3u64)) is .Err
+    assert (try trusted_hash(b"abc",good,"JAR",2u64)) is .Err
+    assert (try trusted_hash(b"","", "JAR",3u64)) is .Err
+}
+test "trusted-local capture strict canonical URLs IDs refs licenses and nested uniqueness" {
+    let hash=local_test_hash(b"abc")
+    let source=local_test_hash(b"source")
+    let raw=local_test_capture(hash)
+    let good=local_capture(raw,hash,source,local_test_hash(raw),"26.4.1",3u64)?
+    assert good.ready.project.slug=="demo"&&good.ready.version.sha512==.Some(hash.clone())&&good.origin.source_sha512==source
+    assert good.ref_value==hopper.modrinth.Ref{name:"v1.0.0",tag:true}&&good.fabric&&!good.neoforge
+    for corrupt in [
+        raw.replace("\"schema\":1","\"schema\":2"),
+        raw.replace("\"schema\":1","\"schema\":1,\"schema\":1"),
+        raw.replace("\"id\":\"MIT\"","\"id\":\"MIT\",\"id\":\"MIT\""),
+        raw.replace("\"project_id\":\"Project1\"","\"project_id\":\"Other\""),
+        raw.replace("https://modrinth.com/mod/demo","https://modrinth.com/mod/other"),
+        raw.replace("\"source_url\":\"https://github.com/demo/repo\"","\"source_url\":\"https://github.com/demo/else\""),
+        raw.replace("https://github.com/demo/repo","https://github.com/demo/repo/tree/main"),
+        raw.replace("v1.0.0","../main"),
+        raw.replace("\"tag\":true","\"tag\":\"true\""),
+        raw.replace("\"license\":\"MIT\"","\"license\":\"All-Rights-Reserved\""),
+        raw.replace("\"id\":\"MIT\"","\"id\":\"CC0-1.0\""),
+        raw.replace("\"size\":3","\"size\":4"),
+        raw.replace("https://cdn.modrinth.com/data/demo.jar","https://evil.example/demo.jar"),
+        raw.replace("26.4.1","26.3"),
+    ] {
+        assert (try local_capture(corrupt,hash,source,local_test_hash(corrupt),"26.4.1",3u64)) is .Err
+    }
+    assert (try local_capture(raw,hash,source,source,"26.4.1",3u64)) is .Err
+}
+test "trusted-local strict license requires complete MIT grant and author notice" {
+    let notice="MIT License\n\nCopyright (c) 2026 Test author\n\n$MIT_GRANT\n"
+    assert local_canonical_mit(notice)
+    assert local_canonical_mit(notice.replace("\n","\r\n"))
+    assert !local_canonical_mit("MIT")
+    assert !local_canonical_mit("MIT License\n$MIT_GRANT")
+    assert !local_canonical_mit("$notice Additional restriction")
+    assert !local_canonical_mit(notice.replace("without restriction","only privately"))
+}
+test "trusted-local archive inventory rejects aliases collisions and multiple source roots" {
+    let z=zip.Archive.new()
+    z.put("repo/LICENSE","MIT",.Stored)?
+    z.put("repo/src/Main.java","class Main{}",.Stored)?
+    local_inventory(z.to_bytes(),true)?
+    let x=z.clone();x.put("other/Main.java","class Other{}",.Stored)?
+    assert (try local_inventory(x.to_bytes(),true)) is .Err
+    let c=z.clone();c.put("repo/src/main.java","class Main{}",.Stored)?
+    assert (try local_inventory(c.to_bytes(),true)) is .Err
+    let d=z.clone();d.put("repo/src","file",.Stored)?
+    assert (try local_inventory(d.to_bytes(),true)) is .Err
+    // A source root may not be a regular file outside the single repository directory.
+    let o=z.clone();o.put("README.txt","not in root",.Stored)?
+    assert (try local_inventory(o.to_bytes(),true)) is .Err
+}

@@ -1,0 +1,88 @@
+namespace converter
+
+priv fn state_test(members:str,code:str)->Converted{
+    let src="package demo;\nimport java.util.List;\nimport java.util.ArrayList;\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nclass Main {static final KeyMapping KEY = new KeyMapping(\"key.a.go\", GLFW.GLFW_KEY_N, \"a\");\n$members\nvoid init(){ClientTickEvents.END_CLIENT_TICK.register(client -> {\n$code\n});}}"
+    convert([JavaFile{path:"Main.java",text:src}])
+}
+priv fn tick_lines(c:Converted)->Vec<str>{
+    let blocks=c.hooks.get_cloned("client_tick_post")??[]
+    if blocks.len()!=1{return []}
+    blocks[0].lines.clone()
+}
+test "closed state boolean and counter have exact atomics" {
+    let c=state_test("private static boolean enabled = true; static int ticks;","while (KEY.consumeClick()) { enabled = !enabled; } if (enabled) { ticks++; } if (ticks % 20 == 0) { ticks = 0; }")
+    let lines=tick_lines(c)
+    assert lines.contains("    ENABLED.store(!ENABLED.load(Relaxed), Relaxed);")
+    assert lines.contains("    TICKS.fetch_add(1, Relaxed);")
+    assert lines.contains("if TICKS.load(Relaxed) % 20 == 0 {")
+    assert c.variables.len()==2
+    assert c.variables[0].1=="/// `Main.enabled` in the original.\nstatic ENABLED: AtomicBool = AtomicBool::new(true);"
+    assert c.variables[1].1.contains("AtomicI32::new(0)")
+    assert !c.complete
+}
+test "mixed widths explicitly widen Java int to long" {
+    let c=state_test("static int ticks; private static long last;","ticks++; last = ticks; if (last > ticks) ticks = 0;")
+    let lines=tick_lines(c)
+    assert lines.contains("LAST.store((TICKS.load(Relaxed)) as i64, Relaxed);")
+    assert lines.contains("if LAST.load(Relaxed) > (TICKS.load(Relaxed) as i64) {")
+    assert c.variables.len()==2
+}
+test "constant expression wrap and inline literals" {
+    let c=state_test("static final int WRAP = 100000 * 100000; static int got;","got = WRAP;")
+    assert tick_lines(c)==["GOT.store(1410065408, Relaxed);"]
+    assert c.variables.len()==1
+    let d=state_test("static final String NAME = \"a\"; static final int LIMIT = 20 * 60;","client.player.sendSystemMessage(Component.literal(NAME + LIMIT));")
+    assert d.variables.len()==0 && d.converted==1
+}
+test "state ownership and transaction reject unsafe cases" {
+    for members in [
+      "static int n; static void reset(){n=0;}",
+      "static int n = load();",
+      "static int n; Object type = Main.class;",
+      "int n;",
+      "public static int n;"
+    ]{
+       let c=state_test(members,"n++;")
+       assert c.variables.len()==0 && c.converted==0
+    }
+    let unknown=state_test("static int n;","n++; other.run(() -> {n=5;});")
+    assert unknown.variables.len()==0 && unknown.converted==0
+}
+test "primitive local loops only execute when strictly monotone" {
+    let c=state_test("","int n = 2; while (n > 0) { n--; }")
+    assert tick_lines(c)==["let mut n = 2;","while n > 0 {","    n -= 1;","}"]
+    let d=state_test("","int n = 0; while (n < 5) { n++; }")
+    assert tick_lines(d)==["let mut n = 0;","while n < 5 {","    n += 1;","}"]
+    let unknown=state_test("","int n = 2; while (n > 0) { n = unknown(); }")
+    assert unknown.converted==0
+}
+test "local arrays and standard java list mutation use explicit Rust ownership" {
+    let c=state_test("","int[] items = new int[5]; List<String> all = new ArrayList<>(); items[0] = 1; all.add(\"a\");")
+    assert tick_lines(c)==["let mut items = vec![0; 5];","let mut all: Vec<String> = Vec::new();","items[0] = 1;","all.push(\"a\".to_string());"]
+    assert c.converted==4
+}
+test "inbounds array access and list observations" {
+    let c=state_test("","int[] items = new int[3]; items[1] = 1; if (items[1] > 0) return;")
+    assert c.converted==4 && tick_lines(c).contains("if items[1] > 0 {")
+    let d=state_test("","List<String> all = new ArrayList<>(); all.add(\"a\"); if (!all.isEmpty()) return;")
+    assert d.converted==4 && tick_lines(d).contains("if !all.is_empty() {")
+}
+test "collections with aliases, dynamic indices and unknown construction stay inert" {
+    for code in [
+        "int[] items = new int[3]; consume(items); items[1] = 1;",
+        "int n = 1; int[] items = new int[3]; items[n] = 1;",
+        "int[] items = new int[3]; items[4] = 1;",
+        "List<String> all = new ArrayList<>(); consume(all); all.add(\"a\");",
+        "List<String> all = new ArrayList<>(); other.run(() -> all.add(\"a\"));",
+        "List<String> all = new LinkedList<>(); all.add(\"a\");"
+    ]{
+        let c=state_test("",code)
+        for line in tick_lines(c){assert !line.starts_with("let mut items")&&!line.starts_with("let mut all")&&!line.starts_with("items[")&&!line.starts_with("all.push")}
+    }
+}
+
+test "non-ASCII state names are never admitted" {
+    assert constant_name("é")==""
+    let c=state_test("static int é;","é++;")
+    assert c.variables.len()==0 && c.converted==0
+}

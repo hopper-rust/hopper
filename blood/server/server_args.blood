@@ -1,0 +1,85 @@
+namespace hopper.server
+
+// Real typed argument parser for the original server front door. Unlike the
+// earlier monolithic startup parser, no filesystem or transport effect occurs
+// until all option values and exclusion rules have been validated.
+struct ServerArgs {
+    root:str,port:u64,listen_addr:u32,listen_host:str,cache_root:Option<str>,library_path:Option<str>,web_dir:Option<str>,
+    embedded_site:bool,live:bool,trusted_proxy:bool,browser_mode:BrowserMode,original_pages:bool,fixture_path:Option<str>
+}
+struct ServerArgError {message:str}
+fn arg_error(message:str)->ServerArgError{ServerArgError{message:message.clone()}}
+// IPv4 host order as required by the pinned HTTP BoundServer. The
+// original Rust SocketAddr accepts the complete IPv4 loopback subnet.
+fn parse_loopback_listen(value:str)->(u32,str,u64) fails {ServerArgError}{
+    let parts=value.split(":")
+    if parts.len()!=2u64{fail arg_error("Only IPv4 loopback listeners are permitted")}
+    let host=parts[0];let octets=host.split(".")
+    if octets.len()!=4u64||octets[0]!="127"{fail arg_error("Only IPv4 loopback listeners are permitted")}
+    let addr:u32=0u32
+    for part in octets{
+        if part==""||part.len()>3u64||part.len()>1u64&&part.starts_with("0"){fail arg_error("Invalid loopback address")}
+        for i in 0u64..part.len(){let b=part.byte(i);if b<48u8||b>57u8{fail arg_error("Invalid loopback address")}}
+        let n=std.num.parse_u64(part)??256u64
+        if n>255u64{fail arg_error("Invalid loopback address")}
+        addr=(addr<<8u32)|n.to_u32()
+    }
+    if parts[1]==""{fail arg_error("Invalid listen port")}
+    for i in 0u64..parts[1].len(){let b=parts[1].byte(i);if b<48u8||b>57u8{fail arg_error("Invalid listen port")}}
+    let p=std.num.parse_u64(parts[1])??65536u64
+    if p>65535u64{fail arg_error("Invalid listen port")}
+    (addr,host.clone(),p)
+}
+fn parse_server_args(args:[str])->ServerArgs fails {ServerArgError}{
+    let positional=args.len()>0u64&&!args[0].starts_with("--")
+    let root=if positional{args[0].clone()}else{"."}
+    let port=8080u64
+    let listen_addr=http.LOOPBACK;let listen_host="127.0.0.1"
+    let i=if positional{1u64}else{0u64}
+    if positional&&args.len()>1u64&&!args[1].starts_with("--"){
+        port=std.num.parse_u64(args[1])??65536u64;i=2u64
+        if port==0u64||port>65535u64{fail arg_error("Port must be between 1 and 65535")}
+    }
+    // Deliberate safe divergence from the original's relative cache default.
+    let cache_root:Option<str>=.None
+    let library_path:Option<str>=.None
+    let web_dir:Option<str>=.None
+    let embedded_site=false
+    let live=false
+    let trusted_proxy=false
+    let original_pages=false
+    let browser_mode=BrowserMode.Stock
+    let fixture_path:Option<str>=.None
+    while i<args.len(){
+        let arg=args[i]
+        if arg=="--embedded-site"{embedded_site=true;i+=1u64;continue}
+        if arg=="--live-modrinth"{live=true;i+=1u64;continue}
+        if arg=="--trusted-cloudflare-proxy"{trusted_proxy=true;i+=1u64;continue}
+        if arg=="--no-cache"{cache_root=.None;i+=1u64;continue}
+        if arg=="--original-pages"{original_pages=true;i+=1u64;continue}
+        if i+1u64>=args.len(){fail arg_error("Missing option value")}
+        let value=args[i+1u64]
+        match arg{
+            "--listen"=>{
+                let (addr,host,chosen)=parse_loopback_listen(value)?
+                listen_addr=addr;listen_host=host;port=chosen
+            },
+            "--root"=>{root=value.clone()},
+            "--library"=>{library_path=.Some(value.clone())},
+            "--ports"=>{},
+            "--web-dir"|"--blood-web-dir"|"--blood-web-starter-dir"=>{
+                if web_dir is .Some{fail arg_error("Choose one browser artifact directory")}
+                web_dir=.Some(value.clone())
+                browser_mode=if arg=="--blood-web-dir"{.BloodCheck}else if arg=="--blood-web-starter-dir"{.BloodStarter}else{.Stock}
+            },
+            "--cache"=>{cache_root=.Some(value.clone())},
+            "--fixtures"=>{if fixture_path is .Some{fail arg_error("Choose one fixture file")};fixture_path=.Some(value.clone())},
+            _=>fail arg_error("Unknown option")
+        }
+        i+=2u64
+    }
+    if live&&fixture_path is .Some{fail arg_error("--live-modrinth and --fixtures are mutually exclusive")}
+    if original_pages&&(live||fixture_path is .Some||browser_mode!=.Stock){fail arg_error("--original-pages is a stock offline presentation mode, not a live or experimental browser backend")}
+    if embedded_site&&web_dir is .Some{fail arg_error("Choose embedded or loose browser resources, not both")}
+    ServerArgs{embedded_site,root,port,listen_addr,listen_host,cache_root,library_path,web_dir,live,trusted_proxy,browser_mode,original_pages,fixture_path}
+}

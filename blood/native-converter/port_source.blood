@@ -1,0 +1,33 @@
+namespace hopper.native_converter
+
+// The verified port-source route has already selected source files and checked
+// JAR/source hashes and licensing. Preserve the actual library-specific
+// event hook mapping on these files. A mapped-vs-builtin complete output
+// comparison is a conservative gate, not a claim about all possible mappings.
+pub fn convert_verified_port_sources(files:Vec<converter.JavaFile>,hooks:Vec<converter.EventHook>,game:str,loader:str)->converter.Converted needs {java_ast.ParserC}{
+    let checked=converter.convert_with_hook_proof(files,hooks)
+    let request=converter.ParsedRequest{files:files.clone(),source_game:game.clone(),source_loader:loader.clone()}
+    // The only map-sensitive branches are a positive tracked mapping lookup
+    // and the public map-size guard. Otherwise the exact mapped conversion
+    // is also the unmapped baseline: avoid a complete second conversion and
+    // both JSON encodes. A positive lookup keeps the old exact comparison.
+    if !checked.mapping_may_affect{return augment_native_selected(checked.converted,request)}
+    let builtin=converter.convert(files)
+    if std.json.encode(checked.converted)!=std.json.encode(builtin){return checked.converted.clone()}
+    augment_native_selected(builtin,request)
+}
+test "Source port native bridge reuses selected exact baseline only, custom mapping preserved"{
+    provide {java_ast.ParserC}{
+        let files:Vec<converter.JavaFile>=[converter.JavaFile{path:"Main.java",text:"package demo; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.network.chat.Component; class Main {private boolean yes(boolean b){return b;} private String message(){return \"Hello\";} void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{if(yes(true)) c.player.sendSystemMessage(Component.literal(message()));});}}"}]
+        let harmless:Vec<converter.EventHook>=[converter.EventHook{class:"net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents",member:.Some("END_CLIENT_TICK"),hook:"client_tick_post"}]
+        let baseline=converter.convert_with_hooks(files,harmless)
+        assert std.json.encode(baseline)==std.json.encode(converter.convert(files))
+        let result=convert_verified_port_sources(files,harmless,"26.4.1","Fabric")
+        assert result.converted>baseline.converted
+        let custom_files:Vec<converter.JavaFile>=[converter.JavaFile{path:"W.java",text:"import net.fabricmc.demo.WorldEvents; class W {void init(){WorldEvents.STARTED.register(c->run(c));}}"}]
+        let custom:Vec<converter.EventHook>=[converter.EventHook{class:"net.fabricmc.demo.WorldEvents",member:.Some("STARTED"),hook:"server_started"}]
+        let original=converter.convert_with_hooks(custom_files,custom)
+        assert std.json.encode(original)!=std.json.encode(converter.convert(custom_files))
+        assert std.json.encode(convert_verified_port_sources(custom_files,custom,"26.4.1","Fabric"))==std.json.encode(original)
+    }
+}

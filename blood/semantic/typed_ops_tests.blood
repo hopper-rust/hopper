@@ -1,0 +1,92 @@
+namespace semantic
+
+test "Typed window local declarations carry exact graph bindings and ordered else branch"{
+    provide {java_ast.ParserC}{
+        let source=state_source("private static int ticks=0;","ClientTickEvents.END_CLIENT_TICK.register(client->{if(client.player==null)return;int next=ticks+1;boolean reached=next>=3&&next<=5;if(reached){client.player.sendSystemMessage(Component.literal(\"Typed\"));ticks=0;}else{ticks=next;}});")
+        let .Ok(e)=emit_sources_for_game(source,"26.4.1") else{assert false;return}
+        assert e.emitted==1&&e.converted==8&&e.typed_callbacks.len()==1
+        let ir=e.typed_callbacks[0]
+        assert ir.locals.len()==2&&ir.locals[0].name=="next"&&ir.locals[0].ty=="i32"&&ir.locals[1].name=="reached"&&ir.locals[1].ty=="bool"
+        let next=ir.statements[ir.roots[1]];let reached=ir.statements[ir.roots[2]];let branch=ir.statements[ir.roots[3]]
+        assert next.binding_id==.Some(ir.locals[0].binding_id)&&reached.binding_id==.Some(ir.locals[1].binding_id)
+        assert ir.expressions[next.expr??0u64].op=="add"&&ir.expressions[reached.expr??0u64].op=="and"
+        assert branch.body.len()==2&&branch.otherwise.len()==1&&ir.statements[branch.otherwise[0]].op=="field_store"
+        let h=e.hooks.get_cloned("client_tick_post")??[]
+        assert h[0].lines[3]=="let mut local_1: i32 = ((TICKS.load(Relaxed)) as i32).wrapping_add(1);"
+        assert h[0].lines[4]=="let mut local_2: bool = (local_1 >= 3) && (local_1 <= 5);"
+        assert h[0].lines[8]=="} else {"&&h[0].lines[9]=="    TICKS.store(local_1, Relaxed);"
+    }
+}
+test "Ordered multi-local declarations and side-effectful short circuit hold exact local IDs"{
+    provide {java_ast.ParserC}{
+        let init="ClientTickEvents.END_CLIENT_TICK.register(c->{int x=1,y=x++;boolean off=false&&++x==99;boolean on=true||++y==99;int z=on?x++:++y;if(off||on){ticks=z;}else{ticks=y;}});"
+        let .Ok(e)=emit_sources(state_source("private static int ticks=0;",init)) else{assert false;return}
+        assert e.emitted==1&&e.typed_callbacks.len()==1&&e.state_variables.len()==1
+        let ir=e.typed_callbacks[0]
+        assert ir.locals.len()==5&&ir.locals[0].name=="x"&&ir.locals[1].name=="y"
+        assert ir.statements[ir.roots[0]].op=="local_group"&&ir.statements[ir.roots[0]].body.len()==2
+        let ops:Vec<str>=[];for exp in ir.expressions{ops.push(exp.op.clone())}
+        assert ops.contains("local_post_inc")&&ops.contains("local_pre_inc")&&ops.contains("and")&&ops.contains("or")&&ops.contains("select")
+        let h=e.hooks.get_cloned("client_tick_post")??[]
+        assert h[0].lines[1].contains("__hopper_old_")&&h[0].lines[2].contains("&&")&&h[0].lines[3].contains("||")
+    }
+}
+test "Compound assignment value captures original LHS before a mutating RHS"{
+    provide {java_ast.ParserC}{
+        let init="ClientTickEvents.END_CLIENT_TICK.register(c->{int x=2;int y=(x+=x++);ticks+=(ticks=9);boolean yes=(y==4);if(yes){ticks=y;}else{ticks=x;}});"
+        let .Ok(e)=emit_sources(state_source("private static int ticks=1;",init)) else{assert false;return}
+        assert e.emitted==1&&e.typed_callbacks.len()==1
+        let ir=e.typed_callbacks[0];let changed=ir.statements[ir.roots[2]]
+        assert changed.op=="expression"
+        let expr=ir.expressions[changed.expr??0u64]
+        assert expr.op=="field_add_value"&&expr.field_id==.Some(e.state_variables[0].field_id)
+        assert ir.expressions[expr.args[0]].op=="field_store_value"
+        let h=e.hooks.get_cloned("client_tick_post")??[]
+        assert h[0].lines[2].contains("let __hopper_old_")&&h[0].lines[2].contains("TICKS.load(Relaxed)")&&h[0].lines[2].contains("TICKS.store(")
+    }
+}
+test "Java radix literals, signed division and remainder, bitwise and masked shifts are typed"{
+    provide {java_ast.ParserC}{
+        let init="ClientTickEvents.END_CLIENT_TICK.register(c->{int x=0x80000000,y=0xffffffff;int q=x/-1,r=x%-1;int z=(x>>>33)|(y<<32);ticks=(q^r)+(~z);ticks>>>=34;});"
+        let .Ok(e)=emit_sources(state_source("private static int ticks=0;",init)) else{assert false;return}
+        assert e.emitted==1&&e.typed_callbacks.len()==1
+        let ir=e.typed_callbacks[0]
+        let ops:Vec<str>=[];for x in ir.expressions{ops.push(x.op.clone())}
+        assert ops.contains("div")&&ops.contains("rem")&&ops.contains("ushr")&&ops.contains("shl")&&ops.contains("bit_or")&&ops.contains("bit_xor")&&ops.contains("bit_not")
+        assert ir.expressions[0].integer== -2147483648i64&&ir.expressions[1].integer== -1i64
+        let h=e.hooks.get_cloned("client_tick_post")??[]
+        assert h[0].lines[2].contains(".wrapping_div(-1)")&&h[0].lines[3].contains(".wrapping_rem(-1)")&&h[0].lines[4].contains("& 31")
+    }
+}
+test "Zero or unproved divisor and write to final local are refused whole"{
+    provide {java_ast.ParserC}{
+        for body in ["int x=1; ticks=x/0;","int x=ticks; ticks=1/x;","final int x=1;x++;ticks=x;","int x=1;boolean b=true;ticks=b?x:false;"]{
+            let .Ok(e)=emit_sources(state_source("private static int ticks=0;","ClientTickEvents.END_CLIENT_TICK.register(c->{$body});")) else{assert false;return}
+            assert e.emitted==0&&e.hooks.len()==0&&e.gaps.len()==1
+        }
+    }
+}
+test "Multiple pure and state callbacks keep source order and graph local scopes"{
+    provide {java_ast.ParserC}{
+        let init="ClientTickEvents.START_CLIENT_TICK.register(c->{if(c.player==null)return;c.player.sendSystemMessage(Component.literal(\"Start\"));});ClientTickEvents.END_CLIENT_TICK.register(c->{ticks++;});ClientTickEvents.END_CLIENT_TICK.register(c->{int next=ticks;if(next>=3&&next<=5){ticks=0;c.player.sendSystemMessage(Component.literal(\"End\"));}else{ticks=next;}});"
+        let .Ok(e)=emit_sources(state_source("private static int ticks=0;",init)) else{assert false;return}
+        assert e.emitted==3&&e.typed_callbacks.len()==3&&e.state_variables.len()==1
+        assert e.typed_callbacks[0].hook=="client_tick_pre"&&e.typed_callbacks[0].state_fields.len()==0
+        assert e.typed_callbacks[1].state_fields==e.typed_callbacks[2].state_fields
+        let blocks=e.hooks.get_cloned("client_tick_post")??[]
+        assert blocks.len()==2&&blocks[0].lines==["TICKS.fetch_add(1, Relaxed);"]&&blocks[1].lines[0].contains("let mut local_")
+    }
+}
+test "Primitive operation projector pure bitwise and mutation order"{
+    assert primitive_rust("div","i32","x","-1")==.Some("((x) as i32).wrapping_div(-1)")
+    assert primitive_rust("ushr","i32","x","b")==.Some("((((x) as i32) as u32).wrapping_shr((((b) as i32) as u32) & 31) as i32)")
+    assert primitive_rust("bit_and","bool","x","y")==.Some("(x) & (y)")
+    assert literal_base_i32("0xffffffff")==.Some(-1i64)
+    assert literal_base_i32("0b10000000000000000000000000000000")==.Some(-2147483648i64)
+    assert literal_base_i32("0x100000000")==.None
+}
+test "Tick dispatch keeps early return local to its listener using original labeled block rule"{
+    let block=HookBlock{file:"Main.java",lines:["if host.local_player().is_none() {","    return;","}","TICKS.fetch_add(1, Relaxed);"]}
+    let next=HookBlock{file:"Main.java",lines:["TICKS.fetch_add(2, Relaxed);"]}
+    assert tick_dispatch_projection([block,next])==["'listener0: {","    if host.local_player().is_none() {","        break 'listener0;","    }","    TICKS.fetch_add(1, Relaxed);","}","TICKS.fetch_add(2, Relaxed);"]
+}

@@ -1,0 +1,74 @@
+namespace converter
+
+priv fn expr_tick(body:str,extra:str="")->Converted{
+    convert([JavaFile{path:"Main.java",text:"import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; $extra class Main {void init(){ClientTickEvents.END_CLIENT_TICK.register(client->{ $body });}}"}])
+}
+priv fn expr_lines(c:Converted,hook:str="client_tick_post")->str{
+    let blocks=c.hooks.get_cloned(hook)??[]
+    let out=""
+    for block in blocks{for line in block.lines{out.push(line);out.push("\n")}}
+    out
+}
+test "typed hook expressions primitive promotion and known math" {
+    let c=expr_tick("int n=2+3*4; long wide=n; double d=2.5+3; int min=Math.min(n,20); if(min>10&&wide>0L&&d>4.0){client.player.sendSystemMessage(Component.literal(\"yes\"));}")
+    assert c.converted==c.statements&&c.converted>=6u64
+    let lines=expr_lines(c)
+    assert lines.contains("let n = 2 + 3 * 4;")&&lines.contains("let wide = n as i64;")&&lines.contains("let d = 2.5 + 3.0;")
+    assert lines.contains("std::cmp::min(n, 20)")
+}
+test "hook string methods and borrowed message extraction" {
+    let c=convert([JavaFile{path:"Main.java",text:"import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents; class Main {void init(){ClientReceiveMessageEvents.GAME.register((message,overlay)->{String plain=message.getString(); if(plain.startsWith(\"hello\")&&!plain.isEmpty()){Minecraft.getInstance().player.sendSystemMessage(Component.literal(plain)); Minecraft.getInstance().player.sendSystemMessage(Component.literal(plain));}});}}"}])
+    assert c.converted==c.statements&&c.converted==4u64
+    let horizon=expr_lines(c,"client_chat_received")
+    assert horizon.contains("host.text_string(&event.message).unwrap_or_default()")&&horizon.contains("plain.starts_with(\"hello\")")&&horizon.contains("plain.clone()")
+    let sun=c.sunrise.get_cloned("client_chat_received")??[]
+    assert sun.len()==1u64&&std.text.join(sun[0].lines,"\n").contains("host.text_string(&event.message);")
+    let string=expr_tick("String label=\"count: \"+(2+3); client.player.sendSystemMessage(Component.literal(label));")
+    assert string.converted==2u64&&expr_lines(string).contains("format!(\"{}{}\", \"count: \", 2 + 3)")
+}
+test "Math abs preserves Java signed integer wrapping and float width" {
+    let c=expr_tick("int n=-7; long wide=-9L; int a=Math.abs(n); long b=Math.abs(wide); float f=Math.abs(-0.0f); if(a>0&&b>0L&&f==0.0f)client.player.sendSystemMessage(Component.literal(\"yes\"));")
+    let lines=expr_lines(c)
+    assert c.converted==c.statements&&c.converted>=7u64
+    assert lines.contains("i32::wrapping_abs(n)")&&lines.contains("i64::wrapping_abs(wide)")&&lines.contains("f32::abs(")
+    let edge=expr_tick("int n=0x80000000; long wide=0x8000000000000000L; int a=Math.abs(n); long b=Math.abs(wide); if(a<0&&b<0L)client.player.sendSystemMessage(Component.literal(\"overflow\"));")
+    assert edge.converted==edge.statements&&edge.converted>=6u64
+    assert expr_lines(edge).contains("i32::wrapping_abs(n)")&&expr_lines(edge).contains("i64::wrapping_abs(wide)")
+    let fake=expr_tick("int a=Math.abs(-3); if(a>0)client.player.sendSystemMessage(Component.literal(\"yes\"));","import custom.Math;")
+    assert fake.converted==0u64
+}
+test "verified host expression mapping across targets" {
+    let c=expr_tick("boolean paused=client.isPaused(); if(!paused&&client.player.onGround()&&client.player.isSwimming()){client.player.sendSystemMessage(Component.literal(\"yes\"));}")
+    assert c.converted==c.statements&&expr_lines(c).contains("host.local_is_on_ground()")&&expr_lines(c).contains("host.local_is_swimming()")
+    let sun=c.sunrise.get_cloned("client_tick_post")??[]
+    assert sun.len()==1u64&&std.text.join(sun[0].lines,"\n").contains("p.entity().on_ground(host)")
+    let fly=expr_tick("if(client.player.isFallFlying()){client.player.sendSystemMessage(Component.literal(\"yes\"));}")
+    assert expr_lines(fly).contains("host.local_is_fall_flying()")
+    let sunrise=fly.sunrise.get_cloned("client_tick_post")??[]
+    assert sunrise.len()==1u64&&sunrise[0].lines[0].starts_with("// TODO (Java):")
+}
+test "Java f32 width NaN signed zero and mutable wide integer wrap" {
+    let c=expr_tick("float value=16777216.0f+1.0f; double d=value; double a=0.0/0.0; double n=Math.min(a,1.0); long wide=9223372036854775807L; wide++; if(value==16777216.0f&&d>0.0&&n!=n&&wide<0L){client.player.sendSystemMessage(Component.literal(\"yes\"));}")
+    let lines=expr_lines(c)
+    assert c.converted==c.statements&&c.converted>=8u64
+    assert lines.contains("16777216.0f32 + 1.0f32")&&lines.contains("as f64")
+    assert lines.contains("a.is_nan()")&&lines.contains("is_sign_negative()")&&lines.contains("wide = (wide as i64).wrapping_add(1);")
+}
+test "unsupported and side-effectful hook values remain complete Java TODO" {
+    for body in ["String label=\"alpha\"; if(label==\"alpha\")client.player.sendSystemMessage(Component.literal(\"yes\"));", "int n=10; int zero=0; int q=n/zero; if(q==0)client.player.sendSystemMessage(Component.literal(\"yes\"));", "int n=client.getUnsupportedValue(); if(n>0)client.player.sendSystemMessage(Component.literal(\"yes\"));", "float n=0.5f; n+=unknown(); if(n>0.0)client.player.sendSystemMessage(Component.literal(\"yes\"));"]{
+        let c=expr_tick(body)
+        assert c.converted==0u64&&expr_lines(c).contains("// TODO (Java):")
+    }
+    let fake=expr_tick("int n=Math.min(1,2); if(n>0)client.player.sendSystemMessage(Component.literal(\"yes\"));","import custom.Math;")
+    assert fake.converted==0u64
+    let key=expr_tick("if(InputConstants.isKeyDown(client.getWindow().handle(),GLFW.GLFW_KEY_LEFT_SHIFT))client.player.sendSystemMessage(Component.literal(\"yes\"));","import com.mojang.blaze3d.platform.InputConstants; import org.lwjgl.glfw.GLFW;")
+    assert key.converted==2u64&&expr_lines(key).contains("host.is_key_down(\"key.keyboard.left.shift\")")
+    let side=expr_tick("if(InputConstants.isKeyDown(sideEffect(),GLFW.GLFW_KEY_LEFT_SHIFT))client.player.sendSystemMessage(Component.literal(\"yes\"));","import com.mojang.blaze3d.platform.InputConstants; import org.lwjgl.glfw.GLFW;")
+    assert side.converted==0u64
+}
+test "HUD dimension and drawing coordinate expression" {
+    let c=convert([JavaFile{path:"Main.java",text:"import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback; import net.minecraft.client.Minecraft; class Main {void init(){HudRenderCallback.EVENT.register((g,delta)->{int width=Minecraft.getInstance().getWindow().getGuiScaledWidth(); int height=Minecraft.getInstance().getWindow().getGuiScaledHeight(); g.fill(width/2,0,width,height,0xFFFFFFFF);});}}"}])
+    assert c.converted==3u64&&c.statements==3u64
+    let lines=expr_lines(c,"render_gui_post")
+    assert lines.contains("event.draw.size()[0] as i32")&&lines.contains("event.draw.size()[1] as i32")&&lines.contains("(width / 2) as f32")
+}

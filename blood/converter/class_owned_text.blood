@@ -1,0 +1,55 @@
+namespace converter
+
+// A direct Java MutableComponent owner is not an immutable cloned reference.
+// The complete method use proof permits only an actual fresh literal/empty
+// factory, bounded standalone mutating receiver chains, and one final return.
+// Existing expression/type rules remain authoritative for every emitted call.
+priv fn ct_owned_text_chain(ts:Vec<Token>,a:u64,b:u64,e:CEnv,base:CE)->Option<CE>{
+    let at=a;let count=0u64;let value=base.clone()
+    while at<b&&count<16{
+        if t(ts,at)!="."||t(ts,at+2)!="("{return .None}
+        let method=t(ts,at+1);let close=ts[at+2].pair
+        if close>=b{return .None}
+        let args=split_args(ts,at+3,close)
+        if method=="append"{
+            if args.len()!=1{return .None}
+            let r=args[0]
+            if hstring_literal(ts,r) is .None&&!owned_text_factory(ts,r.a,r.b,"Component"){return .None}
+            value=game_member(value,"append",ce_args(ts,at+3,close,e,0)?,true,e.extended_values)?
+        }else if method=="withStyle"{
+            if !owned_text_import(ts,"ChatFormatting","net.minecraft.ChatFormatting"){return .None}
+            value=ct_styled_text(ts,at+3,close,e,value)?
+        }else{return .None}
+        if !value.fresh_text||value.borrowed||value.ty!=.Text{return .None}
+        at=close+1;count+=1
+    }
+    if count==0||at!=b{return .None}
+    .Some(value)
+}
+priv fn ct_owned_text_local(ts:Vec<Token>,start:u64,semi:u64,root:Range,e:CEnv,x:CE,ret:CT)->bool{
+    if !e.text_locals||e.in_ctor||ret!=.Text||x.ty!=.Text||!x.fresh_text||x.borrowed||t(ts,start)!="MutableComponent"{return false}
+    if !owned_text_import(ts,"MutableComponent","net.minecraft.network.chat.MutableComponent")||!owned_text_import(ts,"Component","net.minecraft.network.chat.Component"){return false}
+    if cv_find(e,"Component") is .Some(_)||cv_find(e,"MutableComponent") is .Some(_){return false}
+    if !owned_text_factory(ts,start+3,semi,"Component"){return false}
+    if root.b<root.a+3||start<root.a||semi>=root.b-3||ts[start].braces!=ts[root.a].braces{return false}
+    let name=t(ts,start+1);let rust=ct_snake(name)
+    if t(ts,root.b-3)!="return"||t(ts,root.b-2)!=name||t(ts,root.b-1)!=";"{return false}
+    // Account for every occurrence, including apparent shadowing, escape to
+    // another local/object/call, a conditional read, or mutation of an argument.
+    let mutations=0u64
+    for i in root.a..root.b{
+        if i==start+1||i==root.b-2||t(ts,i)!=name{continue}
+        if i<=semi||i==root.a||!ct_in([";","{","}",")","else",":"],t(ts,i-1)){return false}
+        let .Some(end)=ct_end_stmt(ts,i,root.b) else{return false}
+        if end>=root.b-3||ct_owned_text_chain(ts,i+1,end,e,ce_text(rust)) is .None{return false}
+        mutations+=1
+        if mutations>16{return false}
+    }
+    mutations!=0
+}
+priv fn ct_owned_text_effect(ts:Vec<Token>,a:u64,b:u64,e:CEnv)->Option<str>{
+    let v=cv_find(e,t(ts,a))?
+    if !v.text_owner||v.field||v.borrowed||v.ty!=.Text{return .None}
+    let value=ct_owned_text_chain(ts,a+1,b,e,ce_text(v.rust))?
+    .Some("${v.rust} = ${value.code};")
+}

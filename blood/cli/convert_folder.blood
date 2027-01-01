@@ -1,0 +1,110 @@
+namespace hopper.cli
+
+// The native folder command is explicitly an analysis route. It has the
+// original CLI's report fields but never certifies an arbitrary Java mod.
+struct FolderError {message:str}
+priv struct FolderItem {relative:str,path:str,depth:u64}
+@derive(std.Json)
+pub struct FolderReport {
+    classes:Vec<(str,str)>,
+    converted:u64,
+    hooks:std.BTreeMap<str,Vec<converter.Block>>,
+    kept:u64,
+    key_defaults:std.BTreeMap<str,str>,
+    statements:u64,
+}
+pub fn folder_projection(c:converter.Converted)->FolderReport{
+    FolderReport{classes:c.classes.files.clone(),converted:c.converted,hooks:c.hooks.clone(),kept:c.kept,key_defaults:c.key_defaults.clone(),statements:c.statements}
+}
+pub fn folder_text(c:converter.Converted,n:u64)->str{
+    let out:Vec<str>=[]
+    for hook in c.hooks.keys_cloned(){
+        for b in c.hooks.get_cloned(hook)??[]{
+            out.push("$hook (from ${b.file}):")
+            for l in b.lines{out.push("    $l")}
+            out.push("")
+        }
+    }
+    for (name,text) in c.classes.files{out.push("src/classes/$name.rs:\n$text")}
+    out.push("${c.converted} of ${c.statements} statements converted, from $n Java files.")
+    out.push("${c.classes.methods} methods of the mod's own classes, with ${c.classes.statements} statements.")
+    out.push("")
+    std.text.join(out,"\n")
+}
+// Map the same reference/alias data as the offline event-hook exporter. This
+// preserves unknown original events as TODO instead of silently losing them.
+priv fn folder_ref_hooks(refs:Vec<hopper.checker.EventHookRef>)->Vec<converter.EventHook>{
+    let out:Vec<converter.EventHook>=[]
+    for r in refs{out.push(converter.EventHook{class:r.class.clone(),member:r.member.clone(),hook:r.hook.clone()})}
+    out
+}
+pub fn folder_event_hooks(lib:hopper.checker.Library)->Vec<converter.EventHook>{
+    folder_ref_hooks(hopper.checker.project_event_hook_refs(lib.entries))
+}
+pub fn folder_files(dir:str)->Vec<converter.JavaFile> needs {std.sys.Fs} fails {FolderError,std.sys.IoError,std.Malformed}{
+    let info:Option<std.sys.Stat>=try std.sys.Fs.lstat(dir)
+    let .Some(root)=info else{fail FolderError{message:"$dir: No such file or directory (os error 2)"}}
+    if root.kind==.File{fail FolderError{message:"$dir: Not a directory (os error 20)"}}
+    if root.kind!=.Dir{fail FolderError{message:"$dir: not a regular source directory (symlinks are not followed)"}}
+    let stack:Vec<FolderItem>=[FolderItem{relative:"",path:dir.clone(),depth:0u64}]
+    let out:Vec<converter.JavaFile>=[]
+    let total=0u64
+    let entries=0u64
+    while !stack.is_empty(){
+        let next:Option<FolderItem>=try stack.pop();let .Some(d)=next else{break}
+        if d.depth>128u64{fail FolderError{message:"Source directory nesting exceeds 128"}}
+        let listing=std.sys.Fs.list(d.path)?
+        for item in listing{
+            entries+=1u64
+            if entries>32768u64{fail FolderError{message:"Source folder contains more than 32768 entries"}}
+            if item.name==""||item.name=="."||item.name==".."||item.name.contains("/")||item.name.contains("\\"){
+                fail FolderError{message:"Unsafe source directory name: ${item.name}"}
+            }
+            let path=std.path.join(d.path,item.name)
+            let rel=if d.relative==""{item.name.clone()}else{"${d.relative}/${item.name}"}
+            let meta=std.sys.Fs.lstat(path)?
+            if meta.kind==.Dir{stack.push(FolderItem{relative:rel,path,depth:d.depth+1u64});continue}
+            if meta.kind!=.File{fail FolderError{message:"Non-regular source entry rejected: $rel"}}
+            if !rel.ends_with(".java"){continue}
+            if out.len()==4096u64{fail FolderError{message:"More than 4096 Java files"}}
+            let bytes=std.sys.Fs.read_regular_bounded_nofollow(path,1048576u64)?
+            total+=bytes.len()
+            if total>16777216u64{fail FolderError{message:"Combined Java source exceeds 16 MiB"}}
+            let source=bytes.to_str()?
+            out.push(converter.JavaFile{path:rel,text:source})
+        }
+    }
+    out.sort_by_key { f => f.path.clone() }
+    out
+}
+fn run_folder_convert(a:Args)->u8 needs {std.sys.Fs,std.sys.Stdio,std.sys.Process,java_ast.ParserC,std.tasks.Tasks}
+    fails {FolderError,hopper.checker.LibraryError,std.sys.IoError,std.Malformed,std.json.Bad}{
+    let library=cli_library_dir(a.library)
+    // Preserve original root-directory errors without converting other I/O
+    // failures into missing-path errors or loosening the loader's own checks.
+    let lib_stat:Result<std.sys.Stat,std.sys.IoError>=try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(library))
+    match lib_stat{
+        .Err(e)=>{if e.kind==.NotFound{fail FolderError{message:"$library: No such file or directory (os error 2)"}}},
+        .Ok(st)=>{if st.kind==.File{fail FolderError{message:"$library: Not a directory (os error 20)"}}},
+    }
+    let hooks=folder_ref_hooks(hopper.checker.load_event_hook_refs(library)?)
+    let files=folder_files(a.target)?
+    let c=hopper.native_converter.convert_verified_port_sources(files,hooks,"","")
+    // Preserve the original report on stdout for tooling; expose explicit scope
+    // on stderr, including all converter warnings. No complete-port claim.
+    std.sys.Stdio.eprintln("Native Blood conversion analysis only; unsupported or unverified Java may remain. This is not a complete port.")
+    for warning in c.warnings{std.sys.Stdio.eprintln(warning)}
+    if a.json {
+        std.sys.Stdio.write_out("${std.json.format_pretty(std.json.encode(folder_projection(c)))?}\n")?
+    }else{std.sys.Stdio.write_out(folder_text(c,files.len()))?}
+    0u8
+}
+fn native_folder_convert(a:Args)->u8 needs {std.sys.Fs,std.sys.Stdio,std.sys.Process,java_ast.ParserC,std.tasks.Tasks}{
+    try {run_folder_convert(a)?} catch {
+        FolderError{message}=>{std.sys.Stdio.eprintln(message);1u8},
+        hopper.checker.LibraryError{path,message}=>{std.sys.Stdio.eprintln("$path: $message");1u8},
+        std.sys.IoError{path,kind}=>{std.sys.Stdio.eprintln("$path: $kind");1u8},
+        std.Malformed{..}=>{std.sys.Stdio.eprintln("Source file is not valid UTF-8");1u8},
+        _=>{std.sys.Stdio.eprintln("Could not produce conversion report");1u8},
+    }
+}

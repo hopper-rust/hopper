@@ -1,0 +1,107 @@
+namespace hopper.network
+
+const MOCK_HASH: str = "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
+fn ready_for_test(size:u64)->ReadyRemote {
+    ReadyRemote { project:hopper.modrinth.Project {slug:"demo",title:"Demo",icon_url:.None,license:"MIT",source_url:.None},
+        version:hopper.modrinth.Version {id:"abc",number:"1",file_name:"demo.jar",file_url:"https://cdn.modrinth.com/file",size,sha512:.Some(MOCK_HASH),games:["26.3"]},
+        private_port:false,max_jar:32u64<<20 }
+}
+layer RangeFixture(mode:str):Transport {
+    fn send(request:Request)->Response fails {NetworkError} {
+        if request.span is .Some(span) {
+            if mode=="rate"{return Response{status:429u16}}
+            if mode=="bad_range"{return Response{status:200u16,body:[]}}
+            let data:Vec<u8>=[]
+            for i in span.start..span.end { data.push((97u64+i%3u64).to_u8()) }
+            return Response{status:206u16,content_range:hopper.modrinth.expected_content_range(span.start,span.end,span.total),body:data}
+        }
+        if mode=="rate" || mode=="digest_mismatch" {fail net_error(.Transport,"Unexpected whole request after non-retryable error")}
+        let file:Vec<u8>=[]
+        for i in 0u64..(16u64<<20){file.push((97u64+i%3u64).to_u8())}
+        Response{status:200u16,body:file,sha512:.Some(MOCK_HASH)}
+    }
+}
+layer TestDigest(mode:str):ByteDigest {
+    fn sha512(bytes:[u8])->str fails {NetworkError} {
+        if mode=="bad" {"000"} else {MOCK_HASH}
+    }
+}
+test "range reader random seek uses cached exact bytes and full-body hash" {
+    provide {RangeFixture("ok"),TestDigest("ok")} {
+        let ready=ready_for_test(3u64)
+        let r=RangeReader.new(ready)?
+        assert r.read_at(1u64,2u64)?==[98u8,99u8]
+        assert r.requests==1u64 && r.transferred==3u64
+        assert r.read_at(0u64,2u64)?==[97u8,98u8]
+        assert r.requests==1u64
+        let out=download_ranges(ready)?
+        assert out.body==[97u8,98u8,99u8] && out.mode=="range_full_verified"
+        assert out.range_bytes==3u64 && out.range_requests==1u64
+    }
+}
+test "large-range failure can fall back, 429 and mismatch cannot" {
+    let ready=ready_for_test(16u64<<20)
+    provide {RangeFixture("bad_range"),TestDigest("ok")} {
+        let result=download_prefer_ranges(ready)?
+        assert result.mode=="whole_verified_after_range_failure" && result.body.len()==(16u64<<20)
+    }
+    provide {RangeFixture("rate"),TestDigest("ok")} {
+        let .Err(e)=try download_prefer_ranges(ready) else {assert false;return}
+        assert e.kind is .RateLimited
+    }
+    provide {RangeFixture("digest_mismatch"),TestDigest("bad")} {
+        let .Err(e)=try download_prefer_ranges(ready) else {assert false;return}
+        assert e.kind is .Integrity
+    }
+}
+test "compatibility envelope is explicit for stopped project" {
+    let p=RemotePlan.Stopped{project:ready_for_test(3u64).project.clone(),reason:"denied"}
+    provide {RangeFixture("rate")} {
+        let c=checked_compat(hopper.checker.Library.new([]),p)?
+        assert c.checked.version is .None && c.checked.report.scan is .None
+        assert c.checked.report.verdict=="cant_port" && !c.evidence.sha512_verified && !c.evidence.port_verified
+        assert c.evidence.download_mode=="not_downloaded"
+    }
+}
+
+// The local harness sets a certificate and a loopback listener explicitly. The real request
+// URL remains an allowlisted service host; test-only connect-to redirects sockets to loopback.
+layer WorkflowLoopback(port:str,cert:str):Transport needs {std.sys.Fs,std.sys.Process} {
+    fn send(request:Request)->Response fails {NetworkError} {loopback_send(request,port,.Some(cert.clone()))?}
+}
+@tag("loopback")
+test "complete remote workflow with real HTTPS and original-shaped reports" {
+    provide {std.sys.Host} {
+        let port=std.sys.Env.var("HOPPER_WORKFLOW_PORT")
+        let cert=std.sys.Env.var("HOPPER_WORKFLOW_CERT")
+        let result=std.sys.Env.var("HOPPER_WORKFLOW_RESULT")
+        if port is .None && cert is .None && result is .None {return}
+        let .Some(port)=port else {assert false;return}
+        let .Some(cert)=cert else {assert false;return}
+        let .Some(path)=result else {assert false;return}
+        let results:Vec<CompatEnvelope>=[]
+        provide {WorkflowLoopback(port,cert),SystemDigest} {
+            let library=hopper.checker.Library.new([])
+            let small=resolve("small",.None,MAX_FILE,false)?
+            let result=checked_compat(library,small)?
+            assert result.evidence.sha512_verified && result.checked.report.verdict=="fully_portable"
+            results.push(result)
+            let big=resolve("big",.None,MAX_FILE,false)?
+            let result=checked_ranged(library,big)?
+            assert result.evidence.sha512_verified && result.evidence.download_mode=="range_full_verified"
+            assert result.evidence.successful_range_requests>1u64
+            assert result.checked.report.verdict=="fully_portable"
+            results.push(result)
+            let refuse=resolve("closed",.None,MAX_FILE,false)?
+            let stopped=checked_compat(library,refuse)?
+            assert !stopped.evidence.sha512_verified && stopped.checked.report.verdict=="cant_port"
+            results.push(stopped)
+            let .Ready(ready)=small else {assert false;return}
+            let refs=github_refs(ready,"MIT")?
+            assert refs.default=="main" && refs.all.len()==1u64
+            let files=source_files(ready,SourceSelection{ref_value:.None,loader:.Fabric,verified_source_license:"MIT",max:MAX_FILE})?
+            assert files.len()==1u64 && files[0].path=="src/main/java/demo/Main.java"
+        }
+        std.sys.write_text(path,std.json.encode(results))?
+    }
+}

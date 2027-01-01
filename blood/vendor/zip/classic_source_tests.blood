@@ -1,0 +1,57 @@
+namespace zip
+
+priv layer ClassicTestMemory(move data:Vec<u8>):ArchiveSource{
+    fn read(at:u64,len:u64)->Vec<u8> fails {Error}{
+        if at>data.len()||len>data.len()-at{fail Error.Truncated}
+        let out:Vec<u8>=Vec.with_capacity<u8>(len);out.push_bytes(data[at..at+len]);move out
+    }
+}
+priv fn classic_memory_cert(data:Vec<u8>,opts:Options)->Option<CertifiedClassic>{
+    let size=data.len()
+    provide {ClassicTestMemory(data.clone())}{
+        let v:Option<CertifiedClassic>=try {let d=ClassicDirectory.read(size,8u64<<20)?;CertifiedClassic.from_directory(d,opts)?}
+        v
+    }
+}
+test "certified classic source uses exact directory raw and decode, explicit unretained payload" {
+    let a=Archive.new();a.put("one",b"same stored",.Stored)?;a.put("two",b"deflated content",.Deflated)?
+    let wire=a.to_bytes();let size=wire.len();let opts=Options.default();let old=Archive.from_bytes(wire)?
+    provide {ClassicTestMemory(wire.clone())}{
+        let d=ClassicDirectory.read(size,8u64<<20)?;let cert=CertifiedClassic.from_directory(d,opts)?
+        assert cert.entries().len()==2u64&&cert.find("two")==.Some(1u64)
+        let (ix,backing)=CertifiedClassic.project(move cert,[true,false],1024u64)?
+        assert ix.entries()[1].compressed_size==old.entries()[1].raw_compressed.len()
+        assert ix.raw(backing,0u64)?.eq(old.entries()[0].raw_compressed.view_of())
+        assert ix.bytes_at(backing,0u64,opts)?.view_of().eq(b"same stored")
+        assert (try ix.bytes_at(backing,1u64,opts)).err()==.Some(.Unretained)
+    }
+    provide {ClassicTestMemory(wire.clone())}{
+        let d=ClassicDirectory.read(size,8u64<<20)?;let cert=CertifiedClassic.from_directory(d,opts)?
+        let (ix,backing)=CertifiedClassic.project(move cert,[true,true],1024u64)?
+        for i in 0u64..2u64{assert ix.bytes_at(backing,i,opts)?.view_of().eq(old.bytes_at(i,opts)?.view_of())}
+    }
+}
+test "certified classic signed descriptor exact and malformed flags headers overlap fail certificate" {
+    let payload:[u8]=b"abc";let crc=std.hash.crc32(payload);let opts=Options.default()
+    let signed=manual_zip("entry",0,FLAG_DESCRIPTOR,crc,3,3,payload,.Signed)
+    assert classic_memory_cert(signed.clone(),opts) is .Some
+    provide {ClassicTestMemory(signed.clone())}{
+        let d=ClassicDirectory.read(signed.len(),8u64<<20)?;let cert=CertifiedClassic.from_directory(d,opts)?
+        let (ix,b)=CertifiedClassic.project(move cert,[true],1024u64)?;assert ix.bytes_at(b,0u64,opts)?.view_of().eq(payload)
+    }
+    let base=manual_zip("a",0,0,std.hash.crc32(b"x"),1,1,b"x",.Inline)
+    for (at,value,_) in BASE_BYTE_MUTS{let bad=base.clone();bad[at]=value;assert classic_memory_cert(bad,opts) is .None}
+    for (method,flags,_) in UNSUPPORTED_MANUAL_CASES{assert classic_memory_cert(manual_zip("a",method,flags,crc,3,3,payload,.Inline),opts) is .None}
+    let overlap=build_descriptor_overlap_zip(.Normal,.OverlapDescriptor)
+    assert classic_memory_cert(overlap,opts) is .None
+}
+test "certified classic valid comments trailing zeros and ZIP64 remain original fallback" {
+    let a=Archive.new();a.put("file",b"ok",.Stored)?;let opts=Options.default()
+    let wire=a.to_bytes();let comment=wire.clone();comment.put_u16_le(comment.len()-2u64,3u16);comment.push_bytes(b"yes")
+    assert Archive.from_bytes(comment)?.entries().len()==1u64;assert classic_memory_cert(comment,opts) is .None
+    let padded=wire.clone();padded.resize_u8(padded.len()+11u64,0u8)
+    assert Archive.from_bytes(padded)?.entries().len()==1u64;assert classic_memory_cert(padded,opts) is .None
+    let huge=std.u32.MAX.to_u64()+1u64;let z=Archive.new();z.items.push(make_entry("big",.Stored,0u32,huge,[]))
+    let z64=z.to_bytes();let huge_opts=Options{max_entry_bytes:huge,max_inflated_bytes:huge}
+    assert Archive.from_bytes_with(z64,huge_opts)?.entries().len()==1u64;assert classic_memory_cert(z64,huge_opts) is .None
+}

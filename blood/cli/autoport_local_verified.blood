@@ -1,0 +1,73 @@
+namespace hopper.cli
+
+pub const AUTOPORT_LOCAL_VERIFIED_USAGE:str="Usage: hopper autoport-local-verified horizon|sunrise LIBRARY ORIGINAL.jar TRUSTED_JAR_SHA512 SOURCE.zip TRUSTED_SOURCE_SHA512 CAPTURE.json TRUSTED_CAPTURE_SHA512 OUTPUT_BASE --stock-tool ABSOLUTE_CARGO_MOD_TOOL TRUSTED_TOOL_SHA256"
+
+@derive(std.Json)
+priv struct LocalCaptureSource {repo:str,license:str}
+@derive(std.Json)
+priv struct LocalCaptureLinks {schema:u64,modrinth_url:str,source:LocalCaptureSource}
+
+priv fn local_capture_links(path:str,expected:str)->LocalCaptureLinks needs {std.sys.Fs} fails {FrontError,std.sys.IoError,std.Malformed,std.json.Bad}{
+    let raw=std.sys.Fs.read_regular_bounded_nofollow(path,2u64<<20)?
+    if std.enc.hex_str(std.crypto.sha512(raw))!=expected{fail front_error("Captured project/version metadata does not match its independently trusted SHA-512")}
+    let c=std.json.decode<LocalCaptureLinks>(raw.to_str()?)?
+    if c.schema!=1u64||c.source.license!="MIT"{fail front_error("Expected supported independently trusted local metadata schema and explicit MIT source license")}
+    let .Some(slug)=hopper.modrinth.slug(c.modrinth_url) else{fail front_error("Captured Modrinth project URL is not canonical")}
+    if c.modrinth_url!="https://modrinth.com/mod/$slug"{fail front_error("Captured Modrinth project URL is not canonical")}
+    let .Some(repo)=hopper.modrinth.github_repo(c.source.repo) else{fail front_error("Captured repository URL is not canonical")}
+    if c.source.repo!="https://github.com/${repo.owner}/${repo.repo}"{fail front_error("Captured repository URL is not canonical")}
+    c
+}
+pub fn local_verified_build(p:AutoportPin)->Option<Build>{
+    let .Some(game)=parse_game(p.target) else{return .None}
+    let .Some(b)=find_build(game,p.sdk) else{return .None}
+    if b.commit!=p.sdk||b.game!=p.game{return .None}
+    .Some(b.clone())
+}
+
+// The offline analysis is made by the same real native exporter as the
+// standalone command, but directly in-process (Fs-only, no Transport service).
+// No claims of a fresh remote lookup are made or inferred from a local capture.
+fn run_autoport_local_verified(args:Vec<str>)->u8 needs {std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Stdio}
+    fails {FrontError,std.sys.IoError,hopper.checker.LibraryError,hopper.network.NetworkError,hopper.limits.LimitError,zip.Error,std.Malformed,std.json.Bad}{
+    if args.len()!=13u64||args[10]!="--stock-tool"{fail front_error(AUTOPORT_LOCAL_VERIFIED_USAGE)}
+    let .Some(p)=autoport_pin(args[1]) else{fail front_error(AUTOPORT_LOCAL_VERIFIED_USAGE)}
+    let .Some(b)=local_verified_build(p) else{fail front_error("Exact pinned SDK build is absent from the local build catalog")}
+    let final=args[9]
+    no_autoport_artifacts(final)?
+    verified_stock_tool(args[11],p,args[12])?
+    for n in [4u64,6u64,8u64]{
+        if !hopper.network.valid_sha512(args[n])||args[n]!=args[n].ascii_lower_str(){fail front_error("Three independently trusted lowercase SHA-512 digests are required (JAR, source ZIP, metadata capture)")}
+    }
+    let links=local_capture_links(args[7],args[8])?
+    let lib=hopper.checker.load_library(args[2])?
+    let parent=std.path.parent(final)??"."
+    let staging=std.test.TempDir.new_in(if parent==""{"."}else{parent},"hopper-autoport-local")?
+    defer std.test.TempDir.close_quiet(move staging)
+    let dir=std.path.resolve(staging.path())?
+    let policy=if p.target=="horizon"{hopper.network.ResourcePolicy{target:.Horizon,build_date:b.date.clone()}}else{hopper.network.ResourcePolicy{target:.Sunrise,build_date:b.date.clone()}}
+    let analysis=hopper.network.export_trusted_local(lib,args[3],args[4],args[5],args[6],args[7],args[8],policy,p.game,dir,"analysis.zip")?
+    let path=std.path.join(dir,"analysis.zip")
+    if analysis.path!=path||!analysis.sha512_verified||analysis.original_jar_sha512!=args[4]||analysis.source_archive_sha512!=args[6]||analysis.capture_sha512!=args[8]||
+       analysis.modrinth_url!=links.modrinth_url||analysis.source_url!=links.source.repo||analysis.source_license_asserted!="MIT"||
+       analysis.basis!="trusted_local_static_check"||analysis.remote_lookup||analysis.port_verified||analysis.source_files==0u64{
+        fail front_error("Offline analysis did not establish the exact expected local provenance and source selection")
+    }
+    let st=std.sys.Fs.lstat(path)?
+    if st.kind!=.File||st.len!=analysis.bytes||st.len>64u64<<20{fail front_error("Trusted local exporter did not produce the exact bounded private analysis ZIP")}
+    let verified:Vec<str>=["autoport-verified",p.target.clone(),path,args[3].clone(),args[4].clone(),links.modrinth_url.clone(),args[5].clone(),args[6].clone(),links.source.repo.clone(),final.clone(),"--stock-tool",args[11].clone(),args[12].clone()]
+    let rc=run_autoport_verified(verified,args[8])?
+    if rc==0u8{
+        std.sys.Stdio.write_out("Local metadata capture SHA-512: ${args[8]}\nNo live Modrinth or GitHub lookup was performed by Hopper. The captured identity, JAR and source archive were independently SHA-512 checked; official stock tool SDK work is a separate explicitly requested build.\n")?
+    }
+    rc
+}
+fn native_autoport_local_verified(args:Vec<str>)->u8 needs {std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Stdio}{
+    try {run_autoport_local_verified(args)?}catch{
+        FrontError{message}=>{std.sys.Stdio.eprintln(message);1u8},
+        hopper.checker.LibraryError{path,message}=>{std.sys.Stdio.eprintln("$path: $message");1u8},
+        hopper.network.NetworkError{message,..}=>{std.sys.Stdio.eprintln(message);1u8},
+        hopper.limits.LimitError{message}=>{std.sys.Stdio.eprintln(message);1u8},
+        _=>{std.sys.Stdio.eprintln("Verified trusted-local autoport could not finish; no successful package is claimed");1u8},
+    }
+}

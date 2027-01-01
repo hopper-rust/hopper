@@ -1,0 +1,12 @@
+namespace hopper.cli
+test "verified autoport shortcut: explicit complete command and legacy two-step options" {
+    let words=["autoport-verified","horizon","analysis.zip","original.jar","jar-hash","modrinth","source.zip","source-hash","github","out","--stock-tool","/tool/cargo-horizon-mod","tool-hash"]
+    let a=parse(words)?
+    assert a.verb==.AutoportVerified
+    words[0]="autoport"
+    assert (parse(words)?).verb==.AutoportVerified
+    assert (parse(["autoport-source","sunrise","analysis.zip","jar","hash","mod","source","sha","repo","out"])?).verb==.AutoportSource
+    assert (parse(["autoport","sunrise","analysis.zip","jar","hash","mod","source","sha","repo","out"])?).verb==.AutoportSource
+    assert (parse(["autoport-build","sunrise","candidate.smod","sha","out","--stock-tool","/tool/cargo-sunrise-mod","tool-hash"])?).verb==.AutoportBuild
+    assert (try parse(["autoport-verified","sunrise"])) is .Err
+}

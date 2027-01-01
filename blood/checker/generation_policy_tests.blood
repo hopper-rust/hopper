@@ -1,0 +1,27 @@
+namespace hopper.checker
+
+test "generation: ABI parameters, imports, defaults and part names" {
+    let sig="fn x(&self, host: &dyn ClientHost, map: Vec<(A, Result<B,C>)>, dirty: [Count; 2]) -> Flow<Post>"
+    assert generation_params(sig)==["host","map","dirty"]
+    assert generation_imports([sig.clone()],["Z","Z"])=="use mod_api::{self, A, B, C, ClientHost, Count, Flow, Post, Z};"
+    assert generation_default(sig)==.Some("Flow::Continue")
+    assert generation_default("fn f(&self)") is .None
+    assert generation_owner("MenuPart")=="each menu type" && generation_part_call("BlockEntityPart")=="block_entity_part"
+    assert generation_part_call("XÉThird")=="xÉ_third"
+}
+test "generation: build API extraction preserves order, handle paths, and shown names" {
+    assert generation_handle("mod_api::LevelRef","is_village(host)")==["level_is_village","LevelRef::is_village"]
+    assert generation_handle("Command","new") == []
+    assert generation_calls("draw.bar(host.x()) + host.x() + PlayerRef::swap_hands(host)")==["x","x","bar","player_swap_hands","PlayerRef::swap_hands"]
+    let apis=generation_apis("host.world(), player.swap_hands(host), r.item(), client_session().alive")
+    assert apis==[("world","host.world"),("player_swap_hands","player.swap_hands"),("PlayerRef::swap_hands","player.swap_hands"),("Registrar::item","r.item"),("client_session","client_session"),("ClientSession::alive","client_session().alive")]
+}
+test "generation: Sunrise key projection and private agent notes stay distinct" {
+    assert generation_key_read(.Horizon,"jump")=="host.consume_click(ID, \"jump\")"
+    assert generation_key_read(.Sunrise,"jump")=="host.mod_key_mapping(ID, \"jump\").and_then(|k| k.consume_click(host)).unwrap_or(false)"
+    let b=CatalogBuild{target:"sunrise",commit:"abcdef123",date:"date",game:"26.3",mixins:"",lacks:[]}
+    let q=GenerationQuery{op:"agent-notes",target:"sunrise",id:"toy",name:"Toy",license:"LicenseRef-Toy",private:true}
+    let s=generation_agents(q,.Sunrise,b)
+    assert s.contains("**Never publish, upload or share it**")&&s.contains("cargo sunrise-mod check")
+    assert generation_steps("toy",.Horizon).contains("target/horizon-mod/toy.hmod")
+}

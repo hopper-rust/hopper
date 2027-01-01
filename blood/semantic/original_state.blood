@@ -1,0 +1,320 @@
+namespace semantic
+
+// Exact original state.rs Written checkpoints and stable source-site values.
+// Original Item ordering is Method, Field(class,index), New.
+@derive(std.Json, Eq, Ord, Hash, Copy)
+pub struct StateAt {pub file:u64,pub byte:u64}
+@derive(std.Json, Eq, Ord, Copy)
+pub struct StateRange {pub file:u64,pub start:u64,pub end:u64}
+@derive(std.Json, Eq, Ord, Hash, Copy)
+pub struct StateItem {pub kind:u64,pub owner:u64,pub index:u64}
+@derive(std.Json, Eq)
+pub struct StateWritten {
+    pub converted:Vec<StateAt>=[],pub kept:Vec<StateRange>=[],pub used:Vec<StateItem>=[],
+    pub listeners:Vec<StateAt>=[],pub given:Vec<StateAt>=[]
+}
+@derive(std.Json, Eq, Copy)
+pub struct WrittenLen {pub converted:u64,pub kept:u64,pub used:u64}
+pub fn written_len(w:StateWritten)->WrittenLen{
+    WrittenLen{converted:w.converted.len(),kept:w.kept.len(),used:w.used.len()}
+}
+pub fn written_cut(mut w:StateWritten,n:WrittenLen){
+    while w.used.len()>n.used{let _=w.used.try_pop()}
+    while w.converted.len()>n.converted{let _=w.converted.try_pop()}
+    while w.kept.len()>n.kept{let _=w.kept.try_pop()}
+}
+pub fn written_split(mut w:StateWritten,n:WrittenLen)->Option<StateWritten>{
+    // Rust split_off panics for an invalid index. At the boundary of this
+    // reusable API, reject the invalid checkpoint without partial mutation.
+    if n.converted>w.converted.len()||n.kept>w.kept.len()||n.used>w.used.len(){return .None}
+    let out=StateWritten{converted:w.converted[n.converted..].to_vec(),kept:w.kept[n.kept..].to_vec(),used:w.used[n.used..].to_vec()}
+    written_cut(mut w,n)
+    .Some(out)
+}
+pub fn written_add(mut w:StateWritten,other:StateWritten){
+    for v in other.converted{w.converted.push(v)}
+    for v in other.kept{w.kept.push(v)}
+    for v in other.used{w.used.push(v)}
+    for v in other.listeners{w.listeners.push(v)}
+    for v in other.given{w.given.push(v)}
+}
+pub fn state_nodes(g:SemanticGraph)->Vec<Vec<Ref>>{
+    // Rust state::nodes delegates to the original cursor preorder walk,
+    // including unnamed punctuation and comment/recovery nodes.
+    let out:Vec<Vec<Ref>>=[]
+    for i in 0..g.files.len(){
+        let nodes:Vec<Ref>=[]
+        for n in java_ast.original_walk(g.files[i],g.files[i].root){nodes.push(Ref{file:i,node:n})}
+        out.push(nodes)
+    }
+    out
+}
+@derive(std.Json,Eq)
+pub struct ReadyWritten {pub item:StateItem,pub needs:Vec<StateItem>=[]}
+@derive(std.Json,Eq)
+pub struct ReadyField {pub item:StateItem,pub field_id:u64,pub sites:Vec<Ref>=[]}
+@derive(std.Json,Eq)
+pub struct ReadyMethod {pub item:StateItem,pub method_id:u64}
+@derive(std.Json,Eq)
+pub struct StateReady {
+    pub written:Vec<ReadyWritten>=[],pub fields:Vec<ReadyField>=[],pub methods:Vec<ReadyMethod>=[]
+}
+@derive(std.Json,Eq)
+pub struct StateChanged {pub item:StateItem,pub field_id:u64,pub sites:Vec<Ref>}
+pub fn ready_all_needed(ready:StateReady,used:Vec<StateItem>)->Vec<StateItem>{
+    let next=used.clone();let seen=Set.new<StateItem>()
+    let needs=std.BTreeMap.new<StateItem,Vec<StateItem>>()
+    for w in ready.written{needs.insert(w.item,w.needs.clone())}
+    while next.try_pop() is .Some(item){
+        if !seen.contains(item){
+            seen.insert(item)
+            if needs.get_cloned(item) is .Some(edges){for edge in edges{next.push(edge)}}
+        }
+    }
+    let out:Vec<StateItem>=[]
+    for item in seen.items_view(){out.push(item)}
+    out.sort();out
+}
+pub fn ready_changing(ready:StateReady,used:Vec<StateItem>)->Vec<StateChanged>{
+    let fields=std.BTreeMap.new<StateItem,ReadyField>()
+    for f in ready.fields{fields.insert(f.item,f.clone())}
+    let out:Vec<StateChanged>=[]
+    for item in ready_all_needed(ready,used){
+        if item.kind!=1{continue}
+        if fields.get_cloned(item) is .Some(f){
+            if f.sites.len()!=0{out.push(StateChanged{item,field_id:f.field_id,sites:f.sites.clone()})}
+        }
+    }
+    out
+}
+pub fn ready_methods(g:SemanticGraph,ready:StateReady)->Vec<StateRange>{
+    let methods=std.BTreeMap.new<StateItem,u64>()
+    let written=Set.new<StateItem>()
+    for w in ready.written{written.insert(w.item)}
+    for m in ready.methods{methods.insert(m.item,m.method_id)}
+    let out:Vec<StateRange>=[]
+    for item in methods.keys_cloned(){
+        if item.kind!=0||!written.contains(item){continue}
+        let id=methods.get_cloned(item)??g.methods.len()
+        if id>=g.methods.len(){continue}
+        let at=g.methods[id].at
+        out.push(StateRange{file:at.file,start:ast_start(g.files,at),end:ast_end(g.files,at)})
+    }
+    out
+}
+priv fn valid_ref(g:SemanticGraph,r:Ref)->bool{r.file<g.files.len()&&r.node<g.files[r.file].nodes.len()}
+priv fn checked_ready(g:SemanticGraph,ready:StateReady)->bool{
+    if ready.written.len()>100000||ready.fields.len()>50000||ready.methods.len()>50000{return false}
+    let seen=Set.new<StateItem>()
+    for w in ready.written{
+        if w.item.kind>2||seen.contains(w.item)||w.needs.len()>100000{return false};seen.insert(w.item)
+        for edge in w.needs{if edge.kind>2{return false}}
+    }
+    let fields=Set.new<StateItem>()
+    for f in ready.fields{
+        if f.item.kind!=1||f.field_id>=g.fields.len()||fields.contains(f.item){return false}
+        fields.insert(f.item)
+        for site in f.sites{if !valid_ref(g,site){return false}}
+    }
+    let methods=Set.new<StateItem>()
+    for m in ready.methods{
+        if m.item.kind!=0||m.method_id>=g.methods.len()||methods.contains(m.item){return false}
+        methods.insert(m.item)
+    }
+    true
+}
+@derive(std.Json, Eq, Copy)
+pub struct StateChangeSite {pub change:Ref,pub target:Ref}
+pub struct StateCheck {
+    written:StateWritten,converted:Set<StateAt>,listeners:Set<StateAt>,given:Set<StateAt>,
+    changes:std.BTreeMap<str,Vec<StateChangeSite>>,calls:std.BTreeMap<str,Vec<Ref>>,methods:Vec<StateRange>
+}
+priv fn at_of(g:SemanticGraph,r:Ref)->StateAt{StateAt{file:r.file,byte:ast_start(g.files,r)}}
+priv fn range_contains(s:StateRange,at:StateAt)->bool{s.file==at.file&&s.start<=at.byte&&at.byte<s.end}
+priv fn last_component(s:str,sep:str)->str{let parts=s.split(sep);java_ast.rust_trim(parts[parts.len()-1])}
+priv fn add_change(mut table:std.BTreeMap<str,Vec<StateChangeSite>>,name:str,site:StateChangeSite){
+    let v=table.get_cloned(name)??[];v.push(site);table.insert(name.clone(),v)
+}
+priv fn add_site(mut table:std.BTreeMap<str,Vec<Ref>>,name:str,site:Ref){
+    let v=table.get_cloned(name)??[];v.push(site);table.insert(name.clone(),v)
+}
+pub fn state_check_new(g:SemanticGraph,written:StateWritten,methods:Vec<StateRange>)->StateCheck{
+    let c=StateCheck{written:written.clone(),converted:Set.new<StateAt>(),listeners:Set.new<StateAt>(),given:Set.new<StateAt>(),changes:std.BTreeMap.new<str,Vec<StateChangeSite>>(),calls:std.BTreeMap.new<str,Vec<Ref>>(),methods:methods.clone()}
+    for at in written.converted{c.converted.insert(at)}
+    for at in written.listeners{c.listeners.insert(at)}
+    for at in written.given{c.given.insert(at)}
+    for file in state_nodes(g){
+        for r in file{
+            let kind=ast_kind(g.files,r)
+            let change:Option<Ref>=if kind=="assignment_expression"{ast_field(g.files,r,"left")}
+                else if kind=="update_expression"{
+                    let children=ast_named(g.files,r)
+                    if children.len()==0{.None}else{.Some(children[0])}
+                }else{.None}
+            if change is .Some(to){add_change(mut c.changes,last_component(ast_text(g.files,to),"."),StateChangeSite{change:r,target:to})}
+            if kind=="method_invocation"{add_site(mut c.calls,named(g,r,"name"),r)}
+            else if kind=="method_reference"{add_site(mut c.calls,last_component(ast_text(g.files,r),"::"),r)}
+        }
+    }
+    c
+}
+pub fn state_is_converted(g:SemanticGraph,c:StateCheck,r:Ref)->bool{
+    if !valid_ref(g,r){return false}
+    let at=at_of(g,r)
+    // Exact original precedence: a retained Rust method range wins even if
+    // a different hook also records a retained Java range at that location.
+    for range in c.methods{if range_contains(range,at){return true}}
+    if !c.converted.contains(at){return false}
+    for range in c.written.kept{if range_contains(range,at){return false}}
+    true
+}
+priv fn imports_static_state(src:str,class:str,name:str)->bool{
+    for statement in src.split(";"){
+        let last=""
+        for raw in statement.split("\n"){let line=java_ast.rust_trim(raw);if line!=""{last=line}}
+        if !last.starts_with("import static "){continue}
+        let path=java_ast.rust_trim(last[14..])
+        let pieces=path.split(".")
+        if pieces.len()>=2{
+            let member=pieces[pieces.len()-1];let of=pieces[pieces.len()-2]
+            if (member==name||member=="*")&&of==class{return true}
+        }
+    }
+    false
+}
+priv fn original_args(g:SemanticGraph,r:Ref)->u64{
+    java_ast.java_named(g.files[r.file],r.node).len()
+}
+priv fn state_called_converted(g:SemanticGraph,c:StateCheck,r:Ref,listener:bool,mut seen:Set<StateAt>,depth:u64)->bool{
+    if depth>=512{return false}
+    let ctx=context(g,r)
+    let mid=ctx.method_id
+    if mid is .None{return false}
+    let m=g.methods[mid??0u64]
+    if m.at!=r{return false}
+    let class=g.classes[m.owner]
+    let children=g.files[r.file].nodes[r.node].children
+    if children.len()>0{
+        let first=Ref{file:r.file,node:children[0]}
+        if ast_kind(g.files,first)=="modifiers"&&ast_text(g.files,first).contains("@Override")&&!listener{return false}
+    }
+    let takes=if ast_field(g.files,r,"parameters") is .Some(p){original_args(g,p)}else{0u64}
+    let body=method_key(g,m.id)
+    let any=listener
+    for call in c.calls.get_cloned(m.name)??[]{
+        if one_of(m.modifiers,"private")&&call.file!=r.file{continue}
+        let kind=ast_kind(g.files,call)
+        let found=if kind=="method_reference"{resolve_reference(g,call,.None)}else{resolve_call(g,call)}
+        if found.method is .Some(id){if method_key(g,id)!=body{continue}}
+        if c.given.contains(at_of(g,call)){any=true;continue}
+        if found.method is .None{
+            let object:Option<Ref>=if kind=="method_reference"{
+                let named=ast_named(g.files,call);if named.len()>0{.Some(named[0])}else{.None}
+            }else{
+                let count=if ast_field(g.files,call,"arguments") is .Some(a){original_args(g,a)}else{0u64}
+                if count!=takes{continue}
+                object_of(g,call)
+            }
+            let elsewhere=if object is .Some(o){java_ast.own_simple(ast_text(g.files,o))!=class.name}else{
+                let other=g.files[call.file].text
+                call.file!=r.file&&!other.contains("${class.name}.${m.name}")&&!other.contains("${class.name}.*")
+            }
+            if one_of(m.modifiers,"static")&&elsewhere{continue}
+        }
+        if !state_is_converted(g,c,call)||!runs_state(g,c,call,mut seen,depth+1){return false}
+        any=true
+    }
+    any
+}
+priv fn runs_state(g:SemanticGraph,c:StateCheck,r:Ref,mut seen:Set<StateAt>,depth:u64)->bool{
+    if depth>=512||!valid_ref(g,r){return false}
+    let cursor:Option<Ref>=.Some(r);let listener=false;let distance:u64=0
+    while cursor is .Some(n){
+        if distance>=512{return false};distance+=1
+        let at=at_of(g,n)
+        listener=listener||c.listeners.contains(at)
+        let kind=ast_kind(g.files,n)
+        if kind=="lambda_expression"&&listener{return true}
+        if kind=="method_declaration"{
+            if seen.contains(at){return true}
+            seen.insert(at)
+            return state_called_converted(g,c,n,listener,mut seen,depth+1)
+        }
+        if one_of(["class_body","enum_body","interface_body"],kind){return false}
+        cursor=ast_parent(g.files,n)
+    }
+    false
+}
+pub fn state_runs_converted(g:SemanticGraph,c:StateCheck,r:Ref)->bool{
+    let seen=Set.new<StateAt>();runs_state(g,c,r,mut seen,0)
+}
+pub fn state_only_converted(g:SemanticGraph,c:StateCheck,field:u64)->bool{
+    if field>=g.fields.len(){return false}
+    let f=g.fields[field];let owner=g.classes[f.owner]
+    let private=one_of(f.modifiers,"private");let any=false
+    for site in c.changes.get_cloned(f.name)??[]{
+        let r=site.change;let to=site.target
+        if private&&r.file!=owner.at.file{continue}
+        if resolved_field(g,to) is .Some(other){if other!=field{continue}}
+        else{
+            if ast_kind(g.files,to)=="identifier"&&r.file!=owner.at.file&&!owner.open&&!imports_static_state(g.files[r.file].text,owner.name,f.name){continue}
+            return false
+        }
+        if !state_is_converted(g,c,r)||!state_runs_converted(g,c,r){return false}
+        any=true
+    }
+    any
+}
+pub fn state_stale(g:SemanticGraph,written:StateWritten,ready:StateReady)->Option<Vec<u64>>{
+    if !checked_ready(g,ready){return .None}
+    let fields=ready_changing(ready,written.used)
+    if fields.len()==0{return .Some([])}
+    let c=state_check_new(g,written,ready_methods(g,ready))
+    let stale:Vec<u64>=[]
+    for field in fields{
+        let all=true
+        for site in field.sites{
+            if !state_is_converted(g,c,site)||!state_runs_converted(g,c,site){all=false;break}
+        }
+        if !all&&!stale.contains(field.field_id){stale.push(field.field_id)}
+    }
+    stale.sort();.Some(stale)
+}
+@derive(std.Json,Eq)
+pub struct StateRound {
+    pub variables:Vec<u64>,pub stale:Vec<u64>,pub removed:Vec<u64>,pub new_stale:Vec<u64>,
+    pub round:u64,pub converged:bool,pub classes_enabled:bool
+}
+pub fn state_round(g:SemanticGraph,variables:Vec<u64>,stale:Vec<u64>,round:u64,w:StateWritten,ready:StateReady)->Option<StateRound>{
+    let newly=state_stale(g,w,ready)?
+    let next_stale=stale.clone();let more:Vec<u64>=[]
+    for f in newly{if !next_stale.contains(f){next_stale.push(f);more.push(f)}}
+    next_stale.sort();more.sort()
+    // State::check runs without retained class method ranges, unlike stale.
+    let c=state_check_new(g,w,[])
+    let next:Vec<u64>=[];let removed:Vec<u64>=[]
+    for f in variables{if f>=g.fields.len(){return .None};if state_only_converted(g,c,f){next.push(f)}else{removed.push(f)}}
+    let converged=removed.len()==0&&more.len()==0
+    let next_round=if converged{round}else{round+1}
+    if !converged&&next_round==8{next=[]}
+    .Some(StateRound{variables:next,stale:next_stale,removed,new_stale:more,round:next_round,converged,classes_enabled:next_round<8})
+}
+@derive(std.Json,Eq)
+pub struct StateRoundEvidence {pub written:StateWritten,pub ready:StateReady}
+@derive(std.Json,Eq)
+pub struct StateFixpoint {pub trace:Vec<StateRound>,pub variables:Vec<u64>,pub stale:Vec<u64>,pub converged:bool}
+// The converter itself must re-emit Written and Ready after every rejection.
+// This reusable driver consumes those verified per-round products and stops
+// exactly when the original loop would; absence of another product is not
+// silently treated as a converged translation.
+pub fn state_fixpoint(g:SemanticGraph,initial:Vec<u64>,evidence:Vec<StateRoundEvidence>)->Option<StateFixpoint>{
+    if evidence.len()>1024{return .None}
+    let variables=initial.clone();let stale:Vec<u64>=[];let trace:Vec<StateRound>=[];let round:u64=0
+    for proof in evidence{
+        let next=state_round(g,variables,stale,round,proof.written,proof.ready)?
+        variables=next.variables.clone();stale=next.stale.clone();round=next.round
+        trace.push(next.clone())
+        if next.converged{return .Some(StateFixpoint{trace,variables,stale,converged:true})}
+    }
+    .Some(StateFixpoint{trace,variables,stale,converged:false})
+}

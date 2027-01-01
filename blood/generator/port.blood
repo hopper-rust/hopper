@@ -1,0 +1,497 @@
+namespace generator
+
+// Shared pure normalization used by the native generator and browser.
+pub fn plain_lang(lang:[u8])->Vec<u8> {hopper_metadata.lang.plain_lang(lang)}
+
+pub fn in_jar(classes: [str], path: str) -> bool {
+    if !path.ends_with(".java") { return false }
+    let base = match try path.strip_suffix(".java") {.Ok {value}=>value,.Err {..}=>return false}
+    for name in classes {
+        if base == name || base.ends_with("/${name}") { return true }
+    }
+    false
+}
+
+// Modern shaped and shapeless vanilla recipes, with a pinned model/tag catalog.
+// Restrict fields and reject duplicates; do not infer custom codecs or components.
+priv fn fields_ok(node: std.json.DocNode, allowed: [str]) -> bool {
+    if !node.is_object() { return false }
+    let seen = Set.new<str>()
+    let it = node.fields()
+    while it.next(node) is .Some(f) {
+        let key = f.key_str()
+        let found = false
+        for a in allowed { if key == a { found = true; break } }
+        if !found || !seen.insert(key) { return false }
+    }
+    true
+}
+
+priv fn ingredient_ok(node: std.json.DocNode) -> bool {
+    if node.as_str() is .Some(s) {
+        return target_vanilla_item(s) || target_vanilla_tag(s)
+    }
+    false
+}
+
+priv fn result_ok(node: std.json.DocNode) -> bool {
+    if !fields_ok(node, ["id","count"]) { return false }
+    if !(node.get("id") is .Some(i) && i.as_str() is .Some(id) && target_vanilla_item(id)) { return false }
+    if node.get("count") is .Some(c) {
+        if !(c.as_u64() is .Some(n) && n >= 1 && n <= 64) { return false }
+    }
+    true
+}
+
+pub fn valid_recipe(data: [u8]) -> bool {
+    // Strict JSON decoder rejects malformed UTF-8, invalid surrogate pairs and trailing data.
+    let reader=std.json.Pull.with_surrogates(data,.Reject)
+    if (try reader.decode<std.json.Value>()) is .Err || !reader.at_end() { return false }
+    let parsed = try std.json.Doc.parse_bytes(data)
+    let doc = match parsed { .Ok {value}=>value, .Err {..}=>return false }
+    let root = doc.root()
+    if !root.is_object() { return false }
+    let .Some(k) = root.get("type") else { return false }
+    let .Some(kind) = k.as_str() else { return false }
+    let .Some(result) = root.get("result") else { return false }
+    if !result_ok(result) { return false }
+    if root.get("category") is .Some(c) {
+        let .Some(s) = c.as_str() else { return false }
+        if !(s=="building" || s=="equipment" || s=="redstone" || s=="misc") { return false }
+    }
+    if root.get("group") is .Some(g) { if !g.is_str() { return false } }
+    if root.get("show_notification") is .Some(n) { if !n.is_bool() { return false } }
+    if kind=="minecraft:crafting_shapeless" {
+        if !fields_ok(root,["type","ingredients","result","category","group"]) { return false }
+        let .Some(ingredients)=root.get("ingredients") else {return false}
+        if !ingredients.is_array() || ingredients.len()==0 || ingredients.len()>9 {return false}
+        for at in 0..ingredients.len() {
+            let .Some(n)=ingredients.at(at) else {return false}
+            if !ingredient_ok(n) {return false}
+        }
+        return true
+    }
+    if kind!="minecraft:crafting_shaped" || !fields_ok(root,["type","pattern","key","result","category","group","show_notification"]) {return false}
+    let .Some(p)=root.get("pattern") else {return false}
+    let .Some(m)=root.get("key") else {return false}
+    if !p.is_array() || p.len()==0 || p.len()>3 || !m.is_object() {return false}
+    let used=Set.new<str>()
+    let width:u64=0
+    for i in 0..p.len() {
+        let .Some(v)=p.at(i) else {return false}
+        let .Some(row)=v.as_str() else {return false}
+        if row.len()==0 || row.len()>3 {return false}
+        if i==0 {width=row.len()} else if row.len()!=width {return false}
+        for j in 0..row.len() {
+            let b=row.byte(j)
+            if b==32 {continue}
+            if b<33 || b>126 {return false}
+            let symbol=std.text.from_scalar(b.to_u32())
+            if !(m.get(symbol) is .Some(n) && ingredient_ok(n)) {return false}
+            let _=used.insert(symbol)
+        }
+    }
+    let keys=Set.new<str>()
+    let fields=m.fields()
+    while fields.next(m) is .Some(f) {
+        let key=f.key_str()
+        if !keys.insert(key.clone()) || !used.contains(key) {return false}
+    }
+    used.len()>0 && used.len()==keys.len()
+}
+
+priv fn port_recipe_selection(jar: [u8], expected_sha512: str, selected: [str], source_title: str, source_url: str, full: bool, generic: bool) -> Vec<u8> fails {Invalid, hopper.limits.LimitError, zip.Error,std.Malformed} {
+    if jar.len()>64*1024*1024 || expected_sha512.len()!=128 || std.enc.hex_str(std.crypto.sha512(jar))!=expected_sha512 {
+        fail Invalid {message:"JAR SHA-512 does not match the trusted publication"}
+    }
+    if source_title.trim()=="" || !source_url.starts_with("https://modrinth.com/mod/") || selected.len()==0 || selected.len()>(if generic {1024u64}else{128u64}) {
+        fail Invalid {message:"Specify verified source credits, URL and explicit recipe selection"}
+    }
+    let limits = hopper.limits.Limits.default()
+    let arc = hopper.limits.open(jar,mut limits)?
+    let seen = Set.new<str>()
+    for e in arc.entries() {
+        let p = e.path
+        let l = p.lower()
+        if seen.contains(l) {fail Invalid {message:"Duplicate or case-colliding JAR path"}}
+        seen.insert(l.clone())
+        if l.ends_with(".class") || l.ends_with(".jar") || l.ends_with(".so") || l.ends_with(".dll") || l.ends_with(".dylib") || l.ends_with(".wasm") || l.contains("mixins.json") {
+            fail Invalid {message:"Code or mixins found; the recipe-only route refuses it"}
+        }
+        if e.version_made_by >> 8 == 3 {
+            let mode=(e.external_attrs>>16)&0xf000
+            if mode!=0 && mode!=0x8000 && !(mode==0x4000 && p.ends_with("/")) {fail Invalid {message:"JAR entry is not a regular file or directory"}}
+        }
+    }
+    let meta_index=match arc.find("fabric.mod.json") {.Some(i)=>i,.None=>fail Invalid {message:"No Fabric metadata"}}
+    let meta_bytes=hopper.limits.extract_metadata(arc,meta_index,mut limits)?
+    let parsed=try std.json.Doc.parse_bytes(meta_bytes)
+    let doc=match parsed {.Ok {value}=>value,.Err {..}=>fail Invalid {message:"Invalid Fabric metadata"}}
+    let root=doc.root()
+    let idnode=root.get("id")
+    let vernode=root.get("version")
+    let licnode=root.get("license")
+    let id = match idnode {.Some(v)=>v.as_str() ?? "",.None=>""}
+    if !valid_id(id) {fail Invalid {message:"Invalid Fabric id"}}
+    if !object_unique(root) {fail Invalid {message:"Duplicate Fabric metadata key"}}
+    let version = match vernode {.Some(v)=>v.as_str() ?? "",.None=>""}
+    if version.trim()=="" {fail Invalid {message:"Missing original version"}}
+    let license = match licnode {.Some(v)=>v.as_str() ?? "",.None=>""}
+    if license!="MIT" {fail Invalid {message:"The recipe route currently requires MIT metadata"}}
+    if root.get("entrypoints") is .Some || root.get("mixins") is .Some || root.get("jars") is .Some {fail Invalid {message:"Unexpected code metadata"}}
+    let files = hopper_metadata.meta.Files.new()
+    files.add("fabric.mod.json",std.bytes.to_str(meta_bytes)?)
+    for file in ["META-INF/neoforge.mods.toml","META-INF/mods.toml","META-INF/MANIFEST.MF"] {
+        if arc.find(file) is .Some(i) {
+            let b=hopper.limits.extract_metadata(arc,i,mut limits)?
+            files.add(file,std.bytes.to_str(b)?)
+        }
+    }
+    for stated in files.licenses() {
+        if !std.text.eq_ignore_ascii_case(stated.license.trim(),"MIT") {
+            fail Invalid {message:"Conflicting or unreadable license metadata in ${stated.file}"}
+        }
+    }
+    let original=match hopper_metadata.meta.read(files) { .Ok(m)=>m.clone(), .Err(e)=>fail Invalid {message:e.clone()} }
+    if original.id != id || original.version!=version {fail Invalid {message:"Inconsistent parsed Fabric metadata"}}
+    if full {
+        if (!generic && original.environment!="*") || (generic && original.environment!="*" && original.environment!="client" && original.environment!="server") || original.r#requires.len()>0 {fail Invalid {message:"Unsupported environment or required external mod"}}
+        full_fabric_metadata(root)?
+        if files.neoforge is .Some(s) {validate_toml_metadata(s,id,version)?}
+        if files.forge is .Some(s) {validate_toml_metadata(s,id,version)?}
+        if arc.find("quilt.mod.json") is .Some(i) {
+            let b=hopper.limits.extract(arc,i,mut limits,65_536)?
+            validate_quilt_metadata(b,id,version)?
+        }
+        if arc.find("pack.mcmeta") is .Some(i) {
+            let b=hopper.limits.extract(arc,i,mut limits,65_536)?
+            if generic {
+                let has_data=false;let has_assets=false
+                for path in selected {if path.starts_with("data/") {has_data=true};if path.starts_with("assets/") {has_assets=true}}
+                if has_data {validate_pack_metadata_for(b,129u64)?}
+                if has_assets {validate_pack_metadata_for(b,104u64)?}
+            }else{validate_pack_metadata(b)?}
+        }
+    }
+    let verdict=hopper_metadata.license.check(license)
+    if verdict.verdict != .Ok {fail Invalid {message:"License check refused"}}
+    let license_index=match arc.find("LICENSE.txt") {
+        .Some(i)=>i,
+        .None=>match arc.find("LICENSE") {.Some(i)=>i,.None=>fail Invalid {message:"Original MIT LICENSE file required"}}
+    }
+    let license_bytes=hopper.limits.extract(arc,license_index,mut limits,65_536)?
+    let license_text=std.bytes.to_str(license_bytes)?
+    if !canonical_mit_notice(license_text) {fail Invalid {message:"Original MIT notice missing or conflicting"}}
+    // Multiple independent license notices may add conditions; never silently drop them.
+    for e in arc.entries() {
+        let base=e.path.lower()
+        if !e.path.ends_with("/") && (base.starts_with("license") || base.starts_with("copying") || base.starts_with("notice")) {
+            let i=arc.find(e.path) ?? license_index
+            if i!=license_index {
+                let b=hopper.limits.extract(arc,i,mut limits,65_536)?
+                if b!=license_bytes {fail Invalid {message:"Different additional license or notice: ${e.path}"}}
+            }
+        }
+    }
+    let all_content = true
+    let selected_set=Set.new<str>()
+    for name in selected {selected_set.insert(name.clone())}
+    for entry in arc.entries() {
+        if !entry.path.ends_with("/") && (entry.path.starts_with("assets/") || entry.path.starts_with("data/")) && !selected_set.contains(entry.path) {
+            all_content=false
+        }
+    }
+    if full && !all_content {fail Invalid {message:"Complete recipe conversion would omit original data or assets"}}
+    if root.get("depends") is .Some(deps) {
+        if !deps.is_object() {fail Invalid {message:"Invalid dependency map"}}
+        let fields=deps.fields()
+        while fields.next(deps) is .Some(field) {
+            let name=field.key_str()
+            if !(name=="fabricloader" || name=="minecraft" || name=="fabric-api" || name=="fabric-resource-loader-v0" || name=="java" || name=="fabric-loader") {
+                fail Invalid {message:"External mod dependency is not supported: ${name}"}
+            }
+        }
+    }
+    let scope = if generic {"Complete supported data and assets from verified original; loader metadata replaced. Package admission and gameplay tests are separate."} else if full {"Complete supported recipe payload from the original; loader metadata replaced, oversized icons resized to the Horizon limit when needed. Official package and gameplay validation are separate."} else if all_content {"All original assets/data entries are selected; Java loader metadata replaced. Runtime test pending."} else {"Partial port; excludes every unselected recipe or resource."}
+    let family=if generic {"Data/resource"}else{"Recipe"}
+    let credits="$family port of ${source_title} ${version} (MIT), ${source_url}. Original MIT notice retained. ${scope}"
+    let manifest=if generic {
+        let side=if original.environment=="client" {"client"} else if original.environment=="server" {"server"}else{"both"}
+        if !simple_version(version) {fail Invalid{message:"Original version is not a supported three-part numeric semver"}}
+        content_manifest_side(id,source_title,scope,license,credits,original.authors,side)?.replace("version = \"0.1.0\"", "version = ${toml_str(version)}")
+    }else if full {content_manifest(id,source_title,scope,license,credits,original.authors)?} else {make_manifest(id,source_title,scope,license,credits,"both")?}
+    let out:Vec<File>=[text_file("horizon-mod.toml",manifest),File {path:"LICENSE.txt",bytes:move license_bytes}]
+    if all_content {
+        let selected_icon:Option<u64>=if arc.find("icon.png") is .Some(i) {.Some(i)} else if full {arc.find("pack.png")} else {.None}
+        if selected_icon is .Some(icon_index) {
+            let icon=hopper.limits.extract(arc,icon_index,mut limits,262_144)?
+            if icon.len()<24 || icon[..8] != [137u8,80u8,78u8,71u8,13u8,10u8,26u8,10u8] {fail Invalid {message:"Invalid icon PNG"}}
+            let w=std.bytes.load_u32_be(icon,16)
+            let h=std.bytes.load_u32_be(icon,20)
+            if w==0 || w!=h || w>2048 {fail Invalid {message:"Invalid or excessive icon dimensions"}}
+            if full {
+                if arc.find("pack.png") is .Some(i) {
+                    if i!=icon_index {
+                        let other=hopper.limits.extract(arc,i,mut limits,262_144)?
+                        if other!=icon {fail Invalid {message:"Different mod and pack icons; complete route will not silently discard one"}}
+                    }
+                }
+            }
+            if w>512 {
+                if !full {fail Invalid {message:"Icon exceeds Horizon 512x512 bound"}}
+                let resized=adapt_icon(icon,w)?
+                out.push(File {path:"icon.png",bytes:move resized})
+            } else {
+                // Decode bounded PNG even when its original bytes will be retained.
+                let _ = checked_icon(icon,w)?
+                out.push(File {path:"icon.png",bytes:move icon})
+            }
+        }
+    }
+    if generic {
+        let notice="Hopper complete supported resource conversion\nSource: $source_url\nOriginal publication SHA-512: $expected_sha512\nOriginal Fabric loader metadata follows for attribution and provenance (not loaded by Horizon):\n${std.bytes.to_str(meta_bytes)?}\n"
+        out.push(text_file("NOTICE-Port.txt",notice))
+        if original.environment=="server" {for path in selected {if path.starts_with("assets/") {fail Invalid{message:"Server-only metadata cannot carry client asset conversion"}}}}
+        if root.get("icon") is .Some(n) {
+            let icon=n.as_str()??""
+            if icon!="icon.png" && icon!="pack.png" {fail Invalid{message:"Unsupported Fabric icon location in complete generic route"}}
+            if arc.find(icon) is .None {fail Invalid{message:"Declared Fabric icon is missing"}}
+        }
+        let inventory=Set.new<str>()
+        for path in selected {if !content_path(path) || !inventory.insert(path.clone()) {fail Invalid{message:"Unsafe or duplicate content path: $path"}}}
+        let actual:Vec<File>=[]
+        for path in selected {
+            let index=match arc.find(path) {.Some(i)=>i,.None=>fail Invalid{message:"Selected resource missing: $path"}}
+            let data=hopper.limits.extract(arc,index,mut limits,8*1024*1024)?
+            actual.push(File{path:path.clone(),bytes:move data})
+        }
+        let context=context_from_files(id,actual,inventory)?
+        if original.environment=="client" && context.items.len()>0 {fail Invalid{message:"Client-only original cannot declare server registry items or blocks"}}
+        for f in actual {
+            if !supported_resource_with_ctx(id,f.path,f.bytes,context) {fail Invalid{message:"Unsupported or unresolved resource mapping: ${f.path}"}}
+            out.push(File{path:f.path.clone(),bytes:f.bytes.clone()})
+        }
+        limits.check()?
+        return zip_stored(out)?
+    }
+    let picked=Set.new<str>()
+    let prefix="data/${id}/recipe/"
+    for path in selected {
+        if !valid_path(path) || !path.starts_with(prefix) || !path.ends_with(".json") || picked.contains(path) {
+            fail Invalid {message:"Invalid selected recipe path: ${path}"}
+        }
+        picked.insert(path.clone())
+        let index=match arc.find(path) {.Some(i)=>i,.None=>fail Invalid {message:"Selected recipe missing: ${path}"}}
+        let data=hopper.limits.extract(arc,index,mut limits,65_536)?
+        if !valid_recipe(data) {fail Invalid {message:"Unsupported recipe shape or reference: ${path}"}}
+        out.push(File {path:path.clone(),bytes:move data})
+    }
+    limits.check()?
+    zip_stored(out)?
+}
+
+pub fn port_recipe_subset(jar:[u8],expected_sha512:str,selected:[str],source_title:str,source_url:str)->Vec<u8> fails {Invalid,hopper.limits.LimitError,zip.Error,std.Malformed} {
+    port_recipe_selection(jar,expected_sha512,selected,source_title,source_url,false,false)?
+}
+
+// Full recipe-only route: inventory the original first. Never silently skip a file.
+pub fn port_recipes_all(jar:[u8],expected_sha512:str,source_title:str,source_url:str)->Vec<u8> fails {Invalid,hopper.limits.LimitError,zip.Error,std.Malformed} {
+    if jar.len()>64*1024*1024 || expected_sha512.len()!=128 || std.enc.hex_str(std.crypto.sha512(jar))!=expected_sha512 {fail Invalid{message:"JAR SHA-512 does not match the trusted publication"}}
+    let limits=hopper.limits.Limits.default()
+    let arc=hopper.limits.open(jar,mut limits)?
+    let meta_index=match arc.find("fabric.mod.json") {.Some(i)=>i,.None=>fail Invalid{message:"No Fabric metadata"}}
+    let b=hopper.limits.extract_metadata(arc,meta_index,mut limits)?
+    let d=match try std.json.Doc.parse_bytes(b) {.Ok(v)=>v,.Err(_)=>fail Invalid{message:"Invalid Fabric metadata"}}
+    let root=d.root()
+    let id=node_str(root,"id")
+    if !valid_id(id) {fail Invalid{message:"Invalid Fabric id"}}
+    let prefix="data/${id}/recipe/"
+    let selected:Vec<str>=[]
+    for e in arc.entries() {
+        let path=e.path
+        if path.ends_with("/") {continue}
+        if path.starts_with(prefix) && path.ends_with(".json") {
+            selected.push(path.clone())
+        } else if !complete_metadata_path(path) {
+            fail Invalid{message:"Unsupported file in complete recipe-only conversion: ${path}"}
+        }
+    }
+    if selected.len()==0 || selected.len()>128 {fail Invalid{message:"Complete recipe count outside supported 1..128 limit"}}
+    selected.sort()
+    port_recipe_selection(jar,expected_sha512,selected,source_title,source_url,true,false)?
+}
+
+// Complete resource route inventories the original, not the untrusted export. Only explicit
+// supported mappings are allowed; any unknown functional payload refuses a complete mod.
+pub fn port_resources_all(jar:[u8],expected_sha512:str,source_title:str,source_url:str)->Vec<u8> fails {Invalid,hopper.limits.LimitError,zip.Error,std.Malformed} {
+    if jar.len()>64*1024*1024 || expected_sha512.len()!=128 || std.enc.hex_str(std.crypto.sha512(jar))!=expected_sha512 {fail Invalid{message:"Original JAR SHA-512 does not match trusted publication"}}
+    let limits=hopper.limits.Limits.default()
+    let arc=hopper.limits.open(jar,mut limits)?
+    let selected:Vec<str>=[]
+    for e in arc.entries() {
+        let path=e.path
+        if path.ends_with("/") {continue}
+        if path.starts_with("assets/") || path.starts_with("data/") {selected.push(path.clone())}
+        else if !complete_metadata_path(path) {fail Invalid{message:"Unsupported original file (no complete content mapping): $path"}}
+    }
+    if selected.len()==0 || selected.len()>1024 {fail Invalid{message:"Complete resource count outside supported 1..1024 limit"}}
+    selected.sort()
+    port_recipe_selection(jar,expected_sha512,selected,source_title,source_url,true,true)?
+}
+
+priv fn node_str(node:std.json.DocNode,key:str)->str {
+    if node.get(key) is .Some(v) {v.as_str() ?? ""} else {""}
+}
+priv fn object_unique(n:std.json.DocNode)->bool {
+    if !n.is_object() {return false}
+    let seen=Set.new<str>()
+    let it=n.fields()
+    while it.next(n) is .Some(f) {if !seen.insert(f.key_str()) {return false}}
+    true
+}
+priv fn complete_metadata_path(path:str)->bool {
+    match path {
+        "fabric.mod.json"|"quilt.mod.json"|"META-INF/mods.toml"|"META-INF/neoforge.mods.toml"|"META-INF/MANIFEST.MF"|"pack.mcmeta"|"icon.png"|"pack.png"|"LICENSE"|"LICENSE.txt"=>true,
+        _=>false
+    }
+}
+priv fn content_manifest(id:str,title:str,scope:str,license:str,credits:str,authors:[str])->str fails {Invalid} {
+    content_manifest_side(id,title,scope,license,credits,authors,"both")?
+}
+priv fn content_manifest_side(id:str,title:str,scope:str,license:str,credits:str,authors:[str],side:str)->str fails {Invalid} {
+    let authored=""
+    for i in 0..authors.len() {if i>0 {authored.push(", ")};authored.push(toml_str(authors[i]))}
+    make_manifest(id,title,scope,license,credits,side)?.replace("authors = []
+","authors = [${authored}]
+")
+}
+priv fn full_fabric_metadata(root:std.json.DocNode) fails {Invalid} {
+    // Only metadata with no code or alternate resource behaviour is understood here.
+    if !fields_ok(root,["schemaVersion","id","version","name","description","authors","contributors","contact","license","icon","environment","depends","suggests","recommends","conflicts","breaks","provides"]) {
+        fail Invalid{message:"Unsupported Fabric metadata field in complete route"}
+    }
+    for name in ["provides","conflicts","breaks","recommends","suggests"] {
+        if root.get(name) is .Some(n) {if n.len()>0 {fail Invalid{message:"Unsupported Fabric metadata effects: ${name}"}}}
+    }
+    if root.get("depends") is .Some(deps) {
+        if !object_unique(deps) {fail Invalid{message:"Invalid or duplicate Fabric dependency"}}
+        if deps.get("minecraft") is .Some(v) {
+            let dependency=match try std.json.Value.parse_bytes(v.raw_bytes()) {.Ok(x)=>x.clone(),.Err(_)=>fail Invalid{message:"Invalid Minecraft dependency"}}
+            if !hopper_metadata.meta.accepts(dependency,"26.4.1") {fail Invalid{message:"Fabric metadata excludes target Minecraft 26.4.1"}}
+        }
+    }
+}
+priv fn validate_toml_metadata(text:str,id:str,version:str) fails {Invalid} {
+    let t=match try toml.parse(text) {.Ok(v)=>v,.Err(_)=>fail Invalid{message:"Invalid secondary TOML metadata"}}
+    let mods=t.get_array("mods")??[]
+    if mods.len()!=1 || mods[0].get_str("modId")!=.Some(id.clone()) || mods[0].get_str("version")!=.Some(version.clone()) {
+        fail Invalid{message:"Secondary loader metadata does not declare exactly the same mod and version"}
+    }
+    if t.get_str("license")!=.Some("MIT") {fail Invalid{message:"Secondary loader license is not MIT"}}
+    let loader=t.get_str("modLoader")??""
+    if loader!="javafml" && loader!="lowcodefml" {fail Invalid{message:"Unsupported secondary mod loader"}}
+    // An explicit vanilla game constraint is safe to check. Extra mod dependencies
+    // and side/order effects are not silently discarded.
+    if t.get("dependencies") is .Some(deps) {
+        let .Table{entries}=deps else {fail Invalid{message:"Invalid secondary dependency table"}}
+        for entry in entries {
+            if entry.key!=id {fail Invalid{message:"Dependencies of a different mod in secondary metadata"}}
+            let .Array{items}=entry.value else {fail Invalid{message:"Invalid secondary dependency list"}}
+            for d in items {
+                let name=d.get_str("modId")??""
+                if name!="minecraft" && name!="forge" && name!="neoforge" {fail Invalid{message:"Unsupported secondary loader dependency: $name"}}
+                if (d.get_str("ordering")??"NONE")!="NONE" || (d.get_str("side")??"BOTH")!="BOTH" {fail Invalid{message:"Unsupported secondary dependency order or side"}}
+                if name=="minecraft" {
+                    let range=d.get_str("versionRange")??""
+                    if !hopper_metadata.meta.in_range(range,"26.4.1") {fail Invalid{message:"Secondary metadata excludes target Minecraft 26.4.1"}}
+                }
+                if d.get_str("type") is .Some(kind) {
+                    if !std.text.eq_ignore_ascii_case(kind,"required") && !std.text.eq_ignore_ascii_case(kind,"optional") {fail Invalid{message:"Unsupported secondary dependency type"}}
+                }
+            }
+        }
+    }
+    for name in ["mixins","accessTransformers","features","services","languageAdapters"] {
+        if t.get(name) is .Some(_) {fail Invalid{message:"Unsupported secondary loader metadata: ${name}"}}
+    }
+    if mods[0].get_str("license") is .Some(license_text) {if license_text!="MIT" {fail Invalid{message:"Conflicting secondary license"}}}
+}
+priv fn validate_quilt_metadata(data:[u8],id:str,version:str) fails {Invalid} {
+    let d=match try std.json.Doc.parse_bytes(data) {.Ok(v)=>v,.Err(_)=>fail Invalid{message:"Invalid Quilt metadata"}}
+    let root=d.root()
+    if !fields_ok(root,["schema_version","quilt_loader"]) {fail Invalid{message:"Unsupported Quilt root metadata"}}
+    let .Some(q)=root.get("quilt_loader") else {fail Invalid{message:"Missing Quilt loader metadata"}}
+    if !fields_ok(q,["group","id","version","metadata","intermediate_mappings","depends","license"]) || node_str(q,"id")!=id || node_str(q,"version")!=version {fail Invalid{message:"Quilt metadata does not match the original recipe-only mod"}}
+    if q.get("license") is .Some(l) {if l.as_str()!=.Some("MIT") {fail Invalid{message:"Conflicting Quilt license"}}}
+    if q.get("metadata") is .Some(m) {if m.get("license") is .Some(l) {if l.as_str()!=.Some("MIT") {fail Invalid{message:"Conflicting Quilt license"}}}}
+    if q.get("depends") is .Some(deps) {
+        if !deps.is_array() {fail Invalid{message:"Invalid Quilt dependencies"}}
+        for i in 0..deps.len() {
+            let .Some(dep)=deps.at(i) else {fail Invalid{message:"Invalid Quilt dependency"}}
+            // The two Java resource loader dependencies are replaced by the native content loader.
+            if !fields_ok(dep,["id","versions","unless"]) {fail Invalid{message:"Unsupported Quilt dependency fields"}}
+            let n=node_str(dep,"id")
+            if n!="quilt_resource_loader" && n!="fabric-resource-loader-v0" && n!="quilt_loader" {fail Invalid{message:"Unsupported Quilt dependency: ${n}"}}
+            if dep.get("unless") is .Some(u) {if u.as_str()!=.Some("fabric-resource-loader-v0") {fail Invalid{message:"Unsupported Quilt dependency alternative"}}}
+        }
+    }
+}
+priv fn validate_pack_metadata(data:[u8]) fails {Invalid} {validate_pack_metadata_for(data,129u64)?}
+priv fn validate_pack_metadata_for(data:[u8],major:u64) fails {Invalid} {
+    let d=match try std.json.Doc.parse_bytes(data) {.Ok(v)=>v,.Err(_)=>fail Invalid{message:"Invalid pack metadata"}}
+    let root=d.root()
+    if !fields_ok(root,["pack"]) {fail Invalid{message:"Pack overlays, filters or features are unsupported"}}
+    let .Some(p)=root.get("pack") else {fail Invalid{message:"Missing pack declaration"}}
+    if !fields_ok(p,["pack_format","min_format","max_format","supported_formats","description"]) {fail Invalid{message:"Unsupported pack metadata effects"}}
+    // Official client version.json for 26.4.1 lists data pack version 129.0.
+    let modern=p.get("min_format") is .Some(_) || p.get("max_format") is .Some(_)
+    if modern {
+        let .Some(lo)=p.get("min_format") else {fail Invalid{message:"Incomplete data pack format range"}}
+        let .Some(hi)=p.get("max_format") else {fail Invalid{message:"Incomplete data pack format range"}}
+        if !format_holds(lo,hi,major) {fail Invalid{message:"Pack metadata excludes target pack format ${major}.0"}}
+    } else if p.get("supported_formats") is .Some(r) {
+        if r.is_array() {
+            if r.len()!=2 {fail Invalid{message:"Invalid legacy data pack range"}}
+            let .Some(lo)=r.at(0) else {fail Invalid{message:"Invalid legacy data pack range"}}
+            let .Some(hi)=r.at(1) else {fail Invalid{message:"Invalid legacy data pack range"}}
+            if !format_holds(lo,hi,major) {fail Invalid{message:"Pack metadata excludes target pack format ${major}.0"}}
+        } else if r.is_object() {
+            let .Some(lo)=r.get("min_inclusive") else {fail Invalid{message:"Invalid legacy data pack range"}}
+            let .Some(hi)=r.get("max_inclusive") else {fail Invalid{message:"Invalid legacy data pack range"}}
+            if !format_holds(lo,hi,major) {fail Invalid{message:"Pack metadata excludes target pack format ${major}.0"}}
+        } else if r.as_u64()!=.Some(major) {fail Invalid{message:"Pack metadata excludes target pack format ${major}.0"}}
+    } else if p.get("pack_format") is .Some(f) {
+        if f.as_u64()!=.Some(major) {fail Invalid{message:"Pack metadata excludes target pack format ${major}.0"}}
+    } else {fail Invalid{message:"No supported pack format declaration"}}
+}
+
+priv fn format_pair(n:std.json.DocNode)->Option<(u64,u64)> {
+    if n.as_u64() is .Some(x) {return .Some((x,0u64))}
+    if n.is_array() && n.len()==2 {
+        let .Some(a)=n.at(0) else {return .None}
+        let .Some(b)=n.at(1) else {return .None}
+        if a.as_u64() is .Some(x) && b.as_u64() is .Some(y) {return .Some((x,y))}
+    }
+    .None
+}
+priv fn format_holds(lo:std.json.DocNode,hi:std.json.DocNode,major:u64)->bool {
+    let .Some(a)=format_pair(lo) else {return false}
+    let .Some(b)=format_pair(hi) else {return false}
+    a <= (major,0u64) && b >= (major,0u64)
+}
+
+priv fn checked_icon(data:[u8],w:u32)->image.Image fails {Invalid} {
+    let result=try image.png_decode(data,.{max_pixels:4_194_304,max_chunks:4096},.Libpng)
+    let img=match result {.Ok(i)=>i.clone(),.Err(_)=>fail Invalid{message:"Invalid or unsupported original PNG"}}
+    if img.w!=w || img.h!=w {fail Invalid{message:"Decoded icon dimensions did not match PNG header"}}
+    img
+}
+priv fn adapt_icon(data:[u8],w:u32)->Vec<u8> fails {Invalid} {
+    let source=checked_icon(data,w)?
+    for size in [512u32,256u32,192u32] {
+        let resized=match try image.resize_with_cap(source,size,size,4_194_304) {.Ok(i)=>i.clone(),.Err(_)=>fail Invalid{message:"Could not resize original icon"}}
+        let bytes=match try image.png_encode(resized) {.Ok(v)=>v.clone(),.Err(_)=>fail Invalid{message:"Could not encode resized icon"}}
+        if bytes.len()<=262_144 {return bytes}
+    }
+    fail Invalid{message:"Resized icon exceeds Horizon package limit"}
+}

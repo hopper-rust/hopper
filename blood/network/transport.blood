@@ -1,0 +1,164 @@
+namespace hopper.network
+
+// This package owns protocol policy and bounded I/O; TLS is provided by system curl.
+// No credentials, proxy config, custom trust store, or arbitrary redirect host are accepted.
+@derive(Copy, Eq, Show)
+pub enum Purpose { ModrinthApi, ModrinthFile, GitRefs, SourceArchive }
+@derive(Copy, Eq, Show)
+pub struct ByteRange { start: u64, end: u64, total: u64 }
+@derive(Eq, Show)
+pub struct Request {
+    purpose: Purpose,
+    url: str,
+    limit: u64,
+    span: Option<ByteRange> = .None,
+}
+@derive(Eq, Show)
+pub struct Response {
+    status: u16,
+    location: Option<str> = .None,
+    content_range: Option<str> = .None,
+    body: Vec<u8> = [],
+    sha512: Option<str> = .None,
+}
+@derive(Copy, Eq, Show)
+pub enum ErrorKind { InvalidRequest, Transport, TooLarge, BadResponse, RateLimited, License, Integrity }
+@derive(Eq, Show)
+pub struct NetworkError { kind: ErrorKind, message: str }
+pub const MAX_JSON: u64 = 32u64 << 20
+pub const MAX_FILE: u64 = 200u64 << 20
+pub const MAX_REDIRECTS: u64 = 3
+
+pub shareable service Transport {
+    fn send(request: Request) -> Response fails { NetworkError }
+}
+fn net_error(kind: ErrorKind, message: str) -> NetworkError { NetworkError { kind, message:message.clone() } }
+pub fn purpose_base(p: Purpose) -> str {
+    match p {
+        .ModrinthApi => "https://api.modrinth.com",
+        .ModrinthFile => "https://cdn.modrinth.com",
+        .GitRefs => "https://github.com",
+        .SourceArchive => "https://codeload.github.com",
+    }
+}
+fn safe_ascii_url(url: str) -> bool {
+    if url.len == 0u64 || url.len > 8192u64 { return false }
+    let raw: [u8] = url
+    for b in raw {
+        if b <= 32u8 || b >= 127u8 || b == 92u8 || b == 35u8 { return false }
+    }
+    true
+}
+pub fn allowed_url(p: Purpose, url: str) -> bool {
+    if !safe_ascii_url(url) { return false }
+    let base = purpose_base(p)
+    if !url.starts_with("$base/") { return false }
+    match p {
+        .ModrinthApi => url.starts_with("$base/v2/"),
+        .ModrinthFile => true,
+        .GitRefs => {
+            // The only POST target is a Git v2 upload-pack endpoint.
+            if !url.ends_with(".git/git-upload-pack") || url.contains("?") { return false }
+            let repo = hopper.modrinth.github_repo(url)
+            if repo is .Some(r) { hopper.modrinth.git_upload_pack_url(r) == url } else { false }
+        },
+        .SourceArchive => {
+            // Archive redirects must remain on codeload, with a concrete repository and /zip/ path.
+            let rest: str = url[base.len + 1u64..url.len].clone()
+            let parts = std.text.split(rest, "/")
+            if parts.len() < 4u64 || parts[2] != "zip" || parts[3] == "" { return false }
+            hopper.modrinth.github_repo("https://github.com/${parts[0]}/${parts[1]}") is .Some
+        },
+    }
+}
+pub fn validate(request: Request) fails { NetworkError } {
+    if !allowed_url(request.purpose, request.url) {
+        fail net_error(.InvalidRequest, "The requested HTTPS URL is not permitted for this endpoint")
+    }
+    let cap: u64 = match request.purpose {
+        .ModrinthApi => MAX_JSON,
+        .ModrinthFile | .SourceArchive => MAX_FILE,
+        .GitRefs => hopper.modrinth.MAX_REFS,
+    }
+    if request.limit == 0u64 || request.limit > cap { fail net_error(.InvalidRequest,"The requested body limit is invalid") }
+    if request.span is .Some(span) {
+        if request.purpose != .ModrinthFile ||
+            hopper.modrinth.range_header(span.start,span.end,span.total) is .None ||
+            span.end - span.start > request.limit || span.total > MAX_FILE {
+            fail net_error(.InvalidRequest,"The requested byte range is invalid")
+        }
+    }
+}
+pub fn redirect_to(request: Request, response: Response) -> Option<str> fails { NetworkError } {
+    let code = response.status
+    if !(code == 301u16 || code == 302u16 || code == 303u16 || code == 307u16 || code == 308u16) {
+        return .None
+    }
+    if request.purpose is .GitRefs && code != 307u16 && code != 308u16 {
+        fail net_error(.BadResponse,"Refusing a redirect that could change the Git protocol POST method")
+    }
+    let .Some(loc) = response.location else { fail net_error(.BadResponse,"Redirect has no Location header") }
+    let candidate = if loc.starts_with("/") && !loc.starts_with("//") {
+        "${purpose_base(request.purpose)}$loc"
+    } else { loc.clone() }
+    if !allowed_url(request.purpose,candidate) {
+        fail net_error(.InvalidRequest,"Redirect leaves the permitted HTTPS endpoint")
+    }
+    .Some(candidate)
+}
+pub fn fetch(request: Request) -> Response needs { Transport } fails { NetworkError } {
+    let q = request.clone()
+    let redirects: u64 = 0
+    loop {
+        validate(q)?
+        let response = Transport.send(q)?
+        if response.body.len() > q.limit { fail net_error(.TooLarge,"Response exceeded the configured body limit") }
+        if redirect_to(q,response)? is .Some(url) {
+            if redirects >= MAX_REDIRECTS { fail net_error(.BadResponse,"Too many redirects") }
+            redirects += 1u64
+            q.url = url
+            continue
+        }
+        return response
+    }
+}
+pub fn expect_ok(response: Response, provider: str) -> Vec<u8> fails { NetworkError } {
+    if response.status != 200u16 {
+        let kind: ErrorKind = if response.status == 429u16 { .RateLimited } else { .BadResponse }
+        fail net_error(kind,"$provider answered ${response.status}")
+    }
+    response.body.clone()
+}
+pub fn valid_sha512(s: str) -> bool {
+    if s.len != 128u64 { return false }
+    let bs: [u8] = s
+    for b in bs { if std.enc.hex_nibble(b) is .None { return false } }
+    true
+}
+
+/// Verify the digest supplied by the trusted transport against Modrinth's version manifest.
+/// Absence of an expected or calculated digest is a refusal, not an integrity success.
+pub fn verify_digest(expected: Option<str>, response: Response) fails { NetworkError } {
+    let .Some(want) = expected else { fail net_error(.Integrity,"The version has no SHA-512 digest") }
+    let .Some(actual) = response.sha512 else { fail net_error(.Integrity,"The downloaded file has no verified SHA-512 digest") }
+    if !valid_sha512(want) || !valid_sha512(actual) || !std.text.eq_ignore_ascii_case(want,actual) {
+        fail net_error(.Integrity,"The downloaded file's SHA-512 does not match Modrinth")
+    }
+}
+// Original `part` distinguishes a valid returned part from an unsuitable range
+// response. Keep that Option boundary without confusing HTTP 429 or a transport
+// refusal with a usable body; callers may choose the safe whole-file fallback.
+priv fn modrinth_part(version:hopper.modrinth.Version,start:u64,end:u64)->Option<Vec<u8>>
+    needs { Transport } fails { NetworkError } {
+    if end <= start || end > version.size { fail net_error(.InvalidRequest,"Invalid range boundaries") }
+    let response = fetch(Request { purpose:.ModrinthFile,url:version.file_url.clone(),limit:end-start,
+        span:.Some(ByteRange {start,end,total:version.size}) })?
+    if response.status == 429u16 { fail net_error(.RateLimited,"Modrinth answered 429") }
+    if response.status!=206u16||!hopper.modrinth.accepts_content_range(response.content_range,start,end,version.size,response.body.len()){return .None}
+    .Some(response.body.clone())
+}
+priv fn fetch_range(version: hopper.modrinth.Version, start: u64, end: u64) -> Vec<u8>
+    needs { Transport } fails { NetworkError } {
+    let .Some(bytes)=modrinth_part(version,start,end)? else{fail net_error(.BadResponse,"The server did not return the exact requested byte range")}
+    move bytes
+}

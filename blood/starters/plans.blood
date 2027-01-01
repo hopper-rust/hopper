@@ -1,0 +1,159 @@
+namespace hopper.starters
+
+// The original example requests every newest-per-game catalog entry, not merely
+// each target's globally newest build.  The pinned dataset gives 27 projects.
+@derive(std.Json, Eq)
+pub struct BuildPlan { target:str, commit:str, game:str, folder:str }
+@derive(std.Json)
+pub struct ProjectRequest {
+    target:str, build:str, title:str, url:str="", license:str="MIT",
+    converted:Option<converter.Converted>=.None, converted_from:Option<str>=.None,
+    unconverted:Option<str>=.None, source_code:Option<str>=.None,sha512:str, private:bool=false,
+}
+@derive(std.Json)
+pub struct EntrySize { path:str, size:u64 }
+@derive(std.Json)
+pub struct FixtureRow { id:str, files:Vec<EntrySize>, java:bool, hooks:Vec<str> }
+@derive(std.Json)
+pub struct RequestRow { folder:str,id:str,request:str }
+@derive(std.Json)
+pub struct Inventory { fixtures:Vec<FixtureRow>, builds:Vec<BuildPlan>, requests:Vec<RequestRow> }
+
+pub fn newest_per_game(c:hopper.checker.BuildCatalog)->Vec<BuildPlan>{
+    let out:Vec<BuildPlan>=[]
+    for i in 0u64..c.builds.len(){
+        let b=c.builds[i];let newest=true
+        for j in i+1u64..c.builds.len(){if c.builds[j].game==b.game{newest=false;break}}
+        if newest {out.push(BuildPlan{target:b.target.clone(),commit:b.commit.clone(),game:b.game.clone(),folder:"${b.target}-${b.short()}"})}
+    }
+    out
+}
+fn load_catalog(root:str,t:hopper.checker.Target)->hopper.checker.BuildCatalog needs {std.sys.Fs} fails {std.sys.IoError,std.Malformed,hopper.checker.LibraryError}{
+    let dir=if t is .Sunrise{std.path.join(root,"sunrise")}else{root.clone()}
+    hopper.checker.BuildCatalog.new(t,std.sys.Fs.read_text(std.path.join(dir,"builds.toml"))?,std.sys.Fs.read_text(std.path.join(dir,"hooks.txt"))?,std.sys.Fs.read_text(std.path.join(dir,"client_hooks.txt"))?)?
+}
+pub fn build_plans(root:str)->Vec<BuildPlan> needs {std.sys.Fs} fails {std.sys.IoError,std.Malformed,hopper.checker.LibraryError}{
+    let out=newest_per_game(load_catalog(root,.Horizon)?)
+    for b in newest_per_game(load_catalog(root,.Sunrise)?){out.push(b.clone())}
+    out
+}
+
+// Same mapping projection as the local converter front door. Unknown listener
+// shapes remain TODO; do not silently drop library-known registrations.
+fn event_hooks(lib:hopper.checker.Library)->Vec<converter.EventHook>{
+    let out:Vec<converter.EventHook>=[];let seen=Set.new<str>()
+    for e in lib.entries{
+        if e.to.hook is .Some(h)&&h!="register"{
+            for key in e.keys(){
+                if !(key.class.starts_with("net.fabricmc.")||key.class.starts_with("net.neoforged.")){continue}
+                let id="${key.class}#${key.member??""}:$h"
+                if seen.insert(id){out.push(converter.EventHook{class:key.class.clone(),member:key.member.clone(),hook:h.clone()})}
+            }
+        }
+    }
+    out.sort_by_key{x=>"${x.class}#${x.member??""}:${x.hook}"};out
+}
+pub fn convert_fixture(m:ModFixture,library:hopper.checker.Library)->Option<converter.Converted>{
+    if m.java is .Some(text){return .Some(converter.convert_with_hooks([converter.JavaFile{path:"src/client/java/demo/Main.java",text:text.clone()}],event_hooks(library)))}
+    .None
+}
+pub fn project_request(m:ModFixture,b:BuildPlan,c:Option<converter.Converted>)->ProjectRequest{
+    let fake="";for _ in 0u64..64u64{fake.push("0a")}
+    ProjectRequest{target:b.target.clone(),build:b.commit.clone(),title:m.id.clone(),converted:c.clone(),converted_from:if m.java is .Some{.Some("https://example.com/made-up")}else{.None},sha512:fake}
+}
+
+// Same assertions as the original fixture project writer.  They apply to
+// the generator output, never to the fake class files or to an inert stub.
+pub fn verify_project(m:ModFixture,files:[FixtureFile])->u64 fails {FixtureError}{
+    let lib:Option<str>=.None;let classes=false
+    for f in files{
+        if f.path=="src/lib.rs"{lib=try std.bytes.to_str(f.bytes)}
+        if f.path=="src/classes/main.rs"{classes=true}
+    }
+    let .Some(src)=lib else{fail FixtureError{message:"${m.id}: no UTF-8 src/lib.rs"}}
+    for h in m.hooks{if !src.contains("    fn $h("){fail FixtureError{message:"${m.id}: no $h hook"}}}
+    if m.java is .Some{
+        if !src.contains("consume_click"){fail FixtureError{message:"${m.id}: nothing converted"}}
+        if !classes{fail FixtureError{message:"${m.id}: no classes"}}
+        if !src.contains("classes::main::Panel::draw(graphics"){fail FixtureError{message:"${m.id}: the listener doesn't draw with them"}}
+        if !src.contains("classes::main::Path::keep("){fail FixtureError{message:"${m.id}: the listener doesn't call its classes"}}
+    }
+    let count=src.split("\n    fn ").len()-1u64
+    if count==0u64{fail FixtureError{message:"${m.id}: no factory/hook methods"}}
+    count-1u64
+}
+fn write_new(path:str,data:[u8]) needs {std.sys.Fs} fails {std.sys.IoError}{
+    let fd=std.sys.Fs.open(path,.CreateNew)?
+    let wrote=try std.sys.Fs.write_all(fd,data);let closed=try std.sys.Fs.close(move fd)
+    if wrote is .Err{error}{fail error};if closed is .Err{error}{fail error}
+}
+fn write_text(path:str,text:str) needs {std.sys.Fs} fails {std.sys.IoError}{write_new(path,std.bytes.of_str(text))?}
+
+// Diagnostic entry point: exact fixtures, source metadata and native converter
+// requests. A separate upstream-compatible generator owns project output.
+pub fn emit_fixtures(out:str,libdir:str,data_dir:str)->Inventory needs {std.sys.Fs} fails {FixtureError,hopper.checker.LibraryError,std.sys.IoError,std.Malformed,zip.Error}{
+    let exists:Option<std.sys.Stat>=try std.sys.Fs.lstat(out)
+    if exists is .Some{fail FixtureError{message:"$out already exists"}}
+    let library=hopper.checker.Library.load(libdir)?;let all=mods(library)?;let builds=build_plans(data_dir)?
+    std.sys.Fs.create_dir(out)?
+    let fixture_dir=std.path.join(out,"fixtures");let requests=std.path.join(out,"requests")
+    std.sys.Fs.create_dir(fixture_dir)?;std.sys.Fs.create_dir(requests)?
+    let inventory:Vec<FixtureRow>=[];let reqs:Vec<RequestRow>=[]
+    for m in all{
+        write_new(std.path.join(fixture_dir,"${m.id}.jar"),fixture_zip(m.jar)?)?
+        if m.java is .Some(text){write_text(std.path.join(fixture_dir,"${m.id}.java"),text)?}
+        let c=convert_fixture(m,library)
+        if c is .Some(v){write_text(std.path.join(fixture_dir,"${m.id}.converted.json"),std.json.encode(v))?}
+        let sizes:Vec<EntrySize>=[];for f in m.jar{sizes.push(EntrySize{path:f.path.clone(),size:f.bytes.len()})}
+        inventory.push(FixtureRow{id:m.id.clone(),files:sizes,java:m.java is .Some,hooks:m.hooks.clone()})
+    }
+    for b in builds{for m in all{
+        let c=convert_fixture(m,library);let req=project_request(m,b,c)
+        let name="${b.folder}-${m.id}.json"
+        write_text(std.path.join(requests,name),std.json.encode(req))?
+        reqs.push(RequestRow{folder:b.folder.clone(),id:m.id.clone(),request:name})
+    }}
+    let result=Inventory{fixtures:inventory,builds:builds.clone(),requests:reqs}
+    write_text(std.path.join(out,"manifest.json"),std.json.encode(result))?
+    result
+}
+
+@derive(std.Json)
+pub struct ProjectCheck {folder:str,id:str,hooks:u64}
+pub fn verify_project_tree(root:str,libdir:str,data_dir:str)->Vec<ProjectCheck> needs {std.sys.Fs} fails {FixtureError,hopper.checker.LibraryError,std.sys.IoError,std.Malformed}{
+    let library=hopper.checker.Library.load(libdir)?;let all=mods(library)?;let builds=build_plans(data_dir)?
+    let result:Vec<ProjectCheck>=[]
+    for b in builds{for m in all{
+        let dir=std.path.join(std.path.join(root,b.folder),m.id)
+        let src=std.sys.Fs.read_regular_bounded_nofollow(std.path.join(dir,"src/lib.rs"),32u64<<20)?
+        let files:Vec<FixtureFile>=[FixtureFile{path:"src/lib.rs",bytes:src.into_vec()}]
+        let classes=std.path.join(dir,"src/classes/main.rs")
+        let st:Option<std.sys.Stat>=try std.sys.Fs.lstat(classes)
+        if st is .Some(v)&&v.kind==.File{files.push(FixtureFile{path:"src/classes/main.rs",bytes:[]})}
+        result.push(ProjectCheck{folder:b.folder.clone(),id:m.id.clone(),hooks:verify_project(m,files)?})
+    }}
+    result
+}
+
+pub fn main()->u8 needs {std.sys.Fs,std.sys.Stdio,std.sys.Env}{
+    let args=std.os.args()
+    let normal=args.len()==4u64&&(args[0]=="--fixtures"||args[0]=="--verify-projects"||args[0]=="--projects"||args[0]=="--matrix")
+    let oracle=args.len()==5u64&&args[0]=="--oracle-projects"
+    if !normal&&!oracle {std.sys.Stdio.eprintln("Usage: hopper-starters --fixtures|--projects|--matrix|--verify-projects OUT LIBRARY_DIR CORE_DATA_DIR | --oracle-projects OUT LIBRARY_DIR CORE_DATA_DIR ORIGINAL_CONVERTED_JSON");return 2u8}
+    try {
+        if args[0]=="--fixtures"{let result=emit_fixtures(args[1],args[2],args[3])?;std.sys.Stdio.write_out("${std.json.encode(result)}\n")?}
+        else if args[0]=="--verify-projects"{let result=verify_project_tree(args[1],args[2],args[3])?;std.sys.Stdio.write_out("${std.json.encode(result)}\n")?}
+        else{
+            let projection:Option<converter.Converted>=if oracle{.Some(read_projection(args[4])?)}else{.None}
+            if oracle {std.sys.Stdio.eprintln("Generator differential only: explicit original converter projection; not native conversion.")}
+            if args[0]=="--matrix"{std.sys.Stdio.eprintln("Incomplete native conversion diagnostic matrix: no SDK compilation or gameplay claim.")}
+            let result=generate_projects(args[1],args[2],args[3],projection,args[0]=="--matrix")?
+            std.sys.Stdio.write_out("${std.json.encode(result)}\n")?
+        }
+        0u8
+    } catch {
+        FixtureError{message}=>{std.sys.Stdio.eprintln(message);1u8},
+        hopper.checker.LibraryError{path,message}=>{std.sys.Stdio.eprintln("$path: $message");1u8},
+        _=>{std.sys.Stdio.eprintln("Starter fixture generation or project verification failed");1u8}
+    }
+}

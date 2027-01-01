@@ -1,0 +1,92 @@
+namespace hopper.network
+
+test "download once keeps verified full cache and returns slim analysis bytes" {
+    let ar=zip.Archive.new()
+    ar.put("fabric.mod.json",r#"{"id":"demo","name":"Demo","version":"1.0","license":"MIT"}"#,.Stored)?
+    ar.put("assets/demo/textures/sample.png",[1u8,2u8,3u8],.Stored)?
+    let full=ar.to_bytes()
+    let digest=std.enc.hex_str(std.crypto.sha512(full))
+    let ready=cache_ready(full,digest,"MIT",false)
+    provide {std.sys.Host,PureDigest}{
+        let dir=std.test.TempDir.with_prefix("hopper-download-once-fixture")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let policy=CachePolicy{directory:dir.path(),capacity:1048576u64}
+        let lib=hopper.checker.Library.new([])
+        let retained:Option<Vec<u8>>=.None
+        provide {CachedJarFixture(full,digest)}{
+            let f=download_once(lib,ready,policy)?
+            assert f.cache=="stored"&&f.fetched.report.evidence.sha512_verified
+            assert f.fetched.jar is .Some
+            retained=f.fetched.jar.clone()
+        }
+        assert cache_get(policy,ready)?==.Some(full.clone())
+        provide {NoNetwork}{
+            let f=download_once(lib,ready,policy)?
+            assert f.cache=="hit"&&f.fetched.jar==retained
+            assert f.fetched.report.evidence.download_mode=="cache_full_verified"
+        }
+        let private_ready=cache_ready(full,digest,"LicenseRef-Private",true)
+        provide {CachedJarFixture(full,digest)}{
+            let f=download_once(lib,private_ready,policy)?
+            assert f.cache=="disabled_by_license"&&f.fetched.jar is .None
+        }
+        assert std.sys.Fs.list(dir.path())?.len()==1u64
+    }
+}
+test "optional original range part does not hide rate limit" {
+    let version=ready_for_test(3u64).version
+    provide {RangeFixture("ok")} {assert modrinth_part(version,1u64,3u64)?==.Some([98u8,99u8])}
+    provide {RangeFixture("bad_range")} {assert modrinth_part(version,1u64,3u64)? is .None}
+    provide {RangeFixture("rate")} {
+        let .Err(e)=try modrinth_part(version,1u64,3u64) else{assert false;return}
+        assert e.kind is .RateLimited
+    }
+}
+test "private transfer file exclusive creation identity and cleanup" {
+    provide {std.sys.Host}{
+        let dir=std.test.TempDir.with_prefix("hopper-transfer-fixture")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let t=DownloadTemp.new(dir,"body")?
+        let st=std.sys.Fs.stat(t.path)?
+        assert st.kind is .File&&st.len==0u64&&(st.mode&511u16)==384u16
+        assert (try DownloadTemp.new(dir,"body")) is .Err
+        assert t.close()&&t.close()
+        assert !(std.sys.Fs.exists(t.path)??true)
+        let t=DownloadTemp.new(dir,"request")?
+        let other=dir.join("previous")?
+        std.sys.Fs.rename(t.path,other)?
+        std.sys.write_text(t.path,"replacement")?
+        assert !t.close()
+        assert std.sys.Fs.read_text(t.path)?=="replacement"
+        assert std.sys.Fs.exists(other)??false
+    }
+}
+layer SourceStatusFixture(mode:str):Transport{
+    fn send(request:Request)->Response fails {NetworkError}{
+        if request.purpose!=.GitRefs&&request.purpose!=.SourceArchive{fail net_error(.Transport,"Unexpected request")}
+        if mode=="offline"{fail net_error(.Transport,"Fixture offline")}
+        if mode=="rate"{return Response{status:429u16}}
+        Response{status:404u16}
+    }
+}
+test "source refs optional but archive failures preserve original status" {
+    let ready=ready_for_test(3u64)
+    ready.project.source_url=.Some("https://github.com/a/b")
+    let selection=SourceSelection{ref_value:.None,loader:.Fabric,verified_source_license:"MIT",max:1048576u64}
+    provide {SourceStatusFixture("missing")} {
+        assert github_refs_maybe(ready,"MIT")? is .None
+        let .Err(e)=try java_sources_archive(ready,selection) else{assert false;return}
+        assert e.message=="the repository the mod links isn't on GitHub"
+    }
+    provide {SourceStatusFixture("offline")} {
+        assert github_refs_maybe(ready,"MIT")? is .None
+        let .Err(e)=try java_sources_archive(ready,selection) else{assert false;return}
+        assert e.message=="couldn't download the source: no answer from GitHub"
+    }
+    provide {SourceStatusFixture("rate")} {
+        let .Err(e)=try github_refs_maybe(ready,"MIT") else{assert false;return}
+        assert e.kind is .RateLimited
+        let .Err(a)=try java_sources_archive(ready,selection) else{assert false;return}
+        assert a.kind is .RateLimited&&a.message=="couldn't download the source: GitHub answered 429"
+    }
+}

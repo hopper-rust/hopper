@@ -1,0 +1,30 @@
+namespace hopper.java_apps.java_converter
+pub fn augment_direct_java_graph(legacy:converter.Converted,graph:semantic.SemanticEmit)->converter.Converted{hopper.native_converter.augment_direct_java_graph(legacy,graph)}
+priv fn direct_inert_block(block:converter.Block)->bool{hopper.native_converter.direct_inert_block(block)}
+test "Direct graph default conversion promotes only fully inert scoped Java callbacks"{
+    provide {java_ast.ParserC}{
+        let files:Vec<converter.JavaFile>=[converter.JavaFile{path:"Main.java",text:"package demo; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.client.Minecraft; import net.minecraft.network.chat.Component; class Main {private boolean yes(boolean b){return b;} private String message(){return \"Hello\";} void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{if(yes(true)) c.player.sendSystemMessage(Component.literal(message()));});}}"}]
+        let before=converter.convert(files)
+        let .Some(after)=convert_native_request(std.bytes.of_str(std.json.encode(files))) else{assert false;return}
+        let old=before.hooks.get_cloned("client_tick_post")??[]
+        let new=after.hooks.get_cloned("client_tick_post")??[]
+        assert old.len()==1&&new.len()==1&&direct_inert_block(old[0])&&!has_todo(new[0])
+        assert before.converted==0&&after.converted>0&&!after.complete
+        assert new[0].lines==["if true {","    let _ = host.chat_line(Text::literal(\"Hello\"));","}"]
+        assert after.classes.files==before.classes.files&&after.classes.left==before.classes.left&&after.classes.methods==before.classes.methods
+    }
+}
+test "Direct graph preserves existing converted statements and incomplete callbacks"{
+    provide {java_ast.ParserC}{
+        let imports="package demo; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.network.chat.Component;"
+        for decl in [
+            "class Main {private boolean yes(boolean b){return b;} void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{c.player.sendSystemMessage(Component.literal(\"Original\"));if(yes(true)) c.player.sendSystemMessage(Component.literal(\"New\"));});}}",
+            "class Main {private boolean yes(boolean b){return b;} void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{if(yes(true)) c.player.sendSystemMessage(Component.literal(\"New\")); Unknown.call();});}}"
+        ]{
+            let files:Vec<converter.JavaFile>=[converter.JavaFile{path:"Main.java",text:"$imports $decl"}]
+            let before=converter.convert(files)
+            let .Some(after)=convert_native_request(std.bytes.of_str(std.json.encode(files))) else{assert false;return}
+            assert std.json.encode(before)==std.json.encode(after)
+        }
+    }
+}

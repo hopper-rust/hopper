@@ -1,0 +1,65 @@
+namespace hopper.network
+
+// No live request is authorized here. This uses the existing test-only
+// TLS socket redirect; production still uses SystemCurl's allowlist.
+@derive(std.Json)
+struct LocalFitFixture {name:str,jar:str,game:str,spdx:str}
+@derive(std.Json)
+struct LocalFitFile {path:str,sha512:str}
+@derive(std.Json)
+struct LocalFitReceipt {name:str,source:Option<SourceFitJson>,files:Vec<LocalFitFile>,error_kind:Option<str>,error:Option<str>}
+fn local_fit_error(e:ErrorKind)->str{
+    match e {
+        .InvalidRequest=>"InvalidRequest",.Transport=>"Transport",.TooLarge=>"TooLarge",.BadResponse=>"BadResponse",
+        .RateLimited=>"RateLimited",.License=>"License",.Integrity=>"Integrity",
+    }
+}
+@tag("loopback")
+test "exact local publication source fitting through authenticated loopback HTTPS" {
+    provide {std.sys.Host} {
+        let port=std.sys.Env.var("HOPPER_LOCALFIT_PORT")
+        let cert=std.sys.Env.var("HOPPER_LOCALFIT_CERT")
+        let fixtures=std.sys.Env.var("HOPPER_LOCALFIT_FIXTURES")
+        let report=std.sys.Env.var("HOPPER_LOCALFIT_REPORT")
+        if port is .None&&cert is .None&&fixtures is .None&&report is .None{return}
+        let .Some(port)=port else{assert false;return}
+        let .Some(cert)=cert else{assert false;return}
+        let .Some(path)=fixtures else{assert false;return}
+        let .Some(report)=report else{assert false;return}
+        let cases=std.json.decode<Vec<LocalFitFixture>>(std.sys.Fs.read_text(path)?)?
+        let results:Vec<LocalFitReceipt>=[]
+        let lib=hopper.checker.Library.new([])
+        provide {WorkflowLoopback(port,cert)}{
+            for fixture in cases{
+                let bytes=std.sys.Fs.read_regular_bounded_nofollow(fixture.jar,MAX_FILE)?
+                match try fitted_sources_local(lib,bytes.view_of(),SourceFitRequest{target_game:fixture.game.clone(),verified_source_license:fixture.spdx.clone(),max:1u64<<20}){
+                    .Ok(s)=>{
+                        let paths:Vec<str>=[];let files:Vec<LocalFitFile>=[]
+                        for f in s.files{
+                            paths.push(f.path.clone());files.push(LocalFitFile{path:f.path.clone(),sha512:std.enc.hex_str(std.crypto.sha512(std.bytes.of_str(f.text)))})
+                        }
+                        let source=SourceFitJson{source_url:s.source_url.clone(),ref_value:s.ref_value.clone(),game:s.game.clone(),class_count:s.class_count,paths}
+                        results.push(LocalFitReceipt{name:fixture.name.clone(),source:.Some(source),files,error_kind:.None,error:.None})
+                    },
+                    .Err(e)=>{results.push(LocalFitReceipt{name:fixture.name.clone(),source:.None,files:[],error_kind:.Some(local_fit_error(e.kind)),error:.Some(e.message.clone())})},
+                }
+            }
+        }
+        std.sys.write_text(report,std.json.encode(results))?
+    }
+}
+
+test "known local source publication chooses secondary exact JAR and rejects changed identity" {
+    let digest="ab".repeat(64u64)
+    let project=hopper.modrinth.Project{slug:"demo",title:"Demo",icon_url:.None,license:"MIT",source_url:.Some("https://github.com/a/b")}
+    let primary=r#"{"primary":true,"filename":"wrong.jar","url":"https://cdn.modrinth.com/data/a/wrong.jar","size":10,"hashes":{"sha512":"00"}}"#
+    let secondary="{\"filename\":\"right.jar\",\"url\":\"https://cdn.modrinth.com/data/a/right.jar\",\"size\":99,\"hashes\":{\"sha512\":\"$digest\"}}"
+    let v=std.json.Value.parse("{\"id\":\"abc\",\"version_number\":\"1.0\",\"files\":[$primary,$secondary]}")?
+    let publication=Publication{project:project.clone(),version:v,games:["26.3"]}
+    let ready=local_source_ready(publication,digest,99u64)?
+    assert ready.version.file_name=="right.jar"&&ready.version.games==["26.3"]
+    assert (try local_source_ready(publication,digest,98u64)) is .Err
+    assert (try local_source_ready(publication,"cd".repeat(64u64),99u64)) is .Err
+    let duplicates=Publication{project:project.clone(),games:[],version:std.json.Value.parse("{\"id\":\"abc\",\"files\":[$secondary,$secondary]}")?}
+    assert (try local_source_ready(duplicates,digest,99u64)) is .Err
+}

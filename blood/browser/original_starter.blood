@@ -1,0 +1,32 @@
+namespace hopper.browser
+
+/// Original browser's generic source starter flow. Native Blood renderer,
+/// same pinned data, no Fs/Process/Network, no source conversion and no mod
+/// execution. Existing verified-JAR guards run before this function.
+fn original_starter(v:std.json.Value,p:Selected,library:hopper.checker.Library,jar:[u8])->str {
+    try{
+        let .Some(target)=hopper.checker.parse_target(text(v,"target")) else{return failure("Hopper writes projects for Horizon or Sunrise.")}
+        let catalog=full_catalog(target)?
+        let asked=text(v,"build")
+        let index=if asked=="" {catalog.newest_for(p.version.games)}else{
+            if catalog.find(asked) is .Some(i){i}else{return failure("That isn't a ${hopper.checker.target_name(target)} build Hopper knows.")}
+        }
+        let t=hopper.checker.target_name(target).lower()
+        let url="https://modrinth.com/mod/${p.project.slug}"
+        let why="This project was made on usehopper.dev, which doesn't read the mod's source code, so no code was converted. To have Hopper convert what it can from the source, run `hopper port ${p.project.slug}` on Hopper's command line."
+        let source=projectgen.UpstreamSource{target:t.clone(),build:catalog.builds[index].commit.clone(),title:p.project.title.clone(),url,license:p.project.license.clone(),unconverted:.Some(why),source_code:p.project.source_url.clone(),sha512:p.version.sha512.clone(),private:p.private_port}
+        let project=projectgen.generate_upstream_project(library,catalog,index,source,jar)?
+        let name="${project.id}-${t}.zip"
+        let bytes=projectgen.upstream_project_zip(project)?
+        let result=BrowserStarter{name,bytes_b64:std.enc.base64_str(bytes,.Standard),scope:"upstream_original_Rust_TODO_scaffold",port_verified:false}
+        success(std.json.Value.parse(std.json.encode(result))??.Null)
+    }catch{
+        projectgen.Invalid{message}=>failure(message),
+        hopper.checker.ScanError{message}=>failure(message),
+        hopper.checker.LibraryError{message,..}=>failure(message),
+        std.json.Bad{..}=>failure("Invalid original-format starter metadata"),
+        hopper.limits.LimitError{message}=>failure(message),
+        hopper.source.archive.SourceError{message}=>failure(message),
+        zip.Error.Truncated | zip.Error.Malformed | zip.Error.InvalidName{..} | zip.Error.DuplicateEntry | zip.Error.Overlap | zip.Error.Unsupported{..} | zip.Error.TooManyEntries{..} | zip.Error.ArchiveTooLarge{..} | zip.Error.EntryTooLarge{..} | zip.Error.AggregateTooLarge{..} | zip.Error.InflatedTooLarge{..} | zip.Error.SizeMismatch | zip.Error.CrcMismatch | zip.Error.Missing | zip.Error.Unretained=>failure("Cannot create bounded original-format starter ZIP")
+    }
+}

@@ -1,0 +1,96 @@
+namespace hopper.network
+
+test "source game prefers exact target, matching series, then newest parseable release" {
+    assert source_game(["26.2","26.3","26.3.1"],"26.3")=="26.3"
+    assert source_game(["26.2","26.3.1-rc-1","26.4.1"],"26.3")=="26.3.1"
+    assert source_game(["1.21.1","26.4.1"],"26.3")=="26.4.1"
+    assert source_game(["snapshot"],"26.3")=="26.3"
+    assert in_jar(["demo/Main"],"src/main/java/demo/Main.java")
+    assert !in_jar(["demo/Main"],"src/main/java/notdemo/Main.java")
+    assert !in_jar(["demo/Main"],"demo/Main.java.bak")
+}
+test "branch and tag fitting chooses the original metadata policy" {
+    let refs=hopper.modrinth.Refs{default:"main",all:[
+        hopper.modrinth.Ref{name:"main",tag:false},
+        hopper.modrinth.Ref{name:"26.3-fabric",tag:false},
+        hopper.modrinth.Ref{name:"v1.2.3+26.3",tag:true},
+        hopper.modrinth.Ref{name:"v1.2.3+26.3-neoforge",tag:true},
+    ]}
+    assert fitting_ref(refs,"1.2.3","26.3",.Fabric)==.Some(hopper.modrinth.Ref{name:"v1.2.3+26.3",tag:true})
+    assert fitting_ref(refs,"1.2.3","26.3",.NeoForge)==.Some(hopper.modrinth.Ref{name:"v1.2.3+26.3-neoforge",tag:true})
+    assert fitting_ref(refs,"2.0.0","26.3",.Fabric)==.Some(hopper.modrinth.Ref{name:"26.3-fabric",tag:false})
+    let files:Vec<hopper.source.archive.JavaFile>=[
+        hopper.source.archive.JavaFile{path:"26.2/src/main/java/demo/Main.java",text:"package demo; class Main {}"},
+        hopper.source.archive.JavaFile{path:"26.3/src/main/java/demo/Main.java",text:"package demo; class Main {}"},
+        hopper.source.archive.JavaFile{path:"src/main/java/demo/Absent.java",text:"package demo; class Absent {}"},
+    ]
+    let selected=select_sources(files,["demo/Main"],"26.3",.Fabric)
+    assert selected.len()==1u64 && selected[0].path.starts_with("26.3/")
+}
+fn small_source(two:bool)->Vec<u8> fails {NetworkError} {
+    let ar=zip.Archive.new()
+    try {
+        ar.put("b-main/LICENSE","Permission is hereby granted, free of charge, to any person obtaining a copy of this software",.Stored)?
+        ar.put("b-main/src/main/java/demo/Main.java","package demo; class Main {}",.Stored)?
+        if two {ar.put("b-main/src/main/java/demo/Other.java","package demo; class Other {}",.Stored)?}
+        ar.put("b-main/src/test/java/demo/Test.java","class Test {}",.Stored)?
+        ar.put("b-main/neoforge/src/main/java/demo/Neo.java","class Neo {}",.Stored)?
+    }catch{_=>fail net_error(.BadResponse,"Could not construct source fixture")}
+    ar.to_bytes()
+}
+layer SourceFitFixture(jar:Vec<u8>,hash:str,mode:str):Transport {
+    fn send(request:Request)->Response fails {NetworkError} {
+        match request.purpose {
+            .ModrinthFile=>Response{status:200u16,body:jar.clone(),sha512:.Some(hash.clone())},
+            .GitRefs=>{
+                let lines:Vec<str>=["aa11 HEAD symref-target:refs/heads/main\n","aa11 refs/heads/main\n","bb11 refs/tags/v1.0.0+26.3\n"]
+                let all=""
+                for line in lines {
+                    let n=line.len+4u64
+                    for shift in [12u64,8u64,4u64,0u64] {all.push_ascii(std.text.Ascii(std.enc.hex_digit_lower((n>>shift)&15u64)))}
+                    all.push(line)
+                }
+                all.push("0000")
+                Response{status:200u16,body:body_text(all)}
+            },
+            .SourceArchive=>{
+                if request.url.ends_with("/zip/HEAD"){
+                    if mode=="tag_full" || mode=="rate"{fail net_error(.Transport,"Unexpected default-branch fallback")}
+                    Response{status:200u16,body:small_source(true)?}
+                } else {
+                    if !request.url.ends_with("/zip/refs/tags/v1.0.0%2B26.3"){fail net_error(.BadResponse,"Incorrect source tag URL")}
+                    if mode=="rate"{return Response{status:429u16}}
+                    Response{status:200u16,body:small_source(mode=="tag_full")?}
+                }
+            },
+            _=>fail net_error(.Transport,"Unexpected source-selection request")
+        }
+    }
+}
+test "source workflow filters JAR class paths, prefers fitting tag, falls back for more complete default" {
+    provide {std.sys.Host,SystemDigest} {
+        let ar=zip.Archive.new()
+        ar.put("fabric.mod.json",r#"{"id":"demo","version":"1.0.0","license":"MIT"}"#,.Stored)?
+        ar.put("demo/Main.class",b"\xca\xfe\xba\xbe",.Stored)?
+        ar.put("demo/Other.class",b"\xca\xfe\xba\xbe",.Stored)?
+        let bytes=ar.to_bytes()
+        let hash=ByteDigest.sha512(bytes)?
+        let ready=cache_ready(bytes,hash,"MIT",false)
+        ready.project.source_url=.Some("https://github.com/a/b")
+        let policy=SourceFitRequest{target_game:"26.3",verified_source_license:"MIT",max:1024u64*1024u64}
+        let library=hopper.checker.Library.new([])
+        provide {SourceFitFixture(bytes,hash,"tag_full")} {
+            let fit=fitted_sources(library,ready,policy)?
+            assert fit.files.len()==2u64 && fit.class_count==2u64
+            assert fit.ref_value==.Some(hopper.modrinth.Ref{name:"v1.0.0+26.3",tag:true})
+        }
+        provide {SourceFitFixture(bytes,hash,"incomplete")} {
+            let fit=fitted_sources(library,ready,policy)?
+            assert fit.files.len()==2u64 && fit.ref_value is .None && fit.source_url=="https://github.com/a/b"
+        }
+        provide {SourceFitFixture(bytes,hash,"rate")} {
+            let .Err(error)=try fitted_sources(library,ready,policy) else {assert false;return}
+            assert error.kind is .RateLimited
+        }
+    }
+}

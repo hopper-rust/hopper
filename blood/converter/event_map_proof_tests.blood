@@ -1,0 +1,32 @@
+namespace converter
+
+test "Event map proof reuses builtin output only when mapping cannot influence it" {
+    let files:Vec<JavaFile>=[JavaFile{path:"Main.java",text:"import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; class Main {void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{c.setScreen(null);});}}"}]
+    let hooks:Vec<EventHook>=[EventHook{class:"net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents",member:.Some("END_CLIENT_TICK"),hook:"server_started"}]
+    let checked=convert_with_hook_proof(files,hooks)
+    assert !checked.mapping_may_affect
+    assert std.json.encode(checked.converted)==std.json.encode(convert(files))
+    let custom:Vec<JavaFile>=[JavaFile{path:"W.java",text:"import net.fabricmc.demo.WorldEvents; class W {void init(){WorldEvents.STARTED.register(c->run(c));}}"}]
+    let map:Vec<EventHook>=[EventHook{class:"net.fabricmc.demo.WorldEvents",member:.Some("STARTED"),hook:"server_started"}]
+    let positive=convert_with_hook_proof(custom,map)
+    assert positive.mapping_may_affect
+    assert std.json.encode(positive.converted)!=std.json.encode(convert(custom))
+    map.push(EventHook{class:"net.fabricmc.demo.WorldEvents",member:.Some("STARTED"),hook:"server_stopped"})
+    let conflict=convert_with_hook_proof(custom,map)
+    assert !conflict.mapping_may_affect
+    assert std.json.encode(conflict.converted)==std.json.encode(convert(custom))
+    let oversized:Vec<EventHook>=[]
+    for _ in 0u64..4097u64{oversized.push(map[0].clone())}
+    let budget=convert_with_hook_proof(custom,oversized)
+    assert budget.mapping_may_affect&&budget.converted.warnings.contains("Event hook mapping budget exhausted")
+}
+test "Event influence proof conservatively tracks unresolved Mixin mapped fallback" {
+    let files:Vec<JavaFile>=[JavaFile{path:"Inject.java",text:r#"import org.spongepowered.asm.mixin.Mixin; import org.spongepowered.asm.mixin.injection.Inject; import org.spongepowered.asm.mixin.injection.At;
+@Mixin(targets="net.minecraft.client.Minecraft") class Inject {
+ @Inject(method="customTick",at=@At("HEAD")) void method(){unknown();}
+}"#}]
+    let map:Vec<EventHook>=[EventHook{class:"net.minecraft.client.Minecraft",member:.Some("customTick"),hook:"client_tick_post"}]
+    let checked=convert_with_hook_proof(files,map)
+    assert checked.mapping_may_affect
+    assert std.json.encode(checked.converted)!=std.json.encode(convert(files))
+}

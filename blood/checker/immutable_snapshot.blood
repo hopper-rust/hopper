@@ -1,0 +1,101 @@
+namespace hopper.checker
+
+// A caller-selected immutable mapping contract is a full canonical SHA256
+// digest over every admitted exact mapping file, not mtime/build ID. The
+// parser consumes those same bytes. Only immutable mode accepts the stricter
+// portable regular-file bounds; arbitrary live libraries use existing loader.
+const SNAPSHOT_MAX_FILES:u64=16384u64
+const SNAPSHOT_MAX_FILE:u64=1u64<<20
+const SNAPSHOT_MAX_BYTES:u64=64u64<<20
+struct SnapshotRow {path:str,digest:str}
+pub fn immutable_snapshot_sha_ok(s:str)->bool{
+    if s.len!=64u64{return false}
+    for b in std.bytes.of_str(s){if !((b>=48u8&&b<=57u8)||(b>=97u8&&b<=102u8)){return false}}
+    true
+}
+fn immutable_path_ok(path:str)->bool{
+    if path.len==0u64||path.len>512u64||!std.text.is_ascii(path)||path.starts_with("/")||path.contains("\\")||!path.ends_with(".toml"){return false}
+    for component in path.split("/"){if component==""||component=="."||component==".."{return false}}
+    for b in std.bytes.of_str(path){if b<32u8||b==127u8||b==58u8{return false}}
+    true
+}
+fn immutable_snapshot_fingerprint(rows:Vec<SnapshotRow>)->str{
+    let sorted=rows.clone();sorted.sort_by_key {r=>r.path.clone()}
+    let manifest=std.bytes.Bytes.new()
+    for r in sorted{manifest.push_str("${r.path.len}:${r.path}:${r.digest}\n")}
+    std.enc.hex_str(std.crypto.sha256(manifest.view_of()))
+}
+fn immutable_paths(dir:str)->LibraryPaths needs {std.sys.Fs} fails {LibraryError}{
+    let stack:Vec<str>=[dir.clone()];let files:Vec<str>=[];let visited=0u64
+    while stack.len()>0u64{
+        let d=stack.pop()??""
+        visited+=1u64
+        if visited>SNAPSHOT_MAX_FILES{fail LibraryError{path:dir.clone(),message:"immutable library directory bound"}}
+        let listing:Result<Vec<std.sys.DirEntry>,std.sys.IoError>=try std.sys.Fs.list(d)
+        match move listing{
+            .Err(e)=>return LibraryPaths{files,pending:.Some(LibraryError{path:d.clone(),message:"${e.kind} ${e.path}"})},
+            .Ok(items)=>{
+                if items.len()>SNAPSHOT_MAX_FILES*4u64{fail LibraryError{path:d.clone(),message:"immutable library directory entry bound"}}
+                for item in items{
+                    let path=std.path.join(d,item.name)
+                    if item.kind is .Dir{
+                        if stack.len()>=SNAPSHOT_MAX_FILES{fail LibraryError{path:d.clone(),message:"immutable library nesting bound"}}
+                        stack.push(path);continue
+                    }
+                    if item.name.ends_with(".toml"){
+                        if files.len()>=SNAPSHOT_MAX_FILES{fail LibraryError{path:dir.clone(),message:"immutable library exceeds mapping file bound"}}
+                        files.push(path)
+                    }
+                }
+            },
+        }
+    }
+    LibraryPaths{files}
+}
+fn immutable_snapshot_entries(dir:str,expected:str,parse:bool)->Vec<Entry> needs {std.sys.Fs} fails {LibraryError}{
+    if !immutable_snapshot_sha_ok(expected){fail LibraryError{path:dir.clone(),message:"invalid immutable library SHA256"}}
+    let root:std.sys.Stat=std.sys.Fs.lstat(dir) catch {_=>fail LibraryError{path:dir.clone(),message:"cannot inspect immutable library root"}}
+    if root.kind!=.Dir{fail LibraryError{path:dir.clone(),message:"immutable library root must be a regular directory, not a link"}}
+    let paths=immutable_paths(dir)?
+    if paths.files.len()>SNAPSHOT_MAX_FILES{fail LibraryError{path:dir.clone(),message:"immutable library exceeds mapping file bound"}}
+    let entries:Vec<Entry>=Vec.with_capacity(if parse{paths.files.len()}else{0u64});let rows:Vec<SnapshotRow>=Vec.with_capacity(paths.files.len());let seen=Set.new<str>();let total=0u64
+    // Exact original discovery/parse order, then original sorted ID/index.
+    for path in paths.files{
+        let relative=std.path.relative(dir,path)
+        if !immutable_path_ok(relative)||!seen.insert(relative.clone()){fail LibraryError{path:path.clone(),message:"immutable library requires unique portable mapping paths"}}
+        let bytes=std.sys.Fs.read_regular_bounded_nofollow(path,SNAPSHOT_MAX_FILE) catch {_=>fail LibraryError{path:path.clone(),message:"immutable mapping must be a bounded regular file, not a link"}}
+        if bytes.len()>SNAPSHOT_MAX_BYTES-total{fail LibraryError{path:path.clone(),message:"immutable library exceeds aggregate byte bound"}}
+        total+=bytes.len()
+        let digest=std.enc.hex_str(std.crypto.sha256(bytes.view_of()))
+        if parse{
+            let text=bytes.to_str() catch {_=>fail LibraryError{path:path.clone(),message:"invalid UTF-8"}}
+            let id=relative[..relative.len-5u64].clone()
+            entries.push(parse_entry(text,id)?)
+        }
+        rows.push(SnapshotRow{path:relative.clone(),digest})
+    }
+    if paths.pending is .Some(e){fail e}
+    if immutable_snapshot_fingerprint(rows)!=expected{fail LibraryError{path:dir.clone(),message:"immutable library SHA256 differs from caller-pinned mapping bytes"}}
+    entries.sort_by_key {e=>e.id.clone()}
+    move entries
+}
+pub fn Library.load_immutable_snapshot(dir:str,expected:str)->Library needs {std.sys.Fs} fails {LibraryError}{
+    Library.new(immutable_snapshot_entries(dir,expected,true)?)
+}
+// Only the build-time parser-certified exact identity can use compiled data.
+// Independently repeat the full original path/size/hash admission in each
+// worker. Any unknown identity or failed probe goes through the old full
+// parser, retaining its errors and never accepting unproven compiled data.
+// Probe-only admission for isolated one-shot. On any unknown identity,
+// invalid path, bounds, read error or mutation, do not substitute an
+// immutable-mode error for its original dynamic Library.load behavior.
+// Exact known fingerprint is independently authenticated in this child.
+pub fn WorkerMapping.try_known_packed(dir:str,expected:str)->Option<WorkerMapping> needs{std.sys.Fs}{
+    if expected!=PACK_SOURCE_SHA256{return .None}
+    let matched=try {let _=immutable_snapshot_entries(dir,expected,false)?;true} catch{_=>false}
+    if matched{.Some(WorkerMapping{full:.None})}else{.None}
+}
+pub fn WorkerMapping.load_immutable_snapshot(dir:str,expected:str)->WorkerMapping needs{std.sys.Fs} fails{LibraryError}{
+    if move WorkerMapping.try_known_packed(dir,expected) is .Some(known){return move known}
+    WorkerMapping{full:.Some(Library.load_immutable_snapshot(dir,expected)?)}
+}

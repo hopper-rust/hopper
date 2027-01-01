@@ -1,0 +1,199 @@
+namespace converter
+
+// Original Java hook text and code-list helpers. These operate on the
+// converter's produced Rust lines, never execute that source.
+pub fn java_hook_has_word(line:str,name:str)->bool{
+    let at=0u64
+    while at<=line.len(){
+        let found=if name==""{at}else{let hit:Option<u64>=try std.text.find_from(line,name,at);if hit is .None{return false};hit??0u64}
+        let end=found+name.len()
+        let left=found>0u64&&java_hook_word_byte(line.byte(found-1u64))
+        let right=end<line.len()&&java_hook_word_byte(line.byte(end))
+        if !left&&!right{return true}
+        if name!=""{at=end}else{if found==line.len(){break};at=found+1u64;while at<line.len()&&line.byte(at)>=128u8&&line.byte(at)<192u8{at+=1u64}}
+    }
+    false
+}
+priv fn java_hook_word_byte(b:u8)->bool{b>='a'&&b<='z'||b>='A'&&b<='Z'||b>='0'&&b<='9'||b=='_'}
+pub fn java_hook_block(label:Option<str>,used:bool,lines:[str],pad:str)->Vec<str>{
+    let prefix=if used&&label is .Some(l){"'$l: "}else{""}
+    let out:Vec<str>=["$pad$prefix{"]
+    for line in lines{out.push(line.clone())}
+    out.push("$pad}");out
+}
+pub fn java_hook_code_follows(lines:[str],i:u64)->bool{
+    if i>=lines.len(){return false}
+    let other:Option<u64>=.None
+    let around=lines[i].len()-lines[i].trim_start().len()
+    for n in i+1u64..lines.len(){
+        let line=lines[n];let code=line.trim_start();let at=line.len()-code.len()
+        if (other is .Some(d)&&(at>d||code.starts_with("} else")))||code.starts_with("//"){continue}
+        other=.None
+        if code.starts_with("} else")&&at<around{other=.Some(at)}else if code!="}"{return true}
+        around=std.num.min(around,at)
+    }
+    false
+}
+pub fn java_hook_compared(kind:str,value:str)->str{if kind=="method_invocation"&&value.contains(" == "){"($value)"}else{value.clone()}}
+@derive(Eq,Show,std.Json)
+pub struct JavaHex {digits:str,big:bool,long_:bool}
+pub fn java_hook_hex(literal:str)->JavaHex{
+    let end=literal.len()
+    while end>0&&(literal.byte(end-1u64)==76u8||literal.byte(end-1u64)==108u8){end-=1u64}
+    let digits=literal[..end].clone().replace("_","")
+    let at=0u64
+    while digits[at..].starts_with("0x"){at+=2u64}
+    while digits[at..].starts_with("0X"){at+=2u64}
+    let n:Option<u64>=try std.num.parse_u64_radix(digits[at..],16u8)
+    JavaHex{digits,big:n is .Some(v)&&v>2147483647u64,long_:literal.ends_with("L")||literal.ends_with("l")}
+}
+pub fn java_hook_widened(code:str)->str{if code.contains(" "){"(($code) as i64)"}else{"($code as i64)"}}
+pub fn java_hook_wraps(a:str,op:str,b:str)->bool{
+    let x:Option<i32>=try std.num.parse_i32(a);let y:Option<i32>=try std.num.parse_i32(b)
+    let .Some(v)=x else{return false};let .Some(w)=y else{return false}
+    let n=match op{"+"=>v.to_i64()+w.to_i64(),"-"=>v.to_i64()-w.to_i64(),"*"=>v.to_i64()*w.to_i64(),_=>return false}
+    n< -2147483648i64||n>2147483647i64
+}
+pub fn java_hook_format(parts:[str])->str{"format!(\"${"{}".repeat(parts.len())}\", ${std.text.join(parts.to_vec(),", ")})"}
+pub fn java_hook_looked_at(kind:str,code:str)->str{if kind=="identifier"&&code.ends_with(".clone()"){code[..code.len()-8u64].clone()}else{code.clone()}}
+pub const JAVA_HOOK_GRAPHICS_MAKE:str="let graphics = &mut classes::Graphics::new(event.draw, host);"
+pub fn java_one_graphics(lines:[str])->Vec<str>{
+    java_one_graphics_for_make(lines,JAVA_HOOK_GRAPHICS_MAKE)
+}
+// The source-proven draw wrapper's binding is local. A second wrapper
+// must not gain visibility of an arbitrary declaration from the first.
+// Refuse text-only coalescing on incomplete or declaration-bearing blocks.
+priv fn java_graphics_merge_safe(lines:[str],open:u64,pad:str)->bool{
+    let inner="$pad    "
+    for i in open+2u64..lines.len(){
+        let line=lines[i]
+        if line=="$pad}"{return true}
+        if !line.starts_with(inner){return false}
+        let rest=line[inner.len()..]
+        for prefix in ["let ","const ","static ","use ","type ","struct ","enum ","fn ","mod "]{if rest.starts_with(prefix){return false}}
+    }
+    false
+}
+priv fn java_one_graphics_for_make(lines:[str],make:str)->Vec<str>{
+    let out:Vec<str>=[];let inside:Option<str>=.None;let ended:Option<(u64,str)>=.None;let i=0u64
+    let inside_safe=false
+    while i<lines.len(){
+        let line=lines[i];i+=1u64
+        let pad=if line.ends_with("{"){line[..line.len()-1u64].clone()}else{"x"}
+        if pad.trim()==""&&inside is .None&&i<lines.len()&&lines[i].trim()==make{
+            let safe=java_graphics_merge_safe(lines,i-1u64,pad)
+            if safe&&ended==.Some((out.len(),pad.clone())){let _=try out.pop();i+=1u64}else{out.push(line.clone())}
+            inside_safe=safe;inside=.Some(pad.clone());continue
+        }
+        let ends=inside is .Some(p)&&line=="$p}"
+        out.push(line.clone())
+        if ends{ended=if inside_safe{.Some((out.len(),inside??""))}else{.None};inside=.None;inside_safe=false}
+    }
+    out
+}
+pub fn java_with_graphics(lines:[str],local:bool)->Option<Vec<str>>{
+    let uses=false
+    for line in lines{if java_hook_has_word(line,"graphics"){uses=true;break}}
+    if !uses{let out:Vec<str>=[];for line in lines{out.push(line.clone())};return .Some(out)}
+    let pushed=0u64;let clips=0u64
+    for line in lines{
+        let calls=line.split("graphics.")
+        for i in 1u64..calls.len(){
+            match calls[i].split("(")[0]{
+                "push"=>pushed+=1u64,
+                "pop"=>{if pushed==0{return .None};pushed-=1u64},
+                "enable_scissor"=>clips+=1u64,
+                "disable_scissor"=>{if clips==0{return .None};clips-=1u64},
+                "translate"|"scale"|"rotate"=>{if pushed==0{return .None}},
+                _=>{},
+            }
+        }
+    }
+    if pushed+clips>0{return .None}
+    if local{
+        if lines.len()!=1{return .None}
+        let part:Option<std.text.Pair>=try std.text.split_once(lines[0]," = ")
+        let p=part?;if !p.after.ends_with(";"){return .None}
+        return .Some(["${p.before} = {\n    $JAVA_HOOK_GRAPHICS_MAKE\n    ${p.after[..p.after.len()-1u64]}\n};"])
+    }
+    let out:Vec<str>=["{","    $JAVA_HOOK_GRAPHICS_MAKE"]
+    for line in lines{for item in line.lines(){out.push("    $item")}}
+    out.push("}");.Some(out)
+}
+@derive(Eq,Show,std.Json)
+pub struct JavaHookLet {name:str,java:Option<str>}
+@derive(Eq,Show,std.Json)
+pub struct JavaTidied {lines:Vec<str>,done:u64}
+pub fn java_tidy_once(lines:[str],lets:[JavaHookLet],done:u64)->Option<JavaTidied>{
+    let out:Vec<str>=[];for l in lines{out.push(l.clone())}
+    let remaining=done
+    for decl in lets{
+        let at:Option<u64>=.None
+        for i in 0u64..out.len(){
+            let t=out[i].trim_start()
+            let prefix=if t.starts_with("let mut "){"let mut ${decl.name}"}else{"let ${decl.name}"}
+            if t.starts_with(prefix){let rest=t[prefix.len()..];if rest.starts_with(" = ")||rest.starts_with(": "){if at is .Some(_){at=.None;break};at=.Some(i)}}
+        }
+        let .Some(index)=at else{continue}
+        let pad_count=0u64;while pad_count<out[index].len()&&out[index].byte(pad_count)==32u8{pad_count+=1u64}
+        let pad=" ".repeat(pad_count)
+        let end=index
+        if out[index].ends_with("{"){
+            for j in index+1u64..out.len(){if out[j]=="$pad};"{end=j;break}}
+            if end==index{continue}
+        }
+        let used=false;let changed=false
+        for i in 0u64..out.len(){
+            if i>=index&&i<=end||out[i].trim_start().starts_with("//"){continue}
+            let line=out[i].trim_start()
+            if java_hook_has_word(line,decl.name){used=true}
+            for op in ["=","+=","-=","*=","/=","%=","&=","|=","^=","<<=",">>="]{if line.starts_with("${decl.name} $op "){changed=true}}
+        }
+        if !used{
+            let back:Vec<str>=[]
+            if decl.java is .Some(source){
+                if remaining==0{return .None};remaining-=1u64
+                for line in source.lines(){let java=line.trim();if java!=""{back.push("$pad// TODO (Java): $java")}}
+            }
+            let next:Vec<str>=[]
+            for i in 0u64..index{next.push(out[i].clone())};for row in back{next.push(row.clone())};for i in end+1u64..out.len(){next.push(out[i].clone())}
+            out=next;continue
+        }
+        // Only tidy the selected declaration's own binding. A nested
+        // initializer may introduce another mutable binding (e.g. styled
+        // Text); that binding is not this source Java local and must remain.
+        if !changed&&out[index].trim_start().starts_with("let mut "){
+            let line=out[index];let p:Option<std.text.Pair>=try std.text.split_once(line,"let mut ")
+            if p is .Some(v){out[index]="${v.before}let ${v.after}"}
+        }
+    }
+    .Some(JavaTidied{lines:out,done:remaining})
+}
+pub fn java_tidy_lets(lines:[str],lets:[JavaHookLet],done:u64)->Option<JavaTidied>{
+    let reversed:Vec<JavaHookLet>=[];let i=lets.len();while i>0{i-=1u64;reversed.push(lets[i].clone())}
+    let state=java_tidy_once(lines,reversed,done)?
+    let before:Vec<str>=[];for line in lines{before.push(line.clone())}
+    let passes:u64=0
+    while state.lines!=before{
+        if passes>lets.len()+1u64{return .None}
+        passes+=1u64;before=state.lines.clone();state=java_tidy_once(state.lines,reversed,state.done)?
+    }
+    .Some(state)
+}
+
+// Only already proven, source-indexed hook locals may be revoked; never treat
+// arbitrary generated Rust as if it carried Java declaration provenance.
+priv fn java_hook_tidy_emitted(mut out:Output,source:str,ts:Vec<Token>,listener:Listener,ctx:Context){
+    out.lines=java_one_graphics(out.lines)
+    if out.unsafe_flow||ctx.shape.state_fields.len()>0||ctx.collections.len()>0{return}
+    let lets:Vec<JavaHookLet>=[]
+    for local in ctx.hook_locals{
+        if local.at<=listener.a||local.at>=listener.b{continue}
+        let start=local.at-1u64
+        let end=stmt_end(ts,start,listener.b,0u64)
+        if end<=start||t(ts,local.at)!=local.java{continue}
+        let original=raw(source,ts,start,end)
+        if original!=""{lets.push(JavaHookLet{name:local.rust.clone(),java:.Some(original)})}
+    }
+    if java_tidy_lets(out.lines,lets,out.done) is .Some(result){out.lines=result.lines;out.done=result.done}
+}

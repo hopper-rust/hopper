@@ -1,0 +1,11 @@
+namespace hopper.cli
+test "folder converter: original report shape and ordering" {
+    let c=converter.Converted{}
+    assert std.json.encode(folder_projection(c))=="{\"classes\":[],\"converted\":0,\"hooks\":{},\"kept\":0,\"key_defaults\":{},\"statements\":0}"
+    assert folder_text(c,2u64)=="0 of 0 statements converted, from 2 Java files.\n0 methods of the mod's own classes, with 0 statements.\n"
+}
+test "folder converter: conventional and explicit native verbs are distinct" {
+    assert (parse(["convert","folder","--json"])?) .verb==.Convert
+    let v=parse(["convert-native","folder","--library","lib","--json"])?
+    assert v.verb==.ConvertNative && v.target=="folder" && v.library==.Some("lib") && v.json
+}

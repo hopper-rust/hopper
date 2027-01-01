@@ -1,0 +1,28 @@
+namespace hopper.network
+
+// The original per-download TempFile contract, implemented within a scoped
+// private TempDir instead of a predictable process/time filename in /tmp.
+// Create exclusively at 0600, and remember the actual file identity so an
+// unexpected replacement is not removed by per-file cleanup.
+struct DownloadTemp {path:str,identity:std.sys.FileId}
+fn DownloadTemp.new(dir:std.test.TempDir,leaf:str)->DownloadTemp needs {std.sys.Fs} fails {NetworkError}{
+    if leaf!="body"&&leaf!="request"&&leaf!="file"{fail net_error(.InvalidRequest,"Invalid private download leaf")}
+    let path=checked_path(dir,leaf)?
+    let fd=std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path),.CreateNew,384u32) catch {_=>fail net_error(.Transport,"Could not exclusively create private response storage")}
+    let meta=try std.sys.Fs.stat_fd(fd)
+    let closed=try std.sys.Fs.close(move fd)
+    if closed is .Err{std.sys.Fs.remove(path)??();fail net_error(.Transport,"Could not close private response storage")}
+    let .Ok(stat)=meta else{std.sys.Fs.remove(path)??();fail net_error(.Transport,"Could not verify private response storage")}
+    if stat.kind!=.File{fail net_error(.Transport,"Response storage is not a regular file")}
+    let .Some(identity)=stat.file_id() else{std.sys.Fs.remove(path)??();fail net_error(.Transport,"Could not identify private response storage")}
+    DownloadTemp{path,identity}
+}
+fn DownloadTemp.close(t:DownloadTemp)->bool needs {std.sys.Fs}{
+    match try std.sys.Fs.stat(t.path){
+        .Err(e)=>e.kind==.NotFound,
+        .Ok(meta)=>{
+            if meta.kind!=.File||meta.file_id()!=.Some(t.identity){return false}
+            (try std.sys.Fs.remove(t.path)) is .Ok
+        },
+    }
+}
