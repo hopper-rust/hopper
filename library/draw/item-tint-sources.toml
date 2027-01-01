@@ -1,0 +1,15 @@
+[from]
+loader = "fabric"
+class = "net.minecraft.client.color.item.ItemTintSources"
+aliases = ["net.minecraft.client.color.item.ItemTintSources#ID_MAPPER", "net.minecraft.client.color.item.ItemTintSources#bootstrap"]
+
+[to]
+hook = "register_item_tint_sources"
+
+[info]
+status = "partial"
+notes = "Push your tint source's id into event.sources at client startup. In item_tint_source, check event.source for that id and set event.color to packed ARGB with alpha 255. This registers your own id instead of changing vanilla's bootstrap or its id table; minecraft ids and duplicate ids are rejected."
+since_api = "0.2"
+
+[sunrise]
+notes = "Call event.register(id, decode) at client startup. The decoder reads the tint's JSON on each resource load and returns the per-stack colour callback. A later registration for an id wins, including a built-in minecraft id; this is not a callback inside vanilla's bootstrap."

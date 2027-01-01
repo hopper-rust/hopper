@@ -2,15 +2,16 @@
 loader = "fabric"
 class = "net.minecraft.client.renderer.entity.EntityRenderer"
 member = "extractRenderState"
+aliases = ["net.minecraft.client.renderer.entity.SheepRenderer#extractRenderState", "net.minecraft.client.renderer.entity.AbstractSkeletonRenderer#extractRenderState", "net.minecraft.client.renderer.entity.CatRenderer#extractRenderState", "net.minecraft.client.renderer.entity.SulfurCubeRenderer#extractRenderState", "net.minecraft.client.renderer.entity.VillagerRenderer#extractRenderState"]
 
 [to]
 hook = "register_entity_render_state_modifiers"
 
 [info]
 status = "partial"
-notes = "register_entity_render_state_modifiers: attach your own data to an entity's render state right after vanilla fills it, on the client, and read it where you draw."
+notes = "Register a modifier for the concrete entity type to attach your own Tag values during extraction. Your renderer and layers read them; this doesn't change the fields vanilla filled in."
 since_api = "0.2"
 
 [sunrise]
 hook = "register_render_state_modifiers"
-notes = "register_render_state_modifiers: attach your own data to an entity's render state right after vanilla fills it, on the client, and read it where you draw."
+notes = "In a native mod, register a modifier for the concrete entity type. It receives a mutable EntityRenderState after vanilla extraction, with public fields like yaw and position. Use state.set_render_data to store additional typed values for the renderer and layers; this call stores data, not a rerun of vanilla extraction."
