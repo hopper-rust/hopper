@@ -8,9 +8,8 @@ hook = "screen_mouse_button_pressed_pre"
 
 [info]
 status = "partial"
-notes = "To intercept a mouse press on the stock toggle, save its current GUI-pixel bounds from screen_recipe_book_button_pre. Check the receiving screen and pointer against those bounds on the press, and return Flow::Cancel to consume it. This follows pointer input, not every way the book might open."
+notes = "To intercept a mouse press on the stock toggle, save its current GUI-pixel bounds from screen_recipe_book_button_pre. On a left press (event.button is 0), check the receiving screen and pointer against those bounds, and return Flow::Cancel to consume it. This follows pointer input, not every way the book might open."
 since_api = "0.2"
 
 [sunrise]
-hook = "player_recipe_book_settings_change"
-notes = "For the resulting state, listen on the server: event.open and event.filtering are the authoritative settings for event.book. The hook reports the final changed pair when the transaction commits, not a client button press; a change restored in that transaction makes no notification."
+notes = "On a left press (event.button is 0) over the player's own inventory (event.screen.id is \"inventory\", event.screen.menu is None), find the button in host.screen_widgets()?.children(): it is 20 by 18 with no message. If its is_mouse_over(event.screen.mouse) is true, the press is on it; return Flow::Cancel to stop it. This hears the mouse only, not every way the book might open. For the resulting setting, player_recipe_book_settings_change on the server gives event.open and event.filtering."
