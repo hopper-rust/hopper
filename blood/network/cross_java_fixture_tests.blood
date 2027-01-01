@@ -1,0 +1,24 @@
+namespace hopper.network
+@tag("loopback")
+test "owned cross-file tick and CROSSHAIR Java fixtures through native exporter" {
+    provide {std.sys.Host} {
+        let port=std.sys.Env.var("HOPPER_AUTOPORT_MODERN_PORT")
+        let cert=std.sys.Env.var("HOPPER_AUTOPORT_MODERN_CERT")
+        let dest=std.sys.Env.var("HOPPER_AUTOPORT_MODERN_DIR")
+        let lib=std.sys.Env.var("HOPPER_AUTOPORT_MODERN_LIBRARY")
+        if port is .None&&cert is .None&&dest is .None&&lib is .None{return}
+        let .Some(port)=port else{assert false;return}
+        let .Some(cert)=cert else{assert false;return}
+        let .Some(dest)=dest else{assert false;return}
+        let .Some(lib)=lib else{assert false;return}
+        let library=hopper.checker.Library.load(lib)?
+        provide {WorkflowLoopback(port,cert),SystemDigest} {
+            for (name,game) in [("cross-tick","26.3"),("cross-tick","26.4.1"),("hud-crosshair-sunrise","26.3"),("hud-crosshair-horizon","26.4.1")] {
+                let .Ready(ready)=resolve("autoport-$name",.Some(game.clone()),MAX_FILE,false)? else{assert false;return}
+                let req=ExportRequest{resources:ResourcePolicy{target:if game=="26.4.1"{.Horizon}else{.Sunrise},build_date:"2026-12-31"},source:.Some(SourceFitRequest{verified_source_license:"MIT",target_game:game.clone(),max:1u64<<20})}
+                let result=export_remote(library,ready,req,dest,"$name-$game.zip")?
+                assert result.sha512_verified&&!result.port_verified&&result.source_files==2u64
+            }
+        }
+    }
+}

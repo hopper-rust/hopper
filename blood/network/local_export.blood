@@ -1,0 +1,281 @@
+namespace hopper.network
+
+// Offline provenance is deliberately distinct from a successful remote download.
+// The caller provides independent digests of all three input files and an exact
+// captured project/version/ref identity. Hash verification never independently
+// establishes that a metadata capture was truthful or came from a live registry.
+pub const LOCAL_INPUT_CAP:u64=64u64<<20
+pub const LOCAL_CAPTURE_CAP:u64=2u64<<20
+pub struct LocalOrigin {
+    modrinth_url:str, source_url:str, source_sha512:str, capture_sha512:str,
+}
+struct TrustedCapture {
+    ready:ReadyRemote, origin:LocalOrigin, ref_value:hopper.modrinth.Ref, source_license:str, fabric:bool, neoforge:bool,
+}
+@derive(std.Json)
+pub struct LocalExportSummary {
+    path:str, bytes:u64, entries:u64, source_files:u64, resource_files:u64,
+    sha512_verified:bool, original_jar_sha512:str, source_archive_sha512:str,
+    capture_sha512:str, modrinth_url:str, source_url:str, source_license_asserted:str,
+    basis:str, remote_lookup:bool, port_verified:bool, staging_removed:bool, directory_synced:bool,
+}
+pub fn trusted_hash(data:[u8],expected:str,label:str,cap:u64) fails {NetworkError} {
+    if data.len()==0u64 || data.len()>cap {fail net_error(.TooLarge,"$label is empty or exceeds the local input budget")}
+    if !valid_sha512(expected)||expected!=expected.ascii_lower_str() || std.enc.hex_str(std.crypto.sha512(data))!=expected {
+        fail net_error(.Integrity,"$label does not match its independently trusted lowercase SHA-512")
+    }
+}
+fn unique_tree(node:std.json.DocNode,depth:u64)->bool {
+    if depth>=32u64{return false}
+    if node.is_object() {
+        if node.len()>4096u64{return false}
+        let seen=Set.new<str>();let it=node.fields()
+        while it.next(node) is .Some(f) {
+            if !seen.insert(f.key_str())||!unique_tree(f.value,depth+1u64){return false}
+        }
+    }else if node.is_array(){
+        if node.len()>4096u64{return false}
+        let it=node.elems()
+        while it.next(node) is .Some(v){if !unique_tree(v,depth+1u64){return false}}
+    }
+    true
+}
+fn exact_fields(node:std.json.DocNode,keys:[str])->bool {
+    if !node.is_object()||node.len()!=keys.len(){return false}
+    let it=node.fields();let seen=Set.new<str>()
+    while it.next(node) is .Some(f) {
+        let key=f.key_str()
+        let found=false
+        for k in keys{if k==key{found=true;break}}
+        if !found||!seen.insert(key){return false}
+    }
+    true
+}
+fn local_text(node:std.json.DocNode,key:str)->str {
+    if node.get(key) is .Some(v){v.as_str()??""}else{""}
+}
+fn valid_alnum(s:str,max:u64)->bool {
+    if s.len==0u64||s.len>max{return false}
+    for b in std.bytes.of_str(s){if !std.text.is_ascii_alnum(b){return false}}
+    true
+}
+fn canonical_mod_slug(s:str)->bool {
+    if s.len==0u64||s.len>64u64{return false}
+    for b in std.bytes.of_str(s){if !std.text.is_ascii_lower(b)&&!std.text.is_ascii_digit(b)&&b!=45u8&&b!=95u8{return false}}
+    true
+}
+fn safe_ref_name(s:str)->bool {
+    if s.len==0u64||s.len>128u64||s.starts_with(".")||s.ends_with(".")||s.contains("..")||s=="HEAD"{return false}
+    for b in std.bytes.of_str(s){if !std.text.is_ascii_alnum(b)&&b!=45u8&&b!=95u8&&b!=46u8&&b!=43u8{return false}}
+    true
+}
+fn local_capture(capture:[u8],jar_hash:str,source_hash:str,capture_hash:str,game:str,jar_size:u64)->TrustedCapture fails {NetworkError} {
+    trusted_hash(capture,capture_hash,"Captured metadata",LOCAL_CAPTURE_CAP)?
+    let reader=std.json.Pull.with_surrogates(capture,.Reject)
+    if (try reader.decode<std.json.Value>()) is .Err || !reader.at_end(){fail net_error(.BadResponse,"Malformed or trailing captured JSON")}
+    let doc=try{std.json.Doc.parse_bytes(capture)?}catch{_=>fail net_error(.BadResponse,"Malformed captured JSON")}
+    let root=doc.root()
+    if !unique_tree(root,0u64)||!exact_fields(root,["schema","modrinth_url","project","version","source"])||!(root.get("schema") is .Some(v)&&v.as_u64()==.Some(1u64)) {
+        fail net_error(.BadResponse,"Expected unique schema-1 capture with project, version and source identity")
+    }
+    let .Some(p)=root.get("project") else {fail net_error(.BadResponse,"Missing exact project capture")}
+    let .Some(v)=root.get("version") else {fail net_error(.BadResponse,"Missing exact version capture")}
+    let .Some(source)=root.get("source") else {fail net_error(.BadResponse,"Missing exact source identity")}
+    if !p.is_object()||!v.is_object()||!exact_fields(source,["repo","ref","license"]){fail net_error(.BadResponse,"Invalid captured project, version or source identity")}
+    let slug=local_text(p,"slug")
+    let mod_url=local_text(root,"modrinth_url")
+    if !canonical_mod_slug(slug)||mod_url!="https://modrinth.com/mod/$slug"||local_text(p,"project_type")!="mod"{
+        fail net_error(.InvalidRequest,"Exact canonical Modrinth mod URL and slug required")
+    }
+    let project_id=local_text(p,"id")
+    if !valid_alnum(project_id,64u64)||local_text(v,"project_id")!=project_id||!valid_alnum(local_text(v,"id"),64u64) {
+        fail net_error(.BadResponse,"Captured version does not belong to the exact captured project ID")
+    }
+    let repo=local_text(source,"repo")
+    let .Some(parsed)=hopper.modrinth.github_repo(repo) else{fail net_error(.InvalidRequest,"Exact canonical HTTPS GitHub repository root required")}
+    if repo!="https://github.com/${parsed.owner}/${parsed.repo}"||local_text(p,"source_url")!=repo||parsed.owner=="."||parsed.owner==".."||parsed.repo=="."||parsed.repo==".." {
+        fail net_error(.InvalidRequest,"Captured source repository differs from exact project repository root")
+    }
+    let .Some(ref)=source.get("ref") else {fail net_error(.InvalidRequest,"Exact source ref required")}
+    if !exact_fields(ref,["name","tag"]){fail net_error(.InvalidRequest,"Expected explicit source ref name and tag flag")}
+    let name=local_text(ref,"name")
+    let .Some(tag)=ref.get("tag") else {fail net_error(.InvalidRequest,"Missing source ref tag")}
+    let .Some(is_tag)=tag.as_bool() else {fail net_error(.InvalidRequest,"Source ref tag flag must be boolean")}
+    if !safe_ref_name(name){fail net_error(.InvalidRequest,"Source ref is not a portable supported exact name")}
+    let source_license=local_text(source,"license")
+    if source_license!="MIT"{fail net_error(.License,"The trusted-local autoport lane requires a separately verified MIT source license")}
+    let project=try {hopper.modrinth.read_project(p.to_value(),slug)?} catch {hopper.modrinth.Error{message}=>fail net_error(.BadResponse,message)}
+    if project.license!="MIT"||project.title.trim()==""||project.title.len>256u64{fail net_error(.License,"The captured project must declare MIT and a usable title")}
+    let project_value=p.to_value()
+    let version_value=v.to_value()
+    if !hopper.modrinth.games_of(project_value).contains(game)||!hopper.modrinth.games_of(version_value).contains(game){fail net_error(.BadResponse,"Captured project/version does not list the requested exact publication game")}
+    let .Some(captured_files)=v.get("files") else{fail net_error(.BadResponse,"Captured version has no file inventory")}
+    if !captured_files.is_array()||captured_files.len()==0u64||captured_files.len()>128u64{fail net_error(.BadResponse,"Captured file inventory exceeds the supported bound")}
+    let primaries=0u64
+    for i in 0u64..captured_files.len(){
+        let .Some(f)=captured_files.at(i) else{fail net_error(.BadResponse,"Malformed captured file")}
+        if !f.is_object(){fail net_error(.BadResponse,"Malformed captured file")}
+        if f.get("primary") is .Some(primary)&&primary.as_bool()==.Some(true){primaries+=1u64}
+    }
+    if primaries>1u64{fail net_error(.BadResponse,"Captured version has ambiguous primary files")}
+    let fabric=hopper.modrinth.has_loader(project_value,"fabric")&&hopper.modrinth.has_loader(version_value,"fabric")
+    let neo=hopper.modrinth.has_loader(project_value,"neoforge")&&hopper.modrinth.has_loader(version_value,"neoforge")
+    if !fabric&&!neo{fail net_error(.BadResponse,"Captured project and version have no matching supported loader")}
+    let versions=try {std.json.Value.parse("[${version_value.encode()}]")?} catch {_=>fail net_error(.BadResponse,"Cannot read the exact captured version")}
+    let planned=try {hopper.modrinth.plan(project_value,project,versions,.Some(game.clone()),LOCAL_INPUT_CAP)?} catch {hopper.modrinth.Error{message}=>fail net_error(.BadResponse,message)}
+    let ver=planned.version
+    if ver.number==""||ver.number.len>256u64||ver.size==0u64||ver.size!=jar_size||ver.sha512!=.Some(jar_hash.clone())||
+        !portable_segment(ver.file_name)||!ver.file_name.ends_with(".jar")||!allowed_url(.ModrinthFile,ver.file_url){
+        fail net_error(.Integrity,"Captured primary Modrinth JAR identity, byte size or SHA-512 differs from the independently trusted original")
+    }
+    TrustedCapture{
+        ready:ReadyRemote{project:planned.project,version:ver,private_port:false,max_jar:LOCAL_INPUT_CAP},
+        ref_value:hopper.modrinth.Ref{name:name.clone(),tag:is_tag},source_license,fabric,neoforge:neo,
+        origin:LocalOrigin{modrinth_url:mod_url,source_url:repo,source_sha512:source_hash.clone(),capture_sha512:capture_hash.clone()},
+    }
+}
+// Archive preflight includes ignored entries; refuse traversal, case aliases,
+// links, devices and file/directory collisions rather than relying on selected files.
+fn local_inventory(data:[u8],source:bool) fails {NetworkError} {
+    let limits=hopper.limits.Limits.default()
+    let ar=try {hopper.limits.open(data,mut limits)?}catch{_=>fail net_error(.BadResponse,"Cannot read the bounded trusted-local ZIP")}
+    let files=Set.new<str>();let dirs=Set.new<str>();let explicit=Set.new<str>()
+    let root=""
+    if ar.entries().len()==0u64||ar.entries().len()>4096u64{fail net_error(.TooLarge,"Trusted-local archive entry limit")}
+    for e in ar.entries(){
+        let dir=e.path.ends_with("/")
+        let name=if dir {e.path[..e.path.len()-1u64].clone()}else{e.path.clone()}
+        if !portable_export_path(name){fail net_error(.BadResponse,"Unsafe trusted-local archive entry: $name")}
+        let parts=name.split("/")
+        if source {
+            if parts.len()<2u64&&!dir{fail net_error(.BadResponse,"Expected one archive root enclosing the source repository")}
+            if root==""{root=parts[0].clone()}
+            if parts[0]!=root{fail net_error(.BadResponse,"Source archive has multiple roots")}
+        }
+        let key=name.ascii_lower_str()
+        let host=e.version_made_by>>8u16
+        if host==3u16||host==19u16{
+            let kind=(e.external_attrs>>16u32)&0xf000u32
+            if kind!=0u32&&kind!=(if dir{0x4000u32}else{0x8000u32}){fail net_error(.BadResponse,"Unsupported trusted-local ZIP member type")}
+        }
+        if dir{
+            if files.contains_str(key)||!explicit.insert(key.clone()){fail net_error(.BadResponse,"Duplicate or colliding trusted-local directory")}
+            let _=dirs.insert(key.clone())
+        }else{
+            if dirs.contains_str(key)||!files.insert(key.clone())||!safe_resource_entry(e){fail net_error(.BadResponse,"Duplicate or colliding trusted-local file")}
+        }
+        let bytes:[u8]=key
+        for i in 0u64..bytes.len(){if bytes[i]==47u8{
+            let parent=key[..i].clone()
+            if files.contains_str(parent){fail net_error(.BadResponse,"Trusted-local ZIP file/directory collision")}
+            let _=dirs.insert(parent)
+        }}
+    }
+    try {limits.check()?}catch{_=>fail net_error(.TooLarge,"Trusted-local ZIP inventory exceeds archive limits")}
+}
+const MIT_GRANT:str="Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the \"Software\"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions: The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE."
+fn collapse_space(text:str)->str {
+    let out="";let space=false
+    for c in text.chars(){
+        if c==32u32||c==9u32||c==10u32||c==13u32||c==12u32 {if out!=""{space=true}}
+        else{if space{out.push(" ");space=false};out.push_char(c)}
+    }
+    out
+}
+fn local_canonical_mit(data:[u8])->bool {
+    let .Ok(raw)=try std.text.from_utf8_slice(data) else{return false}
+    let marker="Permission is hereby granted, free of charge"
+    let .Ok(at)=try std.text.find(raw,marker) else{return false}
+    let pre=raw[..at].clone()
+    let copyright=false
+    for line in pre.split("\n"){
+        let l=line.trim()
+        if l==""||l=="MIT License"||l=="The MIT License (MIT)"||l=="MIT"{continue}
+        if l.starts_with("Copyright"){copyright=true;continue}
+        return false
+    }
+    copyright&&collapse_space(raw[at..])==MIT_GRANT&&!hopper_metadata.license.closed_text(raw)
+}
+fn verify_local_notices(notices:Vec<ResourceEntry>,which:str) fails {NetworkError} {
+    let count=0u64
+    for n in notices{
+        if hopper.checker.is_license_file(n.path){
+            if !local_canonical_mit(n.bytes){fail net_error(.License,"$which contains a missing or conflicting canonical MIT license notice")}
+            count+=1u64
+        }
+    }
+    if count==0u64{fail net_error(.License,"$which has no root canonical MIT license notice")}
+}
+struct LocalJarPrepared {
+    cap:TrustedCapture, report:CompatEnvelope, resources:Option<ResourceBundle>, notices:Vec<ResourceEntry>,
+    classes:Vec<str>, loader:hopper_metadata.meta.Loader, digest:str, target:hopper.source.original.Target, build_date:str, game:str,
+}
+fn prepare_local_jar(library:hopper.checker.Library,jar:[u8],capture:[u8],jar_hash:str,source_hash:str,capture_hash:str,policy:ResourcePolicy,game:str)->LocalJarPrepared fails {NetworkError} {
+    // Pure path: no Transport, ByteDigest/system command or filesystem capability.
+    if !((policy.target is .Horizon&&game=="26.4.1")||(policy.target is .Sunrise&&game=="26.3")){
+        fail net_error(.InvalidRequest,"Expected exact horizon/26.4.1 or sunrise/26.3 local publication target")
+    }
+    trusted_hash(jar,jar_hash,"Original JAR",LOCAL_INPUT_CAP)?
+    if !valid_sha512(source_hash)||source_hash!=source_hash.ascii_lower_str(){fail net_error(.Integrity,"Independently trusted lowercase source SHA-512 required")}
+    let cap=local_capture(capture,jar_hash,source_hash,capture_hash,game,jar.len())?
+    let ready=cap.ready
+    let request=ExportRequest{resources:policy.clone(),source:.Some(SourceFitRequest{verified_source_license:cap.source_license.clone(),target_game:game.clone(),max:LOCAL_INPUT_CAP})}
+    export_policy(ready,request)?
+    local_inventory(jar,false)?
+    let notices=license_notices(jar.to_vec(),false)?
+    verify_local_notices(notices,"Original JAR")?
+    let scan=scan_downloaded(library,ready,jar.to_vec())?
+    if scan.info.version!=ready.version.number {fail net_error(.BadResponse,"Captured version_number differs from original JAR metadata version")}
+    let loader=if scan.info.loader=="fabric"&&cap.fabric{hopper_metadata.meta.Loader.Fabric}else if scan.info.loader=="neoforge"&&cap.neoforge{hopper_metadata.meta.Loader.NeoForge}else{fail net_error(.BadResponse,"Captured loader differs from original JAR metadata")}
+    let classes=jar_classes(jar.to_vec(),ready)?
+    if classes.len()==0u64{fail net_error(.BadResponse,"The trusted-local JAR has no own Java classes")}
+    let report=compatibility(check_from_scan(ready,scan),"local_verified",0u64,0u64)
+    report.evidence.basis="trusted_local_static_check"
+    report.evidence.note="Local JAR, source ZIP and captured metadata SHA-512 matched caller-supplied independent digests. No remote registry/repository lookup, no independent live publication verification, no generated port or gameplay was tested. Source ref and source license are from the trusted capture."
+    let resources=collect_original(jar.to_vec(),scan,ready,policy,classes)?
+    if resources is .Some(b){let bundle=b.clone();bundle.manifest=.None;bundle.readme=.None;resources=.Some(bundle)}
+    LocalJarPrepared{cap,report,resources,notices,classes,loader,digest:jar_hash.clone(),target:policy.target,build_date:policy.build_date.clone(),game:game.clone()}
+}
+fn prepare_local_source(move original:LocalJarPrepared,source:[u8])->PreparedExport fails {NetworkError} {
+    // Source archive is not consulted until metadata and the original JAR pass
+    // the license and provenance gate. No branch fallback or remote lookup.
+    let cap=original.cap
+    trusted_hash(source,cap.origin.source_sha512,"Source archive",LOCAL_INPUT_CAP)?
+    local_inventory(source,true)?
+    let source_notices=license_notices(source.to_vec(),true)?
+    verify_local_notices(source_notices,"Source archive")?
+    let available=try {hopper.source.archive.java_files(source,original.loader,cap.source_license,false,LOCAL_INPUT_CAP)?}catch{
+        hopper.source.archive.SourceError{message}=>fail net_error(.BadResponse,message),_=>fail net_error(.BadResponse,"Cannot read trusted local source archive"),
+    }
+    let files=select_sources(available,original.classes,original.game,original.loader)
+    if files.len()==0u64{fail net_error(.BadResponse,"The trusted-local source archive contains none of the original JAR classes")}
+    let selected=SelectedSource{files,source_url:"${cap.origin.source_url}/tree/${cap.ref_value.name}",ref_value:.Some(cap.ref_value),game:original.game.clone(),class_count:original.classes.len(),notices:source_notices}
+    PreparedExport{report:original.report,resources:original.resources,source:.Some(selected),jar_notices:original.notices,project_license:"MIT",source_license:.Some(cap.source_license),digest:original.digest,target:original.target,build_date:original.build_date,local_origin:.Some(cap.origin)}
+}
+pub fn prepare_trusted_local_export(library:hopper.checker.Library,jar:[u8],source:[u8],capture:[u8],jar_sha512:str,source_sha512:str,capture_sha512:str,policy:ResourcePolicy,game:str)->PreparedExport
+    fails {NetworkError} {
+    let original=prepare_local_jar(library,jar,capture,jar_sha512,source_sha512,capture_sha512,policy,game)?
+    prepare_local_source(move original,source)?
+}
+fn local_read(path:str,cap:u64,label:str)->Vec<u8> needs {std.sys.Fs} fails {NetworkError} {
+    let data=try{std.sys.Fs.read_regular_bounded_nofollow(path,cap)?}catch{_=>fail net_error(.Transport,"Cannot read the bounded regular $label (final-component symlinks are refused)")}
+    std.bytes.Bytes.into_vec(move data)
+}
+pub fn export_trusted_local(library:hopper.checker.Library,jar_path:str,jar_hash:str,source_path:str,source_hash:str,capture_path:str,capture_hash:str,policy:ResourcePolicy,game:str,directory:str,filename:str)->LocalExportSummary
+    needs {std.sys.Fs} fails {NetworkError} {
+    let _=export_destination(directory,filename)?
+    let capture=local_read(capture_path,LOCAL_CAPTURE_CAP,"metadata capture")?
+    trusted_hash(capture,capture_hash,"Captured metadata",LOCAL_CAPTURE_CAP)?
+    let jar=local_read(jar_path,LOCAL_INPUT_CAP,"original JAR")?
+    let original=prepare_local_jar(library,jar,capture,jar_hash,source_hash,capture_hash,policy,game)?
+    let source=local_read(source_path,LOCAL_INPUT_CAP,"source ZIP")?
+    let prepared=prepare_local_source(move original,source)?
+    let .Some(origin)=prepared.local_origin else{fail net_error(.BadResponse,"Missing trusted-local export provenance")}
+    let packed=pack_export(prepared)?
+    if packed.bytes.len()>LOCAL_INPUT_CAP {fail net_error(.TooLarge,"Trusted-local analysis ZIP exceeds the generator input budget")}
+    let published=publish_export_status(directory,filename,packed)?
+    LocalExportSummary{path:published.path.clone(),bytes:packed.bytes.len(),entries:packed.entries,source_files:packed.source_files,resource_files:packed.resource_files,
+        sha512_verified:true,original_jar_sha512:jar_hash.clone(),source_archive_sha512:source_hash.clone(),capture_sha512:capture_hash.clone(),
+        modrinth_url:origin.modrinth_url.clone(),source_url:origin.source_url.clone(),source_license_asserted:"MIT",basis:"trusted_local_static_check",remote_lookup:false,port_verified:false,
+        staging_removed:published.staging_removed,directory_synced:published.directory_synced}
+}

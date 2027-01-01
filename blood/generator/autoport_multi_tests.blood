@@ -1,0 +1,12 @@
+namespace generator
+priv fn multi_lex_text()->str {
+    "package demo; import net.fabricmc.api.ClientModInitializer; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.network.chat.Component; public final class Main implements ClientModInitializer { @Override public void onInitializeClient() { ClientTickEvents.END_CLIENT_TICK.register(a -> { if (a.player == null) return; a.player.sendSystemMessage(Component.literal(\"first\")); }); ClientTickEvents.END_CLIENT_TICK.register(b -> { if (b.player == null) return; b.player.sendSystemMessage(Component.literal(\"second\")); }); } }"
+}
+test "multiple END lexical profile and independent listener-local dispatch projection" {
+    let text=multi_lex_text();let cert=certify_multi_java_source("src/main/java/demo/Main.java",text)?
+    assert cert.callbacks==[["first"],["second"]] && cert.class_name=="demo.Main"
+    assert (try certify_java_source("src/main/java/demo/Main.java",text)) is .Err
+    assert (try certify_multi_java_source("src/main/java/demo/Main.java",text.replace("END_CLIENT_TICK","START_CLIENT_TICK"))) is .Err
+    let dispatch=expected_multi_dispatch(cert.callbacks)
+    assert dispatch==["'listener0: {","    if host.local_player().is_none() {","        break 'listener0;","    }","    let _ = host.chat_line(Text::literal(\"first\"));","}","if host.local_player().is_none() {","    return;","}","let _ = host.chat_line(Text::literal(\"second\"));"]
+}

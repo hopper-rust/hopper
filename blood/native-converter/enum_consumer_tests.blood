@@ -1,0 +1,67 @@
+namespace hopper.native_converter
+
+priv fn ec_source()->str{
+    "package demo;public class Demo{public enum Side{LEFT(1),FAR_RIGHT(2);public final int at;Side(int at){this.at=at;}public Side other(){return this==LEFT?FAR_RIGHT:LEFT;}}public record Point(int x,int y){public Point plus(Point p){return new Point(x+p.x,y+p.y());}}public static int all(Side side){int n=0;for(Side s:Side.values())n+=s.at;return n+side.at;}}"
+}
+priv fn ec_witness()->str{
+    "package witness;import demo.Demo.Side;import demo.Demo.Point;public class Use{public static int choose(Side side,int n){return switch(side){case LEFT->new Point(n,side.at).x()+side.other().at;case FAR_RIGHT->new Point(side.at,n).y()-side.at;};}public static int sum(Side side){int n=0;for(Side s:Side.values())n+=s.at;return n+side.at;}}"
+}
+priv fn ec_run(src:str,witness:Option<str>=.None)->converter.Classes needs {java_ast.ParserC}{
+    let files:Vec<converter.JavaFile>=[converter.JavaFile{path:"demo/Demo.java",text:src.clone()}]
+    if witness is .Some(w){files.push(converter.JavaFile{path:"witness/Use.java",text:w.clone()})}
+    augment_native_classes(converter.convert(files),files).classes
+}
+priv fn ec_code(c:converter.Classes,module:str)->str{
+    for (name,code) in c.files{if name==module{return code.clone()}}
+    ""
+}
+test "Native enum consumer uses actual original outer foreach and retains nested enum and record"{
+    provide {java_ast.ParserC}{
+        let c=ec_run(ec_source())
+        let code=ec_code(c,"demo")
+        assert code.contains("pub enum Side")&&code.contains("pub struct Point")&&code.contains("pub struct Demo")
+        assert code.contains("pub fn all(side: Side) -> i32")&&code.contains("for s in Side::ALL.iter().copied()")
+        assert code.contains("s.at()")&&code.contains("side.at()")
+        assert c.methods==3
+    }
+}
+test "Native enum consumer proves imported exhaustive switch and immutable record construction"{
+    provide {java_ast.ParserC}{
+        let c=ec_run(ec_source(),.Some(ec_witness()))
+        let code=ec_code(c,"use_")
+        assert code.contains("pub fn choose(")&&code.contains("pub fn sum(")
+        assert code.contains("::Side as HopperEnumValue")&&code.contains("::Point as HopperEnumValue")
+        assert code.contains("match side")&&code.contains("::Left =>")&&code.contains("::FarRight =>")
+        assert code.contains(".other().at()")&&code.contains(".x")&&code.contains(".y")
+        assert c.methods==5
+    }
+}
+test "Native enum consumer refuses wrong providers shadowing nonexhaustive switch and mutable operations"{
+    provide {java_ast.ParserC}{
+        for invalid in [
+          ec_witness().replace("import demo.Demo.Side;","import other.Demo.Side;"),
+          ec_witness().replace("import demo.Demo.Side;","import demo.Demo.*;"),
+          ec_witness().replace("import demo.Demo.Side;","import demo.Demo.Side;import other.Side;"),
+          ec_witness().replace("case FAR_RIGHT->new Point(side.at,n).y()-side.at;",""),
+          ec_witness().replace("case FAR_RIGHT->","case LEFT->"),
+          ec_witness().replace("case FAR_RIGHT->","case UNKNOWN->"),
+          ec_witness().replace("side.other().at","side.unknown().at"),
+          ec_witness().replace("n+=s.at;","s=Side.LEFT;"),
+          ec_witness().replace("n+=s.at;","s.at=5;"),
+          ec_witness().replace("int n){return switch(side)","int n){Side Side=side;return switch(side)"),
+        ]{
+            let code=ec_code(ec_run(ec_source(),.Some(invalid.clone())),"use_")
+            assert !code.contains("pub fn choose(")&&!code.contains("pub fn sum(")
+        }
+        for src in [
+            ec_source().replace("public enum Side","enum Side"),
+            ec_source().replace("public class Demo","class Demo"),
+            ec_source().replace("public final int at","private final int at"),
+            ec_source().replace("public Side other","Side other"),
+            ec_source().replace("public record Point","record Point"),
+        ]{
+            let code=ec_code(ec_run(src.clone(),.Some(ec_witness())),"use_")
+            assert !code.contains("pub fn choose(")&&!code.contains("pub fn sum(")
+        }
+    }
+}

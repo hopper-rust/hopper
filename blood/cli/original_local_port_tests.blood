@@ -1,0 +1,50 @@
+namespace hopper.cli
+
+priv fn fixture_project_pin()->hopper.checker.CatalogBuild{
+    hopper.checker.CatalogBuild{commit:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",target:"horizon",date:"2026-12-31",game:"26.4.1",mixins:"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",lacks:[]}
+}
+priv fn fixture_local_project(pin:hopper.checker.CatalogBuild,wrong:bool,extra:str="")->Vec<u8> fails {zip.Error}{
+    let z=zip.Archive.new()
+    let commit=if wrong{"cccccccccccccccccccccccccccccccccccccccc"}else{pin.commit.clone()}
+    let manifest="id = \"test_mod\"\nname = \"Demo\"\nlicense = \"MIT\"\ndescription = \"\"\n[native]\ngame = \"${pin.game}\"\nhorizon = \"$commit\"\nmixins = \"${pin.mixins}\"\n"
+    z.put("test_mod/horizon-mod.toml",manifest,.Stored)?
+    let mark=std.text.from_utf8_slice([96u8])??""
+    let cargo="[package]\nname = \"mod-test-mod\"\nversion = \"0.1.0\"\nedition = \"2024\"\nlicense = \"MIT\"\npublish = false\ndescription = \"Demo for Horizon, started with Hopper.\"\n\n[dependencies]\n# The pinned SDK's API crate, fetched into .horizon/sdk/ by any ${mark}cargo horizon-mod${mark} command.\nhorizon-mod-api = { path = \".horizon/sdk/api/crates/horizon-mod-api\" }\n"
+    let code="//! Demo for Horizon: a port of Demo, started with Hopper.\n//! No logic is ported yet: see README.md for\npub const ID: &str = \"test_mod\";\n#[mod_api::horizon_mod]\nimpl Hooks for HopperPort {\n}\n"
+    z.put("test_mod/Cargo.toml",cargo,.Stored)?;z.put("test_mod/src/lib.rs",code,.Stored)?
+    for name in ["README.md","PORTING.md","AGENTS.md","CLAUDE.md",".gitignore"]{z.put("test_mod/$name","synthetic local source-project grammar test",.Stored)?}
+    if extra!=""{z.put("test_mod/$extra","test",.Stored)?}
+    z.to_bytes()
+}
+test "native original local port archive binds metadata identity and selected build" {
+    let p=fixture_project_pin()
+    assert original_project_id("__A-b.C_é__")=="a_b_c"
+    assert original_project_id("___") == "ported_mod"
+    let candidate=fixture_local_project(p,false)?
+    let result=parse_local_project(candidate,p,"MIT",false,"test_mod","Demo","Demo")?
+    assert result.id=="test_mod"&&result.files.len()==8u64
+    let wrong_id:Option<LocalProject>=try parse_local_project(candidate,p,"MIT",false,"other_mod","Demo","Demo")
+    assert wrong_id is .None
+    let wrong_pin:Option<LocalProject>=try parse_local_project(fixture_local_project(p,true)?,p,"MIT",false,"test_mod","Demo","Demo")
+    assert wrong_pin is .None
+    let build_script:Option<LocalProject>=try parse_local_project(fixture_local_project(p,false,"build.rs")?,p,"MIT",false,"test_mod","Demo","Demo")
+    assert build_script is .None
+    assert parse_local_project(fixture_local_project(p,false,"LICENSE")?,p,"MIT",false,"test_mod","Demo","Demo")?.files.len()==9u64
+    let copied_private:Option<LocalProject>=try parse_local_project(fixture_local_project(p,false,"LICENSE")?,p,"MIT",true,"test_mod","Demo","Demo")
+    assert copied_private is .None
+}
+
+test "native original local port directory writer creates nested new files and refuses overwrite" {
+    provide {std.sys.Host}{
+        let parent=std.test.TempDir.with_prefix("hopper-local-port-test")?;defer std.test.TempDir.close_quiet(move parent)
+        let out=parent.join("missing/new-project")?
+        let project=LocalProject{id:"demo",files:[LocalProjectFile{path:"README.md",bytes:[65u8]},LocalProjectFile{path:"src/lib.rs",bytes:[66u8]}]}
+        write_original_project(out,project)?
+        assert std.sys.Fs.read(std.path.join(out,"README.md"))?==[65u8]
+        assert std.sys.Fs.read(std.path.join(out,"src/lib.rs"))?==[66u8]
+        let changed=LocalProject{id:"demo",files:[LocalProjectFile{path:"README.md",bytes:[67u8]}]}
+        let success:Option<()>=try write_original_project(out,changed)
+        assert success is .None
+        assert std.sys.Fs.read(std.path.join(out,"README.md"))?==[65u8]
+    }
+}

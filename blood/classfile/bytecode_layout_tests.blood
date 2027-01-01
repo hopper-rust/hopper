@@ -1,0 +1,25 @@
+namespace hopper.bytecode_layout
+
+test "normal conditional and backward CFG" {
+    let layout=decode([0x03u8,0x99,0x00,0x06,0xa7,0xff,0xfc,0xb1])?
+    assert layout.instructions.len()==4
+    assert layout.instructions[1].branch_targets==[7u64]
+    assert layout.instructions[2].branch_targets==[0u64]
+    assert layout.unreachable==[]
+}
+test "unreachable normal code and wide operands" {
+    let layout=decode([0xa7u8,0x00,0x03,0xc4,0x84,0x01,0x00,0xff,0xff,0xb1])?
+    assert layout.instructions[1].length==6
+    assert decode([0xa7u8,0x00,0x04,0x00,0xb1])?.unreachable==[3u64]
+}
+test "tableswitch and lookupswitch exact boundaries" {
+    let table=[0xaau8,0,0,0,0,0,0,24,0,0,0,1,0,0,0,2,0,0,0,24,0,0,0,24,0xb1]
+    let l=decode(table)?
+    assert l.instructions[0].length==24 && l.instructions[0].branch_targets==[24u64,24,24]
+    let lookup=[0xabu8,0,0,0,0,0,0,20,0,0,0,1,255,255,255,255,0,0,0,20,0xb1]
+    assert decode(lookup)?.instructions[0].branch_targets==[20u64,20]
+}
+test "truncated invalid branch and reserved opcodes fail" {
+    let invalid:Vec<Vec<u8>>=[[],[0x10],[0x00],[0xa7,0,1,0xb1],[0xa7,255,255],[0xa7,0,3],[0xca,0xb1],[0xa8,0,3,0xb1],[0xc4,0xa9,0,1,0xb1],[0xba,0,1,0,1,0xb1],[0xb9,0,1,0,0,0xb1],[0xbc,3,0xb1],[0xc5,0,1,0,0xb1],[0x12,0,0xb1],[0xb2,0,0,0xb1],[0xaa,1,0,0]]
+    for code in invalid {assert (try decode(code)) is .Err}
+}

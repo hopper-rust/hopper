@@ -1,0 +1,73 @@
+namespace converter
+
+priv fn hps_source(methods:str)->str{
+    "import net.minecraft.client.Minecraft; import net.minecraft.client.gui.Font; import net.minecraft.client.gui.GuiGraphicsExtractor; import net.minecraft.network.chat.Component; import net.minecraft.resources.Identifier; import net.minecraft.client.renderer.RenderPipelines; import com.mojang.blaze3d.platform.Window; import org.joml.Matrix3x2fStack; class Demo { private static final Minecraft MC = Minecraft.getInstance(); $methods }"
+}
+priv fn hps_pose()->str{
+    r#"static void draw(GuiGraphicsExtractor graphics, Font font) {
+        Minecraft client=MC; Window w=client.getWindow(); Font alternate=client.font;
+        Matrix3x2fStack pose=graphics.pose(); final Matrix3x2fStack alias=pose;
+        pose.pushMatrix(); alias.translate(w.getGuiScaledWidth()/2,alternate.width("a"));
+        graphics.pose().rotate(0.5f); pose.scale(2);
+        graphics.text(alternate,"a",0,0,-1); pose.popMatrix();
+        graphics.fill(0,0,w.getGuiScaledWidth(),w.getGuiScaledHeight(),-1);
+    }"#
+}
+priv fn hps_sprite()->str{
+    r#"static final Identifier ICON=Identifier.parse("demo:panel/icon");
+    static void draw(GuiGraphicsExtractor graphics, Font font) {
+        graphics.blitSprite(RenderPipelines.GUI_TEXTURED,ICON,2,3,4,5);
+        graphics.blitSprite(RenderPipelines.GUI_TEXTURED,Identifier.withDefaultNamespace("hud/heart/full"),6,7,8,9,0xFF00FF00);
+        graphics.blitSprite(RenderPipelines.GUI_TEXTURED,Identifier.fromNamespaceAndPath("demo","panel/icon"),16,16,2,3,4,5,6,7);
+        graphics.blitSprite(RenderPipelines.GUI_TEXTURED,Demo.ICON,16,16,2,3,4,5,6,7,0x80FF0000);
+    }"#
+}
+test "HUD proxy sprite exact pose aliases and typed singleton dimensions"{
+    let c=hs_test_modules(hps_source(hps_pose()))
+    let code=hs_test_code(c)
+    assert c.draws&&c.methods==1&&c.left==0
+    assert code.contains("scoped Matrix3x2fStack alias")&&code.contains("graphics.push();")&&code.contains("graphics.rotate(0.5)")&&code.contains("graphics.scale(2.0, 2.0)")
+    assert code.contains("graphics.gui_width()")&&code.contains("graphics.width(")&&code.contains("graphics.gui_height()")&&code.contains("graphics.pop();")
+    assert code.contains("__hopper_pose_arg_0")
+}
+test "HUD proxy sprite GUI atlas full and partial region plus explicit tint"{
+    let c=hs_test_modules(hps_source(hps_sprite()))
+    let code=hs_test_code(c)
+    assert c.methods==1&&c.left==0&&c.draws&&c.keeps
+    assert code.split(".__hopper_blit_sprite(").len()==5
+    assert code.contains("__hopper_blit_sprite(\"demo:panel/icon\"")&&code.contains("__hopper_blit_sprite(\"minecraft:hud/heart/full\"")
+    assert code.contains("Some([__hopper_sprite_arg_2, __hopper_sprite_arg_3, __hopper_sprite_arg_4, __hopper_sprite_arg_5])")&&code.contains("0x80FF0000_u32 as i32")
+}
+test "HUD proxy sprite exact scoped callback and rollback"{
+    let src=drawing_fixture("Matrix3x2fStack pose=graphics.pose(); pose.pushMatrix(); pose.rotate(0.5f); graphics.blitSprite(RenderPipelines.GUI_TEXTURED,Identifier.parse(\"demo:panel/icon\"),2,3,4,5); pose.popMatrix();")
+        .replace("import net.minecraft.client.Minecraft;","import net.minecraft.client.Minecraft; import org.joml.Matrix3x2fStack; import net.minecraft.client.renderer.RenderPipelines;")
+    let c=convert([JavaFile{path:"Test.java",text:src.clone()}])
+    let h=draw_hook(c)
+    assert c.converted==5&&c.classes.draws&&h.contains("graphics.rotate(0.5)")&&h.contains(".__hopper_blit_sprite(")&&!h.contains("TODO")
+    assert h.split("classes::Graphics::new(").len()==2
+    let bad=convert([JavaFile{path:"Test.java",text:src.replace("pose.popMatrix();","")}])
+    assert bad.converted==0&&!draw_hook(bad).contains("Graphics::new")
+}
+test "HUD proxy sprite guard matrix escape shadow raw texture and unproved region"{
+    let s=hps_source(hps_pose())
+    for bad in [
+       s.replace("org.joml.Matrix3x2fStack","other.Matrix3x2fStack"),
+       s.replace("pose.pushMatrix();",""),
+       s.replace("pose.popMatrix();",""),
+       s.replace("pose.pushMatrix();","pose=unknown.pose(); pose.pushMatrix();"),
+       s.replace("pose.pushMatrix();","unknown(pose); pose.pushMatrix();"),
+       s.replace("pose.pushMatrix();","Matrix3x2fStack pose=graphics.pose(); pose.pushMatrix();"),
+       s.replace("client.getWindow()","unknown.getWindow()"),
+       s.replace("alias.translate(","unknown.translate("),
+    ]{assert !hs_test_modules(bad).draws}
+    let sprite=hps_source(hps_sprite())
+    for bad in [
+        sprite.replace("demo:panel/icon","demo:textures/panel/icon.png"),
+        sprite.replace("RenderPipelines.GUI_TEXTURED","RenderPipelines.GUI"),
+        sprite.replace("net.minecraft.client.renderer.RenderPipelines","other.RenderPipelines"),
+        sprite.replace("16,16,2,3,4,5,6,7","4,4,2,3,4,5,6,7"),
+        sprite.replace("16,16,2,3,4,5,6,7","16,16,-1,3,4,5,6,7"),
+        sprite.replace("16,16,2,3,4,5,6,7","16,16,2,3,4,5,unknown,7"),
+        sprite.replace("Identifier.parse(\"demo:panel/icon\")","Identifier.parse(unknown)"),
+    ]{let code=hs_test_code(hs_test_modules(bad));assert !code.contains("pub fn draw(")&&!code.contains(".__hopper_blit_sprite(")}
+}

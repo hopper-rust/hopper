@@ -1,0 +1,19 @@
+namespace hopper.checker
+test "project helpers: ranked license names sanitize Unicode, cap and preserve collisions" {
+    assert project_license_rank("LICENSE")==0u8 && project_license_rank("LiCeNcE.txt")==1u8 && project_license_rank("COPYING.md")==2u8
+    assert project_safe_notice_name("LICENSE A(1).. ")=="LICENSE A(1)"
+    assert project_safe_notice_name("LICENSE∆©")=="LICENSE__"
+    let z=zip.Archive.new()
+    z.put("fabric.mod.json",r#"{"id":"t","name":"Title","version":"1","license":"MIT"}"#,.Stored)?
+    z.put("LICENSE","first",.Stored)?;z.put("license","second",.Stored)?;z.put("LICENSE÷","third",.Stored)?;z.put("LICENSEø","fourth",.Stored)?
+    let got=generation_license_files(z.to_bytes())?
+    assert got.len()==4u64 && got[0].name=="LICENSE" && got[1].name=="license-2" && got[2].name=="LICENSE_" && got[3].name=="LICENSE_-2"
+    let q=project_inputs(z.to_bytes(),"MIT",false)?
+    assert !q.refused && !q.copied && q.notices.len()==4u64 && q.meta is .Some(m) && m.name=="Title"
+}
+test "project helpers: classic Forge alone has no generator metadata and closed bytes are never processed" {
+    let z=zip.Archive.new();z.put("META-INF/mods.toml","[[mods]]",.Stored)?
+    let missing:Option<hopper_metadata.meta.Meta>=try generation_metadata(z.to_bytes());assert missing is .None
+    let q=project_inputs(b"not a zip","ARR",false)?
+    assert q.refused && q.meta is .None && q.notices.is_empty() && !q.copied
+}

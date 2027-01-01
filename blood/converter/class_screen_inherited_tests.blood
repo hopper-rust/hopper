@@ -1,0 +1,56 @@
+namespace converter
+
+priv fn ci_test_source(body:str)->str{
+    "import net.minecraft.client.gui.screens.Screen; import net.minecraft.client.gui.GuiGraphicsExtractor; import net.minecraft.network.chat.Component; class Panel extends Screen{ Panel(){super(Component.literal(\"Panel\"));} $body }"
+}
+priv fn ci_test_code(c:Classes,module:str="panel")->str{
+    for (name,code) in c.files{if name==module{return code.clone()}}
+    ""
+}
+test "Screen inherited width height font and client aliases share explicit Graphics"{
+    let src=ci_test_source(r#"int w(GuiGraphicsExtractor g){return width;} int h(GuiGraphicsExtractor g){return this.height;} int size(GuiGraphicsExtractor g,String s){return this.font.width(s)+minecraft.getWindow().getGuiScaledHeight()+font.lineHeight;} int window(GuiGraphicsExtractor g){return this.minecraft.getWindow().getGuiScaledWidth();} void show(GuiGraphicsExtractor g){g.text(font,"hello",width/2,height/2,-1);}"#)
+    let result=convert([JavaFile{path:"Panel.java",text:src}]).classes
+    let code=ci_test_code(result)
+    assert result.draws&&result.methods==5&&result.left==1
+    assert code.contains("pub fn w(&self, g: &mut super::Graphics<'_>) -> i32")&&code.contains("g.gui_width()")
+    assert code.contains("g.gui_height()")&&code.contains("g.width(&mod_api::Text::literal(s))")
+    assert code.contains("hopper_screen_arg_0")&&code.contains("g.text(hopper_screen_arg_0")
+    assert code.contains("TODO (Java): Panel")
+}
+test "Screen inherited admitted through exact local constructor-only ancestor"{
+    let base=JavaFile{path:"Base.java",text:r#"package demo;import net.minecraft.client.gui.screens.Screen;import net.minecraft.network.chat.Component; public class Base extends Screen {public Base(){super(Component.literal("Base"));}}"#}
+    let child=JavaFile{path:"Panel.java",text:r#"package app;import demo.Base;import net.minecraft.client.gui.GuiGraphicsExtractor; class Panel extends Base { Panel(){super();} int size(GuiGraphicsExtractor g){return width+this.height;} }"#}
+    let c=convert([base,child]).classes
+    assert c.methods==1&&c.draws&&c.left==1
+    assert ci_test_code(c).contains("g.gui_width(), g.gui_height()")
+}
+test "Screen inherited supports original raw AbstractContainerScreen exact import"{
+    let source=r#"import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;import net.minecraft.client.gui.GuiGraphicsExtractor;import net.minecraft.network.chat.Component; class Panel extends AbstractContainerScreen{Panel(Menu m,Inventory i,Component title){super(m,i,title);} int w(GuiGraphicsExtractor g){return width;} }"#
+    let c=convert([JavaFile{path:"Panel.java",text:source}]).classes
+    assert c.methods==1&&c.draws&&c.left==1&&ci_test_code(c).contains("g.gui_width()")
+}
+test "Screen inherited refuses widget unknown roots shadows cycles static methods and missing context"{
+    let direct=ci_test_source("int f(GuiGraphicsExtractor g){return width;}")
+    let cases:Vec<str>=[
+        direct.replace("net.minecraft.client.gui.screens.Screen","other.Screen"),
+        direct.replace("import net.minecraft.client.gui.screens.Screen;",""),
+        direct.replace("import net.minecraft.client.gui.screens.Screen;","import net.minecraft.client.gui.screens.Screen; import other.Screen;"),
+        direct.replace("GuiGraphicsExtractor;","FakeGraphics;"),
+        direct.replace("net.minecraft.client.gui.GuiGraphicsExtractor","other.GuiGraphicsExtractor"),
+        direct.replace("int f(GuiGraphicsExtractor g)","private int width; int f(GuiGraphicsExtractor g)"),
+        direct.replace("int f(GuiGraphicsExtractor g)","static int f(GuiGraphicsExtractor g)"),
+        direct.replace("int f(GuiGraphicsExtractor g)","int f()"),
+        direct.replace("return width;","return other.width;"),
+        direct.replace("return width;","width=3;return width;"),
+        direct.replace("return width;","unknown(g);return width;"),
+        direct.replace("GuiGraphicsExtractor g)","GuiGraphicsExtractor g,GuiGraphicsExtractor other)"),
+        direct.replace("class Panel extends Screen","class Panel extends AbstractWidget").replace("net.minecraft.client.gui.screens.Screen","net.minecraft.client.gui.components.AbstractWidget")
+    ]
+    for src in cases{let c=convert([JavaFile{path:"Panel.java",text:src.clone()}]).classes;assert c.methods==0&&!c.draws}
+    let shadow=convert([JavaFile{path:"Panel.java",text:direct.clone()},JavaFile{path:"Screen.java",text:"class Screen{}"}]).classes
+    assert !shadow.draws
+    let cycle=convert([JavaFile{path:"Panel.java",text:direct.replace("extends Screen","extends Base")},JavaFile{path:"Base.java",text:"class Base extends Panel{Base(){super();}}"}]).classes
+    assert !cycle.draws
+    let inherited_shadow=convert([JavaFile{path:"Panel.java",text:direct.replace("extends Screen","extends Base")},JavaFile{path:"Base.java",text:"import net.minecraft.client.gui.screens.Screen;class Base extends Screen{private int width;Base(){super(title);}}"}]).classes
+    assert !inherited_shadow.draws
+}

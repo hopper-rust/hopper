@@ -1,0 +1,46 @@
+namespace hopper.checker
+
+fn assert_horizon_projection(l:Library,input:Input) needs {std.r#test.Asserts}{
+    let dual=classify(l,input)
+    let only=classify_horizon(l,input)
+    assert only.mapped==dual.mapped
+    assert only.unknown==dual.unknown&&only.mixin_targets==dual.mixin_targets
+    assert only.unknown_mixins==dual.unknown_mixins&&only.compat_mixins==dual.compat_mixins
+    assert only.verdict==dual.verdict
+}
+test "Horizon worker actual target projection preserves rows notes aliases mixins and differing Sunrise" {
+    let class=Entry{id:"class",from:From{loader:"fabric",class:"net.minecraft.Example"},to:To{missing:.Some("missing Horizon API")},
+        info:Info{status:.Missing,notes:"Horizon missing notes",since_api:"1",minor:true,seen_in:["example"]},
+        sunrise:.Some(Sunrise{api:.Some("sunrise.direct"),notes:"different Sunrise notes",status:.Some(.Direct)})}
+    let member=Entry{id:"member",from:From{loader:"fabric",class:"net.minecraft.Example",member:.Some("call"),aliases:["net.minecraft.Alias#method"]},
+        to:To{api:.Some("horizon.call")},info:Info{status:.Partial,notes:"Horizon partial notes",since_api:"1",seen_in:["example2"]},
+        sunrise:.Some(Sunrise{notes:"missing Sunrise",status:.Some(.Missing)})}
+    let l=Library.new([class,member])
+    // Unsorted/duplicate/exact alias refs, own classes and both ordinary and
+    // target-specific mixin fallback, including external compat exception.
+    let input=Input{refs:[Ref{class:"net.minecraft.Unmapped",member:.Some("x")},Ref{class:"net.minecraft.Example",member:.Some("call")},
+        Ref{class:"net.minecraft.Example"},Ref{class:"net.minecraft.Alias",member:.Some("method")},Ref{class:"net.minecraft.Example",member:.Some("call")},
+        Ref{class:"net.minecraft.Own",member:.Some("field")}],own_classes:["net.minecraft.Own","a.Z"],
+        mixin_targets:["net.minecraft.Example#fallback","net.minecraft.Example#call","net.minecraft.Example#fallback","other.mod.Widget#run","net.minecraft.Missing#tick"],
+        r#requires:[RequiredMod{id:"unknown-mod",known:false}]}
+    let dual=classify(l,input)
+    assert dual.sunrise_mapped!=dual.mapped&&dual.sunrise_unknown_mixins!=dual.unknown_mixins
+    assert dual.mapped.len()>0u64&&dual.unknown.len()>0u64
+    assert_horizon_projection(l,input)
+    let ordered=input.clone();ordered.refs.sort();ordered.own_classes.sort()
+    assert_horizon_projection(l,ordered)
+}
+test "Horizon worker bounded real archive parser matches full target output and invalid short jar" {
+    let a=zip.Archive.new()
+    a.put("fabric.mod.json",r#"{"id":"horizon-projection","name":"Horizon projection","version":"1","license":"MIT","environment":"client"}"#,.Stored)?
+    a.put("assets/horizon-projection/lang/en_us.json","{}",.Stored)?
+    let bytes=a.to_bytes();let l=Library.new([])
+    let dual=scan_jar(l,bytes)?;let only=scan_jar_horizon(l,bytes)?
+    assert std.json.encode(only.info)==std.json.encode(dual.info)
+    assert only.classification.mapped==dual.classification.mapped&&only.classification.unknown==dual.classification.unknown
+    assert only.classification.mixin_targets==dual.classification.mixin_targets&&only.classification.unknown_mixins==dual.classification.unknown_mixins
+    assert only.classification.compat_mixins==dual.classification.compat_mixins&&only.classification.verdict==dual.classification.verdict
+    let old=try {scan_jar(l,b"bad")?;"unexpected success"} catch {ScanError{message}=>message.clone(),_=>"other"}
+    let new=try {scan_jar_horizon(l,b"bad")?;"unexpected success"} catch {ScanError{message}=>message.clone(),_=>"other"}
+    assert old==new&&old.contains("invalid Zip archive")
+}

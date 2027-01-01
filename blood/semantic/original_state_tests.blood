@@ -1,0 +1,117 @@
+namespace semantic
+
+test "Original Written len cut split add preserve independent listener and given vectors"{
+    let a=StateAt{file:0,byte:1};let b=StateAt{file:1,byte:2};let c=StateAt{file:2,byte:3}
+    let x=StateItem{kind:0,owner:0,index:2};let y=StateItem{kind:1,owner:3,index:4}
+    let r=StateRange{file:0,start:1,end:5}
+    let w=StateWritten{converted:[a,b],kept:[r],used:[x,y],listeners:[c],given:[b]}
+    assert written_len(w)==WrittenLen{converted:2,kept:1,used:2}
+    let .Some(s)=written_split(mut w,WrittenLen{converted:1,kept:0,used:1}) else{assert false;return}
+    assert w.converted==[a]&&w.kept.len()==0&&w.used==[x]&&w.listeners==[c]&&w.given==[b]
+    assert s.converted==[b]&&s.kept==[r]&&s.used==[y]&&s.listeners.len()==0&&s.given.len()==0
+    written_add(mut w,s)
+    assert w.converted==[a,b]&&w.kept==[r]&&w.used==[x,y]&&w.listeners==[c]&&w.given==[b]
+    written_cut(mut w,WrittenLen{converted:9,kept:9,used:9});assert written_len(w)==WrittenLen{converted:2,kept:1,used:2}
+    written_cut(mut w,WrittenLen{converted:0,kept:0,used:0})
+    assert written_len(w)==WrittenLen{converted:0,kept:0,used:0}&&w.listeners==[c]&&w.given==[b]
+    written_add(mut w,StateWritten{converted:[c],listeners:[a],given:[a,c]})
+    assert w.converted==[c]&&w.listeners==[c,a]&&w.given==[b,a,c]
+    assert written_split(mut w,WrittenLen{converted:2,kept:0,used:0})==.None
+}
+test "Original Ready dependency closure includes unknown roots, terminates cycles and sorts changing retained fields"{
+    let m=StateItem{kind:0,owner:0,index:2};let f=StateItem{kind:1,owner:0,index:0}
+    let g=StateItem{kind:1,owner:1,index:0};let n=StateItem{kind:2,owner:0,index:0}
+    let site=Ref{file:0,node:3}
+    let ready=StateReady{written:[ReadyWritten{item:m,needs:[g,f,m]},ReadyWritten{item:g,needs:[m,n]},ReadyWritten{item:f}],fields:[ReadyField{item:g,field_id:8,sites:[site]},ReadyField{item:f,field_id:2,sites:[site]}]}
+    assert ready_all_needed(ready,[g])==[m,f,g,n]
+    let changing=ready_changing(ready,[m])
+    assert changing.len()==2&&changing[0].field_id==2&&changing[1].field_id==8
+}
+priv fn state_find(g:SemanticGraph,kind:str,text:str)->Option<Ref>{
+    for file in state_nodes(g){for r in file{if ast_kind(g.files,r)==kind&&ast_text(g.files,r)==text{return .Some(r)}}}
+    .None
+}
+priv fn state_sample(outside:bool=false)->Vec<java_ast.SourceFile>{
+    let later=if outside{"static void outside(){write();}"}else{""}
+    [java_ast.SourceFile{path:"Main.java",text:"package demo; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; public final class Main {private static int ticks=0; static int read(){return ticks;} static void write(){ticks++;} void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{if(read()>0)write();});}$later}"}]
+}
+priv fn state_graph(files:[java_ast.SourceFile])->Option<SemanticGraph> needs {java_ast.ParserC}{
+    let .Ok(p)=java_ast.parse_project(files) else{return .None};build(p.clone())
+}
+test "Original stale uses actual graph retained method ranges and mutation sites; unconverted call invalidates state"{
+    provide {java_ast.ParserC}{
+        let .Some(g)=state_graph(state_sample()) else{assert false;return}
+        let .Some(read)=state_find(g,"method_invocation","read()") else{assert false;return}
+        let .Some(write)=state_find(g,"method_invocation","write()") else{assert false;return}
+        let .Some(lambda)=state_find(g,"lambda_expression","c->{if(read()>0)write();}") else{assert false;return}
+        let body=ast_field(g.files,lambda,"body")??lambda
+        let .Some(ready)=ready_from_graph(g,[0u64,1u64],[ReadyFieldPolicy{field_id:0,shared:false,has_shared:false}]) else{assert false;return}
+        assert ready.fields.len()==1&&ready.fields[0].sites.len()==1&&ready.methods.len()==2
+        let site=ready.fields[0].sites[0]
+        assert ast_text(g.files,site)=="ticks"&&ast_kind(g.files,site)=="identifier"
+        let w=StateWritten{converted:[at_of(g,read),at_of(g,write)],used:[method_item(0)],listeners:[at_of(g,body)],given:[at_of(g,lambda)]}
+        assert state_stale(g,w,ready)==.Some([])
+        let bad=w.clone();bad.converted=[at_of(g,read)]
+        assert state_stale(g,bad,ready)==.Some([0u64])
+        let c=state_check_new(g,w,ready_methods(g,ready))
+        assert state_is_converted(g,c,site)&&state_runs_converted(g,c,site)
+        let plain=state_check_new(g,w,[])
+        assert !state_only_converted(g,plain,0)
+        let .Some(round)=state_round(g,[0u64],[],7,w,ready) else{assert false;return}
+        assert round.variables.len()==0&&round.removed==[0u64]&&round.round==8&&!round.classes_enabled
+    }
+}
+test "Original retained Rust method range wins over kept site, but kept call range does not"{
+    provide {java_ast.ParserC}{
+        let .Some(g)=state_graph(state_sample()) else{assert false;return}
+        let .Some(read)=state_find(g,"method_invocation","read()") else{assert false;return}
+        let .Some(write)=state_find(g,"method_invocation","write()") else{assert false;return}
+        let .Some(lambda)=state_find(g,"lambda_expression","c->{if(read()>0)write();}") else{assert false;return}
+        let body=ast_field(g.files,lambda,"body")??lambda
+        let .Some(ready)=ready_from_graph(g,[0u64,1u64],[ReadyFieldPolicy{field_id:0,shared:false,has_shared:false}]) else{assert false;return}
+        let site=ready.fields[0].sites[0]
+        let w=StateWritten{converted:[at_of(g,read),at_of(g,write)],used:[method_item(0)],listeners:[at_of(g,body)],given:[at_of(g,lambda)],kept:[StateRange{file:site.file,start:ast_start(g.files,site),end:ast_end(g.files,site)}]}
+        assert state_stale(g,w,ready)==.Some([])
+        w.kept.push(StateRange{file:write.file,start:ast_start(g.files,write),end:ast_end(g.files,write)})
+        assert state_stale(g,w,ready)==.Some([0u64])
+    }
+}
+test "A retained writer called from outside admitted listener is stale even with Rust source-site membership"{
+    provide {java_ast.ParserC}{
+        let .Some(g)=state_graph(state_sample(true)) else{assert false;return}
+        let .Some(read)=state_find(g,"method_invocation","read()") else{assert false;return}
+        let .Some(write)=state_find(g,"method_invocation","write()") else{assert false;return}
+        let .Some(lambda)=state_find(g,"lambda_expression","c->{if(read()>0)write();}") else{assert false;return}
+        let body=ast_field(g.files,lambda,"body")??lambda
+        let .Some(ready)=ready_from_graph(g,[0u64,1u64],[ReadyFieldPolicy{field_id:0,shared:false,has_shared:false}]) else{assert false;return}
+        let w=StateWritten{converted:[at_of(g,read),at_of(g,write)],used:[method_item(0)],listeners:[at_of(g,body)],given:[at_of(g,lambda)]}
+        assert state_stale(g,w,ready)==.Some([0u64])
+    }
+}
+test "Typed production source reports original Written mutation and admits same graph field"{
+    provide {java_ast.ParserC}{
+        let java="import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;public final class Main{private static int ticks=0;void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{ticks++;if(ticks==3)ticks=0;});}}"
+        let .Ok(out)=emit_sources([java_ast.SourceFile{path:"Main.java",text:java}]) else{assert false;return}
+        assert out.emitted==1&&out.state_variables.len()==1
+        let .Some(evidence)=out.original_state else{assert false;return}
+        assert evidence.covered&&evidence.admitted==[0u64]&&evidence.rejected.len()==0&&evidence.written.converted.len()==2&&evidence.written.listeners.len()==1
+    }
+}
+test "Original state fixpoint consumes successive actual Ready products, does not pretend missing rerun converged"{
+    provide {java_ast.ParserC}{
+        let source="package demo; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;public final class Main{private static int a,b;static int read(){return a+b;}static void writeA(){a++;}static void writeB(){b++;}void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{if(read()>0)writeA();});}}"
+        let .Some(g)=state_graph([java_ast.SourceFile{path:"Main.java",text:source}]) else{assert false;return}
+        let .Some(ready)=ready_from_graph(g,[0u64,1u64,2u64],[ReadyFieldPolicy{field_id:0,shared:false,has_shared:false},ReadyFieldPolicy{field_id:1,shared:false,has_shared:false}]) else{assert false;return}
+        let .Some(read)=state_find(g,"method_invocation","read()") else{assert false;return}
+        let .Some(write)=state_find(g,"method_invocation","writeA()") else{assert false;return}
+        let .Some(lambda)=state_find(g,"lambda_expression","c->{if(read()>0)writeA();}") else{assert false;return}
+        let body=ast_field(g.files,lambda,"body")??lambda
+        let w=StateWritten{converted:[at_of(g,read),at_of(g,write)],used:[method_item(0)],listeners:[at_of(g,body)],given:[at_of(g,lambda)]}
+        let second=w.clone();second.used=[method_item(1)]
+        let first=StateRoundEvidence{written:w,ready:ready.clone()}
+        let .Some(unresolved)=state_fixpoint(g,[],[first.clone()]) else{assert false;return}
+        assert !unresolved.converged&&unresolved.stale==[1u64]&&unresolved.trace.len()==1
+        let .Some(done)=state_fixpoint(g,[],[first,StateRoundEvidence{written:second,ready}]) else{assert false;return}
+        assert done.converged&&done.stale==[1u64]&&done.trace.len()==2&&done.trace[1].converged
+    }
+}

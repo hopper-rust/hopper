@@ -1,0 +1,37 @@
+namespace converter
+
+// Methods from the original typed String writer, admitted only for non-null
+// values already proved to be Java Strings. Never dispatch by method name alone.
+priv fn hook_java_string_method(ts:Vec<Token>,recv:HookValue,name:str,args:Vec<Range>,ctx:Context,depth:u64)->Option<HookValue>{
+    if recv.kind!="String"{return .None}
+    let object="(${recv.rust})"
+    if args.len()==0u64{
+        if name=="length"{
+            // Java counts UTF-16 code units, not UTF-8 bytes or Unicode scalars.
+            return .Some(HookValue{rust:"$object.encode_utf16().count() as i32",kind:"int",level:7u64,repeatable:recv.repeatable})
+        }
+        if name=="trim"||name=="toString"{
+            // Java trim removes only characters at or below U+0020. Own the
+            // result: the receiver can be a temporary String or be reused.
+            let code=if name=="trim"{"$object.trim_matches(|c: char| c <= ' ').to_owned()"}else{"$object.to_string()"}
+            return .Some(HookValue{rust:code,kind:"String",owned:true,repeatable:recv.repeatable})
+        }
+    }
+    if name=="concat"&&args.len()==1u64{
+        let other=hook_expression(ts,args[0],ctx,depth+1u64,true)?
+        if other.kind!="String"{return .None}
+        // format! borrows both values, including owned locals read again.
+        return .Some(HookValue{rust:"format!(\"{}{}\", ${recv.rust}, ${other.rust})",kind:"String",owned:true,repeatable:recv.repeatable&&other.repeatable})
+    }
+    if name=="replace"&&args.len()==2u64{
+        // Java inserts empty targets between UTF-16 code units. Rust inserts
+        // between scalars, so an empty/unknown target must not be translated.
+        let needle=hstring_literal(ts,args[0])?
+        if needle.len()<=2u64{return .None}
+        let replacement=hook_expression(ts,args[1],ctx,depth+1u64,true)?
+        if replacement.kind!="String"{return .None}
+        let value=if replacement.owned{"&(${replacement.rust})"}else{replacement.rust.clone()}
+        return .Some(HookValue{rust:"$object.replace($needle, $value)",kind:"String",owned:true,repeatable:recv.repeatable&&replacement.repeatable})
+    }
+    .None
+}

@@ -1,0 +1,117 @@
+namespace converter
+
+// Java permits '$' in identifiers; the shared lexer already retains it
+// in one token. Mixin handler names are Java only, never Rust bindings.
+priv fn mixin_java_ident(name:str)->bool{
+    if name.len()==0||!(alpha(name.byte(0))||name.byte(0)==95u8||name.byte(0)==36u8){return false}
+    for c in byte_vec(name){if !(alpha(c)||digit(c)||c==95u8||c==36u8){return false}}
+    true
+}
+priv fn mixin_exact_type(ts:Vec<Token>,written:str,full:str)->bool{
+    let simple=last_part(full,".")
+    if written==full{return !receiver_shadowed(ts,full)}
+    written==simple&&hud_bridge_import(ts,simple,full)
+}
+priv fn mixin_exact_annotation(ts:Vec<Token>,a:Annotation,full:str)->bool{mixin_exact_type(ts,a.name,full)}
+// Declaration metadata of official local Minecraft 26.3 and 26.4.1
+// (method/field descriptors only, no class bytecode/decompilation).
+priv fn mixin_descriptors(target:str,method:str)->Vec<str>{
+    if target=="net.minecraft.client.Minecraft"&&method=="tick"{return ["()V"]}
+    if target=="net.minecraft.client.multiplayer.ClientPacketListener"&&method=="handleLogin"{return ["(Lnet/minecraft/network/protocol/game/ClientboundLoginPacket;)V"]}
+    if target=="net.minecraft.client.gui.Hud"{
+        if ct_in(["extractSelectedItemName","extractVehicleHealth"],method){return ["(Lnet/minecraft/client/gui/GuiGraphicsExtractor;)V"]}
+        if ct_in(["extractRenderState","extractCrosshair","extractItemHotbar","extractEffects","extractBossOverlay","extractSleepOverlay","extractOverlayMessage","extractTitle","extractChat","extractScoreboardSidebar"],method){
+            return ["(Lnet/minecraft/client/gui/GuiGraphicsExtractor;Lnet/minecraft/client/DeltaTracker;)V","(Lnet/minecraft/client/gui/GuiGraphicsExtractor;)V"]
+        }
+    }
+    // Gui.extractRenderState in both pinned versions has no draw argument.
+    []
+}
+priv fn mixin_selector_written(ts:Vec<Token>,a:Annotation)->Option<str>{annotated_string(ts,annotation_arg(ts,a,"method")?)}
+priv fn mixin_selector_safe(ts:Vec<Token>,a:Annotation,target:str,method:str)->bool{
+    let .Some(written)=mixin_selector_written(ts,a) else{return false}
+    if written==method{return true}
+    let owner=target.replace(".","/")
+    for d in mixin_descriptors(target,method){
+        if written=="$method$d"||written=="L$owner;$method$d"{return true}
+    }
+    // Wildcards, foreign owner descriptors and mismatched signatures are
+    // not made precise by stripping punctuation or parameter descriptors.
+    false
+}
+priv fn mixin_exact_class_target(ts:Vec<Token>,a:Annotation,targets:Vec<str>)->bool{
+    if targets.len()!=1u64||!mixin_exact_annotation(ts,a,"org.spongepowered.asm.mixin.Mixin"){return false}
+    let seen:Vec<str>=[]
+    for r in split_args(ts,a.params.a,a.params.b){
+        let key=if t(ts,r.a+1u64)=="="{t(ts,r.a)}else{"value"}
+        if seen.contains(key)||!ct_in(["value","targets","priority"],key){return false}
+        seen.push(key.clone())
+        if key=="priority"{
+            if r.b!=r.a+3u64||decimal_integer(ts,Range{a:r.a+2u64,b:r.b}) is .None{return false}
+        }
+    }
+    let target=targets[0]
+    if annotation_arg(ts,a,"value") is .Some(v){
+        let .Some(r)=single_value(ts,v) else{return false}
+        return r.b>=r.a+3u64&&t(ts,r.b-2u64)=="."&&t(ts,r.b-1u64)=="class"&&mixin_exact_type(ts,compact(ts,r.a,r.b-2u64),target)
+    }
+    if annotation_arg(ts,a,"targets") is .Some(v){
+        let .Some(s)=annotated_string(ts,v) else{return false}
+        return s==target||s.replace("/",".")==target
+    }
+    false
+}
+priv fn mixin_exact_inject(ts:Vec<Token>,a:Annotation,point:Annotation,target:str,method:str,args:Vec<Range>)->bool{
+    if !mixin_exact_annotation(ts,a,"org.spongepowered.asm.mixin.injection.Inject")||!mixin_exact_annotation(ts,point,"org.spongepowered.asm.mixin.injection.At")||!mixin_selector_safe(ts,a,target,method){return false}
+    let seen:Vec<str>=[]
+    for arg in split_args(ts,a.params.a,a.params.b){
+        if t(ts,arg.a+1u64)!="="{return false}
+        let key=t(ts,arg.a)
+        if seen.contains(key)||!ct_in(["method","at","cancellable"],key){return false}
+        seen.push(key.clone())
+        if key=="cancellable"&&(arg.b!=arg.a+3u64||!ct_in(["true","false"],t(ts,arg.a+2u64))){return false}
+    }
+    if args.len()==0{return false}
+    let types:Vec<str>=[]
+    for r in args{
+        let start=if t(ts,r.a)=="final"{r.a+1u64}else{r.a}
+        if r.b<=start+1u64||!mixin_java_ident(t(ts,r.b-1u64)){return false}
+        let type_=compact(ts,start,r.b-1u64)
+        let matched=""
+        for full in ["org.spongepowered.asm.mixin.injection.callback.CallbackInfo","net.minecraft.client.gui.GuiGraphicsExtractor","net.minecraft.client.DeltaTracker","net.minecraft.network.protocol.game.ClientboundLoginPacket"]{
+            if mixin_exact_type(ts,type_,full){matched=full.clone();break}
+        }
+        if matched==""{return false}
+        types.push(matched)
+    }
+    let cb="org.spongepowered.asm.mixin.injection.callback.CallbackInfo"
+    if types[types.len()-1u64]!=cb{return false}
+    let captured:Vec<str>=[]
+    for i in 0u64..types.len()-1u64{if types[i]==cb{return false};captured.push(types[i].clone())}
+    let descriptor="("
+    for name in captured{descriptor.push("L${name.replace(".","/")};")}
+    descriptor.push(")V")
+    let choices=mixin_descriptors(target,method)
+    // The login injection may omit its target packet argument (simple
+    // CallbackInfo handler), but no draw-less HUD hook is inferred.
+    if captured.is_empty()&&target=="net.minecraft.client.multiplayer.ClientPacketListener"&&method=="handleLogin"{descriptor=choices[0].clone()}
+    if !choices.contains(descriptor){return false}
+    let .Some(written)=mixin_selector_written(ts,a) else{return false}
+    written==method||written=="$method$descriptor"||written=="L${target.replace(".","/")};$method$descriptor"
+}
+
+// A fully imported/qualified annotation + parameter list is held to the
+// real metadata above even when the handler has an ordinary spelling.
+// Historical incomplete captures lacking type imports still use their
+// existing conservative compatibility route, not the new exact route.
+priv fn mixin_strict_requested(ts:Vec<Token>,a:Annotation,point:Annotation,exact_class:bool,args:Vec<Range>)->bool{
+    if !exact_class||!mixin_exact_annotation(ts,a,"org.spongepowered.asm.mixin.injection.Inject")||!mixin_exact_annotation(ts,point,"org.spongepowered.asm.mixin.injection.At"){return false}
+    let imp=imports(ts)
+    for r in args{
+        let start=if t(ts,r.a)=="final"{r.a+1u64}else{r.a}
+        if r.b<=start+1u64{return true}
+        let ty=compact(ts,start,r.b-1u64)
+        if !ty.contains(".")&&!imp.contains(ty)&&!ct_in(["boolean","byte","short","int","long","float","double","char"],ty){return false}
+    }
+    true
+}

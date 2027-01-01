@@ -1,0 +1,43 @@
+namespace converter
+
+test "hybrid original Java hook post helper candidate fixture" {
+    assert java_hook_has_word("a😀count + a_count","count")
+    assert !java_hook_has_word("account_count","count")
+    assert java_hook_block(.Some("x"),true,["    body();"],"")==["'x: {","    body();","}"]
+    assert !java_hook_code_follows(["if x {","    // TODO","} else {","    thing();","}"],1u64)
+    assert java_hook_code_follows(["if x {","    // TODO","}","thing();"],1u64)
+    assert java_hook_compared("method_invocation","a == b")=="(a == b)"
+    assert java_hook_hex("0xFFFF_FF00L")==JavaHex{digits:"0xFFFFFF00",big:true,long_:true}
+    assert java_hook_widened("a + b")=="((a + b) as i64)"
+    assert java_hook_wraps("2147483647","+","1")&&!java_hook_wraps("1","+","2")
+    assert java_hook_format(["x","y"])=="format!(\"{}{}\", x, y)"
+    assert java_with_graphics(["graphics.pop();"],false)==.None
+    assert java_with_graphics(["graphics.translate(1.0, 2.0);"],false)==.None
+    let .Some(a)=java_with_graphics(["graphics.push();","graphics.translate(0.0, 0.0);","graphics.pop();"],false)else{assert false;return}
+    let .Some(b)=java_with_graphics(["graphics.fill(1,2,3,4,0);"],false)else{assert false;return}
+    let combined:Vec<str>=[];for line in a{combined.push(line.clone())};for line in b{combined.push(line.clone())}
+    let merged=java_one_graphics(combined)
+    assert merged==["{","    $JAVA_HOOK_GRAPHICS_MAKE","    graphics.push();","    graphics.translate(0.0, 0.0);","    graphics.pop();","    graphics.fill(1,2,3,4,0);","}"]
+    let .Some(tidy)=java_tidy_lets(["let mut x = 1;","let unused = x;","call();"],[JavaHookLet{name:"x",java:.Some("int x=1;")},JavaHookLet{name:"unused",java:.Some("int unused=x;")}],3u64)else{assert false;return}
+    assert tidy.done==1u64&&tidy.lines==["// TODO (Java): int x=1;","// TODO (Java): int unused=x;","call();"]
+}
+
+
+test "Original postpass only tidies selected outer mut, never nested initializer binding" {
+    let inner="let mut t = Text::literal(\"abc\"); t.style.bold = Some(true); t"
+    let source:Vec<str>=["let t = { $inner };","let width = host.text_width(&t);"]
+    let lets:Vec<JavaHookLet>=[JavaHookLet{name:"t",java:.Some("Component t = ...;")}]
+    let .Some(a)=java_tidy_lets(source,lets,2u64)else{assert false;return}
+    assert a.lines==source
+    let .Some(b)=java_tidy_lets(["    let mut t = { $inner };","    use_text(&t);"],lets,2u64)else{assert false;return}
+    assert b.lines==["    let t = { $inner };","    use_text(&t);"]
+}
+
+test "Actual styled Text local font width retains mutable initializer in emitted Rust" {
+    let c=convert([JavaFile{path:"Main.java",text:r#"import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback; import net.minecraft.client.Minecraft; import net.minecraft.network.chat.Component; import net.minecraft.network.chat.MutableComponent; import net.minecraft.ChatFormatting; class Main { void init(){HudRenderCallback.EVENT.register((g,delta)->{Component t=Component.literal("abc").withStyle(ChatFormatting.BOLD); int width=Minecraft.getInstance().font.width(t); g.fill(0,0,width,9,0xFF000000);});}}"#}])
+    assert c.converted==3u64&&c.statements==3u64
+    let h=(c.hooks.get_cloned("render_gui_post")??[])[0].lines
+    assert h[0]=="let t = { let mut t = Text::literal(\"abc\"); t.style.bold = Some(true); t };"
+    let sun=(c.sunrise.get_cloned("render_gui_post")??[])[0].lines
+    assert sun[0]==h[0]
+}

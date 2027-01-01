@@ -1,0 +1,400 @@
+namespace converter
+
+// Closed scalar-returning drawing helper extension. Every Graphics alias is
+// the one scoped borrow. Calls use earlier proved siblings and stage ordinary
+// arguments in Java order before borrowing it mutably. No texture, open pose
+// alias, forward/recursive dispatch or arbitrary Java field is inferred.
+priv struct HudScalar {value:CE,shared:bool=false,effect:bool=false}
+priv fn hs_node(v:CE,shared:bool=false,effect:bool=false)->HudScalar{HudScalar{value:v.clone(),shared,effect}}
+priv fn hs_type(ts:Vec<Token>,name:str,env:HudBridgeEnv)->Option<CT>{
+    if name=="Component"&&env.expr.imp.get_cloned(name)==.Some("net.minecraft.network.chat.Component"){return .Some(.Text)}
+    hud_bridge_type(ts,name,env.expr.imp)
+}
+priv fn hs_ref_text(x:CE)->Option<str>{
+    if x.ty==.Str{return .Some("&mod_api::Text::literal(${ce_lent(x,.Str)?})")}
+    if x.ty==.Text{return ce_lent(x,.Text)}
+    .None
+}
+priv fn hs_owned_text(x:CE)->Option<str>{
+    if x.ty==.Str{return .Some("mod_api::Text::literal(${ce_lent(x,.Str)?})")}
+    if x.ty==.Text{return ce_owned(x,.Text)}
+    .None
+}
+priv fn hs_getter(ts:Vec<Token>,r:Range,env:HudBridgeEnv,depth:u64)->Option<HudScalar>{
+    if env.draw==""||depth>18u64{return .None}
+    if hud_bridge_dimension(ts,r,env) is .Some(code){return .Some(hs_node(ce(code,.Int),true))}
+    let x=compact(ts,r.a,r.b)
+    if x.ends_with(".lineHeight")&&r.b>=r.a+3&&t(ts,r.b-1)=="lineHeight"&&hud_bridge_font(ts,Range{a:r.a,b:r.b-2},env){
+        return .Some(hs_node(CE{code:"9",ty:.Int,lit:true},true))
+    }
+    if r.b>=r.a+4&&t(ts,r.b-1)==")"{
+        let open=ts[r.b-1].pair
+        if open>=r.a+3&&t(ts,open-1)=="width"&&t(ts,open-2)=="."&&hud_bridge_font(ts,Range{a:r.a,b:open-2},env){
+            let args=split_args(ts,open+1,r.b-1)
+            if args.len()==1{
+                let arg=hs_value(ts,args[0],env,depth+1)?
+                if arg.effect{
+                    // A nested mutable draw inside the measured text must
+                    // complete before the immutable width borrow begins.
+                    let text=hs_owned_text(arg.value)?
+                    return .Some(hs_node(CE{code:"{ let __hopper_scalar_width = $text; ${env.draw_rust}.width(&__hopper_scalar_width) }",ty:.Int,p:0,busy:true},true,true))
+                }
+                let text=hs_ref_text(arg.value)?
+                return .Some(hs_node(ce("${env.draw_rust}.width($text)",.Int),true,false))
+            }
+        }
+    }
+    .None
+}
+priv fn hs_value(ts:Vec<Token>,r:Range,env:HudBridgeEnv,depth:u64=0)->Option<HudScalar>{
+    if r.a>=r.b||depth>=18u64{return .None}
+    if hud_bridge_expr(ts,r,env) is .Some(x){return .Some(hs_node(x))}
+    if r.b==r.a+1&&t(ts,r.a).starts_with("0x"){
+        let x=color(ts,r)?
+        return .Some(hs_node(CE{code:"${x}_u32 as i32",ty:.Int,p:14,busy:true}))
+    }
+    if t(ts,r.a)=="("&&ts[r.a].pair==r.b-1{return hs_value(ts,Range{a:r.a+1,b:r.b-1},env,depth+1)}
+    let best:Option<(u64,str,u64,u64)>=.None
+    let i=r.a;let prior=false
+    while i<r.b{
+        let token=t(ts,i)
+        if token=="("||token=="["||token=="{"{
+            if ts[i].pair>=r.b{return .None}
+            i=ts[i].pair+1;prior=true;continue
+        }
+        if ct_op(ts,i,r.b) is .Some((op,n,p)){
+            if prior&&i+n<r.b{
+                let take=match best{.Some((_,_,_,bp))=>p<=bp,.None=>true}
+                if take{best=.Some((i,op,n,p))}
+                prior=false
+            }
+            i+=n;continue
+        }
+        prior=token!="!"&&token!="~"&&token!="."&&token!="="&&token!="?"
+        i+=1
+    }
+    if best is .Some((at,op,n,_)){
+        let a=hs_value(ts,Range{a:r.a,b:at},env,depth+1)?
+        let b=hs_value(ts,Range{a:at+n,b:r.b},env,depth+1)?
+        // A renderer call cannot be duplicated or evaluated under eager
+        // boolean operators that change its execution order.
+        if !ct_in(["+","-","*","/","%","<","<=",">",">=","==","!=","&&","||"],op){return .None}
+        return .Some(hs_node(ce_binary(a.value,b.value,op,ct_rust_priority(op))?,a.shared||b.shared,a.effect||b.effect))
+    }
+    if hs_getter(ts,r,env,depth) is .Some(value){return .Some(value)}
+    hs_call(ts,r,env,depth+1)
+}
+priv fn hs_call(ts:Vec<Token>,r:Range,env:HudBridgeEnv,depth:u64)->Option<HudScalar>{
+    if depth>18u64||env.draw==""||r.b<=r.a+2||t(ts,r.b-1)!=")"{return .None}
+    let open=ts[r.b-1].pair
+    if open<=r.a{return .None}
+    let method=t(ts,open-1)
+    let recv=if open==r.a+1{""}else if open==r.a+3&&t(ts,r.a+1)=="."{t(ts,r.a)}else{return .None}
+    if !ident(method)||cv_find(env.expr,recv) is .Some(_)||recv!=""&&(recv==env.draw||recv==env.font||recv==env.font_alias){return .None}
+    let methods:Vec<HudBridgeMethod>=[];let prefix=""
+    if env.callback{
+        let helper=env.class_?
+        if recv!=helper.java{return .None}
+        methods=helper.methods.clone();prefix="classes::${helper.module}::${helper.java}"
+    }else{
+        if recv!=""&&recv!=env.expr.class_name{return .None}
+        methods=env.prior.clone();prefix="Self"
+    }
+    let args=split_args(ts,open+1,r.b-1)
+    for m in methods{
+        if m.java!=method||m.params.len()!=args.len()||!m.draws{continue}
+        let ret=hs_type(ts,m.ret,env)?
+        if ret==.Text||ret==.Str{return .None}
+        let values:Vec<str>=[];let before:Vec<str>=[]
+        let has_graphics=false
+        for i in 0..args.len(){
+            let p=m.params[i];let arg=args[i]
+            if p.kind=="Graphics"{
+                if has_graphics||compact(ts,arg.a,arg.b)!=env.draw{return .None}
+                has_graphics=true;values.push(env.draw_rust.clone())
+            }else if p.kind=="Font"{
+                if !hud_bridge_font(ts,arg,env){return .None}
+                values.push(if env.callback{"classes::Font"}else if compact(ts,arg.a,arg.b)==env.font{env.font_rust.clone()}else{"super::Font"})
+            }else if p.kind=="Minecraft"||p.kind=="Window"{
+                let x=compact(ts,arg.a,arg.b)
+                if p.kind=="Minecraft"&&!hud_bridge_client(x,env)||p.kind=="Window"&&!hud_bridge_window(x,env){return .None}
+                values.push(if env.callback{"classes::Client"}else{"super::Client"})
+            }else{
+                let ty=hs_type(ts,p.kind,env)?
+                if ty==.Void{return .None}
+                let value=hs_value(ts,arg,env,depth+1)?
+                let temp="__hopper_scalar_arg_$i"
+                // Owned immutable temporaries keep earlier Java String/Text
+                // values alive while later arguments use the draw borrow.
+                let code=ce_owned(value.value,ty)?
+                before.push("let $temp = $code;")
+                values.push(if ty==.Str{"$temp.as_str()"}else if ty==.Text{"&$temp"}else{temp})
+            }
+        }
+        if !has_graphics{return .None}
+        let call="$prefix::${m.rust}(${std.text.join(values,", ")})"
+        let code=if before.len()==0{call}else{"{ ${std.text.join(before," ")} $call }"}
+        return .Some(hs_node(CE{code,ty:ret,p:if before.len()==0{20}else{0},busy:true},true,true))
+    }
+    .None
+}
+priv fn hs_draw(ts:Vec<Token>,a:u64,b:u64,env:HudBridgeEnv,mut stack:HudBridgeStacks)->Option<str>{
+    let (recv,name,args)=hud_bridge_call(ts,a,b)?
+    if recv!=env.draw||env.draw==""{return .None}
+    if name=="blit"{return hs_texture_call(ts,args,env)}
+    if name=="blitSprite"{return hs_sprite_call(ts,args,env)}
+    if name=="nextStratum"&&args.is_empty()&&stack.pose==0u64&&stack.clip==0u64{return .Some("// Java nextStratum: target draws in call order.")}
+    let int_op=match name {
+        "fill"=>if args.len()==5{"fill"}else{""},
+        "fillGradient"=>if args.len()==6{"fill_gradient"}else{""},
+        "horizontalLine"=>if args.len()==4{"horizontal_line"}else{""},
+        "verticalLine"=>if args.len()==4{"vertical_line"}else{""},
+        "outline"=>if args.len()==5{"outline"}else{""},
+        "enableScissor"=>if args.len()==4{"enable_scissor"}else{""},
+        _=>"",
+    }
+    let values:Vec<str>=[]
+    let op=""
+    if int_op!=""{
+        if name=="enableScissor"&&stack.clip>=16u64{return .None}
+        op=int_op
+        for arg in args{values.push(ce_cast(hs_value(ts,arg,env)?.value,.Int,false)?.code.clone())}
+    }else if (name=="text"||name=="centeredText")&&(args.len()==5||name=="text"&&args.len()==6)&&hud_bridge_font(ts,args[0],env){
+        op=if name=="text"{"text"}else{"centered_text"}
+        values.push(hs_owned_text(hs_value(ts,args[1],env)?.value)?)
+        for i in 2..5{values.push(ce_cast(hs_value(ts,args[i],env)?.value,.Int,false)?.code.clone())}
+        if name=="text"{
+            if args.len()==5{values.push("true")}
+            else{let x=hs_value(ts,args[5],env)?.value;if x.ty!=.Bool{return .None};values.push(x.code)}
+        }
+    }else{return .None}
+    let before:Vec<str>=[];let names:Vec<str>=[]
+    for i in 0..values.len(){let temp="__hopper_scalar_arg_$i";before.push("let $temp = ${values[i]};");names.push(temp)}
+    if name=="enableScissor"{stack.clip+=1u64}
+    .Some("{ ${std.text.join(before," ")} ${env.draw_rust}.$op(${std.text.join(names,", ")}) };")
+}
+priv fn hs_local(ts:Vec<Token>,a:u64,b:u64,mut env:HudBridgeEnv)->Option<(str,bool)>{
+    let begin=if t(ts,a)=="final"{a+1}else{a}
+    if b<=begin+3||t(ts,begin+2)!="="||t(ts,b-1)!=";"{return .None}
+    let name=t(ts,begin+1);let rust=ct_snake(name)
+    if !hud_bridge_name(name)||name==env.draw||name==env.font||name==env.font_alias||name==env.client||name==env.window||cv_find(env.expr,name) is .Some(_)||hud_proxy_collision(env,name){return .None}
+    if rust==env.draw_rust||rust==env.font_rust||env.client!=""&&rust==ct_snake(env.client)||env.window!=""&&rust==ct_snake(env.window){return .None}
+    for local in env.expr.vars{if local.rust==rust{return .None}}
+    let range=Range{a:begin+3,b:b-1}
+    if t(ts,begin)=="Font"&&env.expr.imp.get_cloned("Font")==.Some("net.minecraft.client.gui.Font")&&hud_bridge_font(ts,range,env)&&env.font==""{
+        env.font=name;env.font_rust=rust.clone()
+        return .Some(("let $rust = super::Font;",false))
+    }
+    let ty=hs_type(ts,t(ts,begin),env)?
+    if ty==.Void{return .None}
+    let x=hs_value(ts,range,env)?
+    let code=ce_owned(x.value,ty)?
+    env.expr.vars.push(CV{java:name,rust:rust.clone(),ty})
+    .Some(("let $rust: ${ct_rust(ty)} = $code;",x.shared||x.effect))
+}
+priv fn hs_import_guard(ts:Vec<Token>,imp:std.BTreeMap<str,str>)->bool{
+    for i in 0..ts.len(){
+        let token=t(ts,i)
+        if ts[i].braces==0&&token=="import"&&t(ts,i+1)=="static"{
+            let end=i+2;while end<ts.len()&&t(ts,end)!=";"{end+=1}
+            let path=compact(ts,i+2,end)
+            if path.ends_with(".*")||imp.contains(last_part(path,".")){return false}
+        }
+        if i==0||!imp.contains(token){continue}
+        let before=t(ts,i-1);let after=t(ts,i+1)
+        // An omitted generic, array or compound field can still shadow
+        // a simple provider qualifier in a static nested Java class.
+        if ct_in(["]",">",","],before)&&ct_in([";","=",",",")","["],after){return false}
+        if before=="."&&i>=3&&t(ts,i-2)=="."&&t(ts,i-3)=="."{return false}
+    }
+    true
+}
+priv fn hs_method(ts:Vec<Token>,a:u64,b:u64,imp:std.BTreeMap<str,str>,class_name:str,prior:Vec<HudBridgeMethod>,alias:str="")->Option<(HudBridgeMethod,u64)>{
+    if !hs_import_guard(ts,imp){return .None}
+    let at=a;let static_=false
+    while at<b&&ct_in(["private","protected","public","final","static"],t(ts,at)){if t(ts,at)=="static"{static_=true};at+=1}
+    if !static_||at+3>=b{return .None}
+    let ret=t(ts,at);let name=t(ts,at+1);let rust=ct_snake(name)
+    if !hud_bridge_name(name)||t(ts,at+2)!="("{return .None}
+    let close=ts[at+2].pair
+    if close+1>=b||t(ts,close+1)!="{"{return .None}
+    let end=ts[close+1].pair;if end>=b{return .None}
+    let env=HudBridgeEnv{expr:CEnv{class_name:class_name.clone(),imp:imp.clone(),vars:[],methods:[],ready:[],static_:true,extended_values:false},prior:prior.clone(),font_alias:alias.clone()}
+    let ty=hs_type(ts,ret,env)?
+    if ty==.Str||ty==.Text{return .None}
+    let params:Vec<HudBridgeParam>=[];let sig:Vec<str>=[]
+    for r in split_args(ts,at+3,close){
+        let start=if t(ts,r.a)=="final"{r.a+1}else{r.a}
+        if r.b!=start+2{return .None}
+        let kind=t(ts,start);let java=t(ts,start+1);let pname=ct_snake(java)
+        if !hud_bridge_name(java)||java==class_name||java==alias||pname.starts_with("__hopper_scalar_arg_"){return .None}
+        for p in params{if p.java==java||p.rust==pname{return .None}}
+        let typ=if kind=="GuiGraphicsExtractor"&&imp.get_cloned(kind)==.Some("net.minecraft.client.gui.GuiGraphicsExtractor"){
+            if env.draw!=""{return .None}
+            env.draw=java.clone();env.draw_rust=pname.clone();"&mut super::Graphics<'_>"
+        }else if kind=="Font"&&imp.get_cloned(kind)==.Some("net.minecraft.client.gui.Font"){
+            if env.font!=""{return .None}
+            env.font=java.clone();env.font_rust=pname.clone();"super::Font"
+        }else if kind=="Minecraft"&&imp.get_cloned(kind)==.Some("net.minecraft.client.Minecraft"){
+            if env.client!=""{return .None};env.client=java.clone();"super::Client"
+        }else if kind=="Window"&&imp.get_cloned(kind)==.Some("com.mojang.blaze3d.platform.Window"){
+            if env.window!=""{return .None};env.window=java.clone();"super::Client"
+        }else{
+            let t=hs_type(ts,kind,env)?
+            if t==.Void{return .None}
+            env.expr.vars.push(CV{java:java.clone(),rust:pname.clone(),ty:t,borrowed:t==.Str||t==.Text})
+            ct_param(t)
+        }
+        params.push(HudBridgeParam{java,rust:pname.clone(),kind:if kind=="GuiGraphicsExtractor"{"Graphics"}else{kind}})
+        sig.push("$pname: $typ")
+    }
+    if env.draw==""{return .None}
+    // Reserve generated names and prohibit graphics/controller alias mutation.
+    for i in close+2..end{
+        let token=t(ts,i)
+        if ident(token)&&(token.starts_with("__hopper_scalar_arg_")||token=="__hopper_scalar_width"){return .None}
+    }
+    let head="pub fn $rust(${std.text.join(sig,", ")})${if ty==.Void{""}else{" -> ${ct_rust(ty)}"}} {"
+    let lines:Vec<str>=[head];let seen:u64=0;let draws=false;let returned=false
+    let stack=HudBridgeStacks{};let i=close+2
+    while i<end{
+        let e=stmt_end(ts,i,end,0)
+        if e<=i||t(ts,e-1)!=";"||returned{return .None}
+        if t(ts,i)=="return"{
+            if ty==.Void||e!=end||stack.pose!=0u64||stack.clip!=0u64{return .None}
+            let x=hs_value(ts,Range{a:i+1,b:e-1},env)?
+            lines.push("    ${ce_cast(x.value,ty,false)?.code}");draws=draws||x.shared||x.effect;returned=true
+        }else if hs_local(ts,i,e,mut env) is .Some((line,special)){
+            lines.push("    $line");draws=draws||special
+        }else if hud_proxy_local(ts,i,e,mut env) is .Some(line){
+            lines.push("    $line");draws=true
+        }else if hs_draw(ts,i,e,env,mut stack) is .Some(line){
+            lines.push("    $line");draws=true
+        }else if hs_call(ts,Range{a:i,b:e-1},env,0) is .Some(x){
+            lines.push("    ${x.value.code};");draws=true
+        }else if hud_bridge_effect(ts,i,e,env,mut stack) is .Some((line,_)){
+            lines.push("    $line");draws=true
+        }else{return .None}
+        seen+=1;i=e
+    }
+    if seen==0||ty!=.Void&&!returned||stack.pose!=0u64||stack.clip!=0u64||!draws{return .None}
+    lines.push("}")
+    .Some((HudBridgeMethod{java:name,rust,params,ret,lines,seen,draws},end+1))
+}
+
+priv struct HudTopMember{java:str,a:u64,b:u64,field:bool=false,alias:bool=false,texture:str="",sprite_key:str=""}
+priv struct HudTopPlan{java:str,module:str,code:str,methods:u64,seen:u64,left:u64,keeps:bool=false}
+priv fn hs_top_imports(ts:Vec<Token>)->Option<std.BTreeMap<str,str>>{
+    let imp=std.BTreeMap.new<str,str>()
+    for (name,full) in [
+        ("GuiGraphicsExtractor","net.minecraft.client.gui.GuiGraphicsExtractor"),("Font","net.minecraft.client.gui.Font"),
+        ("Minecraft","net.minecraft.client.Minecraft"),("Window","com.mojang.blaze3d.platform.Window"),
+        ("Component","net.minecraft.network.chat.Component"),("RenderPipelines","net.minecraft.client.renderer.RenderPipelines"),
+        ("Identifier","net.minecraft.resources.Identifier"),("Matrix3x2fStack","org.joml.Matrix3x2fStack")
+    ]{
+        if hud_bridge_import(ts,name,full){imp.insert(name.clone(),full.clone())}
+    }
+    if !imp.contains("GuiGraphicsExtractor")||!imp.contains("Font"){return .None}
+    let found=imports(ts)
+    if found.get_cloned("String") is .Some(x){imp.insert("String",x.clone())}
+    // Unknown wildcard imports can compete with implicit String; explicit
+    // known graphics/font types are required regardless.
+    for i in 0..ts.len(){
+        if t(ts,i)!="import"||ts[i].braces!=0{continue}
+        if t(ts,i+1)=="static"{continue}
+        let end=i+1;while end<ts.len()&&t(ts,end)!=";"{end+=1}
+        let path=compact(ts,i+1,end)
+        if path.ends_with(".*")&&!imp.contains("String")&&path!="java.lang.*"{imp.insert("String","unresolved")}
+    }
+    .Some(imp)
+}
+priv fn hs_top_plan(file:JavaFile,ts:Vec<Token>)->Option<HudTopPlan>{
+    if ts.len()>16000{return .None}
+    let imp=hs_top_imports(ts)?
+    let decl:Option<u64>=.None
+    for i in 0..ts.len(){
+        if ts[i].braces==0&&ct_in(["class","record","interface","enum"],t(ts,i)){
+            if decl is .Some(_)||t(ts,i)!="class"{return .None}
+            decl=.Some(i)
+        }
+    }
+    let at=decl?;let name=t(ts,at+1)
+    if !ident(name)||ct_pascal(name)!=name||t(ts,at+2)!="{"||ct_in(["Graphics","Font","Client","Text","String","Vec","Option","Result","Self","Copy","Clone"],name){return .None}
+    for i in 0..at{if t(ts,i)=="@"{return .None}}
+    let close=ts[at+2].pair
+    if close+1!=ts.len(){return .None}
+    let members:Vec<HudTopMember>=[];let alias="";let i=at+3
+    while i<close{
+        if members.len()>=32{return .None}
+        let start=i;let p=i;let static_=false;let final_=false
+        while p<close&&ct_in(["public","private","protected","static","final"],t(ts,p)){
+            if t(ts,p)=="static"{static_=true};if t(ts,p)=="final"{final_=true};p+=1
+        }
+        let kind=t(ts,p);let java=t(ts,p+1)
+        if !static_||!ident(java)||!ident(kind)||java==name{return .None}
+        for m in members{if m.java==java||ct_snake(m.java)==ct_snake(java){return .None}}
+        if t(ts,p+2)=="("{
+            let end=ts[p+2].pair+1
+            if t(ts,end)!="{"||ts[end].pair>=close{return .None}
+            i=ts[end].pair+1;members.push(HudTopMember{java,a:start,b:i})
+        }else if final_&&t(ts,p+2)=="="{
+            let end=ct_end_stmt(ts,p+3,close)?
+            if end>=close{return .None}
+            let mc=kind=="Minecraft"&&imp.get_cloned("Minecraft")==.Some("net.minecraft.client.Minecraft")&&compact(ts,p+3,end)=="Minecraft.getInstance()"
+            if mc{if alias!=""{return .None};alias=java.clone()}
+            let texture=if kind=="Identifier"&&imp.get_cloned(kind)==.Some("net.minecraft.resources.Identifier"){ht_field(ts,p+1u64,Range{a:p+3u64,b:end},imp)??""}else{""}
+            let sprite_key=if texture!=""{ht_sprite_factory(ts,Range{a:p+3u64,b:end},imp)??""}else{""}
+            i=end+1;members.push(HudTopMember{java,a:start,b:i,field:true,alias:mc,texture,sprite_key})
+        }else{return .None}
+    }
+    let module=ct_module(file.path)
+    if module==""||module=="mod"||file.path.contains("\n")||file.path.contains("\r"){return .None}
+    let methods:Vec<HudBridgeMethod>=[];let parts:Vec<str>=[];let todo:Vec<str>=[];let seen:u64=0
+    let actual_methods:u64=0u64;let keeps=false
+    // Static final validated Identifier constants are visible to any method
+    // after class initialization, including those declared before the field.
+    for m in members{
+        if m.field&&m.texture!=""{
+            let accessor=ht_accessor(m.java,m.texture,m.sprite_key)
+            parts.push(ct_indent(std.text.join(accessor.lines,"\n")));methods.push(accessor);keeps=true
+        }
+    }
+    for m in members{
+        if m.field{
+            if !m.alias&&m.texture==""{todo.push("    // TODO (Java): ${m.java} (unsupported static drawing field)")}
+            continue
+        }
+        if hs_method(ts,m.a,m.b,imp,name,methods,alias) is .Some((made,next)){
+            if next!=m.b{return .None}
+            parts.push(ct_indent(std.text.join(made.lines,"\n")));seen+=made.seen;methods.push(made);actual_methods+=1u64
+        }else{todo.push("    // TODO (Java): ${m.java} (unsupported scoped drawing helper)")}
+    }
+    if actual_methods==0u64{return .None}
+    let code="//! Converted from ${file.path} by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct $name {}\n\nimpl $name {\n${std.text.join(parts,"\n\n")}${if todo.len()==0{""}else{"\n\n    // Still to port from the Java class:\n${std.text.join(todo,"\n")}"}}\n}\n"
+    .Some(HudTopPlan{java:name,module,code,methods:actual_methods,seen,left:todo.len(),keeps})
+}
+priv fn hs_top_classes(files:Vec<JavaFile>,mut out:Classes){
+    if files.len()>256{return}
+    let needed=false
+    for f in files{if f.text.contains("GuiGraphicsExtractor")&&f.text.contains("Font"){needed=true;break}}
+    if !needed{return}
+    let inputs:Vec<Vec<Token>>=[];let total:u64=0
+    for f in files{total+=f.text.len();if total>16777216{return};let .Some(ts)=lex(f.text) else{return};inputs.push(ts)}
+    let used:u64=0;for (_,code) in out.files{used+=code.len()}
+    for i in 0..files.len(){
+        let .Some(plan)=hs_top_plan(files[i],inputs[i]) else{continue}
+        let unique=true
+        for j in 0..files.len(){
+            if i!=j&&ct_module(files[j].path)==plan.module{unique=false;break}
+            for k in 0..inputs[j].len(){
+                let token=t(inputs[j],k)
+                if i!=j&&token==plan.java{unique=false;break}
+                if ct_in(["class","record","interface","enum"],token)&&ct_in(["GuiGraphicsExtractor","Font","Minecraft","Window","Component","String","RenderPipelines","Identifier","Matrix3x2fStack"],t(inputs[j],k+1)){unique=false;break}
+            }
+        }
+        for (name,_) in out.files{if name==plan.module{unique=false}}
+        if !unique||plan.code.len()>1048576||used+plan.code.len()>16777216{continue}
+        used+=plan.code.len();out.files.push((plan.module.clone(),plan.code.clone()))
+        out.draws=true;out.keeps=out.keeps||plan.keeps;out.methods+=plan.methods;out.statements+=plan.seen;out.left+=plan.left
+    }
+}

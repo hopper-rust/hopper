@@ -1,0 +1,281 @@
+namespace hopper.checker
+
+@derive(std.Json)
+pub struct RowJson {
+    entry: str, fabric: str, horizon: str, status: str,
+    @std.Json(omit_empty: true) minor: Option<bool>,
+    notes: str, via: str,
+    @std.Json(omit_empty: true) seen_in: Vec<str>,
+}
+@derive(std.Json)
+pub struct SunriseJson {
+    verdict: str, summary: str, mapped: Vec<RowJson>, unknown_mixins: Vec<str>,
+}
+// note is the English advisory. note_ru is retained as a deprecated wire alias.
+@derive(std.Json)
+pub struct ClassificationJson {
+    verdict: str, summary: str, basis: str, port_verified: bool, note: str, note_ru: str, mapped: Vec<RowJson>, unknown: Vec<Unknown>,
+    unknown_mixins: Vec<str>, compat_mixins: Vec<str>, sunrise: SunriseJson,
+}
+pub fn row_json(row: Mapped) -> RowJson {
+    RowJson { entry: row.entry.clone(), fabric: row.fabric.clone(), horizon: row.horizon.clone(),
+        status: status_text(row.status), minor: if row.minor { .Some(true) } else { .None }, notes: row.notes.clone(),
+        via: row.via.clone(), seen_in: row.seen_in.clone() }
+}
+pub fn classification_wire(c: Classification) -> ClassificationJson {
+    let mapped: Vec<RowJson> = []
+    let sun: Vec<RowJson> = []
+    for r in c.mapped { mapped.push(row_json(r)) }
+    for r in c.sunrise_mapped { sun.push(row_json(r)) }
+    ClassificationJson {
+        verdict: overall_text(c.verdict.overall), summary: c.verdict.summary.clone(),
+        basis: "upstream_hopper_theoretical_mapping", port_verified: false,
+        note: "The verdict evaluates the original APIs and resources using Hopper’s rules; no actual port has been generated or tested in the game.", note_ru: "The verdict evaluates the original APIs and resources using Hopper’s rules; no actual port has been generated or tested in the game.",
+        mapped, unknown: c.unknown.clone(), unknown_mixins: c.unknown_mixins.clone(), compat_mixins: c.compat_mixins.clone(),
+        sunrise: SunriseJson { verdict: overall_text(c.sunrise_verdict.overall), summary: c.sunrise_verdict.summary.clone(),
+            mapped: sun, unknown_mixins: c.sunrise_unknown_mixins.clone() },
+    }
+}
+
+// Ownership-aware variant for freshly scanned results. Keep the borrowed
+// public projection for callers that still need the original classification.
+pub fn row_json_owned(move row:Mapped)->RowJson {
+    RowJson {entry:move row.entry,fabric:move row.fabric,horizon:move row.horizon,
+        status:status_text(row.status),minor:if row.minor{.Some(true)}else{.None},
+        notes:move row.notes,via:move row.via,seen_in:move row.seen_in}
+}
+pub fn classification_wire_owned(move c:Classification)->ClassificationJson {
+    let mapped:Vec<RowJson>=Vec.with_capacity(c.mapped.len())
+    let sun:Vec<RowJson>=Vec.with_capacity(c.sunrise_mapped.len())
+    for row in move c.mapped {mapped.push(row_json_owned(move row))}
+    for row in move c.sunrise_mapped {sun.push(row_json_owned(move row))}
+    ClassificationJson {
+        verdict:overall_text(c.verdict.overall),summary:move c.verdict.summary,
+        basis:"upstream_hopper_theoretical_mapping",port_verified:false,
+        note:"The verdict evaluates the original APIs and resources using Hopper’s rules; no actual port has been generated or tested in the game.",note_ru:"The verdict evaluates the original APIs and resources using Hopper’s rules; no actual port has been generated or tested in the game.",
+        mapped,unknown:move c.unknown,unknown_mixins:move c.unknown_mixins,compat_mixins:move c.compat_mixins,
+        sunrise:SunriseJson {verdict:overall_text(c.sunrise_verdict.overall),summary:move c.sunrise_verdict.summary,
+            mapped:sun,unknown_mixins:move c.sunrise_unknown_mixins},
+    }
+}
+pub fn classification_json(c: Classification) -> str { std.json.encode(classification_wire(c)) }
+
+fn usage() needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("hopper-checker --project-inputs MOD.jar SPDX [--private]")
+    std.sys.Stdio.eprintln("hopper-checker --metadata-policy CASES.json | --loader-of MOD.jar SPDX [--private]")
+    std.sys.Stdio.eprintln("hopper-checker LIBRARY --jar-batch JAR_FOLDER CASES.json")
+    std.sys.Stdio.eprintln("hopper-checker LIBRARY --checked MOD.jar CAPTURE.json [--private]")
+    std.sys.Stdio.eprintln("hopper-checker LIBRARY --api-gaps CORE_DATA MOD.jar SPDX CONFIG.json")
+    std.sys.Stdio.eprintln("hopper-checker CORE_DATA --generation-policy CASES.json")
+    std.sys.Stdio.eprintln("hopper-checker CORE_DATA --build-policy QUERIES.json")
+    std.sys.Stdio.eprintln("hopper-checker LIBRARY CLASS [MEMBER] [horizon|sunrise]")
+    std.sys.Stdio.eprintln("hopper-checker LIBRARY --classify INPUT.json")
+    std.sys.Stdio.eprintln("hopper-checker LIBRARY --known-classes (LIBRARY: TOML directory or JSON list)")
+    std.sys.Stdio.eprintln("hopper-checker LIBRARY --jar MOD.jar SPDX [--private]")
+    std.sys.Stdio.eprintln("hopper-checker LIBRARY --jar-report MOD.jar SPDX [--private] [--without-original] [--already-slimmed] [--target horizon|sunrise]")
+}
+fn run() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env,std.tasks.Tasks } fails { LibraryError, std.sys.IoError, std.Malformed, std.json.Bad, hopper.limits.LimitError, zip.Error, ScanError, hopper.modrinth.Error } {
+    let .Some(root) = std.sys.Env.arg(0u64) else { usage(); return 2u8 }
+    if root=="--project-inputs"{
+        let .Some(path)=std.sys.Env.arg(1u64) else{usage();return 2u8}
+        let .Some(license)=std.sys.Env.arg(2u64) else{usage();return 2u8}
+        let flag=std.sys.Env.arg(3u64)
+        if std.sys.Env.arg(4u64) is .Some || (flag is .Some(f)&&f!="--private"){usage();return 2u8}
+        return run_project_inputs(path,license,flag is .Some)?
+    }
+    if root == "--metadata-policy" {
+        let .Some(spec) = std.sys.Env.arg(1u64) else { usage(); return 2u8 }
+        if std.sys.Env.arg(2u64) is .Some { usage(); return 2u8 }
+        return run_metadata_policy(spec)?
+    }
+    if root == "--loader-of" {
+        let .Some(path) = std.sys.Env.arg(1u64) else { usage(); return 2u8 }
+        let .Some(spdx) = std.sys.Env.arg(2u64) else { usage(); return 2u8 }
+        let private_port = std.sys.Env.arg(3u64)
+        if std.sys.Env.arg(4u64) is .Some || (private_port is .Some(v) && v != "--private") { usage(); return 2u8 }
+        return run_loader(path,spdx,private_port is .Some)?
+    }
+    let .Some(class) = std.sys.Env.arg(1u64) else { usage(); return 2u8 }
+    if class == "--jar-batch" {
+        let .Some(folder)=std.sys.Env.arg(2u64) else {usage();return 2u8}
+        let .Some(path)=std.sys.Env.arg(3u64) else {usage();return 2u8}
+        if std.sys.Env.arg(4u64) is .Some {usage();return 2u8}
+        return run_jar_batch(root,folder,path)?
+    }
+    if class == "--checked" {
+        let .Some(path) = std.sys.Env.arg(2u64) else { usage(); return 2u8 }
+        let .Some(capture) = std.sys.Env.arg(3u64) else { usage(); return 2u8 }
+        let flag = std.sys.Env.arg(4u64)
+        if (flag is .Some(f) && f != "--private") || std.sys.Env.arg(5u64) is .Some { usage(); return 2u8 }
+        return run_captured_check(root,path,capture,flag is .Some)?
+    }
+    if class=="--api-gaps"{
+        let .Some(data)=std.sys.Env.arg(2u64) else{usage();return 2u8}
+        let .Some(jar)=std.sys.Env.arg(3u64) else{usage();return 2u8}
+        let .Some(spdx)=std.sys.Env.arg(4u64) else{usage();return 2u8}
+        let .Some(spec)=std.sys.Env.arg(5u64) else{usage();return 2u8}
+        if std.sys.Env.arg(6u64) is .Some{usage();return 2u8}
+        return run_api_gaps(root,data,jar,spdx,spec)?
+    }
+    if class == "--generation-policy" {
+        let .Some(path)=std.sys.Env.arg(2u64) else {usage();return 2u8}
+        if std.sys.Env.arg(3u64) is .Some{usage();return 2u8}
+        return run_generation_policy(root,path)?
+    }
+    if class == "--build-policy" {
+        let .Some(path) = std.sys.Env.arg(2u64) else { usage(); return 2u8 }
+        return run_build_queries(root,path)?
+    }
+    if class == "--jar" || class == "--jar-report" {
+        let .Some(path) = std.sys.Env.arg(2u64) else { usage(); return 2u8 }
+        let .Some(spdx) = std.sys.Env.arg(3u64) else { usage(); return 2u8 }
+        let opts = ReportOptions { upstream: class == "--jar-report" }
+        let requested = false
+        let i = 4u64
+        while std.sys.Env.arg(i) is .Some(flag) {
+            if flag == "--private" { requested = true }
+            else if opts.upstream && flag == "--already-slimmed" { opts.input = .AlreadySlimmed }
+            else if opts.upstream && flag == "--without-original" { opts.without_original = true }
+            else if opts.upstream && flag == "--target" {
+                i += 1u64
+                let .Some(name) = std.sys.Env.arg(i) else { usage(); return 2u8 }
+                let .Some(target) = parse_target(name) else { usage(); return 2u8 }
+                opts.target = .Some(target)
+            } else { usage(); return 2u8 }
+            i += 1u64
+        }
+        return run_jar(root, path, spdx, requested, opts)?
+    }
+    let l = load_library_parallel(root)?
+    if class == "--known-classes" {
+        std.sys.Stdio.write_out("${std.json.encode(l.known_classes())}\n")?
+        return 0u8
+    }
+    if class == "--classify" {
+        let .Some(path) = std.sys.Env.arg(2u64) else { usage(); return 2u8 }
+        let input: Input = std.json.decode<Input>(std.sys.Fs.read_text(path)?)?
+        let result = classify(l, input)
+        std.sys.Stdio.write_out("${classification_json(result)}\n")?
+        return 0u8
+    }
+    let member = std.sys.Env.arg(2u64)
+    let target = parse_target(std.sys.Env.arg(3u64) ?? "") ?? .Horizon
+    let rows: Vec<RowJson> = []
+    let r = Ref { class: class.clone(), member }
+    for e in l.find(r.class, r.member) { rows.push(row_json(row(e, r, "call", target))) }
+    std.sys.Stdio.write_out("${std.json.encode(rows)}\n")?
+    0u8
+}
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env,std.tasks.Tasks } {
+    provide {std.tasks.PoolTasks}{cli_main()}
+}
+
+// Independently wireable entry logic for the shared root apps package.
+pub fn cli_main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env,std.tasks.Tasks } {
+    try { run()? } catch {
+        hopper.modrinth.Error { message } => { std.sys.Stdio.eprintln(message); 1u8 },
+        LibraryError { path, message } => { std.sys.Stdio.eprintln("$path: $message"); 1u8 },
+        ScanError { message } => { std.sys.Stdio.eprintln(message); 1u8 },
+        hopper.limits.LimitError { message } => { std.sys.Stdio.eprintln(message); 1u8 },
+        _ => { std.sys.Stdio.eprintln("Could not read or write checker data"); 1u8 },
+    }
+}
+
+@derive(std.Json)
+pub struct LicenseJson { id: str, verdict: str, reason: str, private: bool }
+// Preserve the legacy note_ru alias for existing JSON consumers; both values are English.
+@derive(std.Json)
+pub struct JarJson {
+    license: LicenseJson, scan: Option<JarInfo>, classification: Option<ClassificationJson>,
+    verdict: str, summary: str,
+    basis: str, port_verified: bool, note: str, note_ru: str,
+    @std.Json(omit_empty: true) private: Option<bool>,
+}
+pub fn license_wire(l: hopper_metadata.license.LicenseCheck) -> LicenseJson {
+    let verdict = match l.verdict { .Ok => "ok", .Careful => "careful", .Stop => "stop" }
+    LicenseJson { id: l.id.clone(), verdict, reason: l.reason.clone(), private: l.private }
+}
+pub fn load_library(root: str) -> Library needs { std.sys.Fs } fails { LibraryError } {
+    if root.ends_with(".json") {
+        let text = try { std.sys.Fs.read_text(root)? } catch { _ => fail LibraryError { path: root.clone(), message: "could not read JSON" } }
+        return Library.from_json(text)?
+    }
+    Library.load(root)?
+}
+pub fn load_library_parallel(root:str)->Library needs {std.sys.Fs,std.tasks.Tasks} fails {LibraryError}{
+    if root.ends_with(".json"){return load_library(root)?}
+    Library.load_parallel(root)?
+}
+fn run_jar(root: str, path: str, spdx: str, requested: bool, options: ReportOptions) -> u8
+    needs { std.sys.Fs, std.sys.Stdio,std.tasks.Tasks }
+    fails { LibraryError, std.sys.IoError, hopper.limits.LimitError, zip.Error, ScanError } {
+    let license = hopper_metadata.license.check(spdx)
+    let private_port = license.verdict is .Stop && requested && license.private
+    if options.upstream {
+        // Keep the existing no-I/O license gate and use the public native
+        // counterpart of hopper_core::check/check_for for the upstream shape.
+        let stopped = license.verdict is .Stop && !private_port
+        let jar: Option<Vec<u8>> = if stopped { .None } else {
+            .Some(std.sys.Fs.read_regular_bounded(path,256u64 << 20)?.into_vec())
+        }
+        let library = if stopped { Library.new([]) } else { load_library_parallel(root)? }
+        let upstream = if requested { check_for(library,spdx,jar,true,options.input)? }
+            else { check(library,spdx,jar,options.input)? }
+        std.sys.Stdio.write_out("${upstream_report_text(move upstream, options)}\n")?
+        return 0u8
+    }
+    let report = if license.verdict is .Stop && !private_port { refused_report(license) } else {
+        let data = std.sys.Fs.read_regular_bounded(path,256u64 << 20)?
+        report_for_bytes(load_library_parallel(root)?,data,spdx,private_port,options.input)?
+    }
+    std.sys.Stdio.write_out("${report_text(report, options)}\n")?
+    0u8
+}
+
+pub fn refused_report(license: hopper_metadata.license.LicenseCheck) -> JarJson {
+    JarJson { license: license_wire(license), scan: .None, classification: .None,
+        verdict: "cant_port", summary: license.reason.clone(), basis: "license_gate", port_verified: false,
+        note: "Hopper does not analyze the JAR under the specified license. The file was not read.", note_ru: "Hopper does not analyze the JAR under the specified license. The file was not read.", private: .None }
+}
+
+pub fn report_for_bytes(l: Library, data: [u8], spdx: str, private_port: bool, input:JarInput=.PublishedArchive) -> JarJson
+    fails { hopper.limits.LimitError,zip.Error,ScanError } {
+    let license = hopper_metadata.license.check(spdx)
+    if license.verdict is .Stop && !(license.private && private_port) { return refused_report(license) }
+    let scanned = scan_jar(l, data, private_port, input)?
+    let contradiction = local_license_conflict(scanned.info, spdx)
+    if contradiction is .Some((actual_license, reason)) {
+        let report = JarJson {
+            license: LicenseJson { id: actual_license.clone(), verdict: "stop", reason: reason.clone(), private: false },
+            scan: .None, classification: .None, verdict: "cant_port", summary: reason.clone(),
+            basis: "embedded_license_conflict", port_verified: false,
+            note: "The embedded license or license file in the JAR conflicts with the supplied license. No port is prepared.", note_ru: "The embedded license or license file in the JAR conflicts with the supplied license. No port is prepared.", private: .None,
+        }
+        return move report
+    }
+    let verdict=overall_text(scanned.classification.verdict.overall)
+    let summary=scanned.classification.verdict.summary.clone()
+    let report = JarJson { license: license_wire(license), scan: .Some(move scanned.info),
+        classification: .Some(classification_wire_owned(move scanned.classification)),
+        verdict, summary,
+        basis: "upstream_hopper_theoretical_mapping", port_verified: false,
+        note: "This is only a theoretical assessment of the original JAR’s portability under Hopper’s rules. Even fully_portable does not confirm that every file was generated, that the port builds, or that it works in the game.", note_ru: "This is only a theoretical assessment of the original JAR’s portability under Hopper’s rules. Even fully_portable does not confirm that every file was generated, that the port builds, or that it works in the game.", private: if private_port { .Some(true) } else { .None } }
+    move report
+}
+
+pub fn local_license_conflict(info: JarInfo, spdx: str) -> Option<(str,str)> {
+    // For local JARs, do not trust a supplied license that conflicts with the embedded license.
+    let contradiction: Option<(str, str)> = .None
+    for stated in info.declared_licenses {
+        if hopper_metadata.license.conflict(stated.license, spdx) is .Some(why) {
+            contradiction = .Some((stated.license.clone(), "In the jar, ${stated.file} says $why. If it is your mod, set its license there and build it again."))
+            break
+        }
+    }
+    if contradiction is .None {
+        if info.closed_license_file is .Some(file) {
+            contradiction = .Some(("All rights reserved", "In the jar, $file says all rights reserved, so Hopper doesn't port it, whatever --license says. If it is your mod, set its license there and build it again."))
+        }
+    }
+    contradiction
+}

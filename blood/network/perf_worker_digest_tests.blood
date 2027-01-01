@@ -1,0 +1,154 @@
+namespace hopper.network
+
+// The worker native layer has no Fs/Env/Process capability. The vectors
+// cover actual SHA-512 block and padding boundaries, not a mock hash.
+test "native worker SHA512 known vectors and block boundaries" {
+    provide {NativeDigest} {
+        assert ByteDigest.sha512(b"")?=="cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e"
+        assert ByteDigest.sha512(b"abc")?=="ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
+        let input111:Vec<u8>=[]
+        for _ in 0u64..111u64{input111.push(97u8)}
+        assert ByteDigest.sha512(input111)?=="fa9121c7b32b9e01733d034cfc78cbf67f926c7ed83e82200ef86818196921760b4beff48404df811b953828274461673c68d04e297b0eb7b2b4d60fc6b566a2"
+        let input112:Vec<u8>=[]
+        for _ in 0u64..112u64{input112.push(97u8)}
+        assert ByteDigest.sha512(input112)?=="c01d080efd492776a1c43bd23dd99d0a2e626d481e16782e75d54c2503b5dc32bd05f0f1ba33e568b88fd2d970929b719ecbb152f58f130a407c8830604b70ca"
+        let input127:Vec<u8>=[]
+        for _ in 0u64..127u64{input127.push(97u8)}
+        assert ByteDigest.sha512(input127)?=="828613968b501dc00a97e08c73b118aa8876c26b8aac93df128502ab360f91bab50a51e088769a5c1eff4782ace147dce3642554199876374291f5d921629502"
+        let input128:Vec<u8>=[]
+        for _ in 0u64..128u64{input128.push(97u8)}
+        assert ByteDigest.sha512(input128)?=="b73d1929aa615934e61a871596b3f3b33359f42b8175602e89f7e06e5f658a243667807ed300314b95cacdd579f3e33abdfbe351909519a846d465c59582f321"
+        let input129:Vec<u8>=[]
+        for _ in 0u64..129u64{input129.push(97u8)}
+        assert ByteDigest.sha512(input129)?=="4f681e0bd53cda4b5a2041cc8a06f2eabde44fb16c951fbd5b87702f07aeab611565b19c47fde30587177ebb852e3971bbd8d3fd30da18d71037dfbd98420429"
+        let input1024:Vec<u8>=[]
+        for _ in 0u64..1024u64{input1024.push(97u8)}
+        assert ByteDigest.sha512(input1024)?=="74b22492e3b9a86a9c93c23a69f821ebafa429302c1f4054b4bc37356a4bae056d9ccbc6f24093a25704faaa72bd21a5f337ca9ec92f32369d24e6b9fae954d8"
+        let input1000000:Vec<u8>=[]
+        for _ in 0u64..1000000u64{input1000000.push(97u8)}
+        assert ByteDigest.sha512(input1000000)?=="e718483d0ce769644e2e42c7bc15b4638e1f98b13b2044285632a803afa973ebde0ff244877ea60a4cb0432ce577c31beb009c5c2c49aa2e4eadb217ad8cc09b"
+    }
+}
+
+test "native worker cache never admits truncated wrong digest or linked bytes" {
+    provide {std.sys.Host,NativeDigest} {
+        let d=std.test.TempDir.with_prefix("hopper-native-digest-cache")?
+        defer std.test.TempDir.close_quiet(move d)
+        let policy=CachePolicy{directory:d.path(),capacity:1024u64}
+        let original:Vec<u8>=[97u8,98u8,99u8]
+        let wrong:Vec<u8>=[97u8,98u8,100u8]
+        let shortened:Vec<u8>=[97u8,98u8]
+        let digest=ByteDigest.sha512(original)?
+        let ready=cache_ready(original,digest,"MIT",false)
+        let path=cache_path(policy,digest)?
+        assert cache_put(policy,ready,original)?
+        assert cache_get(policy,ready)?==.Some(original.clone())
+        std.sys.Fs.write(path,shortened)?
+        assert cache_get(policy,ready)? is .None
+        assert !cache_put(policy,ready,shortened)?
+        std.sys.Fs.write(path,wrong)?
+        assert cache_get(policy,ready)? is .None
+        let .Err(error)=try cache_put(policy,ready,wrong) else{assert false;return}
+        assert error.kind is .Integrity&&std.sys.Fs.read(path)?==wrong
+        assert cache_put(policy,ready,original)?
+        let other=std.test.TempDir.with_prefix("hopper-native-digest-unrelated")?
+        defer std.test.TempDir.close_quiet(move other)
+        let target=other.join("keep")?
+        std.sys.Fs.write(target,original)?
+        std.sys.Fs.remove(path)?
+        std.sys.Fs.symlink(target,path)?
+        assert cache_get(policy,ready)? is .None
+        assert !cache_put(policy,ready,original)?
+        assert std.sys.Fs.read(target)?==original
+    }
+}
+
+test "native worker exact full hash cached report matches system digest" {
+    provide {std.sys.Host} {
+        let d=std.test.TempDir.with_prefix("hopper-native-digest-report")?
+        defer std.test.TempDir.close_quiet(move d)
+        let policy=CachePolicy{directory:d.path(),capacity:1024u64*1024u64}
+        let a=zip.Archive.new()
+        a.put("fabric.mod.json",r#"{"id":"native-digest","version":"1","license":"MIT"}"#,.Stored)?
+        a.put("assets/native-digest/lang/en_us.json","{}",.Stored)?
+        let data=a.to_bytes()
+        let digest=provide {SystemDigest}{ByteDigest.sha512(data)?}
+        let ready=cache_ready(data,digest,"MIT",false)
+        let p=RemotePlan.Ready(ready.clone())
+        let library=hopper.checker.Library.new([])
+        let native=provide {NativeDigest}{ByteDigest.sha512(data)?}
+        assert native==digest
+        let _=provide {SystemDigest}{cache_put(policy,ready,data)?}
+        let old=provide {SystemDigest,NoNetwork}{checked_cached(library,p,policy)?}
+        let new=provide {NativeDigest,NoNetwork}{checked_cached(library,p,policy)?}
+        assert old.cache=="hit"&&new.cache=="hit"
+        assert old.evidence.sha512_verified&&new.evidence.sha512_verified
+        assert std.json.encode(old)==std.json.encode(new)
+        assert new.checked.report.verdict=="fully_portable"
+    }
+}
+
+test "durable cache-only scanner exactly matches verified hit and never fetches miss" {
+    provide {std.sys.Host,NativeDigest} {
+        let d=std.test.TempDir.with_prefix("hopper-cache-only")?
+        defer std.test.TempDir.close_quiet(move d)
+        let policy=CachePolicy{directory:d.path(),capacity:1024u64*1024u64}
+        let a=zip.Archive.new()
+        a.put("fabric.mod.json",r#"{"id":"cache-only","version":"1","license":"MIT"}"#,.Stored)?
+        let bytes=a.to_bytes();let digest=ByteDigest.sha512(bytes)?
+        let ready=cache_ready(bytes,digest,"MIT",false)
+        let lib=hopper.checker.Library.new([])
+        assert checked_cache_hit(lib,ready,policy)? is .None
+        assert cache_put(policy,ready,bytes)?
+        let .Some(cached)=checked_cache_hit(lib,ready,policy)? else{assert false;return}
+        let prior=provide {NoNetwork}{checked_cached(lib,.Ready(ready.clone()),policy)?}
+        assert std.json.encode(cached)==std.json.encode(prior)
+        assert cached.evidence.sha512_verified&&cached.cache=="hit"
+        std.sys.Fs.write(cache_path(policy,digest)?,[1u8])?
+        assert checked_cache_hit(lib,ready,policy)? is .None
+    }
+}
+
+test "owned durable Horizon worker report is exact previous compatibility round trip" {
+    provide {std.sys.Host,NativeDigest} {
+        let d=std.test.TempDir.with_prefix("hopper-worker-owned-report")?
+        defer std.test.TempDir.close_quiet(move d)
+        let policy=CachePolicy{directory:d.path(),capacity:1024u64*1024u64}
+        let a=zip.Archive.new()
+        a.put("fabric.mod.json",r#"{"id":"owned-report","name":"Owned report","version":"1","license":"MIT","environment":"client"}"#,.Stored)?
+        a.put("assets/owned-report/lang/en_us.json","{}",.Stored)?
+        let bytes=a.to_bytes();let digest=ByteDigest.sha512(bytes)?
+        let ready=cache_ready(bytes,digest,"MIT",false)
+        let lib=hopper.checker.Library.new([])
+        assert checked_cache_hit_worker_report(lib,ready,policy)? is .None
+        assert cache_put(policy,ready,bytes)?
+        let .Some(prior)=checked_cache_hit(lib,ready,policy)? else{assert false;return}
+        let old=hopper.checker.UpstreamReport.for_game(std.json.decode<hopper.checker.UpstreamReport>(std.json.encode(prior.checked.report))?,.Horizon)
+        let .Some(new)=checked_cache_hit_worker_report(lib,ready,policy)? else{assert false;return}
+        assert std.json.encode(old)==std.json.encode(new)&&new.sunrise is .None
+        std.sys.Fs.write(cache_path(policy,digest)?,[1u8])?
+        assert checked_cache_hit_worker_report(lib,ready,policy)? is .None
+    }
+}
+
+test "Horizon-only durable scan retains actual embedded license refusal and malformed archive" {
+    provide {std.sys.Host,NativeDigest} {
+        let d=std.test.TempDir.with_prefix("hopper-horizon-policy")?
+        defer std.test.TempDir.close_quiet(move d)
+        let policy=CachePolicy{directory:d.path(),capacity:1024u64*1024u64}
+        let l=hopper.checker.Library.new([])
+        let a=zip.Archive.new()
+        a.put("fabric.mod.json",r#"{"id":"closed","version":"1","license":"All-Rights-Reserved"}"#,.Stored)?
+        let bytes=a.to_bytes();let digest=ByteDigest.sha512(bytes)?;let ready=cache_ready(bytes,digest,"MIT",false)
+        // Cache file integrity alone does not allow an embedded closed license.
+        assert cache_put(policy,ready,bytes)?
+        let .Err(old)=try checked_cache_hit(l,ready,policy) else{assert false;return}
+        let .Err(new)=try checked_cache_hit_worker_report(l,ready,policy) else{assert false;return}
+        assert old.kind is .License&&new.kind==old.kind&&new.message==old.message
+        let malformed:Vec<u8>=[1u8,2u8,3u8];let bad_digest=ByteDigest.sha512(malformed)?;let bad=cache_ready(malformed,bad_digest,"MIT",false)
+        assert cache_put(policy,bad,malformed)?
+        let .Err(old_bad)=try checked_cache_hit(l,bad,policy) else{assert false;return}
+        let .Err(new_bad)=try checked_cache_hit_worker_report(l,bad,policy) else{assert false;return}
+        assert old_bad.kind is .BadResponse&&new_bad.kind==old_bad.kind&&new_bad.message==old_bad.message
+    }
+}

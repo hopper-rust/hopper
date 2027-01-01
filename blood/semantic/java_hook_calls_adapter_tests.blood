@@ -1,0 +1,30 @@
+namespace semantic
+
+test "Direct Java draw call preserves negative int colour and scoped font receiver"{
+    provide {java_ast.ParserC}{
+        let prefix="import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry; import net.minecraft.resources.Identifier; import net.minecraft.client.Minecraft; class Main {void init(){HudElementRegistry.addLast(Identifier.fromNamespaceAndPath(\"demo\",\"draw\"), (g,d)->{"
+        let tail="});}}"
+        let source=java_ast.SourceFile{path:"Main.java",text:"$prefix g.drawString(Minecraft.getInstance().font,\"Hi\",2,3,-1,false);$tail"}
+        let .Ok(e)=emit_sources_for_game([source],"26.3") else{assert false;return}
+        assert e.emitted==1
+        let h=e.hooks.get_cloned("render_gui_post")??[]
+        assert h.len()==1
+        assert h[0].lines==["event.draw.text(\"Hi\", [(2) as f32, (3) as f32], (-1_i32) as u32, false);"]
+        let bad=java_ast.SourceFile{path:"Main.java",text:"$prefix g.drawString(Unknown.font(),\"Hi\",2,3,-1,false);$tail"}
+        let .Ok(refused)=emit_sources_for_game([bad],"26.3") else{assert false;return}
+        assert refused.emitted==0&&refused.gaps.len()==1
+    }
+}
+test "Direct scoped screen close and string predicate Java hook conversion"{
+    provide {java_ast.ParserC}{
+        let source=java_ast.SourceFile{path:"Main.java",text:"import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.client.Minecraft; class Main {void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{if(\"hotel\".startsWith(\"h\")) c.setScreen(null); Minecraft.getInstance().gui.setScreen(null);});}}"}
+        let .Ok(e)=emit_sources([source]) else{assert false;return}
+        assert e.emitted==1
+        let h=e.hooks.get_cloned("client_tick_post")??[]
+        assert h.len()==1
+        assert h[0].lines==["if \"hotel\".starts_with(\"h\") {","    host.close_screen();","}","host.close_screen();"]
+        let bad=java_ast.SourceFile{path:"Main.java",text:"import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; class Minecraft { static Minecraft getInstance(){return null;} void setScreen(Object o){} } class Main {void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{Minecraft.getInstance().setScreen(null);});}}"}
+        let .Ok(refused)=emit_sources([bad]) else{assert false;return}
+        assert refused.emitted==0&&refused.gaps.len()==1
+    }
+}

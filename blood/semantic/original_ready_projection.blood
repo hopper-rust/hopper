@@ -1,0 +1,163 @@
+namespace semantic
+
+// A retained class writer supplies its actually admitted method/field IDs and
+// exact shared-type facts. We do not infer retained Rust availability merely
+// from a Java class declaration or from text of emitted Rust.
+@derive(std.Json,Eq,Copy)
+pub struct ReadyFieldPolicy {pub field_id:u64,pub shared:bool,pub has_shared:bool}
+@derive(std.Json,Eq)
+pub struct FieldSites {pub field_id:u64,pub sites:Vec<Ref>,pub known:bool}
+priv fn method_item(id:u64)->StateItem{StateItem{kind:0,owner:0,index:id}}
+pub fn ready_field_item(g:SemanticGraph,field:u64)->Option<StateItem>{
+    if field>=g.fields.len(){return .None}
+    let f=g.fields[field];let owner=g.classes[f.owner]
+    let layouts=java_ast.original_layouts(g.files,false)
+    for class in 0..layouts.len(){
+        let info=layouts[class]
+        if info.class.file!=owner.at.file||info.class.node!=owner.at.node{continue}
+        for i in 0..info.layout.fields.len(){
+            if info.layout.fields[i].java==f.name{return .Some(StateItem{kind:1,owner:class,index:i})}
+        }
+    }
+    .None
+}
+pub fn original_may_change(g:SemanticGraph,r:Ref,shared:bool)->bool{
+    if !valid_ref(g,r){return true}
+    let node=r;let depth:u64=0
+    while ast_parent(g.files,node) is .Some(parent){
+        if ast_kind(g.files,parent)!="parenthesized_expression"{break}
+        if depth>=128{return true};depth+=1;node=parent
+    }
+    let up=ast_parent(g.files,node)
+    if up is .None{return true}
+    let parent=up??node
+    let kind=ast_kind(g.files,parent)
+    if kind=="assignment_expression"{return ast_field(g.files,parent,"left")==.Some(node)||shared}
+    if kind=="update_expression"{return true}
+    if !shared{return false}
+    if kind=="method_invocation"&&ast_field(g.files,parent,"object")==.Some(node){
+        if ast_field(g.files,parent,"name") is .Some(name){
+            return !one_of(["size","isEmpty","contains","containsKey","containsValue","get","getOrDefault","indexOf","length","toString"],ast_text(g.files,name))
+        }
+        return true
+    }
+    if kind=="field_access"||kind=="enhanced_for_statement"||kind=="binary_expression"{return false}
+    if kind=="array_access"&&ast_field(g.files,parent,"array")==.Some(node){
+        if ast_parent(g.files,parent) is .Some(p){
+            let k=ast_kind(g.files,p)
+            if k=="assignment_expression"{return ast_field(g.files,p,"left")==.Some(parent)}
+            return k=="update_expression"||k=="array_access"
+        }
+        return true
+    }
+    true
+}
+pub fn ready_field_sites(g:SemanticGraph,policy:ReadyFieldPolicy)->Option<FieldSites>{
+    if policy.field_id>=g.fields.len(){return .None}
+    let f=g.fields[policy.field_id];let owner=g.classes[f.owner]
+    if !one_of(f.modifiers,"static"){return .None}
+    let out=FieldSites{field_id:f.id,sites:[],known:true}
+    for file in state_nodes(g){
+        for node in file{
+            let kind=ast_kind(g.files,node)
+            if kind!="identifier"&&kind!="field_access"{continue}
+            let name=if kind=="identifier"{ast_text(g.files,node)}else{named(g,node,"field")}
+            if name!=f.name{continue}
+            let depth:u64=0;let at:Option<Ref>=.Some(node)
+            while at is .Some(r){depth+=1;if depth>128{break};at=ast_parent(g.files,r)}
+            if depth>128{out.known=false;return .Some(out)}
+            if kind=="identifier"{
+                let edge=g.files[node.file].nodes[node.node].field
+                if edge==.Some("field")||edge==.Some("name"){continue}
+            }
+            let resolved=resolved_field(g,node)
+            if resolved is .None&&kind=="identifier"&&visible_binding(g,node,name) is .Some(_){continue}
+            if resolved is .Some(other){if other!=f.id{continue}}
+            else if kind=="identifier"{
+                let src=g.files[node.file].text
+                if node.file!=owner.at.file&&!src.contains("${owner.name}.${f.name};")&&!src.contains("${owner.name}.*;"){continue}
+            }else{
+                let object=if object_of(g,node) is .Some(o){ast_text(g.files,o)}else{""}
+                if java_ast.own_simple(object)!=owner.name&&object!="this"{continue}
+            }
+            if !policy.has_shared&&!original_may_change(g,node,policy.shared){continue}
+            out.sites.push(node)
+            // Original changes records the site then stops at an unproved
+            // owner or when it cannot find a containing class method.
+            if resolved is .None||context(g,node).method_id is .None{out.known=false;return .Some(out)}
+        }
+    }
+    .Some(out)
+}
+priv fn append_needed(mut items:Vec<StateItem>,value:StateItem){if !items.contains(value){items.push(value)}}
+priv fn ready_needs(g:SemanticGraph,within:Ref,methods:Vec<u64>,policies:Vec<ReadyFieldPolicy>)->Option<Vec<StateItem>>{
+    let out:Vec<StateItem>=[]
+    for call in collect_calls(g){
+        if !node_inside(g,call.at,within){continue}
+        if call.kind=="object_creation_expression"{return .None}
+        if call.method is .Some(mid){
+            if !methods.contains(mid){return .None};append_needed(mut out,method_item(mid))
+        }else{return .None}
+    }
+    for use in collect_field_uses(g){
+        if !node_inside(g,use.at,within){continue}
+        let found=false
+        for field in policies{if field.field_id==use.field{found=true;break}}
+        if !found{return .None}
+        append_needed(mut out,ready_field_item(g,use.field)?)
+    }
+    .Some(out)
+}
+pub fn ready_from_graph(g:SemanticGraph,retained_methods:Vec<u64>,retained_fields:Vec<ReadyFieldPolicy>)->Option<StateReady>{
+    if retained_methods.len()>256||retained_fields.len()>256||!g.complete_sources{return .None}
+    let ready=StateReady{}
+    let seen=Set.new<u64>()
+    for mid in retained_methods{
+        if mid>=g.methods.len()||seen.contains(mid){return .None};seen.insert(mid)
+        let body=g.methods[mid].body?
+        let item=method_item(mid)
+        ready.methods.push(ReadyMethod{item,method_id:mid})
+        ready.written.push(ReadyWritten{item,needs:ready_needs(g,body,retained_methods,retained_fields)?})
+    }
+    let seen_fields=Set.new<u64>()
+    for policy in retained_fields{
+        let id=policy.field_id
+        if id>=g.fields.len()||seen_fields.contains(id){return .None};seen_fields.insert(id)
+        let item=ready_field_item(g,id)?
+        let sites=ready_field_sites(g,policy)?
+        if !sites.known{return .None}
+        let needs=if g.fields[id].initializer is .Some(n){ready_needs(g,n,retained_methods,retained_fields)?}else{[]}
+        ready.fields.push(ReadyField{item,field_id:id,sites:sites.sites.clone()})
+        ready.written.push(ReadyWritten{item,needs})
+    }
+    .Some(ready)
+}
+@derive(std.Json,Eq)
+pub struct OriginalStateEvidence {pub written:StateWritten,pub covered:bool,pub admitted:Vec<u64>,pub rejected:Vec<u64>}
+pub fn original_typed_written(g:SemanticGraph,result:SemanticEmit)->OriginalStateEvidence{
+    let w=StateWritten{}
+    for ir in result.typed_callbacks{
+        w.listeners.push(at_of(g,ir.body))
+        if route_of(g,ir.registration,registry_kind(g,ir.registration)) is .Some(route){w.given.push(at_of(g,route.listener))}
+        for stmt in ir.statements{
+            if one_of(["field_store","field_add","field_sub","field_mul","field_div","field_rem","field_bit_and","field_bit_or","field_bit_xor","field_shl","field_shr","field_ushr"],stmt.op){
+                let node=if ast_kind(g.files,stmt.at)=="expression_statement"{
+                    let children=ast_named(g.files,stmt.at)
+                    if children.len()==1{children[0]}else{stmt.at}
+                }else{stmt.at}
+                w.converted.push(at_of(g,node))
+            }
+        }
+        for expr in ir.expressions{
+            if expr.op=="call"||(expr.field_id is .Some(_)&&(expr.op.ends_with("_value")||one_of(["field_pre_inc","field_pre_dec","field_post_inc","field_post_dec"],expr.op))){
+                w.converted.push(at_of(g,expr.at))
+            }
+        }
+    }
+    let c=state_check_new(g,w,[])
+    let admitted:Vec<u64>=[];let rejected:Vec<u64>=[]
+    for state in result.state_variables{
+        if state_only_converted(g,c,state.field_id){admitted.push(state.field_id)}else{rejected.push(state.field_id)}
+    }
+    OriginalStateEvidence{written:w,covered:result.recognized==result.emitted&&result.gaps.len()==0&&result.typed_callbacks.len()==result.emitted,admitted,rejected}
+}

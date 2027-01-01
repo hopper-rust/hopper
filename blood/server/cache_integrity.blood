@@ -1,0 +1,86 @@
+namespace hopper.server
+
+// Same non-authentication FNV generation computation as original Rust for
+// regular readable files, but never reuse disk results when any input or the
+// executable cannot be read. In memory-only mode it is unnecessary work.
+fn verified_stamp(library:str,program:str)->Option<str> needs {std.sys.Fs}{
+    if program==""||!directory(library){return .None}
+    let hash:u64=14695981039346656037u64
+    let todo:Vec<str>=[library.clone()]
+    let files:Vec<str>=[]
+    while todo.len()>0u64{
+        let dir=todo.pop()??""
+        let listing=std.sys.Fs.list_lossless(dir) catch {_=>{return .None}}
+        if listing.invalid.len()>0u64{return .None}
+        for e in listing.entries{
+            let path=std.path.join(dir,e.name)
+            if e.kind==.Dir{todo.push(path)}else if e.kind==.File&&e.name.ends_with(".toml"){files.push(path)}else if e.kind==.Symlink{return .None}
+        }
+    }
+    files.sort()
+    for f in files{
+        fnv1a(mut hash,std.path.relative(library,f))
+        let body=std.sys.Fs.read_regular_bounded_nofollow(f,MAX_BODY) catch {_=>{return .None}}
+        fnv1a(mut hash,body.view_of())
+    }
+    let exe=std.sys.Fs.read_regular_bounded_nofollow(program,134217728u64) catch {_=>{return .None}}
+    fnv1a(mut hash,exe.view_of())
+    .Some(std.text.fmt_hex_u64(hash,16u64))
+}
+
+// Revalidate each existing ancestor without following a replaced symlink.
+// This narrows accidental local substitutions; it is not an openat-based
+// sandbox against simultaneous malicious filesystem replacement.
+fn existing_directory_chain(path:str)->bool needs {std.sys.Fs}{
+    if !std.path.is_abs(path){return false}
+    let current="/"
+    if !directory(current){return false}
+    for name in std.text.split(path,"/"){
+        if name==""||name=="."{continue}
+        if name==".."{return false}
+        current=std.path.join(current,name)
+        if !directory(current){return false}
+    }
+    true
+}
+
+// Prune only recognizable cache report files, never arbitrary children in a
+// previously marked directory. Nonrecursive directory removal preserves any
+// foreign file, hidden child or link. No broad remove_tree call is used.
+fn prune_reports(generation:str,now:i64,all:bool) needs {std.sys.Fs}{
+    if !owns(generation){return}
+    let todo:Vec<str>=[generation.clone()]
+    let dirs:Vec<str>=[]
+    let seen=Set.new<str>()
+    while todo.len()>0u64{
+        let dir=todo.pop()??""
+        let entries=std.sys.Fs.list(dir)??[]
+        for e in entries{
+            if dir==generation&&e.name==OWNER{continue}
+            let path=std.path.join(dir,e.name)
+            if (try std.sys.Fs.stat(path)) is .Ok(st){
+                if st.kind==.Dir{todo.push(path.clone())}
+                else if st.kind==.File&&valid_cache_key(std.path.relative(generation,path))&&(all||expired(now,st.modified.ns)){
+                    if (try std.sys.Fs.remove(path)) is .Ok&&all{
+                        // Only ancestors of a removed recognized report are
+                        // eligible for cleanup, not arbitrary empty folders.
+                        let parent=std.path.parent(path)??""
+                        while parent!=""&&parent!=generation&&parent.starts_with("${generation}/"){
+                            if seen.insert(parent.clone()){dirs.push(parent.clone())}
+                            parent=std.path.parent(parent)??""
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if !all{return}
+    // Lexicographic reverse order visits each child before its prefix parent.
+    dirs.sort()
+    while dirs.len()>0u64{let dir=dirs.pop()??"";std.sys.Fs.remove(dir)??()}
+    let remains=std.sys.Fs.list(generation)??[]
+    if remains.len()==1u64&&remains[0].name==OWNER&&owns(generation){
+        std.sys.Fs.remove(std.path.join(generation,OWNER))??()
+        std.sys.Fs.remove(generation)??()
+    }
+}

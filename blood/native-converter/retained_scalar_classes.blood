@@ -1,0 +1,39 @@
+namespace hopper.native_converter
+
+// Only a class artifact. Call after the native graph hook/state augmenters,
+// so no second independent storage can be admitted for an already converted
+// callback. Preserve every inert hook and its original TODO/counter.
+pub fn augment_retained_scalar_classes(legacy:converter.Converted,request:converter.ParsedRequest)->converter.Converted needs {java_ast.ParserC}{
+    let cache=NativeSourceCache{}
+    augment_retained_scalar_classes_cached(legacy,request,mut cache)
+}
+priv fn augment_retained_scalar_classes_cached(legacy:converter.Converted,request:converter.ParsedRequest,mut cache:NativeSourceCache)->converter.Converted needs {java_ast.ParserC}{
+    if legacy.complete||legacy.converted!=0||legacy.variables.len()!=0||legacy.warnings.len()!=0||request.event_hooks.len()!=0||request.selected_resources.len()!=0||legacy.resource_fragments.len()!=0{return legacy.clone()}
+    let todo=false
+    for hook in legacy.hooks.keys_cloned(){for b in legacy.hooks.get_cloned(hook)??[]{if direct_inert_block(b){todo=true}}}
+    if !todo{return legacy.clone()}
+    let wanted=false
+    for f in request.files{if f.text.contains("static")&&f.text.contains("int"){wanted=true;break}}
+    if !wanted{return legacy.clone()}
+    if !ensure_native_graph(mut cache,request.files){return legacy.clone()}
+    let .Some(g)=cache.graph else{return legacy.clone()}
+    let out=legacy.clone()
+    let modules=Set.new<str>()
+    for (name,_) in out.classes.files{modules.insert(name.clone())}
+    for c in semantic.retained_scalar_classes(g){
+        let made=converter.convert_classes([converter.JavaFile{path:c.path.clone(),text:c.source.clone()}])
+        if !made.keeps||made.draws||made.left!=0||made.methods!=c.methods.len()||made.files.len()!=1{continue}
+        let (module,source_code)=made.files[0]
+        if modules.contains(module)||source_code.contains("TODO (Java)")||!source_code.ends_with("}\n")||source_code.len()>4194304{continue}
+        let valid=true
+        for name in c.method_names{if !source_code.contains("pub fn $name("){valid=false;break}}
+        if !valid{continue}
+        let omitted:Vec<str>=[];for name in c.omitted{omitted.push("    // TODO (Java): `$name` (not part of the proved retained class logic)")}
+        let code=if omitted.len()==0{source_code.clone()}else{"${source_code[..source_code.len()-2]}\n    // Still to port from the Java class:\n${std.text.join(omitted,"\n")}\n}\n"}
+        modules.insert(module.clone())
+        out.classes.files.push((module.clone(),code))
+        out.classes.keeps=true
+        out.classes.methods+=made.methods;out.classes.statements+=made.statements;out.classes.left+=c.omitted.len()
+    }
+    out
+}

@@ -1,0 +1,5517 @@
+{
+  "status": "differential_equal",
+  "scope": "Development-only AST translator drafts; no Hopper production integration, game runtime or package guarantee.",
+  "source_upstream_commit": "1b56e8e4c828aed9278654a4b96b7e7e9021c1de",
+  "toolchains": {
+    "blood": "0.0.29",
+    "rust": "1.101.0",
+    "clang": "19.1.7"
+  },
+  "actual_original_functions": 29,
+  "actual_cases_equal_native_json": 675,
+  "prior_wave_actual_cases": 261,
+  "new_lowering_original_functions": 4,
+  "additional_original_functions_proof": 5,
+  "additional_actual_cases": 414,
+  "additional_cases_vm_and_native_rust_oracle_assertions": 414,
+  "actual_assertions_sha256": "1d05341ed1df59ca1ed50a30bb692f0347b0bee1381f8764a11b80bc60be6ec2",
+  "new_case_counts": {
+    "core/src/convert/classes/game.rs::style": 28,
+    "core/src/convert/java.rs::wraps": 165,
+    "core/src/convert/java/kinds.rs::is_same": 37,
+    "core/src/convert/java.rs::has_word": 168,
+    "core/src/meta.rs::Files::wants": 16
+  },
+  "additional_drafts": [
+    {
+      "ledger_id": "core/src/convert/classes/game.rs::style",
+      "ledger_status_at_snapshot": "partial",
+      "new_lowering": true,
+      "source": "/// The colours and other styles of `ChatFormatting`, as the lines that give a text one.\npub(in crate::convert) fn style(name: &str) -> Option<String> {\n    Some(match name {\n        \"BOLD\" => \"t.style.bold = Some(true)\".to_string(),\n        \"ITALIC\" => \"t.style.italic = Some(true)\".to_string(),\n        \"UNDERLINE\" => \"t.style.underlined = Some(true)\".to_string(),\n        \"STRIKETHROUGH\" => \"t.style.strikethrough = Some(true)\".to_string(),\n        \"OBFUSCATED\" => \"t.style.obfuscated = Some(true)\".to_string(),\n        \"BLACK\" | \"DARK_BLUE\" | \"DARK_GREEN\" | \"DARK_AQUA\" | \"DARK_RED\" | \"DARK_PURPLE\" | \"GOLD\" | \"GRAY\" | \"DARK_GRAY\"\n        | \"BLUE\" | \"GREEN\" | \"AQUA\" | \"RED\" | \"LIGHT_PURPLE\" | \"YELLOW\" | \"WHITE\" => {\n            format!(\"t.style.color = Some({:?}.into())\", name.to_ascii_lowercase())\n        }\n        _ => return None,\n    })\n}",
+      "blood": "namespace proof.f24\n\n// DRAFT only: style. Review ownership, effects and differential tests.\npub fn style(name: str) -> Option<str> {\n    .Some(match name { \"BOLD\" => (\"t.style.bold = Some(true)\").clone(), \"ITALIC\" => (\"t.style.italic = Some(true)\").clone(), \"UNDERLINE\" => (\"t.style.underlined = Some(true)\").clone(), \"STRIKETHROUGH\" => (\"t.style.strikethrough = Some(true)\").clone(), \"OBFUSCATED\" => (\"t.style.obfuscated = Some(true)\").clone(), \"BLACK\" | \"DARK_BLUE\" | \"DARK_GREEN\" | \"DARK_AQUA\" | \"DARK_RED\" | \"DARK_PURPLE\" | \"GOLD\" | \"GRAY\" | \"DARK_GRAY\" | \"BLUE\" | \"GREEN\" | \"AQUA\" | \"RED\" | \"LIGHT_PURPLE\" | \"YELLOW\" | \"WHITE\" => {\n        \"t.style.color = Some(\\\"${std.text.ascii_lower_str(name)}\\\".into())\"\n    }, _ => return .None })\n}\n"
+    },
+    {
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "ledger_status_at_snapshot": "partial",
+      "new_lowering": true,
+      "source": "/// Whether two numbers that are both written out give what an `int` doesn't hold.\nfn wraps(a: &str, op: &str, b: &str) -> bool {\n    let (Ok(a), Ok(b)) = (a.parse::<i32>(), b.parse::<i32>()) else { return false };\n    match op {\n        \"+\" => a.checked_add(b).is_none(),\n        \"-\" => a.checked_sub(b).is_none(),\n        \"*\" => a.checked_mul(b).is_none(),\n        _ => false,\n    }\n}",
+      "blood": "namespace proof.f25\n\n// DRAFT only: wraps. Review ownership, effects and differential tests.\npub fn wraps(a: str, op: str, b: str) -> bool {\n    let hopper_parse_first_0:Option<i32> = try std.num.parse_i32(a)\n    let hopper_parse_second_0:Option<i32> = try std.num.parse_i32(b)\n    let a:i32 = match hopper_parse_first_0 { .Some(value) => value, .None => return false }\n    let b:i32 = match hopper_parse_second_0 { .Some(value) => value, .None => return false }\n    match op { \"+\" => (match try std.i32.checked_add(a,b) { .Ok {..} => false, .Err {..} => true }), \"-\" => (match try std.i32.checked_sub(a,b) { .Ok {..} => false, .Err {..} => true }), \"*\" => (match try std.i32.checked_mul(a,b) { .Ok {..} => false, .Err {..} => true }), _ => false }\n}\n"
+    },
+    {
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "ledger_status_at_snapshot": "partial",
+      "new_lowering": true,
+      "source": "/// Whether a Java string literal is the same in Rust: no text block, and only escapes that both have.\npub(in crate::convert) fn is_same(literal: &str) -> bool {\n    let mut chars = literal.chars();\n    let mut escapes = std::iter::from_fn(|| chars.find(|c| *c == '\\\\').and_then(|_| chars.next()));\n    !literal.starts_with(\"\\\"\\\"\\\"\") && escapes.all(|c| matches!(c, 'n' | 't' | 'r' | '\\\\' | '\"' | '\\''))\n}",
+      "blood": "namespace proof.f26\n\n// DRAFT only: is_same. Review ownership, effects and differential tests.\npub fn is_same(literal: str) -> bool { ((!(literal).starts_with(\"\\\"\\\"\\\"\")) && ({ let hopper_escaped_pending_0=false; for c in (literal).chars() { if hopper_escaped_pending_0 { if !((c==110u32 || c==116u32 || c==114u32 || c==92u32 || c==34u32 || c==39u32)) {break false}; hopper_escaped_pending_0=false } else if c==92u32 { hopper_escaped_pending_0=true } } else {true} })) }\n"
+    },
+    {
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "ledger_status_at_snapshot": "partial",
+      "new_lowering": true,
+      "source": "/// Whether `line` has `name` as a word of its own.\npub(super) fn has_word(line: &str, name: &str) -> bool {\n    let edge = |c: Option<char>| c.is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'));\n    line.match_indices(name).any(|(i, _)| edge(line[..i].chars().next_back()) && edge(line[i + name.len()..].chars().next()))\n}",
+      "blood": "namespace proof.f27\n\n// DRAFT only: has_word. Review ownership, effects and differential tests.\npub fn has_word(line: str, name: str) -> bool { let hopper_match_src_0=line; let hopper_match_needle_0=name; let hopper_match_from_0=0u64; let hopper_match_found_0=false; while hopper_match_from_0<=hopper_match_src_0.len() { let hopper_match_hit_0=match try std.text.find_from(hopper_match_src_0,hopper_match_needle_0,hopper_match_from_0) { .Ok {value}=>value,.Err {..}=>break }; let hopper_match_end_0=hopper_match_hit_0+hopper_match_needle_0.len(); if (hopper_match_hit_0==0u64 || ({ let c=std.text.scalar_at(hopper_match_src_0,std.text.char_start_before(hopper_match_src_0,hopper_match_hit_0)); !((((c>=48u32 && c<=57u32)||(c>=65u32 && c<=90u32)||(c>=97u32 && c<=122u32)) || (c == 95u32))) })) && (hopper_match_end_0==hopper_match_src_0.len() || ({ let c=std.text.scalar_at(hopper_match_src_0,hopper_match_end_0); !((((c>=48u32 && c<=57u32)||(c>=65u32 && c<=90u32)||(c>=97u32 && c<=122u32)) || (c == 95u32))) })) { hopper_match_found_0=true; break }; if hopper_match_needle_0.is_empty() { if hopper_match_end_0==hopper_match_src_0.len() {break}; let c=std.text.scalar_at(hopper_match_src_0,hopper_match_end_0); hopper_match_from_0=hopper_match_end_0+(if c<128u32 {1u64} else if c<2048u32 {2u64} else if c<65536u32 {3u64} else {4u64}) } else { hopper_match_from_0=hopper_match_end_0 } }; hopper_match_found_0 }\n"
+    },
+    {
+      "ledger_id": "core/src/meta.rs::Files::wants",
+      "ledger_status_at_snapshot": "implemented-tested",
+      "new_lowering": false,
+      "source": "/// Keeps `name`'s text when it is one of the files [`read`] uses; says whether it is.\n    pub fn wants(name: &str) -> bool {\n        matches!(name, \"fabric.mod.json\" | \"META-INF/neoforge.mods.toml\" | \"META-INF/mods.toml\" | \"META-INF/MANIFEST.MF\")\n    }",
+      "blood": "namespace proof.f28\n\n// DRAFT only: Files::wants. Review ownership, effects and differential tests.\npub fn wants(name: str) -> bool {\n    (match name { \"fabric.mod.json\" | \"META-INF/neoforge.mods.toml\" | \"META-INF/mods.toml\" | \"META-INF/MANIFEST.MF\" => true, _ => false })\n}\n"
+    }
+  ],
+  "additional_exact_examples": [
+    {
+      "args": [
+        "BOLD"
+      ],
+      "id": 24,
+      "ledger_id": "core/src/convert/classes/game.rs::style",
+      "rust": "t.style.bold = Some(true)",
+      "blood": "t.style.bold = Some(true)"
+    },
+    {
+      "args": [
+        "ITALIC"
+      ],
+      "id": 24,
+      "ledger_id": "core/src/convert/classes/game.rs::style",
+      "rust": "t.style.italic = Some(true)",
+      "blood": "t.style.italic = Some(true)"
+    },
+    {
+      "args": [
+        "UNDERLINE"
+      ],
+      "id": 24,
+      "ledger_id": "core/src/convert/classes/game.rs::style",
+      "rust": "t.style.underlined = Some(true)",
+      "blood": "t.style.underlined = Some(true)"
+    },
+    {
+      "args": [
+        "STRIKETHROUGH"
+      ],
+      "id": 24,
+      "ledger_id": "core/src/convert/classes/game.rs::style",
+      "rust": "t.style.strikethrough = Some(true)",
+      "blood": "t.style.strikethrough = Some(true)"
+    },
+    {
+      "args": [
+        "OBFUSCATED"
+      ],
+      "id": 24,
+      "ledger_id": "core/src/convert/classes/game.rs::style",
+      "rust": "t.style.obfuscated = Some(true)",
+      "blood": "t.style.obfuscated = Some(true)"
+    },
+    {
+      "args": [
+        "BLACK"
+      ],
+      "id": 24,
+      "ledger_id": "core/src/convert/classes/game.rs::style",
+      "rust": "t.style.color = Some(\"black\".into())",
+      "blood": "t.style.color = Some(\"black\".into())"
+    },
+    {
+      "args": [
+        "DARK_BLUE"
+      ],
+      "id": 24,
+      "ledger_id": "core/src/convert/classes/game.rs::style",
+      "rust": "t.style.color = Some(\"dark_blue\".into())",
+      "blood": "t.style.color = Some(\"dark_blue\".into())"
+    },
+    {
+      "args": [
+        "DARK_GREEN"
+      ],
+      "id": 24,
+      "ledger_id": "core/src/convert/classes/game.rs::style",
+      "rust": "t.style.color = Some(\"dark_green\".into())",
+      "blood": "t.style.color = Some(\"dark_green\".into())"
+    },
+    {
+      "args": [
+        "DARK_AQUA"
+      ],
+      "id": 24,
+      "ledger_id": "core/src/convert/classes/game.rs::style",
+      "rust": "t.style.color = Some(\"dark_aqua\".into())",
+      "blood": "t.style.color = Some(\"dark_aqua\".into())"
+    },
+    {
+      "args": [
+        "DARK_RED"
+      ],
+      "id": 24,
+      "ledger_id": "core/src/convert/classes/game.rs::style",
+      "rust": "t.style.color = Some(\"dark_red\".into())",
+      "blood": "t.style.color = Some(\"dark_red\".into())"
+    },
+    {
+      "args": [
+        "DARK_PURPLE"
+      ],
+      "id": 24,
+      "ledger_id": "core/src/convert/classes/game.rs::style",
+      "rust": "t.style.color = Some(\"dark_purple\".into())",
+      "blood": "t.style.color = Some(\"dark_purple\".into())"
+    },
+    {
+      "args": [
+        "GOLD"
+      ],
+      "id": 24,
+      "ledger_id": "core/src/convert/classes/game.rs::style",
+      "rust": "t.style.color = Some(\"gold\".into())",
+      "blood": "t.style.color = Some(\"gold\".into())"
+    },
+    {
+      "args": [
+        "GRAY"
+      ],
+      "id": 24,
+      "ledger_id": "core/src/convert/classes/game.rs::style",
+      "rust": "t.style.color = Some(\"gray\".into())",
+      "blood": "t.style.color = Some(\"gray\".into())"
+    },
+    {
+      "args": [
+        "DARK_GRAY"
+      ],
+      "id": 24,
+      "ledger_id": "core/src/convert/classes/game.rs::style",
+      "rust": "t.style.color = Some(\"dark_gray\".into())",
+      "blood": "t.style.color = Some(\"dark_gray\".into())"
+    },
+    {
+      "args": [
+        "BLUE"
+      ],
+      "id": 24,
+      "ledger_id": "core/src/convert/classes/game.rs::style",
+      "rust": "t.style.color = Some(\"blue\".into())",
+      "blood": "t.style.color = Some(\"blue\".into())"
+    },
+    {
+      "args": [
+        "GREEN"
+      ],
+      "id": 24,
+      "ledger_id": "core/src/convert/classes/game.rs::style",
+      "rust": "t.style.color = Some(\"green\".into())",
+      "blood": "t.style.color = Some(\"green\".into())"
+    },
+    {
+      "args": [
+        "AQUA"
+      ],
+      "id": 24,
+      "ledger_id": "core/src/convert/classes/game.rs::style",
+      "rust": "t.style.color = Some(\"aqua\".into())",
+      "blood": "t.style.color = Some(\"aqua\".into())"
+    },
+    {
+      "args": [
+        "RED"
+      ],
+      "id": 24,
+      "ledger_id": "core/src/convert/classes/game.rs::style",
+      "rust": "t.style.color = Some(\"red\".into())",
+      "blood": "t.style.color = Some(\"red\".into())"
+    },
+    {
+      "args": [
+        "LIGHT_PURPLE"
+      ],
+      "id": 24,
+      "ledger_id": "core/src/convert/classes/game.rs::style",
+      "rust": "t.style.color = Some(\"light_purple\".into())",
+      "blood": "t.style.color = Some(\"light_purple\".into())"
+    },
+    {
+      "args": [
+        "YELLOW"
+      ],
+      "id": 24,
+      "ledger_id": "core/src/convert/classes/game.rs::style",
+      "rust": "t.style.color = Some(\"yellow\".into())",
+      "blood": "t.style.color = Some(\"yellow\".into())"
+    },
+    {
+      "args": [
+        "WHITE"
+      ],
+      "id": 24,
+      "ledger_id": "core/src/convert/classes/game.rs::style",
+      "rust": "t.style.color = Some(\"white\".into())",
+      "blood": "t.style.color = Some(\"white\".into())"
+    },
+    {
+      "args": [
+        "RESET"
+      ],
+      "id": 24,
+      "ledger_id": "core/src/convert/classes/game.rs::style",
+      "rust": null,
+      "blood": null
+    },
+    {
+      "args": [
+        "dark_blue"
+      ],
+      "id": 24,
+      "ledger_id": "core/src/convert/classes/game.rs::style",
+      "rust": null,
+      "blood": null
+    },
+    {
+      "args": [
+        "RED\n"
+      ],
+      "id": 24,
+      "ledger_id": "core/src/convert/classes/game.rs::style",
+      "rust": null,
+      "blood": null
+    },
+    {
+      "args": [
+        "\u00e9"
+      ],
+      "id": 24,
+      "ledger_id": "core/src/convert/classes/game.rs::style",
+      "rust": null,
+      "blood": null
+    },
+    {
+      "args": [
+        "\u6f22"
+      ],
+      "id": 24,
+      "ledger_id": "core/src/convert/classes/game.rs::style",
+      "rust": null,
+      "blood": null
+    },
+    {
+      "args": [
+        "\"RED\""
+      ],
+      "id": 24,
+      "ledger_id": "core/src/convert/classes/game.rs::style",
+      "rust": null,
+      "blood": null
+    },
+    {
+      "args": [
+        ""
+      ],
+      "id": 24,
+      "ledger_id": "core/src/convert/classes/game.rs::style",
+      "rust": null,
+      "blood": null
+    },
+    {
+      "args": [
+        "0",
+        "+",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "0",
+        "-",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "0",
+        "*",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "0",
+        "/",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "0",
+        "",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1",
+        "+",
+        "-1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1",
+        "-",
+        "-1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1",
+        "*",
+        "-1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1",
+        "/",
+        "-1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1",
+        "",
+        "-1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "2147483647",
+        "+",
+        "1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "2147483647",
+        "-",
+        "1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "2147483647",
+        "*",
+        "1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "2147483647",
+        "/",
+        "1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "2147483647",
+        "",
+        "1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "-2147483648",
+        "+",
+        "-1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "-2147483648",
+        "-",
+        "-1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "-2147483648",
+        "*",
+        "-1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "-2147483648",
+        "/",
+        "-1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "-2147483648",
+        "",
+        "-1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "2147483647",
+        "+",
+        "2147483647"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "2147483647",
+        "-",
+        "2147483647"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "2147483647",
+        "*",
+        "2147483647"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "2147483647",
+        "/",
+        "2147483647"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "2147483647",
+        "",
+        "2147483647"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "-2147483648",
+        "+",
+        "2"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "-2147483648",
+        "-",
+        "2"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "-2147483648",
+        "*",
+        "2"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "-2147483648",
+        "/",
+        "2"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "-2147483648",
+        "",
+        "2"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "-2147483648",
+        "+",
+        "-2147483648"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "-2147483648",
+        "-",
+        "-2147483648"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "-2147483648",
+        "*",
+        "-2147483648"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "-2147483648",
+        "/",
+        "-2147483648"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "-2147483648",
+        "",
+        "-2147483648"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "46340",
+        "+",
+        "46340"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "46340",
+        "-",
+        "46340"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "46340",
+        "*",
+        "46340"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "46340",
+        "/",
+        "46340"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "46340",
+        "",
+        "46340"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "46341",
+        "+",
+        "46341"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "46341",
+        "-",
+        "46341"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "46341",
+        "*",
+        "46341"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "46341",
+        "/",
+        "46341"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "46341",
+        "",
+        "46341"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "-2147483648",
+        "+",
+        "2147483647"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "-2147483648",
+        "-",
+        "2147483647"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "-2147483648",
+        "*",
+        "2147483647"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "-2147483648",
+        "/",
+        "2147483647"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "-2147483648",
+        "",
+        "2147483647"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "2147483647",
+        "+",
+        "-1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "2147483647",
+        "-",
+        "-1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "2147483647",
+        "*",
+        "-1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "2147483647",
+        "/",
+        "-1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "2147483647",
+        "",
+        "-1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "+2147483647",
+        "+",
+        "+1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "+2147483647",
+        "-",
+        "+1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "+2147483647",
+        "*",
+        "+1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "+2147483647",
+        "/",
+        "+1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "+2147483647",
+        "",
+        "+1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "-0",
+        "+",
+        "0001"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "-0",
+        "-",
+        "0001"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "-0",
+        "*",
+        "0001"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "-0",
+        "/",
+        "0001"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "-0",
+        "",
+        "0001"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "",
+        "+",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "",
+        "-",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "",
+        "*",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "",
+        "/",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "",
+        "",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "+",
+        "+",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "+",
+        "-",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "+",
+        "*",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "+",
+        "/",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "+",
+        "",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        " 1",
+        "+",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        " 1",
+        "-",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        " 1",
+        "*",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        " 1",
+        "/",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        " 1",
+        "",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1 ",
+        "+",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1 ",
+        "-",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1 ",
+        "*",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1 ",
+        "/",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1 ",
+        "",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1_000",
+        "+",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1_000",
+        "-",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1_000",
+        "*",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1_000",
+        "/",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1_000",
+        "",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1.0",
+        "+",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1.0",
+        "-",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1.0",
+        "*",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1.0",
+        "/",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1.0",
+        "",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\u0661",
+        "+",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\u0661",
+        "-",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\u0661",
+        "*",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\u0661",
+        "/",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\u0661",
+        "",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\uff11\uff12",
+        "+",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\uff11\uff12",
+        "-",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\uff11\uff12",
+        "*",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\uff11\uff12",
+        "/",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\uff11\uff12",
+        "",
+        "0"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "2147483648",
+        "+",
+        "1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "2147483648",
+        "-",
+        "1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "2147483648",
+        "*",
+        "1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "2147483648",
+        "/",
+        "1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "2147483648",
+        "",
+        "1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "-2147483649",
+        "+",
+        "1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "-2147483649",
+        "-",
+        "1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "-2147483649",
+        "*",
+        "1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "-2147483649",
+        "/",
+        "1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "-2147483649",
+        "",
+        "1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "000000000000000000000000000000000000000000000000000000000000000000000000000000002147483647",
+        "+",
+        "1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "000000000000000000000000000000000000000000000000000000000000000000000000000000002147483647",
+        "-",
+        "1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "000000000000000000000000000000000000000000000000000000000000000000000000000000002147483647",
+        "*",
+        "1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "000000000000000000000000000000000000000000000000000000000000000000000000000000002147483647",
+        "/",
+        "1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "000000000000000000000000000000000000000000000000000000000000000000000000000000002147483647",
+        "",
+        "1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "-000000000000000000000000000000000000000000000000000000000000000000000000000000002147483648",
+        "+",
+        "-1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "-000000000000000000000000000000000000000000000000000000000000000000000000000000002147483648",
+        "-",
+        "-1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "-000000000000000000000000000000000000000000000000000000000000000000000000000000002147483648",
+        "*",
+        "-1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "-000000000000000000000000000000000000000000000000000000000000000000000000000000002147483648",
+        "/",
+        "-1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "-000000000000000000000000000000000000000000000000000000000000000000000000000000002147483648",
+        "",
+        "-1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "+",
+        "-1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "-",
+        "-1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "*",
+        "-1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "/",
+        "-1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "",
+        "-1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "9999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999",
+        "+",
+        "1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "9999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999",
+        "-",
+        "1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "9999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999",
+        "*",
+        "1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "9999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999",
+        "/",
+        "1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "9999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999",
+        "",
+        "1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1",
+        "+",
+        ""
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1",
+        "-",
+        ""
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1",
+        "*",
+        ""
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1",
+        "/",
+        ""
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1",
+        "",
+        ""
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1",
+        "+",
+        "\n2"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1",
+        "-",
+        "\n2"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1",
+        "*",
+        "\n2"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1",
+        "/",
+        "\n2"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1",
+        "",
+        "\n2"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1",
+        "+",
+        "++2"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1",
+        "-",
+        "++2"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1",
+        "*",
+        "++2"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1",
+        "/",
+        "++2"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1",
+        "",
+        "++2"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1",
+        "+",
+        "\u22122"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1",
+        "-",
+        "\u22122"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1",
+        "*",
+        "\u22122"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1",
+        "/",
+        "\u22122"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1",
+        "",
+        "\u22122"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "0x10",
+        "+",
+        "1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "0x10",
+        "-",
+        "1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "0x10",
+        "*",
+        "1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "0x10",
+        "/",
+        "1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "0x10",
+        "",
+        "1"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "000000000000001",
+        "+",
+        "2147483647"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "000000000000001",
+        "-",
+        "2147483647"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "000000000000001",
+        "*",
+        "2147483647"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "000000000000001",
+        "/",
+        "2147483647"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "000000000000001",
+        "",
+        "2147483647"
+      ],
+      "id": 25,
+      "ledger_id": "core/src/convert/java.rs::wraps",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        ""
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "alpha"
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\"text\""
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\"\"\"text\"\"\""
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\"\"\""
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\"\""
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\\"
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\\\\"
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\\\\\\"
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\\n"
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\\t"
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\\r"
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\\\\"
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\\\""
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\\'"
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\\b"
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\\f"
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\\0"
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\\u0041"
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "x\\nz\\t"
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\\n\\x"
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\\\\x"
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "abc\\"
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\u6f22\ud83d\ude00\\n"
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\\\ud83d\ude00"
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\\\u6f22"
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\\\"\\n"
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\\\\\\q"
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\\n\\"
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\\\\n"
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\\\"\"\""
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\\\u0000"
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\\\n"
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\\\r"
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\\\t"
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\\\u00e9"
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\\0\\n"
+      ],
+      "id": 26,
+      "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "",
+        "a"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "a",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        " ",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "foo",
+        "foo"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "foo bar",
+        "foo"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "foo_bar",
+        "foo"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "_foo",
+        "foo"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "foo_",
+        "foo"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "afoo",
+        "foo"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "foo2",
+        "foo"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "afoo foo",
+        "foo"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "foo2 foo",
+        "foo"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "foo.foo",
+        "foo"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "foo-foo",
+        "foo"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "foo\\foo",
+        "foo"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "FOO",
+        "foo"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "foo",
+        "FOO"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\u03bb\u03bbfoo\u6f22\u5b57",
+        "foo"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\u03bbfoo\u03bb",
+        "foo"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\ud83d\ude00foo\ud83d\ude00",
+        "foo"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "afoo\ud83d\ude00",
+        "foo"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\ud83d\ude00foo_",
+        "foo"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\u6f22\u5b57",
+        "\u6f22"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\u6f22\u5b57",
+        "\u5b57"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "e\u0301",
+        "e"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "a\u6f22b",
+        "\u6f22"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\u6f22\u6f22",
+        "\u6f22"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\u6f22\u6f22\u6f22",
+        "\u6f22\u6f22"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "aaa",
+        "aa"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "aaaa",
+        "aa"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "aaa-aa",
+        "aa"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "aaaaa",
+        "aaa"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "abc",
+        "abcd"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        " abc!",
+        "abc"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "abc",
+        "b"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "foo\u0000bar",
+        "foo"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "foo\u0000bar",
+        "bar"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "foo\nbar",
+        "bar"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "foo\nbar",
+        "foo\nbar"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "",
+        "\ud83d\ude00"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\ud83d\ude00",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "a\ud83d\ude00b",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "aa",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "ab cd",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "a b",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\ud83d\ude00\ud83d\ude00",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "_",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\u00e9",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "a\u00e9",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "a\u00e9b",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "a_a",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "!a!",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "!a",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "a!",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "aa\u00e9aa",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx foo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "foo"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx foo_",
+        "foo"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!",
+        "aa"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "aba",
+        "aba"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "abaaba",
+        "aba"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "xaba aba!",
+        "aba"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "foo!foo",
+        "foo!foo"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\u0000",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\u00e9\u0301",
+        "\u0301"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "foo\ud83d\ude00bar",
+        "\ud83d\ude00"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "foo\ud83d\ude00bar",
+        "foo\ud83d\ude00bar"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "A\u00e9aA\u6f22 b1\u00e9\u00e9A\u00e9 \u00e9A__",
+        "\u00e9A\u00e9 \u00e9A__"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\u00e9",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "a",
+        "Ab\u00e9\u00e9_"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\ud83d\ude00b  ",
+        "!"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1!_ \u00e9b1\ud83d\ude00\u6f22 ! A!b1AA\u6f22A !",
+        "\u6f22"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "!b A\u00e9aa!! A_A A\u00e9",
+        "b! "
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "A 1",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\u6f22!\ud83d\ude00\u6f22bbab_\u00e9b_",
+        "\u00e9\u00e91b"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1\u00e9a_1A!\u6f221_A \u6f22\u00e9",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\u6f22  _\ud83d\ude00\u00e9\u00e9",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\u00e9A\u00e9aa\u00e9_\ud83d\ude00!!1 bb11 _\u00e9",
+        "_\ud83d\ude00!!"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "a\ud83d\ude00",
+        "_\ud83d\ude00A"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "!A_\ud83d\ude00!aA a\ud83d\ude00\u00e9\u6f22!",
+        "!"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\ud83d\ude00\ud83d\ude00aba!\ud83d\ude00\u00e9\u00e9 \u00e9\u00e9",
+        "\u00e9"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\ud83d\ude00ab \ud83d\ude00\u6f22\u6f221",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\u6f221b A1\u6f22  \u6f22!\ud83d\ude00! \u6f22 \ud83d\ude00\u6f221",
+        "\u6f22b\ud83d\ude00"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "A! ba\ud83d\ude00  _\u6f22\ud83d\ude00\u6f22Ab\ud83d\ude00_a1",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "!\ud83d\ude00_!b_ ",
+        "\u6f22bb!!"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "a!ab_a\ud83d\ude00 b\u00e9\u6f22A__bA!b",
+        "\ud83d\ude00\ud83d\ude00"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1a\ud83d\ude00",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "aAaa\ud83d\ude0011b!\ud83d\ude00\u00e9A\ud83d\ude00a\u6f221b 1",
+        "1b!\ud83d\ude00\u00e9A\ud83d\ude00a\u6f221b"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\u00e9!!\u00e9\u00e9_\u6f22b!!_A",
+        "b\u6f22A!!"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "b\u00e9\u6f22b\u00e911\u00e9_b1A",
+        "b\u00e9\u6f22b\u00e911\u00e9_b1A"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\ud83d\ude00a\u6f22!\ud83d\ude00!1!a \u00e9",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "!a\ud83d\ude00\u00e9\u6f22A1\u6f22aA1! \u6f2211",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "a!\u00e91\u00e9\ud83d\ude00\u6f22_",
+        "_\ud83d\ude00a "
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        " ! \u6f22A\u6f221 aAA!1A",
+        "!\ud83d\ude00A\u00e9\u6f22"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\ud83d\ude00\ud83d\ude001!Aa! A\u6f22\u00e9_b !A1\u00e9_\ud83d\ude00!\u6f22\ud83d\ude00",
+        "!A1\u00e9_\ud83d\ude00!\u6f22"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\u00e9 A\u00e91b 1!\u00e9\u00e9b\u00e9",
+        "1!\u00e9\u00e9b"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "b_\u6f22A\ud83d\ude001!\u6f22!a  a_1\u00e911!\u6f22A",
+        "1_"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "b\u00e9\u00e9\ud83d\ude00_ab",
+        "\ud83d\ude00A"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\ud83d\ude00AbA!\u6f22",
+        "\u00e9_"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1A\u6f22!b\ud83d\ude00b\u00e9ab\u00e9A ",
+        "_ ! "
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "_\u00e9b\ud83d\ude00 ",
+        "_\u00e9b\ud83d\ude00 "
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\ud83d\ude00\ud83d\ude00A\u00e9A\u6f22\u00e9_\ud83d\ude00AbA\u00e9\ud83d\ude00b1b",
+        "A\u6f22\u00e9_\ud83d\ude00Ab"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "aA",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        " \u00e9A\u6f22\u6f22_A",
+        "\ud83d\ude00\ud83d\ude00 "
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1b_",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "!\ud83d\ude00!\u00e9 b\u6f22 \ud83d\ude00!1! \u6f22",
+        "!1"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        " \u6f22\u6f221b\u6f221",
+        "_1"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "! \ud83d\ude00",
+        "\ud83d\ude00 \ud83d\ude00b"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\u6f22\u6f22_1b_A_\ud83d\ude00_1\u00e9Ab",
+        "_1b_"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1__1",
+        "A\ud83d\ude00Aa\u00e9"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "_!_\u00e9_!",
+        "\u6f22\u00e9_\u6f22b"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "aa_!\u6f22A!\ud83d\ude00 \u6f22\u00e9\u00e9b",
+        "! "
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "a",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "a11a\u6f22 !b\u6f22A\ud83d\ude00\u6f22\u00e9 _",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "",
+        "a"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\ud83d\ude00 ! \ud83d\ude00\u6f22A !a_",
+        "\ud83d\ude00\u00e9b"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\ud83d\ude00A\u00e9\u6f22\ud83d\ude00ba _b!1 ",
+        "A\ud83d\ude00\u00e91A"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        " _\u00e91\u6f221_ _!\ud83d\ude00b \u6f22 ab__",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "1!\ud83d\ude00\u6f22\u00e9a1\u00e9_!\ud83d\ude001a\u6f22\ud83d\ude00A11A__\u00e9!",
+        "\ud83d\ude00"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "a\u00e9 \ud83d\ude00a\u00e91_1\u6f22A",
+        " a"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\u6f22 1A1A\u00e9\u00e9\ud83d\ude00\ud83d\ude00\u6f22\u00e9\ud83d\ude001\ud83d\ude00",
+        "1A1A"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        " \u00e9 b1\ud83d\ude00\u00e9",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\ud83d\ude001b\u6f22_b_\u00e9_\u6f22\u6f22 _1",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        " bbb\u6f22",
+        "bb\u6f22"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\u6f221A b\ud83d\ude00\ud83d\ude001_ A_\u6f22",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        " _A11\u00e9_b\u00e9a  \u6f22b",
+        "\ud83d\ude00\ud83d\ude00_!"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        " A\ud83d\ude00",
+        "b "
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\u00e9\ud83d\ude001\ud83d\ude00\u6f22",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "A \u6f22!!  \u00e9\u6f221A\ud83d\ude00 a !\ud83d\ude00",
+        "\u00e9"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\u00e9\u00e9!\u00e9\ud83d\ude00\ud83d\ude00!! \u6f22\ud83d\ude00\ud83d\ude00\u6f221\u6f22b_",
+        "\ud83d\ude00_"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\u00e9\u00e9A\u00e9\ud83d\ude00b \u6f22a\ud83d\ude00A",
+        "1\ud83d\ude00\ud83d\ude00\u6f22b"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "_! \u6f22A\u00e9\u00e9_bA\u6f22\u6f221 bb\u00e9Aa!A",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\u00e9A\u6f22\ud83d\ude001\u00e9\u6f22b!!!",
+        "\u6f22\ud83d\ude001"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\u00e9a\u00e9a\ud83d\ude00",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        " \u6f22\u00e9a!Ab1bA_A!\u6f22A1_!\ud83d\ude00ab",
+        " a1b"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "_a_abbAaaA1A_A_A\u00e9 ",
+        "_abbAa"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\ud83d\ude00! \ud83d\ude00A1\u00e9 _!\u00e9a\ud83d\ude00a\u00e9\u6f221!",
+        "!"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "A\ud83d\ude00",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\u6f22Ab 11\u6f221\ud83d\ude00A\u6f22\ud83d\ude00_",
+        "1"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "",
+        "1!a"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "_\u00e9\u00e9_a!b\ud83d\ude00!11  \u6f22_\u00e9\u6f22\u00e911",
+        "b"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\u00e9!b\ud83d\ude001!\u00e9\ud83d\ude00\u00e91\ud83d\ude00!A\u00e9a!",
+        "A\u00e9a"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\ud83d\ude00a\ud83d\ude00!aa\u00e9b_",
+        "\u6f22_a_"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        " _A\ud83d\ude00_",
+        "ab"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\u6f221\u00e9\u00e91\ud83d\ude00\u00e9a\u00e9!1 1bA1_\u6f22aa ",
+        "Aa"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "_",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "aaaa1 1\u00e9 ! b_",
+        "a1 1\u00e9 !"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "b\u6f221!Aa!\ud83d\ude00_ baa!",
+        "b"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "a\u00e9\ud83d\ude00 1_1\u00e9\u00e9aAa1bbbb\u6f22",
+        "b_1"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "A\ud83d\ude00\ud83d\ude00\ud83d\ude00!!A!a\ud83d\ude001!b\u6f22",
+        "!_\u6f22A"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "!",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "!!_!A!b_b\u6f22b\u6f22\ud83d\ude00 a ",
+        "_"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "_\u6f22a",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\u00e9_1",
+        "\u00e9b_a\ud83d\ude00"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1\u6f22b",
+        "\u6f22"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "A__! \ud83d\ude00!_1\u00e9_",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "",
+        "\ud83d\ude00_"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "1\ud83d\ude00  \u00e9\u6f22b\u00e91",
+        "A!\ud83d\ude00b"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        " A_  \ud83d\ude00aa_aa\u00e9!\u00e9\u6f22\u00e9\ud83d\ude00",
+        "!\u00e9\u6f22\u00e9"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "\ud83d\ude00",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "a A bA",
+        ""
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "_!a!b\ud83d\ude00b _a",
+        "b"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "a!\u6f22\u00e9_\u6f22Ab\ud83d\ude00 A",
+        "\u6f22a"
+      ],
+      "id": 27,
+      "ledger_id": "core/src/convert/java.rs::has_word",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "fabric.mod.json"
+      ],
+      "id": 28,
+      "ledger_id": "core/src/meta.rs::Files::wants",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "META-INF/neoforge.mods.toml"
+      ],
+      "id": 28,
+      "ledger_id": "core/src/meta.rs::Files::wants",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "META-INF/mods.toml"
+      ],
+      "id": 28,
+      "ledger_id": "core/src/meta.rs::Files::wants",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "META-INF/MANIFEST.MF"
+      ],
+      "id": 28,
+      "ledger_id": "core/src/meta.rs::Files::wants",
+      "rust": true,
+      "blood": true
+    },
+    {
+      "args": [
+        "quilt.mod.json"
+      ],
+      "id": 28,
+      "ledger_id": "core/src/meta.rs::Files::wants",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "meta-inf/mods.toml"
+      ],
+      "id": 28,
+      "ledger_id": "core/src/meta.rs::Files::wants",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "META-INF/manifest.mf"
+      ],
+      "id": 28,
+      "ledger_id": "core/src/meta.rs::Files::wants",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "./fabric.mod.json"
+      ],
+      "id": 28,
+      "ledger_id": "core/src/meta.rs::Files::wants",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "/fabric.mod.json"
+      ],
+      "id": 28,
+      "ledger_id": "core/src/meta.rs::Files::wants",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "assets/fabric.mod.json"
+      ],
+      "id": 28,
+      "ledger_id": "core/src/meta.rs::Files::wants",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "fabric.mod.json.bak"
+      ],
+      "id": 28,
+      "ledger_id": "core/src/meta.rs::Files::wants",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "fabric.mod.json\n"
+      ],
+      "id": 28,
+      "ledger_id": "core/src/meta.rs::Files::wants",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "META-INF\\mods.toml"
+      ],
+      "id": 28,
+      "ledger_id": "core/src/meta.rs::Files::wants",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        ""
+      ],
+      "id": 28,
+      "ledger_id": "core/src/meta.rs::Files::wants",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "\u6f22fabric.mod.json"
+      ],
+      "id": 28,
+      "ledger_id": "core/src/meta.rs::Files::wants",
+      "rust": false,
+      "blood": false
+    },
+    {
+      "args": [
+        "FABRIC.MOD.JSON"
+      ],
+      "id": 28,
+      "ledger_id": "core/src/meta.rs::Files::wants",
+      "rust": false,
+      "blood": false
+    }
+  ],
+  "compiler_checks": [
+    {
+      "command": [
+        "--json",
+        "--frozen",
+        "check"
+      ],
+      "exit": 0,
+      "stderr": "blood: ignoring cache directory \"/home/agent/.cache/blood\" (is not writable); using \"/tmp/blood-cache-1000\"\n",
+      "stdout": "{\"route\":\"query-v2\",\"stage\":\"check\",\"packages\":[\"proof\"],\"bindings\":\"ed3f57dc2489c7e73273ccfddcd20b12518432884df4d77617fe7a682344c704\",\"peak_rss_bytes\":31404032,\"cold\":false,\"ok\":true,\"head\":\"6d6a5be70efbeb19ccfd6f9f45212c57dbc02e2d4a9f98def93213c515e08002\",\"generation\":1,\"evaluated\":\"6d6a5be70efbeb19ccfd6f9f45212c57dbc02e2d4a9f98def93213c515e08002\",\"roots\":\"32a01465b7a512946cf68430a7ee1380e8f1b6848f6a3b080dbdf4d2ece1bc8c\",\"diagnostics\":[],\"causes\":\"70e8c0b23e49ba3b37894bb8bb93a239b517b78082b0a7d6faa69601581f3a96\",\"answers\":\"5fd8fd2f2c97491d903baa13945dd5bac9ef00b05680414ee637774291f38035\",\"defs\":38,\"records\":0,\"rechecked\":0,\"producers\":0,\"pages\":2,\"rebuilds\":0,\"seal_hit\":true,\"work\":{\"decoded_units\":0,\"verified_units\":0,\"projected_units\":0,\"link_bytes\":0,\"close_passes\":0,\"close_reads\":0,\"close_retries\":0,\"close_miss_signature\":0,\"close_miss_fields\":0,\"close_miss_const\":0,\"close_miss_unit\":0,\"close_miss_input\":0,\"close_miss_other\":0,\"close_preopened\":0,\"blobs_read\":0,\"staged_segment_bytes\":0,\"staged_splices\":0,\"staged_rebases\":0,\"staged_folds\":0,\"staged_ordinal_bytes\":0,\"filter_reads\":0,\"pages_dirtied\":0,\"foreign_scans\":0,\"reader_pages\":0,\"answer_blocks\":0,\"ready_lookups\":0,\"proof_reads\":0,\"proof_hits\":0,\"k2_pages_read\":81,\"k2_bytes_read\":122171,\"k2_delta_nodes_visited\":0,\"serial_group_solves\":0,\"pool_ready\":0,\"paired_sinks\":0,\"frontier_width\":0,\"dag_packets\":0,\"solve_depth\":0,\"nominal_loads\":0,\"observations\":0,\"absent\":0,\"high_reads\":0,\"high_tasks\":0,\"evidence_members_read\":38,\"evidence_products_read\":114}}\n"
+    },
+    {
+      "command": [
+        "--json",
+        "--frozen",
+        "test",
+        "--engine",
+        "vm"
+      ],
+      "exit": 0,
+      "stderr": "blood: ignoring cache directory \"/home/agent/.cache/blood\" (is not writable); using \"/tmp/blood-cache-1000\"\n",
+      "stdout": "{\"route\":\"query-v2\",\"scope\":\"Workspace\",\"head\":\"6d6a5be70efbeb19ccfd6f9f45212c57dbc02e2d4a9f98def93213c515e08002\",\"generation\":1,\"evaluated\":\"6d6a5be70efbeb19ccfd6f9f45212c57dbc02e2d4a9f98def93213c515e08002\",\"target\":\"x86_64-unknown-linux-gnu\",\"compiler_hash\":\"7727beddf600827883987919b0b0aa24c444bc1a7e53525c4f161a84abb47995\",\"source\":\"Default\",\"search_seconds\":0,\"replay\":\"\",\"requested_engine\":\"vm\",\"release\":false,\"guard\":\"off\",\"sanitizer\":\"none\",\"trace\":false,\"listing\":false,\"choices\":[{\"name\":\"proof.actual Rust oracle f24 (28 vectors)\",\"id\":\"7:3\",\"path\":\"rust_oracle_vectors.blood\",\"depth\":0,\"reason\":\"Direct\",\"cone\":\"58592882fef57a7de06cecfdee47c8ff386ab641386f932beff036d0891a9329\",\"tier\":\"Pure\",\"process\":false,\"engine\":\"vm\",\"limit_ms\":30000,\"first\":0,\"cases\":1,\"widths\":[],\"tape\":false,\"fibers\":false,\"refusal\":\"\",\"observation\":{\"engine\":\"vm\",\"stop\":\"Complete\",\"ran\":1,\"budget_reached\":false,\"detail\":\"\",\"seed\":null,\"stdout\":\"\",\"stderr\":\"\",\"rerun\":\"\",\"original\":\"\",\"reduced\":\"\",\"confirmations\":0,\"probes\":0,\"probe_limit\":0,\"steps\":9541,\"edges\":0,\"milestones\":0,\"corpus\":0,\"events\":0,\"history\":[],\"frames\":[],\"cutover\":\"\"},\"cached\":false,\"replay_passed\":false},{\"name\":\"proof.actual Rust oracle f25 (165 vectors)\",\"id\":\"7:4\",\"path\":\"rust_oracle_vectors.blood\",\"depth\":0,\"reason\":\"Direct\",\"cone\":\"b21219dcecbb11cefdd9cb2cfd3ecce057c9c9c36cd11ebe9adbaebb0c858d2c\",\"tier\":\"Pure\",\"process\":false,\"engine\":\"vm\",\"limit_ms\":30000,\"first\":0,\"cases\":1,\"widths\":[],\"tape\":false,\"fibers\":false,\"refusal\":\"\",\"observation\":{\"engine\":\"vm\",\"stop\":\"Complete\",\"ran\":1,\"budget_reached\":false,\"detail\":\"\",\"seed\":null,\"stdout\":\"\",\"stderr\":\"\",\"rerun\":\"\",\"original\":\"\",\"reduced\":\"\",\"confirmations\":0,\"probes\":0,\"probe_limit\":0,\"steps\":70069,\"edges\":0,\"milestones\":0,\"corpus\":0,\"events\":0,\"history\":[],\"frames\":[],\"cutover\":\"\"},\"cached\":false,\"replay_passed\":false},{\"name\":\"proof.actual Rust oracle f26 (37 vectors)\",\"id\":\"7:5\",\"path\":\"rust_oracle_vectors.blood\",\"depth\":0,\"reason\":\"Direct\",\"cone\":\"f4b9d89d7b4cef6d4e94f1c7fdb9caaf32aacd35bf855ab58d095df86b23586d\",\"tier\":\"Pure\",\"process\":false,\"engine\":\"vm\",\"limit_ms\":30000,\"first\":0,\"cases\":1,\"widths\":[],\"tape\":false,\"fibers\":false,\"refusal\":\"\",\"observation\":{\"engine\":\"vm\",\"stop\":\"Complete\",\"ran\":1,\"budget_reached\":false,\"detail\":\"\",\"seed\":null,\"stdout\":\"\",\"stderr\":\"\",\"rerun\":\"\",\"original\":\"\",\"reduced\":\"\",\"confirmations\":0,\"probes\":0,\"probe_limit\":0,\"steps\":13660,\"edges\":0,\"milestones\":0,\"corpus\":0,\"events\":0,\"history\":[],\"frames\":[],\"cutover\":\"\"},\"cached\":false,\"replay_passed\":false},{\"name\":\"proof.actual Rust oracle f27 (168 vectors)\",\"id\":\"7:6\",\"path\":\"rust_oracle_vectors.blood\",\"depth\":0,\"reason\":\"Direct\",\"cone\":\"a0a35e01c667247001b6b33ed26b6a093f6d432533b709138f0405da94d43811\",\"tier\":\"Pure\",\"process\":false,\"engine\":\"vm\",\"limit_ms\":30000,\"first\":0,\"cases\":1,\"widths\":[],\"tape\":false,\"fibers\":false,\"refusal\":\"\",\"observation\":{\"engine\":\"vm\",\"stop\":\"Complete\",\"ran\":1,\"budget_reached\":false,\"detail\":\"\",\"seed\":null,\"stdout\":\"\",\"stderr\":\"\",\"rerun\":\"\",\"original\":\"\",\"reduced\":\"\",\"confirmations\":0,\"probes\":0,\"probe_limit\":0,\"steps\":269450,\"edges\":0,\"milestones\":0,\"corpus\":0,\"events\":0,\"history\":[],\"frames\":[],\"cutover\":\"\"},\"cached\":false,\"replay_passed\":false},{\"name\":\"proof.actual Rust oracle f28 (16 vectors)\",\"id\":\"7:7\",\"path\":\"rust_oracle_vectors.blood\",\"depth\":0,\"reason\":\"Direct\",\"cone\":\"59ddeec55fb2bcfad6993ee8bb915182b7a527377b6347ebe88f1e6af5b8742e\",\"tier\":\"Pure\",\"process\":false,\"engine\":\"vm\",\"limit_ms\":30000,\"first\":0,\"cases\":1,\"widths\":[],\"tape\":false,\"fibers\":false,\"refusal\":\"\",\"observation\":{\"engine\":\"vm\",\"stop\":\"Complete\",\"ran\":1,\"budget_reached\":false,\"detail\":\"\",\"seed\":null,\"stdout\":\"\",\"stderr\":\"\",\"rerun\":\"\",\"original\":\"\",\"reduced\":\"\",\"confirmations\":0,\"probes\":0,\"probe_limit\":0,\"steps\":354,\"edges\":0,\"milestones\":0,\"corpus\":0,\"events\":0,\"history\":[],\"frames\":[],\"cutover\":\"\"},\"cached\":false,\"replay_passed\":false},{\"name\":\"proof.actual generated draft smoke\",\"id\":\"7:8\",\"path\":\"main.blood\",\"depth\":0,\"reason\":\"Direct\",\"cone\":\"61d1b1f26a0bf8cf18314f2fef30cda730868b61bc919f7d1509268f522559d4\",\"tier\":\"Pure\",\"process\":false,\"engine\":\"vm\",\"limit_ms\":30000,\"first\":0,\"cases\":1,\"widths\":[],\"tape\":false,\"fibers\":false,\"refusal\":\"\",\"observation\":{\"engine\":\"vm\",\"stop\":\"Complete\",\"ran\":1,\"budget_reached\":false,\"detail\":\"\",\"seed\":null,\"stdout\":\"\",\"stderr\":\"\",\"rerun\":\"\",\"original\":\"\",\"reduced\":\"\",\"confirmations\":0,\"probes\":0,\"probe_limit\":0,\"steps\":10325,\"edges\":0,\"milestones\":0,\"corpus\":0,\"events\":0,\"history\":[],\"frames\":[],\"cutover\":\"\"},\"cached\":false,\"replay_passed\":false}],\"exclusions\":[],\"refusals\":[],\"listed\":0,\"picked\":6,\"executed\":6,\"cached\":0,\"passed\":6,\"failed\":0,\"skipped\":0,\"refused\":0,\"omitted\":0,\"ok\":true,\"exit_code\":0}\n"
+    },
+    {
+      "command": [
+        "--json",
+        "--frozen",
+        "test",
+        "--engine",
+        "native"
+      ],
+      "exit": 0,
+      "stderr": "blood: ignoring cache directory \"/home/agent/.cache/blood\" (is not writable); using \"/tmp/blood-cache-1000\"\n",
+      "stdout": "{\"route\":\"query-v2\",\"scope\":\"Workspace\",\"head\":\"6d6a5be70efbeb19ccfd6f9f45212c57dbc02e2d4a9f98def93213c515e08002\",\"generation\":1,\"evaluated\":\"6d6a5be70efbeb19ccfd6f9f45212c57dbc02e2d4a9f98def93213c515e08002\",\"target\":\"x86_64-unknown-linux-gnu\",\"compiler_hash\":\"7727beddf600827883987919b0b0aa24c444bc1a7e53525c4f161a84abb47995\",\"source\":\"Default\",\"search_seconds\":0,\"replay\":\"\",\"requested_engine\":\"native\",\"release\":false,\"guard\":\"off\",\"sanitizer\":\"none\",\"trace\":false,\"listing\":false,\"choices\":[{\"name\":\"proof.actual Rust oracle f24 (28 vectors)\",\"id\":\"7:3\",\"path\":\"rust_oracle_vectors.blood\",\"depth\":0,\"reason\":\"Direct\",\"cone\":\"58592882fef57a7de06cecfdee47c8ff386ab641386f932beff036d0891a9329\",\"tier\":\"Pure\",\"process\":false,\"engine\":\"native\",\"limit_ms\":30000,\"first\":0,\"cases\":1,\"widths\":[],\"tape\":false,\"fibers\":false,\"refusal\":\"\",\"observation\":{\"engine\":\"native\",\"stop\":\"Complete\",\"ran\":1,\"budget_reached\":false,\"detail\":\"\",\"seed\":null,\"stdout\":\"\",\"stderr\":\"\",\"rerun\":\"\",\"original\":\"\",\"reduced\":\"\",\"confirmations\":0,\"probes\":0,\"probe_limit\":0,\"steps\":0,\"edges\":0,\"milestones\":0,\"corpus\":0,\"events\":0,\"history\":[],\"frames\":[],\"cutover\":\"\"},\"cached\":false,\"replay_passed\":false},{\"name\":\"proof.actual Rust oracle f25 (165 vectors)\",\"id\":\"7:4\",\"path\":\"rust_oracle_vectors.blood\",\"depth\":0,\"reason\":\"Direct\",\"cone\":\"b21219dcecbb11cefdd9cb2cfd3ecce057c9c9c36cd11ebe9adbaebb0c858d2c\",\"tier\":\"Pure\",\"process\":false,\"engine\":\"native\",\"limit_ms\":30000,\"first\":0,\"cases\":1,\"widths\":[],\"tape\":false,\"fibers\":false,\"refusal\":\"\",\"observation\":{\"engine\":\"native\",\"stop\":\"Complete\",\"ran\":1,\"budget_reached\":false,\"detail\":\"\",\"seed\":null,\"stdout\":\"\",\"stderr\":\"\",\"rerun\":\"\",\"original\":\"\",\"reduced\":\"\",\"confirmations\":0,\"probes\":0,\"probe_limit\":0,\"steps\":0,\"edges\":0,\"milestones\":0,\"corpus\":0,\"events\":0,\"history\":[],\"frames\":[],\"cutover\":\"\"},\"cached\":false,\"replay_passed\":false},{\"name\":\"proof.actual Rust oracle f26 (37 vectors)\",\"id\":\"7:5\",\"path\":\"rust_oracle_vectors.blood\",\"depth\":0,\"reason\":\"Direct\",\"cone\":\"f4b9d89d7b4cef6d4e94f1c7fdb9caaf32aacd35bf855ab58d095df86b23586d\",\"tier\":\"Pure\",\"process\":false,\"engine\":\"native\",\"limit_ms\":30000,\"first\":0,\"cases\":1,\"widths\":[],\"tape\":false,\"fibers\":false,\"refusal\":\"\",\"observation\":{\"engine\":\"native\",\"stop\":\"Complete\",\"ran\":1,\"budget_reached\":false,\"detail\":\"\",\"seed\":null,\"stdout\":\"\",\"stderr\":\"\",\"rerun\":\"\",\"original\":\"\",\"reduced\":\"\",\"confirmations\":0,\"probes\":0,\"probe_limit\":0,\"steps\":0,\"edges\":0,\"milestones\":0,\"corpus\":0,\"events\":0,\"history\":[],\"frames\":[],\"cutover\":\"\"},\"cached\":false,\"replay_passed\":false},{\"name\":\"proof.actual Rust oracle f27 (168 vectors)\",\"id\":\"7:6\",\"path\":\"rust_oracle_vectors.blood\",\"depth\":0,\"reason\":\"Direct\",\"cone\":\"a0a35e01c667247001b6b33ed26b6a093f6d432533b709138f0405da94d43811\",\"tier\":\"Pure\",\"process\":false,\"engine\":\"native\",\"limit_ms\":30000,\"first\":0,\"cases\":1,\"widths\":[],\"tape\":false,\"fibers\":false,\"refusal\":\"\",\"observation\":{\"engine\":\"native\",\"stop\":\"Complete\",\"ran\":1,\"budget_reached\":false,\"detail\":\"\",\"seed\":null,\"stdout\":\"\",\"stderr\":\"\",\"rerun\":\"\",\"original\":\"\",\"reduced\":\"\",\"confirmations\":0,\"probes\":0,\"probe_limit\":0,\"steps\":0,\"edges\":0,\"milestones\":0,\"corpus\":0,\"events\":0,\"history\":[],\"frames\":[],\"cutover\":\"\"},\"cached\":false,\"replay_passed\":false},{\"name\":\"proof.actual Rust oracle f28 (16 vectors)\",\"id\":\"7:7\",\"path\":\"rust_oracle_vectors.blood\",\"depth\":0,\"reason\":\"Direct\",\"cone\":\"59ddeec55fb2bcfad6993ee8bb915182b7a527377b6347ebe88f1e6af5b8742e\",\"tier\":\"Pure\",\"process\":false,\"engine\":\"native\",\"limit_ms\":30000,\"first\":0,\"cases\":1,\"widths\":[],\"tape\":false,\"fibers\":false,\"refusal\":\"\",\"observation\":{\"engine\":\"native\",\"stop\":\"Complete\",\"ran\":1,\"budget_reached\":false,\"detail\":\"\",\"seed\":null,\"stdout\":\"\",\"stderr\":\"\",\"rerun\":\"\",\"original\":\"\",\"reduced\":\"\",\"confirmations\":0,\"probes\":0,\"probe_limit\":0,\"steps\":0,\"edges\":0,\"milestones\":0,\"corpus\":0,\"events\":0,\"history\":[],\"frames\":[],\"cutover\":\"\"},\"cached\":false,\"replay_passed\":false},{\"name\":\"proof.actual generated draft smoke\",\"id\":\"7:8\",\"path\":\"main.blood\",\"depth\":0,\"reason\":\"Direct\",\"cone\":\"61d1b1f26a0bf8cf18314f2fef30cda730868b61bc919f7d1509268f522559d4\",\"tier\":\"Pure\",\"process\":false,\"engine\":\"native\",\"limit_ms\":30000,\"first\":0,\"cases\":1,\"widths\":[],\"tape\":false,\"fibers\":false,\"refusal\":\"\",\"observation\":{\"engine\":\"native\",\"stop\":\"Complete\",\"ran\":1,\"budget_reached\":false,\"detail\":\"\",\"seed\":null,\"stdout\":\"\",\"stderr\":\"\",\"rerun\":\"\",\"original\":\"\",\"reduced\":\"\",\"confirmations\":0,\"probes\":0,\"probe_limit\":0,\"steps\":0,\"edges\":0,\"milestones\":0,\"corpus\":0,\"events\":0,\"history\":[],\"frames\":[],\"cutover\":\"\"},\"cached\":false,\"replay_passed\":false}],\"exclusions\":[],\"refusals\":[],\"listed\":0,\"picked\":6,\"executed\":6,\"cached\":0,\"passed\":6,\"failed\":0,\"skipped\":0,\"refused\":0,\"omitted\":0,\"ok\":true,\"exit_code\":0}\n"
+    }
+  ],
+  "native_release_oracle_built": true,
+  "synthetic_string_cases_equal_vm_and_native": 142,
+  "synthetic_checks": [
+    {
+      "command": [
+        "check"
+      ],
+      "stdout": "ok: check\n",
+      "stderr": "blood: ignoring cache directory \"/home/agent/.cache/blood\" (is not writable); using \"/tmp/blood-cache-1000\"\n"
+    },
+    {
+      "command": [
+        "test",
+        "--engine",
+        "vm"
+      ],
+      "stdout": "ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0\n",
+      "stderr": "blood: ignoring cache directory \"/home/agent/.cache/blood\" (is not writable); using \"/tmp/blood-cache-1000\"\n"
+    },
+    {
+      "command": [
+        "test",
+        "--engine",
+        "native"
+      ],
+      "stdout": "ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0\n",
+      "stderr": "blood: ignoring cache directory \"/home/agent/.cache/blood\" (is not writable); using \"/tmp/blood-cache-1000\"\n"
+    }
+  ],
+  "negative_regression_passed": 44,
+  "negative_regression": [
+    {
+      "kind": "real_rust_refusal",
+      "ledger_id": "core/src/modrinth.rs::get",
+      "status": "refused",
+      "issues": [
+        {
+          "column": 21,
+          "construct": "type",
+          "line": 26,
+          "message": "No proven Blood type mapping for `Result < ureq :: Response , String >`"
+        },
+        {
+          "column": 4,
+          "construct": "path",
+          "line": 27,
+          "message": "Unresolved value `AGENT`"
+        },
+        {
+          "column": 4,
+          "construct": "method",
+          "line": 27,
+          "message": "No proven mapping for `get` on inferred receiver; review dependency"
+        },
+        {
+          "column": 4,
+          "construct": "method",
+          "line": 27,
+          "message": "No proven mapping for `call` on inferred receiver; review dependency"
+        },
+        {
+          "column": 34,
+          "construct": "expression",
+          "line": 27,
+          "message": "No proven draft rule for `| e | match e { ureq :: Error :: Status (404 , _) => { \"This mod isn't on Modrinth. Check the name, or paste the link of its Modrinth page.\" . to_string () } ur`"
+        },
+        {
+          "column": 4,
+          "construct": "method",
+          "line": 27,
+          "message": "No proven mapping for `map_err` on inferred receiver; review dependency"
+        }
+      ]
+    },
+    {
+      "kind": "real_rust_refusal",
+      "ledger_id": "core/src/modrinth.rs::project_of",
+      "status": "refused",
+      "issues": [
+        {
+          "column": 33,
+          "construct": "type",
+          "line": 43,
+          "message": "No proven Blood type mapping for `Result < Option < (Project , Vec < String >) > , String >`"
+        },
+        {
+          "column": 4,
+          "construct": "let",
+          "line": 44,
+          "message": "Destructuring/let-else needs ownership review"
+        },
+        {
+          "column": 13,
+          "construct": "try",
+          "line": 45,
+          "message": "Only str split/rsplit with a literal char followed immediately by next()? has a proven Option-free lowering"
+        },
+        {
+          "column": 4,
+          "construct": "call",
+          "line": 46,
+          "message": "Unresolved function call `Ok`; map dependency before drafting"
+        }
+      ]
+    },
+    {
+      "kind": "real_rust_refusal",
+      "ledger_id": "core/src/modrinth.rs::github_repo",
+      "status": "refused",
+      "issues": [
+        {
+          "column": 40,
+          "construct": "type",
+          "line": 223,
+          "message": "Unsupported type `(& str , & str)`"
+        },
+        {
+          "column": 15,
+          "construct": "try",
+          "line": 224,
+          "message": "Only str split/rsplit with a literal char followed immediately by next()? has a proven Option-free lowering"
+        },
+        {
+          "column": 20,
+          "construct": "method",
+          "line": 225,
+          "message": "No proven mapping for `split` on inferred receiver; review dependency"
+        },
+        {
+          "column": 4,
+          "construct": "let",
+          "line": 226,
+          "message": "Destructuring/let-else needs ownership review"
+        },
+        {
+          "column": 13,
+          "construct": "expression",
+          "line": 227,
+          "message": "No proven draft rule for `| s : & str | ! s . is_empty () && s . chars () . all (| c | c . is_ascii_alphanumeric () || \"-_.\" . contains (c))`"
+        },
+        {
+          "column": 5,
+          "construct": "call",
+          "line": 228,
+          "message": "Unresolved function call `ok`; map dependency before drafting"
+        },
+        {
+          "column": 18,
+          "construct": "call",
+          "line": 228,
+          "message": "Unresolved function call `ok`; map dependency before drafting"
+        },
+        {
+          "column": 38,
+          "construct": "expression",
+          "line": 228,
+          "message": "No proven draft rule for `(owner , repo)`"
+        },
+        {
+          "column": 4,
+          "construct": "method",
+          "line": 228,
+          "message": "No proven mapping for `then_some` on inferred receiver; review dependency"
+        }
+      ]
+    },
+    {
+      "kind": "real_rust_refusal",
+      "ledger_id": "core/src/jars.rs::write_whole",
+      "status": "refused",
+      "issues": [
+        {
+          "column": 26,
+          "construct": "type",
+          "line": 57,
+          "message": "No proven Blood type mapping for `Path`"
+        },
+        {
+          "column": 49,
+          "construct": "type",
+          "line": 57,
+          "message": "No proven Blood type mapping for `Result < () , String >`"
+        },
+        {
+          "column": 15,
+          "construct": "path",
+          "line": 58,
+          "message": "Unresolved value `path`"
+        },
+        {
+          "column": 54,
+          "construct": "call",
+          "line": 58,
+          "message": "Unresolved function call `std :: process :: id`; map dependency before drafting"
+        },
+        {
+          "column": 15,
+          "construct": "method",
+          "line": 58,
+          "message": "No proven mapping for `with_extension` on inferred receiver; review dependency"
+        },
+        {
+          "column": 4,
+          "construct": "call",
+          "line": 59,
+          "message": "Unresolved function call `std :: fs :: write`; map dependency before drafting"
+        },
+        {
+          "column": 42,
+          "construct": "expression",
+          "line": 59,
+          "message": "No proven draft rule for `| () | std :: fs :: rename (& part , path)`"
+        },
+        {
+          "column": 4,
+          "construct": "method",
+          "line": 59,
+          "message": "No proven mapping for `and_then` on inferred receiver; review dependency"
+        },
+        {
+          "column": 85,
+          "construct": "expression",
+          "line": 59,
+          "message": "No proven draft rule for `| e | { let _ = std :: fs :: remove_file (& part) ; format ! (\"{CANT_SAVE} {}: {e}\" , path . display ()) }`"
+        },
+        {
+          "column": 4,
+          "construct": "method",
+          "line": 59,
+          "message": "No proven mapping for `map_err` on inferred receiver; review dependency"
+        }
+      ]
+    },
+    {
+      "kind": "real_rust_refusal",
+      "ledger_id": "core/src/convert/classes/writer.rs::root",
+      "status": "refused",
+      "issues": [
+        {
+          "column": 8,
+          "construct": "parameter",
+          "line": 241,
+          "message": "Mutable/ref parameter ownership requires manual review"
+        },
+        {
+          "column": 24,
+          "construct": "type",
+          "line": 241,
+          "message": "No proven Blood type mapping for `Node`"
+        },
+        {
+          "column": 4,
+          "construct": "expression",
+          "line": 242,
+          "message": "No proven draft rule for `loop { e = inner (e) ; e = match (e . child_by_field_name (\"array\") , e . kind ()) { (Some (array) , \"array_access\") => array , _ => return e , } ; }`"
+        }
+      ]
+    },
+    {
+      "kind": "real_rust_refusal",
+      "ledger_id": "core/src/builds.rs::Target::hooks",
+      "status": "refused",
+      "issues": [
+        {
+          "column": 17,
+          "construct": "receiver",
+          "line": 82,
+          "message": "Rust self receiver and ownership not automatically mapped"
+        },
+        {
+          "column": 36,
+          "construct": "type",
+          "line": 82,
+          "message": "Unsupported type `(String , String)`"
+        },
+        {
+          "column": 8,
+          "construct": "statement",
+          "line": 83,
+          "message": "Nested declarations require manual review"
+        },
+        {
+          "column": 8,
+          "construct": "statement",
+          "line": 84,
+          "message": "Nested declarations require manual review"
+        },
+        {
+          "column": 8,
+          "construct": "let",
+          "line": 85,
+          "message": "Destructuring/let-else needs ownership review"
+        },
+        {
+          "column": 8,
+          "construct": "path",
+          "line": 89,
+          "message": "Unresolved value `cell`"
+        },
+        {
+          "column": 25,
+          "construct": "expression",
+          "line": 89,
+          "message": "No proven draft rule for `| | { text . lines () . filter (| l | ! l . starts_with ('#')) . filter_map (| l | l . split_once ('\\t')) . map (| (n , s) | (n . to_string () , s . split ('\\t'`"
+        },
+        {
+          "column": 8,
+          "construct": "method",
+          "line": 89,
+          "message": "No proven mapping for `get_or_init` on inferred receiver; review dependency"
+        }
+      ]
+    },
+    {
+      "kind": "real_rust_refusal",
+      "ledger_id": "core/src/original.rs::can_name",
+      "status": "refused",
+      "issues": [
+        {
+          "column": 83,
+          "construct": "method",
+          "line": 135,
+          "message": "No proven mapping for `contains` on inferred receiver; review dependency"
+        },
+        {
+          "column": 53,
+          "construct": "expression",
+          "line": 136,
+          "message": "No proven draft rule for `| c : char | c . is_ascii_lowercase ()`"
+        },
+        {
+          "column": 24,
+          "construct": "expression",
+          "line": 137,
+          "message": "No proven draft rule for `2 ..= 64`"
+        },
+        {
+          "column": 23,
+          "construct": "method",
+          "line": 137,
+          "message": "No proven mapping for `contains` on inferred receiver; review dependency"
+        }
+      ]
+    },
+    {
+      "kind": "real_rust_refusal",
+      "ledger_id": "core/src/limits.rs::entry_name",
+      "status": "refused",
+      "issues": [
+        {
+          "column": 11,
+          "construct": "signature",
+          "line": 266,
+          "message": "Async/unsafe/extern/generic/variadic signatures require manual effect/ABI mapping"
+        },
+        {
+          "column": 50,
+          "construct": "type",
+          "line": 266,
+          "message": "No proven Blood type mapping for `zip :: read :: ZipFile < '_ , R >`"
+        },
+        {
+          "column": 4,
+          "construct": "path",
+          "line": 267,
+          "message": "Unresolved value `file`"
+        },
+        {
+          "column": 4,
+          "construct": "method",
+          "line": 267,
+          "message": "No proven mapping for `name` on inferred receiver; review dependency"
+        },
+        {
+          "column": 28,
+          "construct": "expression",
+          "line": 267,
+          "message": "No proven draft rule for `| _ | String :: from_utf8_lossy (file . name_raw ()) . into_owned ()`"
+        },
+        {
+          "column": 87,
+          "construct": "expression",
+          "line": 267,
+          "message": "No proven draft rule for `| n | n . into_owned ()`"
+        },
+        {
+          "column": 4,
+          "construct": "method",
+          "line": 267,
+          "message": "No proven mapping for `map_or_else` on inferred receiver; review dependency"
+        }
+      ]
+    },
+    {
+      "kind": "real_rust_refusal",
+      "ledger_id": "core/src/convert/mod.rs::input_key_name",
+      "status": "refused",
+      "issues": [
+        {
+          "column": 19,
+          "construct": "expression",
+          "line": 447,
+          "message": "No proven draft rule for `| rest : & str | (! rest . is_empty () && rest . bytes () . all (| b | b . is_ascii_digit ())) . then_some (())`"
+        },
+        {
+          "column": 8,
+          "construct": "match",
+          "line": 475,
+          "message": "Guarded match requires a plain, read-only typed boolean expression (no calls or side effects)"
+        },
+        {
+          "column": 36,
+          "construct": "method",
+          "line": 482,
+          "message": "No proven mapping for `to_ascii_lowercase` on inferred receiver; review dependency"
+        }
+      ]
+    },
+    {
+      "kind": "real_rust_refusal",
+      "ledger_id": "core/src/mod_page.rs::license_file",
+      "status": "refused",
+      "issues": [
+        {
+          "column": 17,
+          "construct": "expression",
+          "line": 290,
+          "message": "No proven draft rule for `| word : & str | name . get (.. word . len ()) . is_some_and (| start | start . eq_ignore_ascii_case (word))`"
+        },
+        {
+          "column": 56,
+          "construct": "expression",
+          "line": 291,
+          "message": "No proven draft rule for `[\"LICENSE\" , \"LICENCE\" , \"COPYING\"]`"
+        },
+        {
+          "column": 56,
+          "construct": "method",
+          "line": 291,
+          "message": "No proven mapping for `into_iter` on inferred receiver; review dependency"
+        },
+        {
+          "column": 56,
+          "construct": "method",
+          "line": 291,
+          "message": "No proven mapping for `any` on inferred receiver; review dependency"
+        }
+      ]
+    },
+    {
+      "kind": "unicode_exact_span",
+      "source": "pub fn unchanged(s: &str) -> bool { s.starts_with(\"\u03bb\") }",
+      "declaration": "pub fn unchanged(s: &str) -> bool ",
+      "body": "{ s.starts_with(\"\u03bb\") }",
+      "exact": true
+    },
+    {
+      "kind": "read_only_diff",
+      "old": "6f537503d123087e8478a2508add73bc25cfe2fa",
+      "new": "92c66fa2d596f533bae886585ab86d6342306cae",
+      "changes": 4,
+      "working_tree_unchanged": true
+    },
+    {
+      "kind": "synthetic_refusal",
+      "symbol": "unsafe_code",
+      "issues": [
+        {
+          "column": 0,
+          "construct": "signature",
+          "line": 8,
+          "message": "Async/unsafe/extern/generic/variadic signatures require manual effect/ABI mapping"
+        },
+        {
+          "column": 25,
+          "construct": "type",
+          "line": 8,
+          "message": "Unsupported type `* const u8`"
+        },
+        {
+          "column": 42,
+          "construct": "unary",
+          "line": 8,
+          "message": "Dereference and other unary operators require ownership/type proof"
+        }
+      ]
+    },
+    {
+      "kind": "synthetic_refusal",
+      "symbol": "async_code",
+      "issues": [
+        {
+          "column": 0,
+          "construct": "signature",
+          "line": 9,
+          "message": "Async/unsafe/extern/generic/variadic signatures require manual effect/ABI mapping"
+        }
+      ]
+    },
+    {
+      "kind": "synthetic_refusal",
+      "symbol": "narrow",
+      "issues": [
+        {
+          "column": 23,
+          "construct": "cast",
+          "line": 10,
+          "message": "Only identical-width mapped types or proven widening primitive casts are drafted; narrowing/unknown casts require review"
+        }
+      ]
+    },
+    {
+      "kind": "synthetic_refusal",
+      "symbol": "unresolved",
+      "issues": [
+        {
+          "column": 32,
+          "construct": "call",
+          "line": 11,
+          "message": "Unresolved function call `external :: call`; map dependency before drafting"
+        }
+      ]
+    },
+    {
+      "kind": "synthetic_refusal",
+      "symbol": "generic",
+      "issues": [
+        {
+          "column": 0,
+          "construct": "signature",
+          "line": 12,
+          "message": "Async/unsafe/extern/generic/variadic signatures require manual effect/ABI mapping"
+        },
+        {
+          "column": 16,
+          "construct": "type",
+          "line": 12,
+          "message": "No proven Blood type mapping for `T`"
+        },
+        {
+          "column": 20,
+          "construct": "type",
+          "line": 12,
+          "message": "No proven Blood type mapping for `T`"
+        },
+        {
+          "column": 24,
+          "construct": "path",
+          "line": 12,
+          "message": "Unresolved value `x`"
+        }
+      ]
+    },
+    {
+      "kind": "synthetic_refusal",
+      "symbol": "macro_unknown",
+      "issues": [
+        {
+          "column": 31,
+          "construct": "macro",
+          "line": 13,
+          "message": "Macro `strange` requires explicit expansion/review"
+        }
+      ]
+    },
+    {
+      "kind": "synthetic_refusal",
+      "symbol": "conditional",
+      "issues": [
+        {
+          "column": 0,
+          "construct": "cfg",
+          "line": 35,
+          "message": "Conditional Rust declaration: select target configuration explicitly before porting"
+        }
+      ]
+    },
+    {
+      "kind": "synthetic_refusal",
+      "symbol": "fold_checked",
+      "issues": [
+        {
+          "column": 36,
+          "construct": "method",
+          "line": 14,
+          "message": "No proven mapping for `iter` on inferred receiver; review dependency"
+        },
+        {
+          "column": 57,
+          "construct": "expression",
+          "line": 14,
+          "message": "No proven draft rule for `| s , b | (s ^ u64 :: from (* b)) * 2`"
+        },
+        {
+          "column": 36,
+          "construct": "method",
+          "line": 14,
+          "message": "No proven mapping for `fold` on inferred receiver; review dependency"
+        },
+        {
+          "column": 36,
+          "construct": "method",
+          "line": 14,
+          "message": "No proven mapping for `to_le_bytes` on inferred receiver; review dependency"
+        }
+      ]
+    },
+    {
+      "kind": "synthetic_refusal",
+      "symbol": "fold_wrong_endian",
+      "issues": [
+        {
+          "column": 41,
+          "construct": "method",
+          "line": 15,
+          "message": "No proven mapping for `iter` on inferred receiver; review dependency"
+        },
+        {
+          "column": 62,
+          "construct": "expression",
+          "line": 15,
+          "message": "No proven draft rule for `| s , b | (s ^ u64 :: from (* b)) . wrapping_mul (2)`"
+        },
+        {
+          "column": 41,
+          "construct": "method",
+          "line": 15,
+          "message": "No proven mapping for `fold` on inferred receiver; review dependency"
+        },
+        {
+          "column": 41,
+          "construct": "method",
+          "line": 15,
+          "message": "No proven mapping for `to_be_bytes` on inferred receiver; review dependency"
+        }
+      ]
+    },
+    {
+      "kind": "synthetic_refusal",
+      "symbol": "fold_u16",
+      "issues": [
+        {
+          "column": 33,
+          "construct": "method",
+          "line": 16,
+          "message": "No proven mapping for `iter` on inferred receiver; review dependency"
+        },
+        {
+          "column": 54,
+          "construct": "expression",
+          "line": 16,
+          "message": "No proven draft rule for `| s , b | (s ^ u64 :: from (* b)) . wrapping_mul (2)`"
+        },
+        {
+          "column": 33,
+          "construct": "method",
+          "line": 16,
+          "message": "No proven mapping for `fold` on inferred receiver; review dependency"
+        },
+        {
+          "column": 33,
+          "construct": "method",
+          "line": 16,
+          "message": "No proven mapping for `to_le_bytes` on inferred receiver; review dependency"
+        }
+      ]
+    },
+    {
+      "kind": "synthetic_refusal",
+      "symbol": "map_effect",
+      "issues": [
+        {
+          "column": 31,
+          "construct": "method",
+          "line": 17,
+          "message": "No proven mapping for `split` on inferred receiver; review dependency"
+        },
+        {
+          "column": 48,
+          "construct": "expression",
+          "line": 17,
+          "message": "No proven draft rule for `| c | { println ! (\"{c}\") ; c }`"
+        },
+        {
+          "column": 31,
+          "construct": "method",
+          "line": 17,
+          "message": "No proven mapping for `map` on inferred receiver; review dependency"
+        },
+        {
+          "column": 31,
+          "construct": "method",
+          "line": 17,
+          "message": "No proven mapping for `collect` on inferred receiver; review dependency"
+        },
+        {
+          "column": 31,
+          "construct": "method",
+          "line": 17,
+          "message": "No proven mapping for `join` on inferred receiver; review dependency"
+        }
+      ]
+    },
+    {
+      "kind": "synthetic_refusal",
+      "symbol": "map_capture",
+      "issues": [
+        {
+          "column": 39,
+          "construct": "method",
+          "line": 18,
+          "message": "No proven mapping for `split` on inferred receiver; review dependency"
+        },
+        {
+          "column": 56,
+          "construct": "expression",
+          "line": 18,
+          "message": "No proven draft rule for `| c | format ! (\"{c}:{t}\")`"
+        },
+        {
+          "column": 39,
+          "construct": "method",
+          "line": 18,
+          "message": "No proven mapping for `map` on inferred receiver; review dependency"
+        },
+        {
+          "column": 39,
+          "construct": "method",
+          "line": 18,
+          "message": "No proven mapping for `collect` on inferred receiver; review dependency"
+        },
+        {
+          "column": 39,
+          "construct": "method",
+          "line": 18,
+          "message": "No proven mapping for `join` on inferred receiver; review dependency"
+        }
+      ]
+    },
+    {
+      "kind": "synthetic_refusal",
+      "symbol": "map_vec",
+      "issues": [
+        {
+          "column": 47,
+          "construct": "method",
+          "line": 19,
+          "message": "No proven mapping for `chars` on inferred receiver; review dependency"
+        },
+        {
+          "column": 61,
+          "construct": "expression",
+          "line": 19,
+          "message": "No proven draft rule for `| c | c`"
+        },
+        {
+          "column": 47,
+          "construct": "method",
+          "line": 19,
+          "message": "No proven mapping for `map` on inferred receiver; review dependency"
+        },
+        {
+          "column": 47,
+          "construct": "method",
+          "line": 19,
+          "message": "No proven mapping for `take` on inferred receiver; review dependency"
+        },
+        {
+          "column": 47,
+          "construct": "method",
+          "line": 19,
+          "message": "No proven mapping for `collect` on inferred receiver; review dependency"
+        }
+      ]
+    },
+    {
+      "kind": "synthetic_refusal",
+      "symbol": "map_side_effect",
+      "issues": [
+        {
+          "column": 49,
+          "construct": "method",
+          "line": 20,
+          "message": "No proven mapping for `chars` on inferred receiver; review dependency"
+        },
+        {
+          "column": 63,
+          "construct": "expression",
+          "line": 20,
+          "message": "No proven draft rule for `| c | { println ! (\"{c}\") ; c }`"
+        },
+        {
+          "column": 49,
+          "construct": "method",
+          "line": 20,
+          "message": "No proven mapping for `map` on inferred receiver; review dependency"
+        },
+        {
+          "column": 49,
+          "construct": "method",
+          "line": 20,
+          "message": "No proven mapping for `take` on inferred receiver; review dependency"
+        },
+        {
+          "column": 49,
+          "construct": "method",
+          "line": 20,
+          "message": "No proven mapping for `collect` on inferred receiver; review dependency"
+        }
+      ]
+    },
+    {
+      "kind": "synthetic_refusal",
+      "symbol": "debug_unknown",
+      "issues": [
+        {
+          "column": 34,
+          "construct": "format",
+          "line": 21,
+          "message": "Debug formatting requires one printable, unescaped ASCII string proven by literal or exact match arm"
+        }
+      ]
+    },
+    {
+      "kind": "synthetic_refusal",
+      "symbol": "debug_non_ascii",
+      "issues": [
+        {
+          "column": 52,
+          "construct": "format",
+          "line": 22,
+          "message": "Debug formatting requires one printable, unescaped ASCII string proven by literal or exact match arm"
+        }
+      ]
+    },
+    {
+      "kind": "synthetic_refusal",
+      "symbol": "debug_escape",
+      "issues": [
+        {
+          "column": 52,
+          "construct": "format",
+          "line": 23,
+          "message": "Debug formatting requires one printable, unescaped ASCII string proven by literal or exact match arm"
+        }
+      ]
+    },
+    {
+      "kind": "synthetic_refusal",
+      "symbol": "debug_multi_arg",
+      "issues": [
+        {
+          "column": 52,
+          "construct": "format",
+          "line": 24,
+          "message": "Debug formatting requires one printable, unescaped ASCII string proven by literal or exact match arm"
+        }
+      ]
+    },
+    {
+      "kind": "synthetic_refusal",
+      "symbol": "debug_not_tail",
+      "issues": [
+        {
+          "column": 60,
+          "construct": "format",
+          "line": 25,
+          "message": "Debug formatting requires one printable, unescaped ASCII string proven by literal or exact match arm"
+        }
+      ]
+    },
+    {
+      "kind": "synthetic_refusal",
+      "symbol": "parse_wrong_width",
+      "issues": [
+        {
+          "column": 43,
+          "construct": "let",
+          "line": 26,
+          "message": "Destructuring/let-else needs ownership review"
+        },
+        {
+          "column": 116,
+          "construct": "method",
+          "line": 26,
+          "message": "No proven mapping for `checked_add` on inferred receiver; review dependency"
+        }
+      ]
+    },
+    {
+      "kind": "synthetic_refusal",
+      "symbol": "parse_else_true",
+      "issues": [
+        {
+          "column": 41,
+          "construct": "let",
+          "line": 27,
+          "message": "Destructuring/let-else needs ownership review"
+        },
+        {
+          "column": 113,
+          "construct": "method",
+          "line": 27,
+          "message": "No proven mapping for `checked_add` on inferred receiver; review dependency"
+        }
+      ]
+    },
+    {
+      "kind": "synthetic_refusal",
+      "symbol": "parse_effect",
+      "issues": [
+        {
+          "column": 38,
+          "construct": "let",
+          "line": 28,
+          "message": "Destructuring/let-else needs ownership review"
+        },
+        {
+          "column": 127,
+          "construct": "method",
+          "line": 28,
+          "message": "No proven mapping for `checked_add` on inferred receiver; review dependency"
+        }
+      ]
+    },
+    {
+      "kind": "synthetic_refusal",
+      "symbol": "escapes_capture",
+      "issues": [
+        {
+          "column": 55,
+          "construct": "method",
+          "line": 29,
+          "message": "No proven mapping for `chars` on inferred receiver; review dependency"
+        },
+        {
+          "column": 78,
+          "construct": "call",
+          "line": 29,
+          "message": "Unresolved function call `std :: iter :: from_fn`; map dependency before drafting"
+        },
+        {
+          "column": 158,
+          "construct": "expression",
+          "line": 29,
+          "message": "No proven draft rule for `| c | c == t`"
+        },
+        {
+          "column": 149,
+          "construct": "method",
+          "line": 29,
+          "message": "No proven mapping for `all` on inferred receiver; review dependency"
+        }
+      ]
+    },
+    {
+      "kind": "synthetic_refusal",
+      "symbol": "escapes_reverse",
+      "issues": [
+        {
+          "column": 48,
+          "construct": "method",
+          "line": 30,
+          "message": "No proven mapping for `chars` on inferred receiver; review dependency"
+        },
+        {
+          "column": 71,
+          "construct": "call",
+          "line": 30,
+          "message": "Unresolved function call `std :: iter :: from_fn`; map dependency before drafting"
+        },
+        {
+          "column": 156,
+          "construct": "expression",
+          "line": 30,
+          "message": "No proven draft rule for `| c | c == 'x'`"
+        },
+        {
+          "column": 147,
+          "construct": "method",
+          "line": 30,
+          "message": "No proven mapping for `all` on inferred receiver; review dependency"
+        }
+      ]
+    },
+    {
+      "kind": "synthetic_refusal",
+      "symbol": "match_boundary_capture",
+      "issues": [
+        {
+          "column": 64,
+          "construct": "expression",
+          "line": 31,
+          "message": "No proven draft rule for `| c : Option < char > | c . is_none_or (| c | c == t)`"
+        },
+        {
+          "column": 102,
+          "construct": "method",
+          "line": 31,
+          "message": "No proven mapping for `match_indices` on inferred receiver; review dependency"
+        },
+        {
+          "column": 125,
+          "construct": "expression",
+          "line": 31,
+          "message": "No proven draft rule for `| (i , _) | edge (s [.. i] . chars () . next_back ()) && edge (s [i + n . len () ..] . chars () . next ())`"
+        },
+        {
+          "column": 102,
+          "construct": "method",
+          "line": 31,
+          "message": "No proven mapping for `any` on inferred receiver; review dependency"
+        }
+      ]
+    },
+    {
+      "kind": "synthetic_refusal",
+      "symbol": "match_wrong_index",
+      "issues": [
+        {
+          "column": 52,
+          "construct": "expression",
+          "line": 32,
+          "message": "No proven draft rule for `| c : Option < char > | c . is_none_or (| c | c == '!')`"
+        },
+        {
+          "column": 92,
+          "construct": "method",
+          "line": 32,
+          "message": "No proven mapping for `match_indices` on inferred receiver; review dependency"
+        },
+        {
+          "column": 115,
+          "construct": "expression",
+          "line": 32,
+          "message": "No proven draft rule for `| (i , _) | edge (s [.. i] . chars () . next_back ()) && edge (s [i ..] . chars () . next ())`"
+        },
+        {
+          "column": 92,
+          "construct": "method",
+          "line": 32,
+          "message": "No proven mapping for `any` on inferred receiver; review dependency"
+        }
+      ]
+    },
+    {
+      "kind": "structured_error",
+      "name": "outside_path",
+      "exit": 1,
+      "message": "Expected a relative .rs path under the explicit root"
+    },
+    {
+      "kind": "structured_error",
+      "name": "missing_symbol",
+      "exit": 1,
+      "message": "Expected unique exact symbol, found 0"
+    },
+    {
+      "kind": "structured_error",
+      "name": "invalid_ref",
+      "exit": 1,
+      "message": "fatal: Needed a single revision"
+    },
+    {
+      "kind": "structured_error",
+      "name": "invalid_namespace",
+      "exit": 1,
+      "message": "Invalid Blood namespace"
+    },
+    {
+      "kind": "differential_mismatch",
+      "exit": 2,
+      "status": "differential_mismatch"
+    },
+    {
+      "kind": "compiler_refusal",
+      "exit": 2,
+      "status": "compiler_refused",
+      "compiler_exit": 1
+    }
+  ],
+  "rust_unit_tests_passed": 16,
+  "format_and_diff_checks_passed": true,
+  "ledger_snapshot": {
+    "sha256": "b432141403ea0e503d1cd8f2bf0b97f52d023f6ab37c1c1998b12a08ddbf9b38",
+    "matched": 474,
+    "unmatched": [
+      {
+        "rust_file": "core/src/convert/java.rs",
+        "rust_symbol": "Translator as Hook::graphics",
+        "reason": "0 exact symbol matches"
+      },
+      {
+        "rust_file": "core/src/convert/java.rs",
+        "rust_symbol": "Translator as Hook::value",
+        "reason": "0 exact symbol matches"
+      },
+      {
+        "rust_file": "core/src/limits.rs",
+        "rust_symbol": "Counted as Read::read",
+        "reason": "0 exact symbol matches"
+      },
+      {
+        "rust_file": "core/src/modrinth.rs",
+        "rust_symbol": "TempFile as Drop::drop",
+        "reason": "0 exact symbol matches"
+      },
+      {
+        "rust_file": "core/src/remote.rs",
+        "rust_symbol": "Remote as Read::read",
+        "reason": "0 exact symbol matches"
+      },
+      {
+        "rust_file": "core/src/remote.rs",
+        "rust_symbol": "Remote as Seek::seek",
+        "reason": "0 exact symbol matches"
+      }
+    ],
+    "draftable_count": 16,
+    "draftable_ids": [
+      {
+        "ledger_id": "core/src/convert/classes/game.rs::style",
+        "production_status": "partial"
+      },
+      {
+        "ledger_id": "core/src/convert/classes/game.rs::styled",
+        "production_status": "partial"
+      },
+      {
+        "ledger_id": "core/src/convert/classes/game.rs::each",
+        "production_status": "partial"
+      },
+      {
+        "ledger_id": "core/src/convert/classes/writer.rs::indent",
+        "production_status": "partial"
+      },
+      {
+        "ledger_id": "core/src/convert/classes/writer.rs::in_condition",
+        "production_status": "partial"
+      },
+      {
+        "ledger_id": "core/src/convert/classes/writer.rs::end_of_text",
+        "production_status": "not-ported"
+      },
+      {
+        "ledger_id": "core/src/convert/classes.rs::plain_text",
+        "production_status": "partial"
+      },
+      {
+        "ledger_id": "core/src/convert/commands.rs::kind",
+        "production_status": "partial"
+      },
+      {
+        "ledger_id": "core/src/convert/commands.rs::parse",
+        "production_status": "partial"
+      },
+      {
+        "ledger_id": "core/src/convert/java/kinds.rs::is_same",
+        "production_status": "partial"
+      },
+      {
+        "ledger_id": "core/src/convert/java/kinds.rs::format",
+        "production_status": "partial"
+      },
+      {
+        "ledger_id": "core/src/convert/java.rs::has_word",
+        "production_status": "partial"
+      },
+      {
+        "ledger_id": "core/src/convert/java.rs::widened",
+        "production_status": "partial"
+      },
+      {
+        "ledger_id": "core/src/convert/java.rs::wraps",
+        "production_status": "partial"
+      },
+      {
+        "ledger_id": "core/src/convert/mod.rs::hud_layer",
+        "production_status": "partial"
+      },
+      {
+        "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+        "production_status": "partial"
+      }
+    ],
+    "newly_draftable_scoped_candidates": [
+      "core/src/convert/classes/game.rs::style",
+      "core/src/convert/java.rs::wraps",
+      "core/src/convert/java/kinds.rs::is_same",
+      "core/src/convert/java.rs::has_word"
+    ],
+    "note": "Snapshot taken from actual current ledger copied during scan. Draftability only; no production ledger status changes by this assistant."
+  }
+}

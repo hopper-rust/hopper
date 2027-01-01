@@ -1,0 +1,40 @@
+#![cfg_attr(oracle_legacy_let_chains, feature(let_chains))]
+#![allow(dead_code)]
+mod limits {
+    use std::cell::Cell;
+    pub struct Limits { pub class_left: Cell<u64>, pub names: Cell<u64>, pub error: Cell<bool> }
+    impl Limits {
+        pub fn new(names: u64) -> Self { Self { class_left: Cell::new(16 << 20), names: Cell::new(names), error: Cell::new(false) } }
+        pub fn class(&self) { self.class_left.set(16 << 20); }
+        pub fn name(&self, n: &str) -> bool {
+            let cost = n.len() as u64 + 64;
+            for cell in [&self.class_left, &self.names] {
+                if self.error.get() { return false; }
+                if let Some(left) = cell.get().checked_sub(cost) { cell.set(left); } else { self.error.set(true); return false; }
+            }
+            true
+        }
+    }
+}
+mod meta { pub(crate) fn one_line(text: &str) -> String { text.replace(char::is_control, " ") } }
+#[path=__CLASSFILE_PATH__] mod classfile;
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let data = std::fs::read(&args[1]).unwrap();
+    let limits = limits::Limits::new(args[2].parse().unwrap());
+    match classfile::parse(&data, &limits) {
+        Ok(c) => {
+            println!("OK");
+            println!("{:?}", c.name);
+            println!("{:?}", c.refs.iter().map(|r| (&r.class, r.member.as_deref().unwrap_or(""))).collect::<Vec<_>>());
+            println!("{:?}", c.texts);
+            println!("{:?}", c.annotated);
+            println!("{:?}", c.mixin.as_ref().map(|m| (&m.targets, &m.methods)).into_iter().collect::<Vec<_>>());
+            println!("{:?}", c.neoforge_mod.into_iter().collect::<Vec<_>>());
+            println!("{}", c.started);
+            println!("{}", c.plugin);
+        }
+        Err(e) => { println!("ERR"); println!("{:?}", e.0); }
+    }
+    println!("{} {} {}", limits.class_left.get(), limits.names.get(), limits.error.get())
+}

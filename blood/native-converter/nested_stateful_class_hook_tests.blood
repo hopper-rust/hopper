@@ -1,0 +1,98 @@
+namespace hopper.native_converter
+
+priv fn nested_stateful_members()->str{
+    "private static int ticks; private static String last=null; private static final List<Integer> SEEN=new ArrayList<>(); private static final int[] SLOTS={1,2}; static void add(int n){ticks+=n;SEEN.add(n);SEEN.add(SEEN.size());last=\"a\"+n;} static void tick(int n){add(n);SLOTS[0]+=n;} static int size(){return ticks+SEEN.size()+SLOTS[0];} static String shown(){if(last==null)return \"none\";return last;}"
+}
+priv fn nested_stateful_source(callback:str="if (client.isPaused()) return; State.tick(2); int n=State.size(); if(n>4) State.tick(n);",members:str="",outer:str="",installer_prefix:str="",imports:str="import java.util.List; import java.util.ArrayList; ",event:str="END_CLIENT_TICK")->str{
+    let m=if members==""{nested_stateful_members()}else{members}
+    "import net.fabricmc.api.ClientModInitializer; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; $imports class Main implements ClientModInitializer { $outer static class State { $m } @Override public void onInitializeClient(){ $installer_prefix ClientTickEvents.$event.register(client -> { $callback }); } }"
+}
+priv fn nested_stateful_files(source:str)->Vec<converter.JavaFile>{[converter.JavaFile{path:"Main.java",text:source.clone()}]}
+
+test "Native nested stateful class hook links exact State tick size and transitive state method"{
+    provide {java_ast.ParserC}{
+        let files=nested_stateful_files(nested_stateful_source())
+        let cache=NativeSourceCache{}
+        assert ensure_native_graph(mut cache,files)
+        let .Some(g)=cache.graph else{assert false;return}
+        let p=semantic.nested_stateful_hook_proofs(g)
+        assert p.len()==1u64&&p[0].used.len()==3u64
+        let result=convert_native_selected(converter.ParsedRequest{files})
+        assert result.converted==6u64&&result.statements==6u64&&result.classes.keeps&&result.variables.len()==0u64
+        assert result.classes.files.len()==1u64&&result.classes.methods==4u64&&result.classes.left==0u64
+        let code=result.classes.files[0].1
+        assert code.contains("Self::add(n);")&&code.contains("Self::slots().change(|all| all[0] = value);")
+        assert code.contains("let a = Self::seen().read().len() as i32;")
+        let lines=(result.hooks.get_cloned("client_tick_post")??[])[0].lines
+        assert lines==["if host.is_paused() {","    return;","}","classes::main::State::tick(2);","let n: i32 = classes::main::State::size();","if n > 4 {","    classes::main::State::tick(n);","}"]
+    }
+}
+
+test "Native nested stateful class supports known scalar callback branches and START tick"{
+    provide {java_ast.ParserC}{
+        let members="private static int ticks; private static boolean on=true; private static String last=null; private static final List<Integer> SEEN=new ArrayList<>(); private static final int[] SLOTS={1,2}; static void tick(int n){if(n>0){on=!on;last=\"yes\"+n;}else{last=null;}ticks+=n;SEEN.add(n);} static int size(){return ticks+SLOTS[1]+SEEN.size();} static boolean ready(){return on;} static String shown(){if(last==null)return \"none\";return last;}"
+        let files=nested_stateful_files(nested_stateful_source("int n=State.size(); if(State.ready() && client.isPaused()) return; State.tick(n);",members,"","","import java.util.List; import java.util.ArrayList; ","START_CLIENT_TICK"))
+        let result=convert_native_selected(converter.ParsedRequest{files})
+        assert result.converted==4u64&&result.classes.files.len()==1u64&&result.classes.keeps
+        let code=result.classes.files[0].1
+        assert code.contains("pub const SLOTS: &'static [i32] = &[1, 2];")&&code.contains("Self::last().set(None);")
+        assert (result.hooks.get_cloned("client_tick_pre")??[])[0].lines==["let n: i32 = classes::main::State::size();","if classes::main::State::ready() && host.is_paused() {","    return;","}","classes::main::State::tick(n);"]
+    }
+}
+
+test "Native nested stateful class hook refuses alias escape unknown owners and partial callback"{
+    provide {java_ast.ParserC}{
+        for source in [
+            nested_stateful_source("State.ticks++; State.tick(2);"),
+            nested_stateful_source("State.tick(2); unknown(State.size());"),
+            nested_stateful_source("State state = null; state.tick(2);"),
+            nested_stateful_source("State.tick(2);","${nested_stateful_members()} static void alias(){List<Integer> copy=SEEN;copy.add(2);}"),
+            nested_stateful_source("State.tick(2);","${nested_stateful_members()} static void escape(){foreign(SEEN);}"),
+            nested_stateful_source("State.tick(2);","${nested_stateful_members()} static void uncertain(int n){SLOTS[n]=n;}"),
+            nested_stateful_source("State.tick(2);","${nested_stateful_members()} static void initArray(int n){int[] a={1,2};a[n]=n;}"),
+            nested_stateful_source("State.tick(2);","${nested_stateful_members()} static boolean equal(){return last == \"a2\";}"),
+            nested_stateful_source("State.tick(2);",nested_stateful_members().replace("new ArrayList<>()","new ArrayList<String>()")),
+            nested_stateful_source("State.tick(2);","","int x=State.size();"),
+            nested_stateful_source("State.tick(2);","","static { State.tick(1); }"),
+            nested_stateful_source("State.tick(2);","","void other(){State.tick(1);}"),
+            nested_stateful_source("State.tick(2);","","","State.tick(1);"),
+            nested_stateful_source("State.tick(2);","","","",""),
+            nested_stateful_source("State.tick(2); int n=State.size()/2; State.tick(n);"),
+            nested_stateful_source("State.tick(2);",nested_stateful_members().replace("static void tick(int n)","static synchronized void tick(int n)"))
+        ]{
+            let files=nested_stateful_files(source)
+            let request=converter.ParsedRequest{files:files.clone()}
+            let legacy=converter.convert(files)
+            let cache=NativeSourceCache{}
+            let result=augment_nested_stateful_hooks_cached(legacy,request,mut cache)
+            assert std.json.encode(result)==std.json.encode(legacy)
+        }
+    }
+}
+
+test "Native nested stateful span transaction refuses unowned conditional marker and missing source"{
+    provide {java_ast.ParserC}{
+        let files=nested_stateful_files(nested_stateful_source())
+        let request=converter.ParsedRequest{files:files.clone()}
+        let legacy=converter.convert(files)
+        let blocks=legacy.hooks.get_cloned("client_tick_post")??[]
+        assert blocks.len()==1u64
+        let block=blocks[0]
+        let marker="// TODO: the code below must only run when the Java above doesn't leave first."
+        let bogus:Vec<str>=[]
+        let missing:Vec<str>=[]
+        for line in block.lines{
+            bogus.push(line.clone())
+            if line=="// TODO (Java): State.tick(2);"{bogus.push(marker.clone())}
+            else{missing.push(line.clone())}
+        }
+        assert bogus.len()==block.lines.len()+1u64&&missing.len()+1u64==block.lines.len()
+        for lines in [bogus,missing]{
+            let bad=legacy.clone()
+            bad.hooks.insert("client_tick_post",[converter.Block{file:block.file.clone(),lines:lines.clone()}])
+            let cache=NativeSourceCache{}
+            let output=augment_nested_stateful_hooks_cached(bad,request,mut cache)
+            assert std.json.encode(output)==std.json.encode(bad)
+        }
+    }
+}

@@ -1,0 +1,69 @@
+namespace semantic
+
+priv fn hud_sources(unary:bool)->Vec<java_ast.SourceFile>{
+    let main="package demo; import net.fabricmc.api.ClientModInitializer; import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry; import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements; import net.minecraft.resources.Identifier; import demo.util.Helper; public final class Main implements ClientModInitializer {@Override public void onInitializeClient(){HudElementRegistry.attachElementAfter(VanillaHudElements.ARMOR_BAR,Identifier.fromNamespaceAndPath(\"x\",\"a\"),Helper::draw);}}"
+    let helper=if unary{"package demo.util; import net.minecraft.client.gui.GuiGraphicsExtractor; public final class Helper {public static void draw(GuiGraphicsExtractor graphics){graphics.fill(0,0,4,4,0xFF000000);}}"}else{"package demo.util; import net.minecraft.client.gui.GuiGraphicsExtractor; import net.minecraft.client.DeltaTracker; public final class Helper {public static void draw(GuiGraphicsExtractor graphics,DeltaTracker delta){graphics.fill(0,0,4,4,0xFF000000);}}"}
+    [java_ast.SourceFile{path:"demo/Main.java",text:main},java_ast.SourceFile{path:"demo/util/Helper.java",text:helper}]
+}
+test "Actual semantic AST cross-file HUD source 26.3 uses exact separate SDK guards"{
+    provide {java_ast.ParserC}{
+        let result=emit_sources_for_game(hud_sources(false),"26.3")
+        let .Ok(e)=result else{assert false;return}
+        assert e.recognized==1&&e.emitted==1&&e.converted==1&&!e.complete&&e.gaps.len()==0
+        let h=e.hooks.get_cloned("gui_layer_post")??[]
+        let s=e.sunrise.get_cloned("gui_layer_post")??[]
+        assert h.len()==1&&s.len()==1&&h[0].file=="demo/util/Helper.java"
+        assert h[0].lines==["if event.layer.ends_with(\"player_health\") {","    event.draw.fill([(0) as f32, (0) as f32, (4) as f32 - (0) as f32, (4) as f32 - (0) as f32], 0xFF000000);","}"]
+        assert s[0].lines==["if event.layer.ends_with(\"armor_level\") {","    event.draw.fill([(0) as f32, (0) as f32, (4) as f32 - (0) as f32, (4) as f32 - (0) as f32], 0xFF000000);","}"]
+    }
+}
+test "26.4.1 unary HudElement and explicit wrong game arities"{
+    provide {java_ast.ParserC}{
+        let .Ok(unary)=emit_sources_for_game(hud_sources(true),"26.4.1") else{assert false;return}
+        let .Ok(binary)=emit_sources_for_game(hud_sources(false),"26.3") else{assert false;return}
+        assert unary.emitted==1&&unary.hooks.get_cloned("gui_layer_post")==binary.hooks.get_cloned("gui_layer_post")
+        let .Ok(wrong)=emit_sources_for_game(hud_sources(false),"26.4.1") else{assert false;return}
+        let .Ok(other)=emit_sources_for_game(hud_sources(true),"26.3") else{assert false;return}
+        assert wrong.emitted==0&&wrong.gaps.len()==1&&other.emitted==0&&other.gaps.len()==1
+    }
+}
+test "Explicit source-game version rejects unknown registry SAM and unqualified overload"{
+    provide {java_ast.ParserC}{
+        let .Ok(unknown)=emit_sources_for_game(hud_sources(true),"99") else{assert false;return}
+        assert unknown.emitted==0&&unknown.gaps.len()==1
+        let f=hud_sources(true)
+        f[1].text="package demo.util; import net.minecraft.client.gui.GuiGraphicsExtractor; import net.minecraft.client.DeltaTracker; public final class Helper {public static void draw(GuiGraphicsExtractor g){g.fill(0,0,4,4,0xFF000000);}public static void draw(GuiGraphicsExtractor g,DeltaTracker d){g.fill(1,1,4,4,0xFF000000);}}"
+        let .Ok(amb)=emit_sources(f) else{assert false;return}
+        let .Ok(v)=emit_sources_for_game(f,"26.4.1") else{assert false;return}
+        assert amb.emitted==0&&amb.gaps.len()==1&&v.emitted==1
+    }
+}
+test "Cross-file helper inlining uses typed scope and exact early return label"{
+    provide {java_ast.ParserC}{
+        let .Ok(e)=emit_sources([
+            java_ast.SourceFile{path:"demo/Main.java",text:"package demo; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import demo.util.Helper; import net.minecraft.client.Minecraft; import net.minecraft.network.chat.Component; class Main {private void greet(Minecraft mc,String text){if(mc.player==null)return; mc.player.sendSystemMessage(Component.literal(text));} void init(){ClientTickEvents.END_CLIENT_TICK.register(client->{greet(client,\"Hi\");Helper.more(client);});}}"},
+            java_ast.SourceFile{path:"demo/util/Helper.java",text:"package demo.util; import net.minecraft.client.Minecraft; import net.minecraft.network.chat.Component; public final class Helper {public static void more(Minecraft client){client.player.sendSystemMessage(Component.literal(\"More\"));}}"}
+        ]) else{assert false;return}
+        assert e.converted==6&&e.emitted==1&&e.sunrise.len()==0
+        let h=e.hooks.get_cloned("client_tick_post")??[]
+        assert h.len()==1&&h[0].lines==["// greet(client,\"Hi\"):","'in_greet: {","    if host.local_player().is_none() {","        break 'in_greet;","    }","    let _ = host.chat_line(Text::literal(\"Hi\"));","}","// Helper.more(client), from demo/util/Helper.java:","{","    let _ = host.chat_line(Text::literal(\"More\"));","}"]
+    }
+}
+test "No partial callback with unsupported statement or conditional registration"{
+    provide {java_ast.ParserC}{
+        let imports="import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.network.chat.Component;"
+        for declaration in ["class Main {void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{c.player.sendSystemMessage(Component.literal(\"Yes\"));Unknown.call();});}}","class Main {void init(boolean b){if(b){ClientTickEvents.END_CLIENT_TICK.register(c->{c.player.sendSystemMessage(Component.literal(\"Yes\"));});}}}"]{
+            let .Ok(e)=emit_sources([java_ast.SourceFile{path:"Main.java",text:"$imports $declaration"}]) else{assert false;return}
+            assert e.recognized==1&&e.emitted==0&&e.hooks.len()==0&&e.gaps.len()==1&&!e.complete
+        }
+    }
+}
+test "No erased constructor or static initialization in method-reference receiver"{
+    provide {java_ast.ParserC}{
+        let imports="import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.client.Minecraft; import net.minecraft.network.chat.Component;"
+        for declaration in ["class Main {void init(){ClientTickEvents.END_CLIENT_TICK.register(new Main()::callback);} private void callback(Minecraft c){c.player.sendSystemMessage(Component.literal(\"Yes\"));}}","class Main {static{Unknown.call();} static void callback(Minecraft c){c.player.sendSystemMessage(Component.literal(\"Yes\"));} void init(){ClientTickEvents.END_CLIENT_TICK.register(Main::callback);}}"]{
+            let .Ok(e)=emit_sources([java_ast.SourceFile{path:"Main.java",text:"$imports $declaration"}]) else{assert false;return}
+            assert e.recognized==1&&e.emitted==0&&e.gaps.len()==1
+        }
+    }
+}

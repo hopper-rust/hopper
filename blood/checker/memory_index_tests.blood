@@ -1,0 +1,32 @@
+namespace hopper.checker
+
+test "flat library index sorted and unsorted IDs keep last entry without reordering"{
+    let a=entry("a","a.Class",.Some("x"),[],.Direct)
+    let b=entry("a","a.Other",.None,[],.Partial)
+    let c=entry("z","a.Z",.Some("y"),[],.Missing)
+    let ordered=Library.new([a.clone(),b.clone(),c.clone()])
+    assert ordered.by_id is .None
+    assert ordered.entry("a")==.Some(b.clone())
+    assert ordered.entry("absent") is .None
+    let unsorted=Library.new([c.clone(),a.clone(),b.clone()])
+    assert unsorted.by_id is .Some
+    assert unsorted.entries==[c.clone(),a.clone(),b.clone()]
+    let found=unsorted.entry("a")
+    assert found==.Some(b.clone())
+    assert unsorted.find_indices("a.Class",.Some("x"))==[1u64]
+    assert unsorted.find_indices("a.Z",.Some("y"))==[0u64]
+}
+
+test "streamed sorted unknown grouping and own binary search preserve arbitrary input order"{
+    let l=Library.new([entry("mapped","net.minecraft.Known",.Some("supported"),[],.Direct)])
+    let input=Input{refs:[
+        Ref{class:"net.minecraft.UnknownZ",member:.Some("z")},Ref{class:"net.minecraft.Known"},
+        Ref{class:"net.minecraft.UnknownA"},Ref{class:"net.minecraft.Known",member:.Some("supported")},
+        Ref{class:"net.minecraft.UnknownZ",member:.Some("a")},Ref{class:"net.minecraft.OwnA",member:.Some("unused")},
+        Ref{class:"net.minecraft.UnknownZ",member:.Some("z")},Ref{class:"net.minecraft.OwnZ"},
+        Ref{class:"net.minecraft.UnknownB",member:.Some("one")}
+    ],own_classes:["net.minecraft.OwnZ","net.minecraft.OwnA"]}
+    let c=classify(l,input)
+    assert c.mapped.len()==1u64
+    assert c.unknown==[Unknown{class:"net.minecraft.UnknownZ",members:["a","z"]},Unknown{class:"net.minecraft.UnknownB",members:["one"]},Unknown{class:"net.minecraft.UnknownA",members:[]}]
+}

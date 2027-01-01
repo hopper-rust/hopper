@@ -1,0 +1,25 @@
+namespace hopper.cli
+
+test "native CLI same-id warning does not treat absent ARR or a custom license as permission" {
+    let p=hopper.modrinth.Project{slug:"other",title:"Other",icon_url:.None,license:"",source_url:.None}
+    assert copy_warning(p).contains("license: no license. Hopper doesn't port that mod")
+    p.license="ARR"
+    assert copy_warning(p).contains("don't port it.")
+    p.license="MIT"
+    assert copy_warning(p).ends_with("that license counts.")
+}
+test "native CLI text reports display file only when supplied and preserve exact line breaks" {
+    let p=hopper.modrinth.Project{slug:"demo",title:"Demo",icon_url:.None,license:"ARR",source_url:.None}
+    let .Some(gate)=hopper.checker.checked_stopped(p,false) else{assert false;return}
+    let rendered=print_report("Demo",.None,gate.report,.Sunrise,true)
+    assert rendered.starts_with("Demo\n\nLicense: ARR (Stop)\n")
+    assert rendered.ends_with("  ${gate.report.summary}\n")
+    assert !rendered.contains("Maps to")&&!rendered.contains("  file:")
+    let with_file=print_report("Demo",.Some("d.jar"),gate.report,.Horizon,false)
+    assert with_file.starts_with("Demo\n  file: d.jar\n")
+}
+test "native CLI count grammar" {
+    assert cli_count(0u64,"class","classes")=="0 classes"
+    assert cli_count(1u64,"class","classes")=="1 class"
+    assert cli_count(17u64,"mixin","mixins")=="17 mixins"
+}

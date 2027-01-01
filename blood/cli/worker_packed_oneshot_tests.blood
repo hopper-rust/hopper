@@ -1,0 +1,55 @@
+namespace hopper.cli
+
+layer OneShotNoTransport:hopper.network.Transport {
+    fn send(request:hopper.network.Request)->hopper.network.Response fails{hopper.network.NetworkError}{
+        fail hopper.network.NetworkError{kind:.Transport,message:"unexpected one-shot test network"}
+    }
+}
+fn one_shot_job(file:str,digest:str,size:u64)->WorkerJob fails{std.json.Bad}{
+    let project=std.json.decode<std.json.Value>(r#"{"project_type":"mod","slug":"packed-one-shot","title":"Packed one shot","license":{"id":"MIT"},"loaders":["fabric"],"game_versions":["26.3"]}"#)?
+    let version=std.json.decode<std.json.Value>("{\"id\":\"abc\",\"version_number\":\"1\",\"loaders\":[\"fabric\"],\"game_versions\":[\"26.3\"],\"files\":[{\"primary\":true,\"filename\":\"test.jar\",\"size\":$size,\"url\":\"https://cdn.modrinth.com/file\",\"hashes\":{\"sha512\":\"$digest\"}}]}")?
+    WorkerJob{slug:"packed-one-shot",project,versions:.Some([version]),all:true,report:file.clone()}
+}
+fn one_shot_library_error(cache:str,root:str,lib:str,j:WorkerJob,identity:Option<str>)->str needs{std.sys.Fs,hopper.network.Transport,hopper.network.ByteDigest}{
+    try{let _=worker_answer(cache,root,lib,j,.None,1024u64*1024u64,identity)?;"unexpected success"}catch{
+        hopper.checker.LibraryError{path,message}=>"$path: $message",
+        _=>"unexpected non-library error",
+    }
+}
+test "one-shot packed opt-in dynamic fallback preserves original missing malformed library errors" {
+    provide {std.sys.Host,OneShotNoTransport,hopper.network.SystemDigest}{
+        let d=std.test.TempDir.with_prefix("hop-oneshot-mapping-error")?;defer std.test.TempDir.close_quiet(move d)
+        let report=d.join("result.json")?;let missing=d.join("missing")?
+        let job=one_shot_job(report,"a".repeat(128u64),1u64)?
+        let known=hopper.checker.packed_source_sha256()
+        let before=one_shot_library_error("missing-cache",d.path(),missing,job,.None)
+        assert before.starts_with(missing)&&before==one_shot_library_error("missing-cache",d.path(),missing,job,.Some(known.clone()))
+        let malformed=d.join("bad.toml")?;std.sys.write_text(malformed,"x = [")?
+        let before=one_shot_library_error("missing-cache",d.path(),d.path(),job,.None)
+        assert before!="unexpected success"&&before!="unexpected non-library error"
+        for id in [known,"0".repeat(64u64),"invalid"]{assert before==one_shot_library_error("missing-cache",d.path(),d.path(),job,.Some(id.clone()))}
+        assert !std.sys.Fs.exists(report)?
+    }
+}
+test "one-shot unknown and known-but-mismatched dynamic source retain exact hit and report" {
+    provide {std.sys.Host,OneShotNoTransport,hopper.network.SystemDigest}{
+        let lib=std.test.TempDir.with_prefix("hop-oneshot-empty-map")?;defer std.test.TempDir.close_quiet(move lib)
+        let root=std.test.TempDir.with_prefix("hop-oneshot-fallback-report")?;defer std.test.TempDir.close_quiet(move root)
+        let cache=std.test.TempDir.with_prefix("hop-oneshot-fallback-cache")?;defer std.test.TempDir.close_quiet(move cache)
+        let a=zip.Archive.new();a.put("fabric.mod.json",r#"{"id":"packed-one-shot","version":"1","license":"MIT"}"#,.Stored)?;a.put("assets/packed-one-shot/lang/en_us.json","{}",.Stored)?
+        let bytes=a.to_bytes();let digest=hopper.network.ByteDigest.sha512(bytes)?
+        let dest=root.join("result.json")?;let job=one_shot_job(dest,digest,bytes.len())?
+        let .Ready(ready)=worker_metadata(job)? else{assert false;return}
+        assert ready.version.sha512==.Some(digest.clone())
+        // Synthetic cache seed; actual production hit independently verifies
+        // full bytes with the unchanged SystemDigest before any report.
+        std.sys.Fs.write(std.path.join(cache.path(),"$digest.jar"),bytes)?
+        let before=worker_answer(cache.path(),root.path(),lib.path(),job,.None,1024u64*1024u64)?
+        let expected=std.sys.Fs.read(dest)?;let known=hopper.checker.packed_source_sha256()
+        for id in [known,"0".repeat(64u64),"invalid"]{
+            std.sys.Fs.remove(dest)?
+            assert worker_answer(cache.path(),root.path(),lib.path(),job,.None,1024u64*1024u64,.Some(id.clone()))?==before
+            assert std.sys.Fs.read(dest)?==expected
+        }
+    }
+}

@@ -1,0 +1,155 @@
+namespace hopper.network
+
+fn export_req(source:bool)->ExportRequest {
+    ExportRequest{resources:ResourcePolicy{target:.Horizon,build_date:"2026-12-31"},source:if source{.Some(SourceFitRequest{verified_source_license:"MIT",target_game:"26.3",max:1u64<<20})}else{.None}}
+}
+fn sample_packed()->PackedExport {PackedExport{bytes:[97u8,98u8,99u8],entries:1u64,source_files:0u64,resource_files:0u64}}
+test "portable export paths refuse traversal aliases and conflicting archive names" {
+    assert portable_export_path("sources/src/main/java/demo/Main.java")
+    assert portable_export_path("resources/assets/demo/sounds.json")
+    for path in ["", "../report.json", "a/../b", "a/./b", "a//b", "/absolute", "C:drive", "a\\b", "a/NUL.png", "COM1", "a/dir.", "a/name ", "a/\u{0}", "a/é", "a/b?", "a/b|"] {assert !portable_export_path(path)}
+    let w=ArchiveWriter.new()
+    w.add("a/Thing.txt","a")?
+    assert (try w.add("a/thing.txt","b")) is .Err
+    assert (try w.add("A","c")) is .Err
+    w.add("b","x")?
+    assert (try w.add("B/c","z")) is .Err
+    assert w.count==2u64
+    w.used=EXPORT_TOTAL_CAP
+    assert (try w.add("anything.txt","x")) is .Err
+}
+test "private atomic export never overwrites destination or follows a link" {
+    provide {std.sys.Host} {
+        let d=std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move d)
+        let dst=publish_export(d.path(),"sample.zip",sample_packed())?
+        assert std.sys.Fs.read(dst)?==[97u8,98u8,99u8]
+        assert (std.sys.Fs.stat(dst)?.mode&63u16)==0u16
+        assert std.sys.Fs.list(d.path())?.len()==1u64
+        assert (try publish_export(d.path(),"sample.zip",sample_packed())) is .Err
+        let outside=d.join("outside")?
+        std.sys.Fs.write(outside,[1u8])?
+        let linked=d.join("linked.zip")?
+        std.sys.Fs.symlink(outside,linked)?
+        assert (try publish_export(d.path(),"linked.zip",sample_packed())) is .Err
+        assert std.sys.Fs.read(outside)?==[1u8]
+        let partial=d.join("staged.zip.hopper-partial")?
+        std.sys.Fs.symlink(outside,partial)?
+        assert (try publish_export(d.path(),"staged.zip",sample_packed())) is .Err
+        assert std.sys.Fs.read(outside)?==[1u8]
+        let sub=d.join("directory")?
+        std.sys.Fs.create_dir_mode(sub,448u32)?
+        let dir_link=d.join("dir-link")?
+        std.sys.Fs.symlink(sub,dir_link)?
+        assert (try publish_export(dir_link,"output.zip",sample_packed())) is .Err
+        let shared=d.join("shared")?
+        std.sys.Fs.create_dir_mode(shared,493u32)?
+        assert (try publish_export(shared,"out.zip",sample_packed())) is .Err
+        assert (try publish_export(d.path(),"../escape.zip",sample_packed())) is .Err
+    }
+}
+test "native export single verified JAR report resources manifest source and notices" {
+    provide {std.sys.Host,SystemDigest} {
+        let d=std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move d)
+        let ar=zip.Archive.new()
+        ar.put("fabric.mod.json",r#"{"id":"demo","version":"1.0.0","license":"MIT"}"#,.Stored)?
+        ar.put("demo/Main.class",b"\xca\xfe\xba\xbe",.Stored)?
+        ar.put("demo/Other.class",b"\xca\xfe\xba\xbe",.Stored)?
+        ar.put("assets/demo/textures/a.png",b"texture",.Deflated)?
+        ar.put("assets/demo/sounds.json","{}",.Deflated)?
+        ar.put("data/demo/recipe/a.json","{}",.Deflated)?
+        ar.put("data/demo/tags/item/a.json","{}",.Deflated)?
+        ar.put("LICENSE","Permission is hereby granted, free of charge, to any person obtaining a copy",.Stored)?
+        ar.put("NOTICE","A synthetic notice",.Stored)?
+        let bytes=ar.to_bytes()
+        let digest=ByteDigest.sha512(bytes)?
+        let ready=cache_ready(bytes,digest,"MIT",false)
+        ready.project.source_url=.Some("https://github.com/a/b")
+        provide {SourceFitFixture(bytes,digest,"tag_full")} {
+            let r=export_remote(hopper.checker.Library.new([]),ready,export_req(true),d.path(),"out.zip")?
+            assert r.sha512_verified&&!r.port_verified&&r.source_files==2u64&&r.resource_files==3u64
+            assert r.staging_removed&&r.directory_synced
+            assert r.source_license_asserted==.Some("MIT")
+            let out=zip.Archive.from_bytes(std.sys.Fs.read(r.path)?)?
+            assert out.entries().len()==r.entries
+            assert out.bytes("resources/assets/demo/textures/a.png",zip.Options{})?==b"texture"
+            assert out.bytes("resources/assets/demo/sounds.json",zip.Options{})?==b"{}"
+            assert out.find("resources/data/demo/tags/item/a.json") is .None
+            assert out.find("resources/demo/Main.class") is .None
+            assert out.find("sources/src/main/java/demo/Main.java") is .Some
+            assert out.find("sources/src/test/java/demo/Test.java") is .None
+            assert out.find("licenses/jar/LICENSE") is .Some
+            assert out.find("licenses/jar/NOTICE") is .Some
+            assert out.find("licenses/source/LICENSE") is .Some
+            let manifest=std.text.from_utf8_lossy(out.bytes("original-jar.toml",zip.Options{})?)
+            assert manifest.contains(digest)&&manifest.contains("assets/demo")&&manifest.contains("data/demo/tags")
+            let report=std.text.from_utf8_lossy(out.bytes("report.json",zip.Options{})?)
+            assert report.contains("\"sha512_verified\":true")&&report.contains("\"port_verified\":false")
+            assert out.find("original-files.md") is .Some
+        }
+    }
+}
+test "license refusal and failed extraction never publish an analysis export" {
+    provide {std.sys.Host,SystemDigest} {
+        let d=std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move d)
+        let ar=zip.Archive.new()
+        ar.put("fabric.mod.json",r#"{"id":"demo","version":"1.0.0","license":"MIT"}"#,.Stored)?
+        ar.put("assets/demo/textures/a.png","12345",.Stored)?
+        let bytes=ar.to_bytes()
+        let digest=ByteDigest.sha512(bytes)?
+        let ready=cache_ready(bytes,digest,"MIT",false)
+        let request=export_req(false)
+        request.resources.max_file=4u64
+        provide {CachedJarFixture(bytes,digest)} {
+            let .Err(e)=try export_remote(hopper.checker.Library.new([]),ready,request,d.path(),"bad.zip") else {assert false;return}
+            assert e.kind is .TooLarge
+        }
+        let closed_request=export_req(true)
+        closed_request.source=.Some(SourceFitRequest{target_game:"26.3",verified_source_license:"All-Rights-Reserved",max:1u64<<20})
+        provide {NoNetwork} {
+            let .Err(e)=try export_remote(hopper.checker.Library.new([]),ready,closed_request,d.path(),"bad.zip") else {assert false;return}
+            assert e.kind is .License
+            ready.private_port=true
+            let .Err(private)=try export_remote(hopper.checker.Library.new([]),ready,export_req(false),d.path(),"bad.zip") else {assert false;return}
+            assert private.kind is .License
+        }
+        assert std.sys.Fs.list(d.path())?.len()==0u64
+    }
+}
+test "indexed source suffix matching scales by exact class paths" {
+    let names:Vec<str>=[]
+    for i in 0u64..10000u64{names.push("demo/p${i}/Main")}
+    let index=class_index(names)
+    for i in 0u64..10000u64 {
+        assert in_class_index(index,"src/main/java/demo/p${i}/Main.java")
+        assert !in_class_index(index,"src/main/java/notdemo/p${i}/Main.java")
+    }
+    assert index.len()==10000u64
+}
+
+@tag("loopback")
+test "atomic source and resource export with loopback HTTPS and offline original oracle" {
+    provide {std.sys.Host} {
+        let port=std.sys.Env.var("HOPPER_EXPORT_PORT")
+        let cert=std.sys.Env.var("HOPPER_EXPORT_CERT")
+        let dest=std.sys.Env.var("HOPPER_EXPORT_DIR")
+        if port is .None&&cert is .None&&dest is .None{return}
+        let .Some(port)=port else {assert false;return}
+        let .Some(cert)=cert else {assert false;return}
+        let .Some(dest)=dest else {assert false;return}
+        provide {WorkflowLoopback(port,cert),SystemDigest} {
+            let library=hopper.checker.Library.new([])
+            for name in ["data","code","only-inner","sunrise","old","left-only","big-data","bad-id","empty-dir"] {
+                let .Ready(ready)=resolve(name,.None,MAX_FILE,false)? else {assert false;return}
+                let req=export_req(name=="code")
+                if name=="sunrise"{req.resources.target=.Sunrise}
+                if name=="old"{req.resources.build_date="2026-11-23"}
+                let result=export_remote(library,ready,req,dest,"$name.zip")?
+                assert result.sha512_verified&&!result.port_verified
+            }
+            assert resolve("closed",.None,MAX_FILE,false)? is .Stopped
+        }
+    }
+}

@@ -1,0 +1,117 @@
+namespace hopper.network
+
+layer CachedJarFixture(data:Vec<u8>,digest:str):Transport {
+    fn send(request:Request)->Response fails {NetworkError} {
+        if request.purpose!=.ModrinthFile {fail net_error(.Transport,"Unexpected request")}
+        Response{status:200u16,body:data.clone(),sha512:.Some(digest.clone())}
+    }
+}
+layer NoNetwork:Transport {
+    fn send(request:Request)->Response fails {NetworkError} {
+        let _=request
+        fail net_error(.Transport,"Cache hit must not access network")
+    }
+}
+fn cache_ready(bytes:Vec<u8>,digest:str,license:str,private_port:bool)->ReadyRemote {
+    ReadyRemote {
+        project:hopper.modrinth.Project{slug:"demo",title:"Demo",icon_url:.None,license:license.clone(),source_url:.None},
+        version:hopper.modrinth.Version{id:"abc",number:"1.0",file_name:"demo.jar",file_url:"https://cdn.modrinth.com/file",size:bytes.len(),sha512:.Some(digest.clone()),games:["26.3"]},
+        private_port,max_jar:MAX_FILE,
+    }
+}
+
+test "cache requires exact SHA-512 filename and public license" {
+    assert cache_name(MOCK_HASH)==.Some("$MOCK_HASH.jar")
+    assert cache_name(MOCK_HASH.ascii_upper_str())==.Some("$MOCK_HASH.jar")
+    for bad in ["../file","abc","/etc/passwd","a"] {assert cache_name(bad) is .None}
+    let closed=cache_ready([97u8,98u8,99u8],MOCK_HASH,"All-Rights-Reserved",false)
+    provide {std.sys.Host,SystemDigest} {
+        let d=std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move d)
+        let p=CachePolicy{directory:d.path(),capacity:1024u64}
+        assert (try cache_get(p,closed)) is .Err
+        assert (try cache_put(p,closed,[97u8,98u8,99u8])) is .Err
+        let private_ready=cache_ready([97u8,98u8,99u8],MOCK_HASH,"LicenseRef-Custom",true)
+        assert cache_get(p,private_ready)? is .None
+        assert !cache_put(p,private_ready,[97u8,98u8,99u8])?
+        assert std.sys.Fs.list(d.path())?.len()==0u64
+    }
+}
+test "native cache verifies bytes on every hit and detects damage and links" {
+    provide {std.sys.Host,SystemDigest} {
+        let d=std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move d)
+        let p=CachePolicy{directory:d.path(),capacity:1024u64}
+        let bytes:Vec<u8>=[97u8,98u8,99u8]
+        let ready=cache_ready(bytes,MOCK_HASH,"MIT",false)
+        assert cache_directory(p)?==d.path()
+        assert cache_get(p,ready)? is .None
+        assert cache_put(p,ready,bytes)?
+        assert cache_get(p,ready)?==.Some(bytes.clone())
+        let path=cache_path(p,MOCK_HASH)?
+        std.sys.Fs.write(path,[97u8,98u8,100u8])?
+        assert cache_get(p,ready)? is .None
+        assert cache_put(p,ready,bytes)?
+        assert cache_get(p,ready)?==.Some(bytes.clone())
+        // Linked target outside the cache must not be read or overwritten.
+        let other=std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move other)
+        let target=other.join("target")?
+        std.sys.Fs.write(target,bytes)?
+        std.sys.Fs.remove(path)?
+        std.sys.Fs.symlink(target,path)?
+        assert cache_get(p,ready)? is .None
+        assert !cache_put(p,ready,bytes)?
+        assert std.sys.Fs.read(target)?==bytes
+    }
+}
+test "cache capacity refuses new files without deleting existing data" {
+    provide {std.sys.Host,SystemDigest} {
+        let d=std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move d)
+        let p=CachePolicy{directory:d.path(),capacity:3u64}
+        let bytes:Vec<u8>=[97u8,98u8,99u8]
+        let first=cache_ready(bytes,MOCK_HASH,"MIT",false)
+        assert cache_put(p,first,bytes)?
+        let other:Vec<u8>=[100u8,101u8,102u8]
+        let digest=ByteDigest.sha512(other)?
+        let second=cache_ready(other,digest,"MIT",false)
+        assert !cache_put(p,second,other)?
+        assert cache_get(p,first)?==.Some(bytes.clone())
+        assert std.sys.Fs.list(d.path())?.len()==1u64
+    }
+}
+test "checked cached workflow stores only after scan, then avoids CDN and rejects embedded conflicts" {
+    provide {std.sys.Host,SystemDigest} {
+        let d=std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move d)
+        let p=CachePolicy{directory:d.path(),capacity:1024u64*1024u64}
+        let a=zip.Archive.new()
+        a.put("fabric.mod.json",r#"{"id":"demo","version":"1","license":"MIT"}"#,.Stored)?
+        a.put("assets/demo/lang/en_us.json","{}",.Stored)?
+        let bytes=a.to_bytes()
+        let digest=ByteDigest.sha512(bytes)?
+        let ready=cache_ready(bytes,digest,"MIT",false)
+        let plan=RemotePlan.Ready(ready)
+        let library=hopper.checker.Library.new([])
+        provide {CachedJarFixture(bytes,digest)} {
+            let report=checked_cached(library,plan,p)?
+            assert report.cache=="stored" && report.evidence.sha512_verified
+        }
+        provide {NoNetwork} {
+            let report=checked_cached(library,plan,p)?
+            assert report.cache=="hit" && report.evidence.download_mode=="cache_full_verified"
+            assert report.checked.report.verdict=="fully_portable"
+        }
+        let bad=zip.Archive.new()
+        bad.put("fabric.mod.json",r#"{"id":"bad","version":"1","license":"All-Rights-Reserved"}"#,.Stored)?
+        let bad_bytes=bad.to_bytes()
+        let bad_digest=ByteDigest.sha512(bad_bytes)?
+        let bad_plan=RemotePlan.Ready(cache_ready(bad_bytes,bad_digest,"MIT",false))
+        provide {CachedJarFixture(bad_bytes,bad_digest)} {
+            let .Err(error)=try checked_cached(library,bad_plan,p) else {assert false;return}
+            assert error.kind is .License
+        }
+        assert std.sys.Fs.list(d.path())?.len()==1u64
+    }
+}

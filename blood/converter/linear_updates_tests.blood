@@ -1,0 +1,58 @@
+namespace converter
+
+test "linear integer compound update preserves partial listener and unsupported callback"{
+    let c=convert([JavaFile{path:"Demo.java",text:r#"
+package demo;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+public class Demo implements ClientModInitializer {
+    public void onInitializeClient() {
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            int count = 1;
+            count += 1;
+            unknownUnsupportedMethod();
+        });
+    }
+    private void unknownUnsupportedMethod() {}
+}
+"#}])
+    assert c.converted==2&&c.statements==3
+    let expected=["let mut count = 1;","count += 1;","// TODO (Java): unknownUnsupportedMethod();"]
+    assert tick_lines(c)==expected
+    assert (c.sunrise.get_cloned("client_tick_post")??[])==[] // Equal target bodies share the Horizon block.
+}
+
+test "linear integer compound updates retain exact signed arithmetic and standalone increment"{
+    let c=state_test("","int score=3;score-=2;score*=5;score++;score+=-2;")
+    assert c.converted==5&&c.statements==5
+    assert tick_lines(c)==["let mut score = 3;","score -= 2;","score *= 5;","score += 1;","score += -2;"]
+}
+
+test "linear integer compound updates preserve Java wrapping at both signed boundaries"{
+    let c=state_test("","int n=2147483647;n+=1;n-=1;n*=2;")
+    assert c.converted==4&&c.statements==4
+    assert tick_lines(c)==["let mut n = 2147483647;","n = (n as i32).wrapping_add(1);","n = (n as i32).wrapping_sub(1);","n = (n as i32).wrapping_mul(2);"]
+}
+
+test "linear integer compound proof refuses nested unknown or overflow-prone other writes"{
+    for code in [
+        "int n=1;n+=1;unknown(n);",
+        "int n=1;n+=1;n=unknown();",
+        "int n=1;n+=unknown();",
+        "int n=1;n*=n;",
+        "int n=1;n+=1;{n++;}",
+        "int n=1;n+=1;if(client.player!=null)n++;",
+        "int n=1;n|=2147483647;n+=1;",
+        "int n=1;n+=1L;"
+    ]{
+        let c=state_test("",code)
+        assert c.converted==0
+        for line in tick_lines(c){assert line.starts_with("// TODO (Java):")}
+    }
+}
+
+test "linear integer compound proof independent for multiple locals"{
+    let c=state_test("","int a=7;int b=2;a+=3;b*=4;a-=1;b+=-1;")
+    assert c.converted==6
+    assert tick_lines(c)==["let mut a = 7;","let mut b = 2;","a += 3;","b *= 4;","a -= 1;","b += -1;"]
+}

@@ -1,0 +1,137 @@
+{
+  "pass": true,
+  "explicit_two_step_regression": {
+    "pass": true,
+    "case": "actual explicit source candidate and stock build still work",
+    "candidate_retained": true,
+    "final_byte_identity": true
+  },
+  "actual_stock_cases": 3,
+  "actual_stock_passed": 3,
+  "real_refusals": [
+    {
+      "case": "unsupported-key-sunrise",
+      "pass": true,
+      "stderr": "hopper-blood: explicitly delegating via HOPPER_BLOOD_GENERATOR_BIN\nUnexpected import in whole-source certificate: net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper\nblood failure: generator.Invalid"
+    },
+    {
+      "case": "wrong-target-sunrise",
+      "pass": true,
+      "stderr": "hopper-blood: explicitly delegating via HOPPER_BLOOD_GENERATOR_BIN\nExport target, MIT project license or independent original digest mismatch\nblood failure: generator.Invalid"
+    },
+    {
+      "case": "wrong-source-sunrise",
+      "pass": true,
+      "stderr": "hopper-blood: explicitly delegating via HOPPER_BLOOD_GENERATOR_BIN\nSelected Java source differs from independently trusted source archive\nblood failure: generator.Invalid"
+    }
+  ],
+  "negative_guards": [
+    {
+      "case": "wrong trusted JAR digest",
+      "pass": true,
+      "stderr": "Original JAR does not match its trusted SHA-512"
+    },
+    {
+      "case": "wrong trusted source digest",
+      "pass": true,
+      "stderr": "Source archive does not match its trusted SHA-512"
+    },
+    {
+      "case": "wrong stock executable digest",
+      "pass": true,
+      "stderr": "Official stock tool does not match its independently trusted SHA-256"
+    },
+    {
+      "case": "actual source stage + stock failed-check",
+      "pass": true,
+      "steps": [
+        "version",
+        "source-check"
+      ],
+      "private_candidate_cleaned": true,
+      "stderr": "hopper-blood: explicitly delegating via HOPPER_BLOOD_GENERATOR_BIN\nOfficial stock tool source check did not finish successfully; no package was published"
+    },
+    {
+      "case": "actual source stage + stock failed-build",
+      "pass": true,
+      "steps": [
+        "version",
+        "source-check",
+        "build"
+      ],
+      "private_candidate_cleaned": true,
+      "stderr": "hopper-blood: explicitly delegating via HOPPER_BLOOD_GENERATOR_BIN\nOfficial stock tool source package build did not finish successfully; no package was published"
+    },
+    {
+      "case": "actual source stage + stock failed-fit",
+      "pass": true,
+      "steps": [
+        "version",
+        "source-check",
+        "build",
+        "final-fit"
+      ],
+      "private_candidate_cleaned": true,
+      "stderr": "hopper-blood: explicitly delegating via HOPPER_BLOOD_GENERATOR_BIN\nOfficial stock tool pinned package fit did not finish successfully; no package was published"
+    },
+    {
+      "case": "producer exits success without candidate; stock never invoked",
+      "pass": true,
+      "stderr": "hopper-blood: explicitly delegating via HOPPER_BLOOD_GENERATOR_BIN\nGenerator did not produce exactly one target-specific source package"
+    }
+  ],
+  "real_outputs": [
+    {
+      "case": "guard-sunrise",
+      "target": "sunrise",
+      "pass": true,
+      "sha256": "f3bf67649e6fad15aaa1ed75ad80d23cd5ac950a3f956d6656a6ea639baa77bb",
+      "bytes": 6498,
+      "byte_identical_to_independent_stock_package": true,
+      "only_final_artifact": true,
+      "intermediate_announcement_suppressed": true,
+      "no_overwrite": true,
+      "converted": 3,
+      "kept": 0,
+      "uses_schema": 3,
+      "uses_api_items": 27,
+      "embedded_binary_count": 0,
+      "stdout": "Stock-verified sunrise Rust-source package: <PROOF>/final.smod\nSource check, stock build and pinned SDK package fit succeeded. Stock-generated uses.json included; all original source/notice files retained byte-for-byte and no compiled binary embedded. The user's Rust launcher still compiles it; no gameplay test or registry signature was performed.\n"
+    },
+    {
+      "case": "key-sunrise",
+      "target": "sunrise",
+      "pass": true,
+      "sha256": "3f186dc0c5a2bacd62a223acde7df5500db9a381ec046fd9cd82588b59a184b4",
+      "bytes": 7531,
+      "byte_identical_to_independent_stock_package": true,
+      "only_final_artifact": true,
+      "intermediate_announcement_suppressed": true,
+      "no_overwrite": true,
+      "converted": 4,
+      "kept": 0,
+      "uses_schema": 3,
+      "uses_api_items": 45,
+      "embedded_binary_count": 0,
+      "stdout": "Stock-verified sunrise Rust-source package: <PROOF>/final.smod\nSource check, stock build and pinned SDK package fit succeeded. Stock-generated uses.json included; all original source/notice files retained byte-for-byte and no compiled binary embedded. The user's Rust launcher still compiles it; no gameplay test or registry signature was performed.\n"
+    },
+    {
+      "case": "key-multi-sunrise",
+      "target": "sunrise",
+      "pass": true,
+      "sha256": "d671a2e2cac15c93e11bd16e10a75cc390d738a72c80b23cd99fe518b345b003",
+      "bytes": 7563,
+      "byte_identical_to_independent_stock_package": true,
+      "only_final_artifact": true,
+      "intermediate_announcement_suppressed": true,
+      "no_overwrite": true,
+      "converted": 6,
+      "kept": 0,
+      "uses_schema": 3,
+      "uses_api_items": 45,
+      "embedded_binary_count": 0,
+      "stdout": "Stock-verified sunrise Rust-source package: <PROOF>/final.smod\nSource check, stock build and pinned SDK package fit succeeded. Stock-generated uses.json included; all original source/notice files retained byte-for-byte and no compiled binary embedded. The user's Rust launcher still compiles it; no gameplay test or registry signature was performed.\n"
+    }
+  ],
+  "boundary": "Only actual native generator and official stock tool produced positive packages. Mock tools deliberately fail; no mock success or fabricated uses table."
+}

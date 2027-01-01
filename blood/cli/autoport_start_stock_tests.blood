@@ -1,0 +1,26 @@
+namespace hopper.cli
+
+priv fn example_start_stock(p:AutoportPin)->str{
+    "// Automatically emitted from fully certified Java client-tick source via the local Blood converter.\nuse mod_api::{ClientHost, ClientTickPreEvent, Hooks, Text};\n\n#[derive(Default)]\nstruct AutoportMod;\n\n#[mod_api::${p.target}_mod]\nimpl Hooks for AutoportMod {\n    fn client_tick_pre(&self, host: &mut dyn ClientHost, _event: &mut ClientTickPreEvent) {\n        if host.local_player().is_none() {\n            return;\n        }\n        let _ = host.chat_line(Text::literal(\"start\"));\n    }\n}\n"
+}
+test "stock START grammar binds separate pre hook/event and rejects phase swaps" {
+    for target in ["horizon","sunrise"] {
+        let p=fixture_pin(target);let code=example_start_stock(p)
+        assert stock_body_certified(code,p,3u64,true)
+        assert !stock_body_certified(code,p,3u64)
+        let end=code.replace("client_tick_pre","client_tick_post").replace("ClientTickPreEvent","ClientTickPostEvent")
+        assert stock_body_certified(end,p,3u64)
+        assert !stock_body_certified(end,p,3u64,true)
+        assert !stock_body_certified(code.replace("ClientTickPreEvent","ClientTickPostEvent"),p,3u64,true)
+        assert !stock_body_certified(code.replace("client_tick_pre","client_tick_post"),p,3u64,true)
+        assert !stock_body_certified(code.replace("is_none()","is_some()"),p,3u64,true)
+        assert !stock_body_certified(code,p,4u64,true)
+        let c=fixture_cert(p)
+        c.certification="strict_fabric_start_guarded_literal_chat_v1"
+        c.source_files=["src/main/java/demo/Demo.java"]
+        c.converter_statements=3u64;c.converter_converted=3u64
+        assert certificate_matches(c,p,"jar","mod-url","source","repo-url")
+        c.source_files=["src/main/java/demo/Other.java"]
+        assert !certificate_matches(c,p,"jar","mod-url","source","repo-url")
+    }
+}

@@ -1,0 +1,22 @@
+namespace hopper.cli
+
+// Route inventory, not an HTTP listener. This CLI implements the build API response body.
+@derive(Copy, Eq)
+pub enum Route { Page, Redirect, Asset, ApiBuilds, NativePreview, OptIn, NotFound, MethodNotAllowed }
+
+pub fn route(method: str, path: str) -> Route {
+    let r: Route = match path {
+        "/" | "/docs" | "/auto-porter" | "/roadmap" | "/library" | "/survey" => .Page,
+        "/ports" => .Redirect,
+        "/site.css" | "/logo.png" | "/favicon.ico" | "/og.png" | "/.well-known/security.txt" | "/sitemap.xml" => .Asset,
+        "/api/builds" => .ApiBuilds,
+        "/health" | "/api/library" | "/api/survey" | "/api/survey/find" | "/api/library/entries" | "/api/library/full" => .NativePreview,
+        "/api/check" | "/api/check-native" | "/web/hopper_web.js" | "/web/hopper_web_bg.wasm" | "/web/check-worker.js" => .OptIn,
+        _ => if path.starts_with("/ports/") { .Redirect } else { .NotFound }
+    }
+    if r != .NotFound && method != "GET" && method != "HEAD" { .MethodNotAllowed } else { r }
+}
+
+pub fn route_list() -> str {
+    "Native response body: GET /api/builds (hopper api-builds). Local HTTP: hopper server-native UPSTREAM_PATH [PORT] [--cache ABSOLUTE_DIR] [--fixtures FILE | --live-modrinth] [--web-dir DIR | --blood-web-dir DIR | --blood-web-starter-dir DIR]\nPublic pages: / /docs /auto-porter /ports /roadmap /library /survey\nAssets: /site.css /logo.png /favicon.ico /og.png /.well-known/security.txt /sitemap.xml\nNative public API: /health /api/library /api/library/entries /api/library/full /api/survey /api/survey/find /api/builds\nOpt-in live API: /api/check and /api/check-native (default 501; offline fixture reports are labelled). Browser files: /web/hopper_web.js /web/hopper_web_bg.wasm /web/check-worker.js (404 unless explicit trusted browser artifacts). Native Blood browser checks and strict MIT resource-only and pinned hook Fabric starter generation (Flow defaults, key labels, API gaps) are experimental; unsupported starter generation requires Rust. Listener is localhost-only. Set HOPPER_RUST_SERVER_BIN and run hopper server for the original server.\n"
+}

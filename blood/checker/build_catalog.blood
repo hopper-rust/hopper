@@ -1,0 +1,155 @@
+namespace hopper.checker
+
+// Runtime view of the original catalog, without a second hard-coded hook list.
+@derive(std.Json)
+struct RawBuild {
+    commit: Option<str> = .None, horizon: Option<str> = .None, sunrise: Option<str> = .None,
+    date: str, game: str, mixins: str, lacks: Vec<str> = [], was: Map<str,str> = Map.new(),
+}
+@derive(std.Json)
+struct RawBuilds { build: Vec<RawBuild> }
+@derive(std.Json)
+pub struct CatalogBuild {
+    commit: str, target: str, date: str, game: str, mixins: str, lacks: Vec<str>,
+}
+pub struct BuildCatalog {
+    builds: Vec<CatalogBuild>, old_signatures: Vec<Map<str,str>>,
+    hooks: Vec<(str,str)>, client_names: Vec<str>, parts: Map<str,str>,
+}
+@derive(std.Json)
+pub struct BuildQuery {
+    op: str, target: str = "", name: str = "", symbol: str = "", signature: str = "",
+    games: Vec<str> = [], symbols: Vec<str> = [],
+}
+
+pub fn CatalogBuild.short(b: CatalogBuild) -> str { b.commit[0u64..std.num.min<u64>(7u64,b.commit.len())].clone() }
+pub fn CatalogBuild.label(b: CatalogBuild) -> str {
+    let date = std.text.split(b.date, "-")
+    if date.len() < 3u64 { return b.short() }
+    let month = std.num.parse_u64(date[1]) ?? 0u64
+    let day: Option<u32> = try std.num.parse_u32(date[2])
+    let names: [str;12] = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"]
+    if month == 0u64 || month > 12u64 { return b.short() }
+    if day is .Some(d) { return "${names[month-1u64]} $d (${b.short()})" }
+    b.short()
+}
+
+fn game_series(s: str) -> str {
+    let parts = std.text.split(s,".")
+    if parts.len() > 1u64 { return "${parts[0]}.${parts[1]}" }
+    s.clone()
+}
+pub fn CatalogBuild.fits(b: CatalogBuild, games: Vec<str>) -> bool {
+    if games.len() == 0u64 { return true }
+    let own = game_series(b.game)
+    for game in games { if game_series(game) == own { return true } }
+    false
+}
+pub fn CatalogBuild.has(b: CatalogBuild, name: str) -> bool { !b.lacks.contains(name) }
+pub fn BuildCatalog.new(target: Target, toml_text: str, hook_text: str, client_text: str) -> BuildCatalog fails { LibraryError } {
+    let data = try { std.json.decode<RawBuilds>(toml.encode_json(toml.parse(toml_text)?,false))? }
+        catch { _ => fail LibraryError { path: "builds.toml", message: "invalid build catalog" } }
+    if data.build.len() == 0u64 { fail LibraryError { path: "builds.toml", message: "empty build catalog" } }
+    let builds: Vec<CatalogBuild> = []
+    let was: Vec<Map<str,str>> = []
+    let key = if target is .Horizon { "horizon" } else { "sunrise" }
+    for row in data.build {
+        let hashes: Vec<str> = []
+        for opt in [row.commit.clone(), row.horizon.clone(), row.sunrise.clone()] {
+            if opt is .Some(value) { hashes.push(value.clone()) }
+        }
+        if hashes.len() != 1u64 { fail LibraryError { path: "builds.toml", message: "expected one build commit" } }
+        let hash = hashes[0]
+        // Only the release's ASCII commit files are valid inputs to the native selector.
+        if hash.len == 0u64 || !std.text.is_ascii(hash) { fail LibraryError { path: "builds.toml", message: "expected ASCII commit" } }
+        builds.push(CatalogBuild { commit: hash.clone(), target: key.clone(), date: row.date.clone(), game: row.game.clone(),
+            mixins: row.mixins.clone(), lacks: row.lacks.clone() })
+        was.push(row.was.clone())
+    }
+    let hooks: Vec<(str,str)> = []
+    let parts = Map.new<str,str>()
+    for line in hook_text.lines() {
+        if line.starts_with("#") { continue }
+        let items = std.text.split(line,"\t")
+        if items.len() < 2u64 { continue }
+        hooks.push((items[0].clone(),items[1].clone()))
+        if items.len() > 2u64 { parts.insert(items[0].clone(),items[2].clone()) }
+    }
+    let clients: Vec<str> = []
+    for line in client_text.lines() { clients.push(line.clone()) }
+    BuildCatalog { builds, old_signatures: was, hooks, client_names: clients, parts }
+}
+pub fn BuildCatalog.client_hook(c: BuildCatalog,name: str,sig: str) -> bool {
+    sig.contains("ClientHost") || c.client_names.contains(name)
+}
+pub fn BuildCatalog.newest(c: BuildCatalog) -> u64 { c.builds.len()-1u64 }
+pub fn BuildCatalog.newest_for(c: BuildCatalog, games: Vec<str>) -> u64 {
+    let i = c.builds.len()
+    while i > 0u64 { i -= 1u64; if c.builds[i].fits(games) { return i } }
+    c.newest()
+}
+pub fn BuildCatalog.find(c: BuildCatalog, input: str) -> Option<u64> {
+    let name = std.text.ascii_lower_str(input.trim())
+    if name == "" || name == "newest" { return .Some(c.newest()) }
+    if name.len < 7u64 { return .None }
+    for i in 0u64..c.builds.len() { if c.builds[i].commit.starts_with(name) { return .Some(i) } }
+    .None
+}
+pub fn BuildCatalog.oldest_with(c: BuildCatalog, symbols: Vec<str>) -> u64 {
+    for i in 0u64..c.builds.len() {
+        let found = true
+        for symbol in symbols { if !c.builds[i].has(symbol) { found = false; break } }
+        if found { return i }
+    }
+    c.newest()
+}
+pub fn BuildCatalog.query(c: BuildCatalog, q: BuildQuery) -> str fails { ScanError } {
+    match q.op {
+        "all" => std.json.encode(c.builds),
+        "newest" => std.json.encode(c.builds[c.newest()]),
+        "newest-for" => std.json.encode(c.builds[c.newest_for(q.games)]),
+        "oldest-with" => std.json.encode(c.builds[c.oldest_with(q.symbols)]),
+        "hooks" => {
+            let rows: Vec<Vec<str>> = []
+            for pair in c.hooks { rows.push([pair.0.clone(),pair.1.clone()]) }
+            std.json.encode(rows)
+        },
+        "parts" => std.json.encode(c.parts),
+        "client-hook" => std.json.encode(c.client_hook(q.symbol,q.signature)),
+        "words" => std.json.encode(target_words(parse_target(q.target) ?? .Horizon, q.name)),
+        "find" | "label" | "short" | "fits" | "has" | "was" => {
+            let .Some(i) = c.find(q.name) else { return "null" }
+            let row = c.builds[i]
+            match q.op {
+                "find" => std.json.encode(row),
+                "short" => std.json.encode(row.short()),
+                "label" => std.json.encode(row.label()),
+                "fits" => std.json.encode(row.fits(q.games)),
+                "has" => std.json.encode(row.has(q.symbol)),
+                _ => std.json.encode(c.old_signatures[i].lookup(q.symbol)),
+            }
+        },
+        _ => fail ScanError { message: "unknown build query: ${q.op}" },
+    }
+}
+fn load_catalog(root: str, target: Target) -> BuildCatalog needs {std.sys.Fs} fails {std.sys.IoError,std.Malformed,LibraryError} {
+    let base = if target is .Sunrise { std.path.join(root,"sunrise") } else { root.clone() }
+    BuildCatalog.new(target, std.sys.Fs.read_text(std.path.join(base,"builds.toml"))?,
+        std.sys.Fs.read_text(std.path.join(base,"hooks.txt"))?, std.sys.Fs.read_text(std.path.join(base,"client_hooks.txt"))?)?
+}
+pub fn run_build_queries(root: str, path: str) -> u8 needs { std.sys.Fs,std.sys.Stdio } fails { LibraryError,std.json.Bad,std.sys.IoError,std.Malformed,ScanError } {
+    let requests = std.json.decode<Vec<BuildQuery>>(std.sys.Fs.read_text(path)?)?
+    let h = load_catalog(root,.Horizon)?
+    let s = load_catalog(root,.Sunrise)?
+    let out = std.bytes.Bytes.new()
+    out.push_str("[")
+    for i in 0u64..requests.len() {
+        let q = requests[i]
+        let .Some(t) = parse_target(q.target) else { fail ScanError { message: "unknown game: ${q.target}" } }
+        if i > 0u64 { out.push_str(",") }
+        if t is .Sunrise { out.push_str(s.query(q)?) } else { out.push_str(h.query(q)?) }
+    }
+    out.push_str("]\n")
+    std.sys.Stdio.write_out(out.to_str() ?? "")?
+    0u8
+}

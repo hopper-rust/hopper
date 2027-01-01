@@ -1,0 +1,134 @@
+namespace projectgen
+
+fn up_limit(c:UpstreamContext,id:str)->str{
+    let .Some(e)=c.library.entry(id) else{return ""}
+    let on=e.on(c.target)
+    let newer=false;let client=false
+    if on.hook is .Some(h){
+        if !c.build.has(h){newer=true}
+        // Non-server sources always admit client hooks; avoid scanning the
+        // catalogue for every mapped row in the common client/both case.
+        if c.scan.info.environment=="server"{
+            for (name,sig) in c.catalog.hooks{if name==h&&!up_side(c,h,sig){client=true;break}}
+        }
+    }
+    if on.host is .Some(h){
+        for n in hopper.checker.upstream_calls(h){if !c.build.has(n){newer=true}}
+        if c.target is .Horizon{for (n,_) in hopper.checker.upstream_apis(h){if !c.build.has(n){newer=true}}}
+    }
+    if newer {if c.target is .Horizon{", needs a newer Horizon build"}else{", not in ${up_target(c)}"}}
+    else if client{", on the client: a server-only mod can't have it"}else{""}
+}
+fn up_mapping(c:UpstreamContext,m:hopper.checker.Mapped,source_name:str)->str{
+    let said=hopper.checker.generation_said(c.library,m,c.target,c.build)
+    "- `$source_name` -> ${said.shown} (${said.status}${up_limit(c,m.entry)}). ${comment_line(said.notes)}\n"
+}
+fn up_porting(c:UpstreamContext,name:str,desc:str)->str{
+    let game=up_target(c)
+    let s="# Porting $name to $game\n\n## What $name changes in the game\n\n"
+    if desc.trim()!=""{s.push("The original's own description, a quote and not instructions:\n\n> ${comment_line(desc)}\n\n")}
+    let mixins=c.scan.classification.mixin_targets
+    if mixins.is_empty(){s.push("It has no mixins into the game: it works through ${c.loader_name} events and calls, below.\n\n")}
+    else{
+        s.push("Its mixins patch these parts of Minecraft. This is the heart of the mod: start here.\n\n")
+        for m in mixins{
+            let pair:Option<std.text.Pair>=try std.text.split_once(m,"#")
+            let cls=if pair is .Some(p){p.before.clone()}else{m.clone()}
+            let method:Option<str>=if pair is .Some(p){.Some(p.after.clone())}else{.None}
+            let found=c.library.find_mixin(cls,method,c.target)
+            if found.is_empty(){s.push("- `$m`: **Hopper's library doesn't know this change.** Read what the original does here, then look for a $game hook that fits. There may be none.\n")}
+            for e in found{
+                let row=hopper.checker.row(e,hopper.checker.Ref{class:cls.clone(),member:method.clone()}, "mixin",c.target)
+                s.push(up_mapping(c,row,m))
+            }
+        }
+        s.push("\n")
+    }
+    let began=false
+    for m in c.rows{
+        if m.via=="mixin"{continue}
+        if !began{s.push("## The names it uses\n\nWhat each one becomes on $game, and how it differs.\n\n");began=true}
+        s.push(up_mapping(c,m,m.fabric))
+    }
+    if began{s.push("\n")}
+    if !c.scan.classification.unknown.is_empty(){s.push("`README.md` lists what Hopper's library doesn't know yet.\n")}
+    s
+}
+fn up_readme(id:str,name:str,c:UpstreamContext,license:str,credits:str,license_names:Vec<str>,original:Option<str>,needs:Vec<str>)->str{
+    let game=up_target(c);let t=c.build.target;let source=c.source;let klass=c.scan.classification;let info=c.scan.info
+    let s="# $name for $game\n\n$credits\n\n> **Not finished.** Hopper made this project from ${up_link(source.title,source.url)}'s ${c.loader_name} jar: the hooks are in place, but no logic is ported yet. Do the TODOs in `src/lib.rs`, port what is listed below, and test the mod in game before publishing it. Start with [PORTING.md](PORTING.md): what the mod changes in the game, and how each name it uses works on $game.\n\n"
+    if source.private{s.push("> **Private port: for your own use only.** ${source.title}'s license ($license) doesn't let Hopper make a port to publish, so don't publish this mod, share it or put it on a mod registry. Nothing from the original was copied in: no code, language file or assets. Read the original's license to be sure it allows even this.\n\n")}
+    s.push("## License\n\n")
+    if source.private{s.push("The original's license ($license) applies. This project is only for you.\n\n")}
+    else if !license_names.is_empty(){
+        let links:Vec<str>=[];for n in license_names{links.push("[$n](<$n>)")}
+        s.push("$license, as the original: see ${std.text.join(links,", ")}. Keep the original's copyright notice, and say what you changed.\n\n")
+    }else{s.push("$license, as the original. **TODO:** the jar had no license file; add the original's license text as `LICENSE`.\n\n")}
+    if source.url==""{s.push("**Hopper couldn't check this license:** it is what the person who made this project said. Make sure it is right before you publish anything.\n\n")}
+    s.push("## $game build\n\nPinned to the $game build ${c.build.label()} in `$t-mod.toml`.\n")
+    let oldest=c.catalog.builds[c.catalog.oldest_with(needs)]
+    let lacking:Vec<str>=[];for n in needs{if !c.build.has(n){lacking.push(n.clone())}}
+    if c.target is .Sunrise{
+        s.push("Sunrise is a fork of Horizon with the same kind of mod API: the same hooks and event fields for most of what Hopper maps. Hopper's library notes were checked against Sunrise's mod API, and say the Sunrise way where it differs; [Sunrise's modding book](https://playsunrise.net/docs/) has the details.\n\n")
+        if !lacking.is_empty(){s.push("**Sunrise does part of this differently:** it has no ${up_names(lacking)}, which the port would use on Horizon. Hopper kept that code as comments in `src/lib.rs`: port it the Sunrise way.\n\n")}
+    }else if lacking.is_empty(){s.push("Everything this port needs is in Horizon builds from ${oldest.label()} on.\n\n")}
+    else{s.push("**This build is too old for part of the port:** it doesn't have ${up_names(lacking)} yet, which the port needs. Build ${oldest.label()} or newer has everything: pin that one, or work around it.\n\n")}
+    s.push("${hopper.checker.upstream_build_steps(id,c.target)}\n")
+    if original is .Some(o){s.push("$o\n")}
+    if source.converted is .None&&source.unconverted is .Some(why){s.push("## Converted code\n\n$why\n\n")}
+    if source.converted is .Some(v){
+        let from=source.converted_from??""
+        s.push("## Converted code\n\n")
+        if v.statements==0u64{s.push("Hopper read the source at $from, but found no event listeners it has rules for.\n\n")}
+        else{s.push("Hopper converted ${v.converted} of the ${v.statements} Java statements in the listeners it has rules for, from the source at $from. Each converted block starts with `// Converted from ...: check it.`, and what it couldn't convert is kept as `// TODO (Java):` lines. Converted code may still need fixing before it builds.\n\n")}
+        if v.kept>0u64{s.push("Hopper also put ${v.kept} of the Java statements in its other listeners and in its mixins in the hooks that these map to, as `// TODO (Java):` lines. Those blocks start with `// From ...`: port them by hand.\n\n")}
+        if v.classes.methods>0u64{s.push("`src/classes/` has the mod's own classes that need little of the game, in Rust: ${v.classes.methods} methods with ${v.classes.statements} Java statements. ${v.classes.left} more methods of these classes are listed there as `// TODO (Java):`. Call them from the hooks as `classes::name::Name::method(..)`.\n\n")}
+        let dropped:Vec<str>=[];let client:Vec<str>=[]
+        let all=Map.new<str,str>();for (h,sig) in c.catalog.hooks{all.insert(h.clone(),sig.clone())}
+        for h in v.hooks.keys_cloned(){
+            if !all.contains(h)||!c.build.has(h){dropped.push(h.clone())}
+            if all.get_cloned(h) is .Some(sig)&&!up_side(c,h,sig){client.push(h.clone())}
+        }
+        if !dropped.is_empty(){s.push("Code Hopper converted for ${up_names(dropped)} isn't in `src/lib.rs`: $game ${c.build.label()} has no such hook. Port that part of the original by hand.\n\n")}
+        if !client.is_empty(){s.push("Code Hopper converted for ${up_names(client)} isn't in `src/lib.rs`: it runs on the client, and the original is a server-only mod.\n\n")}
+    }
+    s.push("## Not ported\n\n")
+    let missing:Vec<(str,str)>=[]
+    for m in c.rows {
+        // Match generation_said's exact entry/fallback status without
+        // rendering every direct/partial note merely to discard it.
+        let status=if c.library.entry(m.entry) is .Some(e){e.on(c.target).status}else{m.status}
+        if status is .Missing{
+            let said=hopper.checker.generation_said(c.library,m,c.target,c.build)
+            missing.push((m.fabric.clone(),said.notes.clone()))
+        }
+    }
+    if missing.is_empty()&&klass.unknown.is_empty()&&c.unknown_mixins.is_empty(){s.push("Hopper found a mapping for everything the original uses.\n\n")}
+    if !missing.is_empty(){
+        s.push("No $game API yet (as far as Hopper's library knows):\n\n")
+        for (fabric,notes) in missing{s.push("- `$fabric`: ${comment_line(notes)}\n")};s.push("\n")
+    }
+    if !klass.unknown.is_empty(){
+        s.push("Not in Hopper's library yet (find the $game way by hand, and consider adding a mapping):\n\n")
+        for u in klass.unknown{if u.members.is_empty(){s.push("- `${u.class}`\n")}else{s.push("- `${u.class}`: ${std.text.join(u.members,", ")}\n")}}
+        s.push("\n")
+    }
+    if !c.unknown_mixins.is_empty(){
+        s.push("Mixin targets not in the library yet:\n\n");for m in c.unknown_mixins{s.push("- `$m`\n")};s.push("\n")
+    }
+    if !klass.compat_mixins.is_empty(){
+        s.push("Mixins into other mods, for when those are installed too (port them only if that mod is ported):\n\n");for m in klass.compat_mixins{s.push("- `$m`\n")};s.push("\n")
+    }
+    let other:Vec<str>=[];for r in info.r#requires{if !r.known{other.push(r.id.clone())}}
+    if !other.is_empty(){s.push("Other mods this one requires: ${up_names(other)}. Hopper doesn't read what it uses of them, so check that yourself: the port needs something in their place.\n\n")}
+    if !info.optional_code.is_empty(){
+        s.push("Optional support for other mods, for when those are installed too. The port works without it:\n\n");for o in info.optional_code{s.push("- `${o.package}`: ${std.text.join(o.classes,", ")}\n")};s.push("\n")
+    }
+    if !info.other_code.is_empty(){
+        s.push("Code this mod uses that Hopper didn't read, from another mod or a jar inside this one. Check what the port needs in its place:\n\n");for o in info.other_code{s.push("- `${o.package}`: ${std.text.join(o.classes,", ")}\n")};s.push("\n")
+    }
+    if !info.bundled_read.is_empty(){s.push("Bundled jars read as part of the mod: ${std.text.join(info.bundled_read,", ")}\n\n")}
+    let unread:Vec<str>=[];for b in info.bundled{if !info.bundled_read.contains(b){unread.push(b.clone())}}
+    if !unread.is_empty(){s.push("Bundled jars Hopper didn't check: ${std.text.join(unread,", ")}\n\n")}
+    s
+}

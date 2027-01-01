@@ -1,0 +1,53 @@
+namespace hopper.checker
+
+test "immutable worker snapshot hashes actual mapping bytes and preserves library" {
+    provide {std.sys.Host} {
+        let d=std.test.TempDir.with_prefix("hopper-immutable-library")?
+        defer std.test.TempDir.close_quiet(move d)
+        let a=sample();let b=a.replace("net.minecraft.Example","net.minecraft.Other")
+        let ap=d.join("z.toml")?;let bp=d.join("a.toml")?
+        std.sys.write_text(ap,a)?;std.sys.write_text(bp,b)?
+        let a_sha=std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(a)))
+        let b_sha=std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(b)))
+        // Independent manifest ordering known for this two-file case.
+        let manifest="6:a.toml:$b_sha\n6:z.toml:$a_sha\n"
+        let expected=std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(manifest)))
+        let actual=Library.load_immutable_snapshot(d.path(),expected)?
+        let serial=Library.load(d.path())?
+        assert actual.entries==serial.entries&&actual.known_classes()==serial.known_classes()
+        assert (try Library.load_immutable_snapshot(d.path(),"0".repeat(64))) is .Err
+        std.sys.write_text(ap,"$a\n")?
+        assert (try Library.load_immutable_snapshot(d.path(),expected)) is .Err
+        // In-memory validated value is immutable even if caller breaks the
+        // explicit no-live-edits contract; a new generation must refuse.
+        assert actual.entries==serial.entries
+        std.sys.Fs.remove(ap)?;std.sys.Fs.symlink(bp,ap)?
+        assert (try Library.load_immutable_snapshot(d.path(),expected)) is .Err
+    }
+}
+
+// One-shot admission must never replace the old live-loader error or
+// accept a custom/altered source merely because a known digest was supplied.
+test "one-shot known packed probe is conservative and leaves dynamic fallback" {
+    provide {std.sys.Host} {
+        let d=std.test.TempDir.with_prefix("hopper-one-shot-map-probe")?
+        defer std.test.TempDir.close_quiet(move d)
+        let path=d.join("example.toml")?
+        std.sys.write_text(path,sample())?
+        let original=Library.load(d.path())?
+        assert WorkerMapping.try_known_packed(d.path(),packed_source_sha256()) is .None
+        assert WorkerMapping.try_known_packed(d.path(),"0".repeat(64u64)) is .None
+        assert WorkerMapping.try_known_packed("missing-library", "invalid") is .None
+        assert Library.load(d.path())?.entries==original.entries
+        std.sys.write_text(path,"not valid TOML = [")?
+        assert WorkerMapping.try_known_packed(d.path(),packed_source_sha256()) is .None
+        assert (try Library.load(d.path())) is .Err
+        std.sys.Fs.remove(path)?
+        let outside=std.test.TempDir.with_prefix("hopper-one-shot-link")?
+        defer std.test.TempDir.close_quiet(move outside)
+        let real=outside.join("example.toml")?
+        std.sys.write_text(real,sample())?
+        std.sys.Fs.symlink(real,path)?
+        assert WorkerMapping.try_known_packed(d.path(),packed_source_sha256()) is .None
+    }
+}

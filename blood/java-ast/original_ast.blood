@@ -1,0 +1,199 @@
+namespace java_ast
+
+// Original convert/java.rs::named is not the same filter as classes::children.
+pub fn java_named(file: AstFile,node:u64)->Vec<u64>{
+    let out:Vec<u64>=[]
+    for id in named_children(file,node){
+        let kind=file.nodes[id].kind
+        if kind!="line_comment"&&kind!="block_comment"{out.push(id)}
+    }
+    out
+}
+pub fn class_children(file:AstFile,node:u64)->Vec<u64>{
+    let out:Vec<u64>=[]
+    for id in named_children(file,node){if !file.nodes[id].extra{out.push(id)}}
+    out
+}
+pub fn class_part(file:AstFile,node:u64,field:str)->Result<u64,str>{
+    if node>=file.nodes.len(){return .Err("invalid node")}
+    match child_by_field(file,node,field){
+        .Some(n)=>.Ok(n),
+        .None=>.Err(file.nodes[node].kind.replace("_"," ")),
+    }
+}
+pub fn class_inner(file:AstFile,node:u64)->u64{
+    let n=node
+    while n<file.nodes.len()&&file.nodes[n].kind=="parenthesized_expression"{
+        let children=class_children(file,n)
+        if children.len()==0{break}
+        n=children[0]
+    }
+    n
+}
+
+// Arena IDs are preorder. A stack traversal preserves exactly the Rust cursor's
+// sequence even when the parser retains anonymous or error-recovery children.
+pub fn original_walk(file:AstFile,node:u64)->Vec<u64>{
+    let out:Vec<u64>=[]
+    if node>=file.nodes.len(){return out}
+    let stack:Vec<u64>=[node]
+    while stack.len()>0{
+        let n=stack.pop()??node
+        out.push(n)
+        let c=file.nodes[n].children
+        let i=c.len()
+        while i>0{i-=1;stack.push(c[i])}
+    }
+    out
+}
+pub fn class_all_nodes(file:AstFile,node:u64)->Vec<u64>{original_walk(file,node)}
+pub fn java_height(file:AstFile,node:u64,most:u64)->u64{
+    if node>=file.nodes.len(){return 0}
+    let found=1u64
+    let stack:Vec<(u64,u64)>=[(node,1u64)]
+    while stack.len()>0&&found<most{
+        let p=stack.pop()??(node,1u64)
+        if p.1>found{found=p.1}
+        if found==most{break}
+        for c in file.nodes[p.0].children{stack.push((c,p.1+1))}
+    }
+    found
+}
+pub fn java_is_code(file:AstFile,node:u64)->bool{
+    for n in original_walk(file,node){
+        let k=file.nodes[n].kind
+        if k=="assignment_expression"||k=="update_expression"||k=="lambda_expression"||k=="method_reference"||k=="class_body"{return true}
+    }
+    false
+}
+pub fn source_text(file:AstFile,node:u64)->str{
+    if node>=file.nodes.len(){return ""}
+    let n=file.nodes[node]
+    if n.start>n.end||n.end>file.text.len(){return ""}
+    if n.start<file.text.len(){let b=file.text.byte(n.start);if b>=128u8&&b<192u8{return ""}}
+    if n.end<file.text.len(){let b=file.text.byte(n.end);if b>=128u8&&b<192u8{return ""}}
+    file.text[n.start..n.end].clone()
+}
+pub fn own_is(file:AstFile,node:u64,word:str)->bool{
+    if node>=file.nodes.len()||file.nodes[node].children.len()==0{return false}
+    let m=file.nodes[node].children[0]
+    if file.nodes[m].kind!="modifiers"{return false}
+    for c in file.nodes[m].children{if file.nodes[c].kind==word{return true}}
+    false
+}
+// Rust str::trim recognizes Unicode White_Space, unlike the SDK ASCII
+// trim. Match the exact Rust predicate on UTF-8 sequences.
+priv fn rust_space_width(s:str,at:u64)->u64{
+    if at>=s.len(){return 0}
+    let b=s.byte(at)
+    if (b>=9u8&&b<=13u8)||b==32u8{return 1}
+    if b==194u8&&at+1<s.len(){let c=s.byte(at+1);if c==133u8||c==160u8{return 2}}
+    if at+2<s.len(){
+        let c=s.byte(at+1);let d=s.byte(at+2)
+        if b==225u8&&c==154u8&&d==128u8{return 3}
+        if b==226u8&&c==128u8&&((d>=128u8&&d<=138u8)||d==168u8||d==169u8||d==175u8){return 3}
+        if b==226u8&&c==129u8&&d==159u8{return 3}
+        if b==227u8&&c==128u8&&d==128u8{return 3}
+    }
+    0
+}
+pub fn rust_trim(s:str)->str{
+    let a=0u64
+    let z=s.len()
+    while a<z{
+        let n=rust_space_width(s,a)
+        if n==0{break}
+        a+=n
+    }
+    while z>a{
+        let at=z-1
+        while at>a&&s.byte(at)>=128u8&&s.byte(at)<192u8{at-=1}
+        let n=rust_space_width(s,at)
+        if n==0||at+n!=z{break}
+        z=at
+    }
+    s[a..z].clone()
+}
+pub fn own_simple(ty:str)->str{
+    let without=rust_trim(ty.split("<")[0])
+    let pieces=without.split(".")
+    pieces[pieces.len()-1].clone()
+}
+pub fn code_size(lines:[str])->u64{
+    let total=0u64
+    for line in lines{total+=line.len()+1}
+    total
+}
+pub const ORIGINAL_MAX_CODE:u64=4194304
+pub const JAVA_MAX_HEIGHT:u64=64
+pub const CLASS_MAX_HEIGHT:u64=150
+pub const ORIGINAL_LEFT_OUT:str="// TODO: code left out here, since this mod's converted code is too long. Port it by hand."
+@derive(std.Json,Eq)
+pub struct OriginalCodeRoom {pub left:u64}
+pub fn original_code_room()->OriginalCodeRoom{OriginalCodeRoom{left:ORIGINAL_MAX_CODE}}
+pub fn room_blocked(room:OriginalCodeRoom)->bool{room.left==0}
+pub fn room_charge(room:OriginalCodeRoom,lines:[str])->OriginalCodeRoom{
+    let size=code_size(lines)
+    OriginalCodeRoom{left:if size>=room.left{0}else{room.left-size}}
+}
+
+priv fn upper(b:u8)->bool{b>=65u8&&b<=90u8}
+priv fn lower(b:u8)->bool{b>=97u8&&b<=122u8}
+priv fn upper_byte(b:u8)->u8{if lower(b){b-32u8}else{b}}
+priv fn lower_byte(b:u8)->u8{if upper(b){b+32u8}else{b}}
+priv fn bytes_str(bytes:Vec<u8>)->str{std.text.from_utf8_slice(bytes)??""}
+pub fn java_snake(name:str)->str{
+    let out:Vec<u8>=[]
+    for i in 0..name.len(){
+        let b=name.byte(i)
+        if upper(b)&&i>0{out.push(95u8)}
+        out.push(lower_byte(b))
+    }
+    bytes_str(out)
+}
+pub fn java_variable(name:str)->str{
+    let s=java_snake(name).replace("$","_")
+    let taken=["as","async","await","become","box","crate","dyn","extern","fn","gen","impl","in","let","loop","macro","match","mod","move","mut","override","priv","pub","ref","self","struct","trait","type","typeof","unsafe","unsized","use","virtual","where","yield","host","event","invocation"]
+    for word in taken{if s==word{return "${s}_"}}
+    s
+}
+pub fn class_pascal(name:str)->str{
+    let shouted=true
+    for b in 0..name.len(){if lower(name.byte(b)){shouted=false;break}}
+    let bytes:Vec<u8>=[]
+    for word in name.split("_"){
+        for i in 0..word.len(){
+            let b=word.byte(i)
+            // If the first codepoint is non-ASCII all its bytes are unchanged.
+            bytes.push(if i==0{upper_byte(b)}else if shouted{lower_byte(b)}else{b})
+        }
+    }
+    bytes_str(bytes)
+}
+pub fn class_snake(name:str)->str{
+    let s=name.replace("$","_")
+    let bytes:Vec<u8>=[]
+    for i in 0..s.len(){
+        let b=s.byte(i)
+        let starts=upper(b)&&i>0&&(!upper(s.byte(i-1))||(i+1<s.len()&&lower(s.byte(i+1))))
+        if (starts||b==95u8)&&(bytes.len()==0||bytes[bytes.len()-1]!=95u8){bytes.push(95u8)}
+        if b!=95u8{bytes.push(lower_byte(b))}
+    }
+    bytes_str(bytes)
+}
+pub fn class_variable(name:str)->str{java_variable(class_snake(name))}
+pub fn class_shout(name:str)->str{
+    for i in 0..name.len(){if lower(name.byte(i)){return class_snake(name).ascii_upper_str()}}
+    name.replace("__","_")
+}
+
+// Rust's resolve_type uses char::is_whitespace throughout the generic erasure.
+pub fn rust_without_space(s:str)->str{
+    let bytes:Vec<u8>=[]
+    let i=0u64
+    while i<s.len(){
+        let n=rust_space_width(s,i)
+        if n>0{i+=n}else{bytes.push(s.byte(i));i+=1}
+    }
+    bytes_str(bytes)
+}

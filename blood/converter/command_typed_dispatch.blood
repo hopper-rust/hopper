@@ -1,0 +1,152 @@
+namespace converter
+
+// The pinned SDKs have an actual Brigadier-compatible usage vocabulary:
+// string (quoted/decoded), integer(min,max), long(min,max), and terminal text.
+// Horizon's ClientSession exposes the resolved invocation of a registered
+// client command; Sunrise's executor is already given that invocation.
+// Use these only for fully proved roots; the original raw fallback is kept
+// separately for existing legacy shapes.
+priv fn cmd_typed_name(part:CmdPart)->str{if part.kind==""{part.name.clone()}else{snake(part.name)}}
+priv fn cmd_typed_kind(part:CmdPart)->str{
+    if part.kind=="quoted"{return "string"}
+    let kind=if part.java_type=="long"{"long"}else{part.kind.clone()}
+    if part.kind=="integer"&&(part.lo is .Some||part.hi is .Some){return "$kind(${part.lo??""},${part.hi??""})"}
+    kind
+}
+priv fn cmd_typed_usage(parts:Vec<CmdPart>)->str{
+    let words:Vec<str>=[]
+    for p in parts{words.push(if p.kind==""{p.name.clone()}else{"<${cmd_typed_name(p)}:${cmd_typed_kind(p)}>"})}
+    std.text.join(words," ")
+}
+priv fn cmd_typed_signature(parts:Vec<CmdPart>)->(Vec<str>,Vec<str>){
+    let literals:Vec<str>=[];let names:Vec<str>=[]
+    for p in parts{
+        if p.kind==""{literals.push(p.name.clone())}
+        else{names.push(cmd_typed_name(p))}
+    }
+    (literals,names)
+}
+priv fn cmd_typed_condition(parts:Vec<CmdPart>,invocation:str)->str{
+    let (literal_names,argument_names)=cmd_typed_signature(parts)
+    let literals:Vec<str>=[]
+    for name in literal_names{literals.push("\"$name\"")}
+    let args:Vec<str>=[]
+    for name in argument_names{args.push("\"$name\"")}
+    let a="$invocation.literals.iter().map(String::as_str).eq([${std.text.join(literals,", ")}])"
+    let b=if args.len()==0{"$invocation.arguments.is_empty()"}else{"$invocation.arguments.iter().map(|a| a.name.as_str()).eq([${std.text.join(args,", ")}])"}
+    "$a && $b"
+}
+priv fn cmd_typed_ready(ts:Vec<Token>,u:Usage)->bool{
+    if u.parts.len()==0||u.requires_player is .Some||!helper_body_types(ts,u.exec)||actions(ts,u) is .None{return false}
+    // The typed path is stricter than the historical raw branch. Require
+    // genuine types/builders, representable node names and a full action.
+    for p in u.parts{
+        if !p.trusted||p.kind=="number"||!valid_word(cmd_typed_name(p)){return false}
+    }
+    true
+}
+priv fn cmd_typed_compatible(a:Usage,b:Usage)->bool{
+    // Matching literal/argument lists cannot distinguish interleaved paths
+    // with the same names. Duplicate handlers and normalized conflicts are
+    // not silently merged. Preserve every original node's argument parser.
+    if cmd_typed_signature(a.parts)==cmd_typed_signature(b.parts){return false}
+    for i in 0u64..std.num.min(a.parts.len(),b.parts.len()){
+        let x=a.parts[i];let y=b.parts[i]
+        if cmd_typed_name(x)==cmd_typed_name(y){
+            if x.name!=y.name||x.kind!=y.kind||x.java_type!=y.java_type||x.lo!=y.lo||x.hi!=y.hi{return false}
+            continue
+        }
+        // Exact literal precedence is part of both SDK dispatchers. Two
+        // divergent argument nodes may overlap (and SDK report-map order
+        // need not equal Brigadier's LinkedHashMap). Admit only disjoint
+        // boolean versus numeric integer/long domains.
+        if x.kind==""||y.kind==""{return true}
+        return x.kind=="boolean"&&y.kind=="integer"||x.kind=="integer"&&y.kind=="boolean"
+    }
+    a.parts.len()!=b.parts.len()
+}
+priv fn cmd_typed_advanced(a:Usage)->bool{
+    for p in a.parts{
+        if p.kind=="quoted"||p.java_type=="long"{return true}
+    }
+    if a.parts[a.parts.len()-1u64].kind=="text"{
+        for i in 0u64..a.parts.len()-1u64{if a.parts[i].kind!=""{return true}}
+    }
+    false
+}
+priv fn command_typed_routes(ts:Vec<Token>,found:Vec<Usage>)->Vec<bool>{
+    let typed:Vec<bool>=[];let roots:Vec<str>=[]
+    for _ in found{typed.push(false)}
+    for u in found{
+        let root=u.parts[0].name
+        if roots.contains(root){continue}
+        roots.push(root.clone())
+        let group:Vec<u64>=[]
+        for j in 0u64..found.len(){if found[j].parts[0].name==root{group.push(j)}}
+        let advanced=false;let safe=true
+        for j in group{
+            let v=found[j]
+            if !cmd_typed_ready(ts,v){safe=false;break}
+            advanced=advanced||cmd_typed_advanced(v)
+            if actions(ts,v) is .Some(action){advanced=advanced||action.typed_route}
+            // Literal bounds are implemented in actual registration, not
+            // only a runtime comparison. Preserve existing legacy source
+            // shape for overlapping terminal branches unless advanced.
+            if group.len()==1{for p in v.parts{if p.kind=="integer"&&(p.lo is .Some||p.hi is .Some){advanced=true}}}
+        }
+        if !safe{continue}
+        for i in 0u64..group.len(){for j in i+1u64..group.len(){
+            let x=found[group[i]];let y=found[group[j]]
+            if !cmd_typed_compatible(x,y){safe=false}
+            if overlaps(x.parts,y.parts)&&!ordered_terminal_siblings(x,y,true,true){advanced=true}
+        }}
+        if safe&&advanced{for j in group{typed[j]=true}}
+    }
+    typed
+}
+priv fn cmd_typed_variant(p:CmdPart)->str{
+    match p.java_type{"int"=>"Integer","long"=>"Long","boolean"=>"Boolean",_=>"String"}
+}
+priv fn cmd_typed_binding(p:CmdPart,name:str)->str{
+    if p.java_type=="String"{"$name.as_str()"}else{"*$name"}
+}
+priv fn command_typed_code(ts:Vec<Token>,u:Usage)->Option<CmdCode>{
+    let action=actions(ts,u)?
+    let usage=cmd_typed_usage(u.parts)
+    let out=CmdCode{}
+    out.seen=1u64+action.seen+u.requires_true;out.done=out.seen
+    for p in u.parts{if p.lo is .Some||p.hi is .Some{out.seen+=1;out.done+=1}}
+    out.register.push("event.commands.push(Command::new(\"$usage\"));")
+    let inv="__hopper_command_invocation"
+    let condition=cmd_typed_condition(u.parts,inv)
+    out.run.push("// /$usage")
+    out.run.push("if $condition {")
+    let depth:u64=1
+    for p in u.parts{
+        if p.kind==""{continue}
+        let variant=cmd_typed_variant(p);let name=command_variable(p.name);let key=cmd_typed_name(p)
+        let binding=if action.used.contains(p.name){name.clone()}else{"_"}
+        // Match even unused parsed parameters. A foreign/malformed invocation
+        // with the same path cannot execute a mismatched action.
+        out.run.push("${"    ".repeat(depth)}if let Some(mod_api::CommandArgumentValue::$variant($binding)) = $inv.argument(\"$key\") {")
+        depth+=1
+        if binding!="_"{out.run.push("${"    ".repeat(depth)}let $name = ${cmd_typed_binding(p,name)};")}
+    }
+    for line in action.lines{out.run.push("${"    ".repeat(depth)}$line")}
+    while depth>0{depth-=1;out.run.push("${"    ".repeat(depth)}}")}
+    let real=for line in action.lines{if line.contains("host."){break true}}else{false}
+    let host=if real{"host"}else{"_host"}
+    out.sunrise.push("event.commands.push(Command::new(\"$usage\").executes_client(|$host, invocation| {")
+    let sc=cmd_typed_condition(u.parts,"invocation")
+    out.sunrise.push("    if !($sc) { return None; }")
+    for p in u.parts{
+        if p.kind==""{continue}
+        let variant=cmd_typed_variant(p);let name=command_variable(p.name);let key=cmd_typed_name(p)
+        let binding=if action.used.contains(p.name){name.clone()}else{"_"}
+        out.sunrise.push("    let Some(CommandArgumentValue::$variant($binding)) = invocation.argument(\"$key\") else { return None };")
+        if binding!="_"{out.sunrise.push("    let $name = ${cmd_typed_binding(p,name)};")}
+    }
+    for line in action.lines{out.sunrise.push(if line=="return Flow::Cancel;"{"    Some(1)"}else{"    $line"})}
+    out.sunrise.push("}));")
+    .Some(out)
+}

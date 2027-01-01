@@ -1,0 +1,3492 @@
+{
+  "kind": "developer-only draft translator; no production declaration promoted",
+  "base": "4162e3bbe7a9c3a363dcdd8d9c8b26c302af5de3",
+  "tools": {
+    "blood": "0.0.29",
+    "rustc": "1.101.0 (4fe83d837 2026-12-22)",
+    "clang": "Debian clang 19.1.7",
+    "platform": "Linux x86_64"
+  },
+  "actual": {
+    "functions": 33,
+    "cases": 1182,
+    "rust_native_equal": true,
+    "new_cases": 507,
+    "expanded_cross_engine_assertions": 921,
+    "generated_blood_files_verified_unchanged_from_assistant": 33,
+    "checks_exit_zero": [
+      [
+        "--json",
+        "--frozen",
+        "check"
+      ],
+      [
+        "--json",
+        "--frozen",
+        "test",
+        "--engine",
+        "vm"
+      ],
+      [
+        "--json",
+        "--frozen",
+        "test",
+        "--engine",
+        "native"
+      ]
+    ],
+    "vm_stdout": "ok listed=0 picked=10 executed=10 passed=10 failed=0 skipped=0 refused=0",
+    "native_stdout": "ok listed=0 picked=10 executed=10 passed=10 failed=0 skipped=0 refused=0",
+    "release_oracle_built": true,
+    "rust_and_blood_result_sha256": "bd3d422ae152ff66e908b0f90e208fd1647a54476b57a95e34b6ef0b5042081a",
+    "source_and_vectors": [
+      {
+        "function": "core/src/convert/state.rs::imports_static",
+        "original_file_sha256": "7840444e40e88659fd38194f24d32756721cdc6309e3f8a7c5cb7893c5b9decc",
+        "rust_source": "/// Whether a file has `import static a.Class.name;` or `import static a.Class.*;`.\nfn imports_static(src: &str, class: &str, name: &str) -> bool {\n    src.split(';').any(|statement| {\n        let Some(last) = statement.lines().map(str::trim).rfind(|l| !l.is_empty()) else { return false };\n        let Some(path) = last.strip_prefix(\"import static \") else { return false };\n        path.trim()\n            .rsplit_once('.')\n            .is_some_and(|(of, member)| (member == name || member == \"*\") && of.rsplit('.').next() == Some(class))\n    })\n}",
+        "generated_blood": "namespace proof.f29\n\n// DRAFT only: imports_static. Review ownership, effects and differential tests.\npub fn imports_static(src: str, class: str, name: str) -> bool {\n    (for hopper_text_it_0 in std.text.split(src,\";\") { if ((match ({ let hopper_text_it_1:Option<str>=.None; for hopper_text_it_2 in std.text.split(hopper_text_it_0,\"\\n\") { let hopper_text_it_3=({ let hopper_trim_src_0=hopper_text_it_2; let hopper_trim_lo_0=0u64; let hopper_trim_hi_0=0u64; let hopper_trim_seen_0=false; for (hopper_trim_index_0,hopper_trim_scalar_0) in hopper_trim_src_0.char_indices() { if !((hopper_trim_scalar_0 >= 9u32 && hopper_trim_scalar_0 <= 13u32) || hopper_trim_scalar_0 == 32u32 || hopper_trim_scalar_0 == 133u32 || hopper_trim_scalar_0 == 160u32 || hopper_trim_scalar_0 == 5760u32 || (hopper_trim_scalar_0 >= 8192u32 && hopper_trim_scalar_0 <= 8202u32) || hopper_trim_scalar_0 == 8232u32 || hopper_trim_scalar_0 == 8233u32 || hopper_trim_scalar_0 == 8239u32 || hopper_trim_scalar_0 == 8287u32 || hopper_trim_scalar_0 == 12288u32) { if !hopper_trim_seen_0 { hopper_trim_lo_0=hopper_trim_index_0; hopper_trim_seen_0=true }; hopper_trim_hi_0=hopper_trim_index_0+(if hopper_trim_scalar_0<128u32 {1u64} else if hopper_trim_scalar_0<2048u32 {2u64} else if hopper_trim_scalar_0<65536u32 {3u64} else {4u64}) } }; if !hopper_trim_seen_0 { \"\" } else { hopper_trim_src_0[hopper_trim_lo_0..hopper_trim_hi_0].clone() } }); if !hopper_text_it_3.is_empty() { hopper_text_it_1=.Some(hopper_text_it_3) } }; hopper_text_it_1 }) { .Some(hopper_text_it_4) => (match (match try (hopper_text_it_4).strip_prefix(\"import static \") { .Ok {value} => Option.Some<str>(value), .Err {..} => Option.None<str> }) { .Some(hopper_text_it_5) => (match try std.text.rsplit_once(({ let hopper_trim_src_0=hopper_text_it_5; let hopper_trim_lo_0=0u64; let hopper_trim_hi_0=0u64; let hopper_trim_seen_0=false; for (hopper_trim_index_0,hopper_trim_scalar_0) in hopper_trim_src_0.char_indices() { if !((hopper_trim_scalar_0 >= 9u32 && hopper_trim_scalar_0 <= 13u32) || hopper_trim_scalar_0 == 32u32 || hopper_trim_scalar_0 == 133u32 || hopper_trim_scalar_0 == 160u32 || hopper_trim_scalar_0 == 5760u32 || (hopper_trim_scalar_0 >= 8192u32 && hopper_trim_scalar_0 <= 8202u32) || hopper_trim_scalar_0 == 8232u32 || hopper_trim_scalar_0 == 8233u32 || hopper_trim_scalar_0 == 8239u32 || hopper_trim_scalar_0 == 8287u32 || hopper_trim_scalar_0 == 12288u32) { if !hopper_trim_seen_0 { hopper_trim_lo_0=hopper_trim_index_0; hopper_trim_seen_0=true }; hopper_trim_hi_0=hopper_trim_index_0+(if hopper_trim_scalar_0<128u32 {1u64} else if hopper_trim_scalar_0<2048u32 {2u64} else if hopper_trim_scalar_0<65536u32 {3u64} else {4u64}) } }; if !hopper_trim_seen_0 { \"\" } else { hopper_trim_src_0[hopper_trim_lo_0..hopper_trim_hi_0].clone() } }),\".\") { .Ok {value:hopper_text_it_6} => (((hopper_text_it_6.after == name) || (hopper_text_it_6.after == \"*\")) && ({ let hopper_text_it_8=hopper_text_it_6.before; let hopper_text_it_7=match try std.text.rsplit_once(hopper_text_it_8,\".\") { .Ok {value} => value.after, .Err {..} => hopper_text_it_8.clone() }; hopper_text_it_7 == class })), .Err {..} => false }), .None => false }), .None => false })) { break true } } else { false })\n}\n",
+        "count": 154,
+        "vectors": [
+          {
+            "args": [
+              "",
+              "C",
+              "x"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "",
+              "B",
+              "z"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "",
+              "C",
+              "\u03bb"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "",
+              "C",
+              "other"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "",
+              "",
+              "x"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "",
+              "C",
+              ""
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "",
+              "C",
+              "*"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.x;",
+              "C",
+              "x"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "import static a.C.x;",
+              "B",
+              "z"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.x;",
+              "C",
+              "\u03bb"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.x;",
+              "C",
+              "other"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.x;",
+              "",
+              "x"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.x;",
+              "C",
+              ""
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.x;",
+              "C",
+              "*"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static C.*;",
+              "C",
+              "x"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "import static C.*;",
+              "B",
+              "z"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static C.*;",
+              "C",
+              "\u03bb"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "import static C.*;",
+              "C",
+              "other"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "import static C.*;",
+              "",
+              "x"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static C.*;",
+              "C",
+              ""
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "import static C.*;",
+              "C",
+              "*"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "package p;\n  import static a.b.C.x ;",
+              "C",
+              "x"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "package p;\n  import static a.b.C.x ;",
+              "B",
+              "z"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "package p;\n  import static a.b.C.x ;",
+              "C",
+              "\u03bb"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "package p;\n  import static a.b.C.x ;",
+              "C",
+              "other"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "package p;\n  import static a.b.C.x ;",
+              "",
+              "x"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "package p;\n  import static a.b.C.x ;",
+              "C",
+              ""
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "package p;\n  import static a.b.C.x ;",
+              "C",
+              "*"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static b.B.z;import static a.C.x;",
+              "C",
+              "x"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "import static b.B.z;import static a.C.x;",
+              "B",
+              "z"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "import static b.B.z;import static a.C.x;",
+              "C",
+              "\u03bb"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static b.B.z;import static a.C.x;",
+              "C",
+              "other"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static b.B.z;import static a.C.x;",
+              "",
+              "x"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static b.B.z;import static a.C.x;",
+              "C",
+              ""
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static b.B.z;import static a.C.x;",
+              "C",
+              "*"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.x; // trailing comment",
+              "C",
+              "x"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "import static a.C.x; // trailing comment",
+              "B",
+              "z"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.x; // trailing comment",
+              "C",
+              "\u03bb"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.x; // trailing comment",
+              "C",
+              "other"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.x; // trailing comment",
+              "",
+              "x"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.x; // trailing comment",
+              "C",
+              ""
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.x; // trailing comment",
+              "C",
+              "*"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "junk\r\n\r\n import static a.C.x\r\n",
+              "C",
+              "x"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "junk\r\n\r\n import static a.C.x\r\n",
+              "B",
+              "z"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "junk\r\n\r\n import static a.C.x\r\n",
+              "C",
+              "\u03bb"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "junk\r\n\r\n import static a.C.x\r\n",
+              "C",
+              "other"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "junk\r\n\r\n import static a.C.x\r\n",
+              "",
+              "x"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "junk\r\n\r\n import static a.C.x\r\n",
+              "C",
+              ""
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "junk\r\n\r\n import static a.C.x\r\n",
+              "C",
+              "*"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.\u03bb",
+              "C",
+              "x"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.\u03bb",
+              "B",
+              "z"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.\u03bb",
+              "C",
+              "\u03bb"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "import static a.C.\u03bb",
+              "C",
+              "other"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.\u03bb",
+              "",
+              "x"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.\u03bb",
+              "C",
+              ""
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.\u03bb",
+              "C",
+              "*"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static .x",
+              "C",
+              "x"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static .x",
+              "B",
+              "z"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static .x",
+              "C",
+              "\u03bb"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static .x",
+              "C",
+              "other"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static .x",
+              "",
+              "x"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "import static .x",
+              "C",
+              ""
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static .x",
+              "C",
+              "*"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static  foo .x",
+              "C",
+              "x"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static  foo .x",
+              "B",
+              "z"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static  foo .x",
+              "C",
+              "\u03bb"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static  foo .x",
+              "C",
+              "other"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static  foo .x",
+              "",
+              "x"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static  foo .x",
+              "C",
+              ""
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static  foo .x",
+              "C",
+              "*"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static\ta.C.x",
+              "C",
+              "x"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static\ta.C.x",
+              "B",
+              "z"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static\ta.C.x",
+              "C",
+              "\u03bb"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static\ta.C.x",
+              "C",
+              "other"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static\ta.C.x",
+              "",
+              "x"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static\ta.C.x",
+              "C",
+              ""
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static\ta.C.x",
+              "C",
+              "*"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.*; import static b.B.z",
+              "C",
+              "x"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "import static a.C.*; import static b.B.z",
+              "B",
+              "z"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "import static a.C.*; import static b.B.z",
+              "C",
+              "\u03bb"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "import static a.C.*; import static b.B.z",
+              "C",
+              "other"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "import static a.C.*; import static b.B.z",
+              "",
+              "x"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.*; import static b.B.z",
+              "C",
+              ""
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "import static a.C.*; import static b.B.z",
+              "C",
+              "*"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "\u2007import static a.C.x\u3000;\u2028",
+              "C",
+              "x"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "\u2007import static a.C.x\u3000;\u2028",
+              "B",
+              "z"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "\u2007import static a.C.x\u3000;\u2028",
+              "C",
+              "\u03bb"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "\u2007import static a.C.x\u3000;\u2028",
+              "C",
+              "other"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "\u2007import static a.C.x\u3000;\u2028",
+              "",
+              "x"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "\u2007import static a.C.x\u3000;\u2028",
+              "C",
+              ""
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "\u2007import static a.C.x\u3000;\u2028",
+              "C",
+              "*"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.x\nnope",
+              "C",
+              "x"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.x\nnope",
+              "B",
+              "z"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.x\nnope",
+              "C",
+              "\u03bb"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.x\nnope",
+              "C",
+              "other"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.x\nnope",
+              "",
+              "x"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.x\nnope",
+              "C",
+              ""
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.x\nnope",
+              "C",
+              "*"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.x\n\r",
+              "C",
+              "x"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "import static a.C.x\n\r",
+              "B",
+              "z"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.x\n\r",
+              "C",
+              "\u03bb"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.x\n\r",
+              "C",
+              "other"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.x\n\r",
+              "",
+              "x"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.x\n\r",
+              "C",
+              ""
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.x\n\r",
+              "C",
+              "*"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.;;",
+              "C",
+              "x"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.;;",
+              "B",
+              "z"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.;;",
+              "C",
+              "\u03bb"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.;;",
+              "C",
+              "other"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.;;",
+              "",
+              "x"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.;;",
+              "C",
+              ""
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "import static a.C.;;",
+              "C",
+              "*"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static C",
+              "C",
+              "x"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static C",
+              "B",
+              "z"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static C",
+              "C",
+              "\u03bb"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static C",
+              "C",
+              "other"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static C",
+              "",
+              "x"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static C",
+              "C",
+              ""
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static C",
+              "C",
+              "*"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static C.",
+              "C",
+              "x"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static C.",
+              "B",
+              "z"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static C.",
+              "C",
+              "\u03bb"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static C.",
+              "C",
+              "other"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static C.",
+              "",
+              "x"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static C.",
+              "C",
+              ""
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "import static C.",
+              "C",
+              "*"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.x\u0000",
+              "C",
+              "x"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.x\u0000",
+              "B",
+              "z"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.x\u0000",
+              "C",
+              "\u03bb"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.x\u0000",
+              "C",
+              "other"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.x\u0000",
+              "",
+              "x"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.x\u0000",
+              "C",
+              ""
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static a.C.x\u0000",
+              "C",
+              "*"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "IMPORT STATIC a.C.x;",
+              "C",
+              "x"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "IMPORT STATIC a.C.x;",
+              "B",
+              "z"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "IMPORT STATIC a.C.x;",
+              "C",
+              "\u03bb"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "IMPORT STATIC a.C.x;",
+              "C",
+              "other"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "IMPORT STATIC a.C.x;",
+              "",
+              "x"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "IMPORT STATIC a.C.x;",
+              "C",
+              ""
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "IMPORT STATIC a.C.x;",
+              "C",
+              "*"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import a.C.x;",
+              "C",
+              "x"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import a.C.x;",
+              "B",
+              "z"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import a.C.x;",
+              "C",
+              "\u03bb"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import a.C.x;",
+              "C",
+              "other"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import a.C.x;",
+              "",
+              "x"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import a.C.x;",
+              "C",
+              ""
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import a.C.x;",
+              "C",
+              "*"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static C.x;\r\nimport static D.x;",
+              "C",
+              "x"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "import static C.x;\r\nimport static D.x;",
+              "B",
+              "z"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static C.x;\r\nimport static D.x;",
+              "C",
+              "\u03bb"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static C.x;\r\nimport static D.x;",
+              "C",
+              "other"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static C.x;\r\nimport static D.x;",
+              "",
+              "x"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static C.x;\r\nimport static D.x;",
+              "C",
+              ""
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "import static C.x;\r\nimport static D.x;",
+              "C",
+              "*"
+            ],
+            "rust_blood_result": false
+          }
+        ]
+      },
+      {
+        "function": "core/src/meta.rs::part_of_the_loader",
+        "original_file_sha256": "5fec90df0c656d6365194aa8f2880a66f1e86cfc3acc0fdfeda1497af221a414",
+        "rust_source": "/// Whether a required id is the game, a loader, its own API or a language adapter, rather than\n/// another mod a port would have to replace.\nfn part_of_the_loader(id: &str) -> bool {\n    let fabric_module =\n        id.strip_prefix(\"fabric-\").and_then(|m| m.rsplit_once(\"-v\")).is_some_and(|(_, v)| v.parse::<u8>().is_ok());\n    fabric_module\n        || matches!(\n            id,\n            \"minecraft\"\n                | \"java\"\n                | \"fabric\"\n                | \"fabric-api\"\n                | \"fabric-api-base\"\n                | \"fabricloader\"\n                | \"fabric-loader\"\n                | \"fabric-language-kotlin\"\n                | \"quilt_loader\"\n                | \"mixinextras\"\n                | \"neoforge\"\n                | \"forge\"\n                | \"kotlinforforge\"\n        )\n}",
+        "generated_blood": "namespace proof.f30\n\n// DRAFT only: part_of_the_loader. Review ownership, effects and differential tests.\npub fn part_of_the_loader(id: str) -> bool {\n    let fabric_module = (match (match try (id).strip_prefix(\"fabric-\") { .Ok {value} => Option.Some<str>(value), .Err {..} => Option.None<str> }) { .Some(hopper_text_it_6) => (match try std.text.rsplit_once(hopper_text_it_6,\"-v\") { .Ok {value:hopper_text_it_0} => ({ let hopper_text_it_1=0u64; let hopper_text_it_2=0u64; let hopper_text_it_5=false; for hopper_text_it_3 in std.bytes.of_str(hopper_text_it_0.after) { if hopper_text_it_1==0u64 && hopper_text_it_3==43u8 { hopper_text_it_1=1u64 } else { if hopper_text_it_3<48u8 || hopper_text_it_3>57u8 { break false }; let hopper_text_it_4=hopper_text_it_3.to_u64()-48u64; if hopper_text_it_2>(255u64-hopper_text_it_4)/10u64 { break false }; hopper_text_it_2=hopper_text_it_2*10u64+hopper_text_it_4; hopper_text_it_5=true; hopper_text_it_1=1u64 } } else { hopper_text_it_5 } }), .Err {..} => false }), .None => false })\n    (fabric_module || (match id { \"minecraft\" | \"java\" | \"fabric\" | \"fabric-api\" | \"fabric-api-base\" | \"fabricloader\" | \"fabric-loader\" | \"fabric-language-kotlin\" | \"quilt_loader\" | \"mixinextras\" | \"neoforge\" | \"forge\" | \"kotlinforforge\" => true, _ => false }))\n}\n",
+        "count": 120,
+        "vectors": [
+          {
+            "args": [
+              "minecraft"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "java"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabric"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabric-api"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabric-api-base"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabricloader"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabric-loader"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabric-language-kotlin"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "quilt_loader"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "mixinextras"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "neoforge"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "forge"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "kotlinforforge"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              ""
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "x"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-v1"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "FABRIC-base-v1"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "x-fabric-api-v1"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-x-V1"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-api-v0"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabric-api-v+0"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabric-api-v000000000000000000000000000000000000000255"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabric-api-v1"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabric-api-v255"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabric-api-v256"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-api-v0256"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-api-v99999999999999999"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-api-v+255"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabric-api-v-0"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-api-v0+"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-api-v+"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-api-v++1"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-api-v_"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-api-v1_2"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-api-v"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-api-v\uff11"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-api-v\u0663"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-api-v1\n"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-api-v\u00a01"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric--v0"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabric--v+0"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabric--v000000000000000000000000000000000000000255"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabric--v1"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabric--v255"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabric--v256"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric--v0256"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric--v99999999999999999"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric--v+255"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabric--v-0"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric--v0+"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric--v+"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric--v++1"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric--v_"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric--v1_2"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric--v"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric--v\uff11"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric--v\u0663"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric--v1\n"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric--v\u00a01"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-an-api-v8-v0"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabric-an-api-v8-v+0"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabric-an-api-v8-v000000000000000000000000000000000000000255"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabric-an-api-v8-v1"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabric-an-api-v8-v255"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabric-an-api-v8-v256"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-an-api-v8-v0256"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-an-api-v8-v99999999999999999"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-an-api-v8-v+255"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabric-an-api-v8-v-0"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-an-api-v8-v0+"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-an-api-v8-v+"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-an-api-v8-v++1"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-an-api-v8-v_"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-an-api-v8-v1_2"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-an-api-v8-v"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-an-api-v8-v\uff11"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-an-api-v8-v\u0663"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-an-api-v8-v1\n"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-an-api-v8-v\u00a01"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-\u6f22-v0"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabric-\u6f22-v+0"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabric-\u6f22-v000000000000000000000000000000000000000255"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabric-\u6f22-v1"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabric-\u6f22-v255"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabric-\u6f22-v256"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-\u6f22-v0256"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-\u6f22-v99999999999999999"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-\u6f22-v+255"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabric-\u6f22-v-0"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-\u6f22-v0+"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-\u6f22-v+"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-\u6f22-v++1"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-\u6f22-v_"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-\u6f22-v1_2"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-\u6f22-v"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-\u6f22-v\uff11"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-\u6f22-v\u0663"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-\u6f22-v1\n"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-\u6f22-v\u00a01"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-x\n-v0"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabric-x\n-v+0"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabric-x\n-v000000000000000000000000000000000000000255"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabric-x\n-v1"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabric-x\n-v255"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabric-x\n-v256"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-x\n-v0256"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-x\n-v99999999999999999"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-x\n-v+255"
+            ],
+            "rust_blood_result": true
+          },
+          {
+            "args": [
+              "fabric-x\n-v-0"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-x\n-v0+"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-x\n-v+"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-x\n-v++1"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-x\n-v_"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-x\n-v1_2"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-x\n-v"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-x\n-v\uff11"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-x\n-v\u0663"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-x\n-v1\n"
+            ],
+            "rust_blood_result": false
+          },
+          {
+            "args": [
+              "fabric-x\n-v\u00a01"
+            ],
+            "rust_blood_result": false
+          }
+        ]
+      },
+      {
+        "function": "core/src/generate.rs::comment_line",
+        "original_file_sha256": "213391960bd0cc585aca7287443df379accd120474e5caad974bd87f3700f707",
+        "rust_source": "/// One line of a `//` comment: no line breaks.\nfn comment_line(s: &str) -> String {\n    s.split_whitespace().collect::<Vec<_>>().join(\" \")\n}",
+        "generated_blood": "namespace proof.f31\n\n// DRAFT only: comment_line. Review ownership, effects and differential tests.\npub fn comment_line(s: str) -> str {\n    ({ let hopper_text_it_0=\"\"; let hopper_text_it_2=false; for hopper_text_it_1 in (s).chars() { if ((hopper_text_it_1 >= 9u32 && hopper_text_it_1 <= 13u32) || hopper_text_it_1 == 32u32 || hopper_text_it_1 == 133u32 || hopper_text_it_1 == 160u32 || hopper_text_it_1 == 5760u32 || (hopper_text_it_1 >= 8192u32 && hopper_text_it_1 <= 8202u32) || hopper_text_it_1 == 8232u32 || hopper_text_it_1 == 8233u32 || hopper_text_it_1 == 8239u32 || hopper_text_it_1 == 8287u32 || hopper_text_it_1 == 12288u32) { hopper_text_it_2=!hopper_text_it_0.is_empty() } else { if hopper_text_it_2 { std.text.push(mut hopper_text_it_0,\" \"); hopper_text_it_2=false }; std.text.push_scalar(mut hopper_text_it_0,hopper_text_it_1) } }; hopper_text_it_0 })\n}\n",
+        "count": 37,
+        "vectors": [
+          {
+            "args": [
+              ""
+            ],
+            "rust_blood_result": ""
+          },
+          {
+            "args": [
+              " one "
+            ],
+            "rust_blood_result": "one"
+          },
+          {
+            "args": [
+              "a  b\n"
+            ],
+            "rust_blood_result": "a b"
+          },
+          {
+            "args": [
+              "\u6f22\u5b57"
+            ],
+            "rust_blood_result": "\u6f22\u5b57"
+          },
+          {
+            "args": [
+              "\u0000"
+            ],
+            "rust_blood_result": "\u0000"
+          },
+          {
+            "args": [
+              "\t\n\u000b\f\r \u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\u001c\u001f\u200b\ufeff"
+            ],
+            "rust_blood_result": "\u001c\u001f\u200b\ufeff"
+          },
+          {
+            "args": [
+              "a\t\n\u000b\f\r \u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\u001c\u001f\u200b\ufeffb"
+            ],
+            "rust_blood_result": "a \u001c\u001f\u200b\ufeffb"
+          },
+          {
+            "args": [
+              "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            ],
+            "rust_blood_result": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          },
+          {
+            "args": [
+              "\tA\t\t\u03bb\t"
+            ],
+            "rust_blood_result": "A \u03bb"
+          },
+          {
+            "args": [
+              "\nA\n\n\u03bb\n"
+            ],
+            "rust_blood_result": "A \u03bb"
+          },
+          {
+            "args": [
+              "\u000bA\u000b\u000b\u03bb\u000b"
+            ],
+            "rust_blood_result": "A \u03bb"
+          },
+          {
+            "args": [
+              "\fA\f\f\u03bb\f"
+            ],
+            "rust_blood_result": "A \u03bb"
+          },
+          {
+            "args": [
+              "\rA\r\r\u03bb\r"
+            ],
+            "rust_blood_result": "A \u03bb"
+          },
+          {
+            "args": [
+              " A  \u03bb "
+            ],
+            "rust_blood_result": "A \u03bb"
+          },
+          {
+            "args": [
+              "\u0085A\u0085\u0085\u03bb\u0085"
+            ],
+            "rust_blood_result": "A \u03bb"
+          },
+          {
+            "args": [
+              "\u00a0A\u00a0\u00a0\u03bb\u00a0"
+            ],
+            "rust_blood_result": "A \u03bb"
+          },
+          {
+            "args": [
+              "\u1680A\u1680\u1680\u03bb\u1680"
+            ],
+            "rust_blood_result": "A \u03bb"
+          },
+          {
+            "args": [
+              "\u2000A\u2000\u2000\u03bb\u2000"
+            ],
+            "rust_blood_result": "A \u03bb"
+          },
+          {
+            "args": [
+              "\u2001A\u2001\u2001\u03bb\u2001"
+            ],
+            "rust_blood_result": "A \u03bb"
+          },
+          {
+            "args": [
+              "\u2002A\u2002\u2002\u03bb\u2002"
+            ],
+            "rust_blood_result": "A \u03bb"
+          },
+          {
+            "args": [
+              "\u2003A\u2003\u2003\u03bb\u2003"
+            ],
+            "rust_blood_result": "A \u03bb"
+          },
+          {
+            "args": [
+              "\u2004A\u2004\u2004\u03bb\u2004"
+            ],
+            "rust_blood_result": "A \u03bb"
+          },
+          {
+            "args": [
+              "\u2005A\u2005\u2005\u03bb\u2005"
+            ],
+            "rust_blood_result": "A \u03bb"
+          },
+          {
+            "args": [
+              "\u2006A\u2006\u2006\u03bb\u2006"
+            ],
+            "rust_blood_result": "A \u03bb"
+          },
+          {
+            "args": [
+              "\u2007A\u2007\u2007\u03bb\u2007"
+            ],
+            "rust_blood_result": "A \u03bb"
+          },
+          {
+            "args": [
+              "\u2008A\u2008\u2008\u03bb\u2008"
+            ],
+            "rust_blood_result": "A \u03bb"
+          },
+          {
+            "args": [
+              "\u2009A\u2009\u2009\u03bb\u2009"
+            ],
+            "rust_blood_result": "A \u03bb"
+          },
+          {
+            "args": [
+              "\u200aA\u200a\u200a\u03bb\u200a"
+            ],
+            "rust_blood_result": "A \u03bb"
+          },
+          {
+            "args": [
+              "\u2028A\u2028\u2028\u03bb\u2028"
+            ],
+            "rust_blood_result": "A \u03bb"
+          },
+          {
+            "args": [
+              "\u2029A\u2029\u2029\u03bb\u2029"
+            ],
+            "rust_blood_result": "A \u03bb"
+          },
+          {
+            "args": [
+              "\u202fA\u202f\u202f\u03bb\u202f"
+            ],
+            "rust_blood_result": "A \u03bb"
+          },
+          {
+            "args": [
+              "\u205fA\u205f\u205f\u03bb\u205f"
+            ],
+            "rust_blood_result": "A \u03bb"
+          },
+          {
+            "args": [
+              "\u3000A\u3000\u3000\u03bb\u3000"
+            ],
+            "rust_blood_result": "A \u03bb"
+          },
+          {
+            "args": [
+              "\u001cA\u001c\u001c\u03bb\u001c"
+            ],
+            "rust_blood_result": "\u001cA\u001c\u001c\u03bb\u001c"
+          },
+          {
+            "args": [
+              "\u001fA\u001f\u001f\u03bb\u001f"
+            ],
+            "rust_blood_result": "\u001fA\u001f\u001f\u03bb\u001f"
+          },
+          {
+            "args": [
+              "\u200bA\u200b\u200b\u03bb\u200b"
+            ],
+            "rust_blood_result": "\u200bA\u200b\u200b\u03bb\u200b"
+          },
+          {
+            "args": [
+              "\ufeffA\ufeff\ufeff\u03bb\ufeff"
+            ],
+            "rust_blood_result": "\ufeffA\ufeff\ufeff\u03bb\ufeff"
+          }
+        ]
+      },
+      {
+        "function": "core/src/convert/mod.rs::input_key_name",
+        "original_file_sha256": "cc3f1f4c483e8c7ea4273525571ceffe08fbd61913f439c7e3c23f028f406c44",
+        "rust_source": "/// Minecraft's own `InputConstants.KEY_LSHIFT`, all that 26.3 and later have \u2192 `key.keyboard.left.shift`.\nfn input_key_name(name: &str) -> Option<String> {\n    let numbered = |rest: &str| (!rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit())).then_some(());\n    let key = match name {\n        \"RETURN\" => \"enter\",\n        \"NUMPADENTER\" => \"keypad.enter\",\n        \"NUMPADCOMMA\" => \"keypad.comma\",\n        \"NUMPADEQUALS\" => \"keypad.equal\",\n        \"ADD\" => \"keypad.add\",\n        \"MULTIPLY\" => \"keypad.multiply\",\n        \"LSHIFT\" => \"left.shift\",\n        \"RSHIFT\" => \"right.shift\",\n        \"LCONTROL\" => \"left.control\",\n        \"RCONTROL\" => \"right.control\",\n        \"LALT\" => \"left.alt\",\n        \"RALT\" => \"right.alt\",\n        \"LGUI\" => \"left.win\",\n        \"RGUI\" => \"right.win\",\n        \"LBRACKET\" => \"left.bracket\",\n        \"RBRACKET\" => \"right.bracket\",\n        \"GRAVE\" => \"grave.accent\",\n        \"EQUALS\" => \"equal\",\n        \"PAGEUP\" => \"page.up\",\n        \"PAGEDOWN\" => \"page.down\",\n        \"CAPSLOCK\" => \"caps.lock\",\n        \"SCROLLLOCK\" => \"scroll.lock\",\n        \"NUMLOCK\" => \"num.lock\",\n        \"PRINTSCREEN\" => \"print.screen\",\n        \"ESCAPE\" | \"SPACE\" | \"TAB\" | \"BACKSPACE\" | \"DELETE\" | \"INSERT\" | \"HOME\" | \"END\" | \"PAUSE\" | \"UP\" | \"DOWN\" | \"LEFT\"\n        | \"RIGHT\" | \"MINUS\" | \"COMMA\" | \"PERIOD\" | \"SLASH\" | \"BACKSLASH\" | \"SEMICOLON\" | \"APOSTROPHE\" => name,\n        _ if name.len() == 1 => name,\n        _ if name.strip_prefix('F').and_then(numbered).is_some() => name,\n        _ => {\n            let digit = name.strip_prefix(\"NUMPAD\").filter(|rest| rest.len() == 1 && numbered(rest).is_some())?;\n            return Some(format!(\"key.keyboard.keypad.{digit}\"));\n        }\n    };\n    Some(format!(\"key.keyboard.{}\", key.to_ascii_lowercase()))\n}",
+        "generated_blood": "namespace proof.f32\n\n// DRAFT only: input_key_name. Review ownership, effects and differential tests.\npub fn input_key_name(name: str) -> Option<str> { let key:str=match name { \"RETURN\" => \"enter\", \"NUMPADENTER\" => \"keypad.enter\", \"NUMPADCOMMA\" => \"keypad.comma\", \"NUMPADEQUALS\" => \"keypad.equal\", \"ADD\" => \"keypad.add\", \"MULTIPLY\" => \"keypad.multiply\", \"LSHIFT\" => \"left.shift\", \"RSHIFT\" => \"right.shift\", \"LCONTROL\" => \"left.control\", \"RCONTROL\" => \"right.control\", \"LALT\" => \"left.alt\", \"RALT\" => \"right.alt\", \"LGUI\" => \"left.win\", \"RGUI\" => \"right.win\", \"LBRACKET\" => \"left.bracket\", \"RBRACKET\" => \"right.bracket\", \"GRAVE\" => \"grave.accent\", \"EQUALS\" => \"equal\", \"PAGEUP\" => \"page.up\", \"PAGEDOWN\" => \"page.down\", \"CAPSLOCK\" => \"caps.lock\", \"SCROLLLOCK\" => \"scroll.lock\", \"NUMLOCK\" => \"num.lock\", \"PRINTSCREEN\" => \"print.screen\", \"ESCAPE\" | \"SPACE\" | \"TAB\" | \"BACKSPACE\" | \"DELETE\" | \"INSERT\" | \"HOME\" | \"END\" | \"PAUSE\" | \"UP\" | \"DOWN\" | \"LEFT\" | \"RIGHT\" | \"MINUS\" | \"COMMA\" | \"PERIOD\" | \"SLASH\" | \"BACKSLASH\" | \"SEMICOLON\" | \"APOSTROPHE\" => name, _ => { if ((name).len() == 1u64) { name } else { if (match try (name).strip_prefix(\"F\") { .Ok {value} => (!(value).is_empty() && (for hopper_guard_byte in std.bytes.of_str(value) { if !std.text.is_ascii_digit(hopper_guard_byte) { break false } } else { true })), .Err {..} => false }) { name } else { { let digit=match try (name).strip_prefix(\"NUMPAD\") { .Ok {value} => value, .Err {..} => return .None }; if !((((digit).len() == 1u64) && (!(digit).is_empty() && (for hopper_guard_byte in std.bytes.of_str(digit) { if !std.text.is_ascii_digit(hopper_guard_byte) { break false } } else { true })))) { return .None }; return .Some(\"key.keyboard.keypad.${digit}\") } } } } }; .Some(\"key.keyboard.${std.text.ascii_lower_str(key)}\") }\n",
+        "count": 196,
+        "vectors": [
+          {
+            "args": [
+              "RETURN"
+            ],
+            "rust_blood_result": "key.keyboard.enter"
+          },
+          {
+            "args": [
+              "NUMPADENTER"
+            ],
+            "rust_blood_result": "key.keyboard.keypad.enter"
+          },
+          {
+            "args": [
+              "NUMPADCOMMA"
+            ],
+            "rust_blood_result": "key.keyboard.keypad.comma"
+          },
+          {
+            "args": [
+              "NUMPADEQUALS"
+            ],
+            "rust_blood_result": "key.keyboard.keypad.equal"
+          },
+          {
+            "args": [
+              "ADD"
+            ],
+            "rust_blood_result": "key.keyboard.keypad.add"
+          },
+          {
+            "args": [
+              "MULTIPLY"
+            ],
+            "rust_blood_result": "key.keyboard.keypad.multiply"
+          },
+          {
+            "args": [
+              "LSHIFT"
+            ],
+            "rust_blood_result": "key.keyboard.left.shift"
+          },
+          {
+            "args": [
+              "RSHIFT"
+            ],
+            "rust_blood_result": "key.keyboard.right.shift"
+          },
+          {
+            "args": [
+              "LCONTROL"
+            ],
+            "rust_blood_result": "key.keyboard.left.control"
+          },
+          {
+            "args": [
+              "RCONTROL"
+            ],
+            "rust_blood_result": "key.keyboard.right.control"
+          },
+          {
+            "args": [
+              "LALT"
+            ],
+            "rust_blood_result": "key.keyboard.left.alt"
+          },
+          {
+            "args": [
+              "RALT"
+            ],
+            "rust_blood_result": "key.keyboard.right.alt"
+          },
+          {
+            "args": [
+              "LGUI"
+            ],
+            "rust_blood_result": "key.keyboard.left.win"
+          },
+          {
+            "args": [
+              "RGUI"
+            ],
+            "rust_blood_result": "key.keyboard.right.win"
+          },
+          {
+            "args": [
+              "LBRACKET"
+            ],
+            "rust_blood_result": "key.keyboard.left.bracket"
+          },
+          {
+            "args": [
+              "RBRACKET"
+            ],
+            "rust_blood_result": "key.keyboard.right.bracket"
+          },
+          {
+            "args": [
+              "GRAVE"
+            ],
+            "rust_blood_result": "key.keyboard.grave.accent"
+          },
+          {
+            "args": [
+              "EQUALS"
+            ],
+            "rust_blood_result": "key.keyboard.equal"
+          },
+          {
+            "args": [
+              "PAGEUP"
+            ],
+            "rust_blood_result": "key.keyboard.page.up"
+          },
+          {
+            "args": [
+              "PAGEDOWN"
+            ],
+            "rust_blood_result": "key.keyboard.page.down"
+          },
+          {
+            "args": [
+              "CAPSLOCK"
+            ],
+            "rust_blood_result": "key.keyboard.caps.lock"
+          },
+          {
+            "args": [
+              "SCROLLLOCK"
+            ],
+            "rust_blood_result": "key.keyboard.scroll.lock"
+          },
+          {
+            "args": [
+              "NUMLOCK"
+            ],
+            "rust_blood_result": "key.keyboard.num.lock"
+          },
+          {
+            "args": [
+              "PRINTSCREEN"
+            ],
+            "rust_blood_result": "key.keyboard.print.screen"
+          },
+          {
+            "args": [
+              "ESCAPE"
+            ],
+            "rust_blood_result": "key.keyboard.escape"
+          },
+          {
+            "args": [
+              "SPACE"
+            ],
+            "rust_blood_result": "key.keyboard.space"
+          },
+          {
+            "args": [
+              "TAB"
+            ],
+            "rust_blood_result": "key.keyboard.tab"
+          },
+          {
+            "args": [
+              "BACKSPACE"
+            ],
+            "rust_blood_result": "key.keyboard.backspace"
+          },
+          {
+            "args": [
+              "DELETE"
+            ],
+            "rust_blood_result": "key.keyboard.delete"
+          },
+          {
+            "args": [
+              "INSERT"
+            ],
+            "rust_blood_result": "key.keyboard.insert"
+          },
+          {
+            "args": [
+              "HOME"
+            ],
+            "rust_blood_result": "key.keyboard.home"
+          },
+          {
+            "args": [
+              "END"
+            ],
+            "rust_blood_result": "key.keyboard.end"
+          },
+          {
+            "args": [
+              "PAUSE"
+            ],
+            "rust_blood_result": "key.keyboard.pause"
+          },
+          {
+            "args": [
+              "UP"
+            ],
+            "rust_blood_result": "key.keyboard.up"
+          },
+          {
+            "args": [
+              "DOWN"
+            ],
+            "rust_blood_result": "key.keyboard.down"
+          },
+          {
+            "args": [
+              "LEFT"
+            ],
+            "rust_blood_result": "key.keyboard.left"
+          },
+          {
+            "args": [
+              "RIGHT"
+            ],
+            "rust_blood_result": "key.keyboard.right"
+          },
+          {
+            "args": [
+              "MINUS"
+            ],
+            "rust_blood_result": "key.keyboard.minus"
+          },
+          {
+            "args": [
+              "COMMA"
+            ],
+            "rust_blood_result": "key.keyboard.comma"
+          },
+          {
+            "args": [
+              "PERIOD"
+            ],
+            "rust_blood_result": "key.keyboard.period"
+          },
+          {
+            "args": [
+              "SLASH"
+            ],
+            "rust_blood_result": "key.keyboard.slash"
+          },
+          {
+            "args": [
+              "BACKSLASH"
+            ],
+            "rust_blood_result": "key.keyboard.backslash"
+          },
+          {
+            "args": [
+              "SEMICOLON"
+            ],
+            "rust_blood_result": "key.keyboard.semicolon"
+          },
+          {
+            "args": [
+              "APOSTROPHE"
+            ],
+            "rust_blood_result": "key.keyboard.apostrophe"
+          },
+          {
+            "args": [
+              "\u0000"
+            ],
+            "rust_blood_result": "key.keyboard.\u0000"
+          },
+          {
+            "args": [
+              "\u0001"
+            ],
+            "rust_blood_result": "key.keyboard.\u0001"
+          },
+          {
+            "args": [
+              "\u0002"
+            ],
+            "rust_blood_result": "key.keyboard.\u0002"
+          },
+          {
+            "args": [
+              "\u0003"
+            ],
+            "rust_blood_result": "key.keyboard.\u0003"
+          },
+          {
+            "args": [
+              "\u0004"
+            ],
+            "rust_blood_result": "key.keyboard.\u0004"
+          },
+          {
+            "args": [
+              "\u0005"
+            ],
+            "rust_blood_result": "key.keyboard.\u0005"
+          },
+          {
+            "args": [
+              "\u0006"
+            ],
+            "rust_blood_result": "key.keyboard.\u0006"
+          },
+          {
+            "args": [
+              "\u0007"
+            ],
+            "rust_blood_result": "key.keyboard.\u0007"
+          },
+          {
+            "args": [
+              "\b"
+            ],
+            "rust_blood_result": "key.keyboard.\b"
+          },
+          {
+            "args": [
+              "\t"
+            ],
+            "rust_blood_result": "key.keyboard.\t"
+          },
+          {
+            "args": [
+              "\n"
+            ],
+            "rust_blood_result": "key.keyboard.\n"
+          },
+          {
+            "args": [
+              "\u000b"
+            ],
+            "rust_blood_result": "key.keyboard.\u000b"
+          },
+          {
+            "args": [
+              "\f"
+            ],
+            "rust_blood_result": "key.keyboard.\f"
+          },
+          {
+            "args": [
+              "\r"
+            ],
+            "rust_blood_result": "key.keyboard.\r"
+          },
+          {
+            "args": [
+              "\u000e"
+            ],
+            "rust_blood_result": "key.keyboard.\u000e"
+          },
+          {
+            "args": [
+              "\u000f"
+            ],
+            "rust_blood_result": "key.keyboard.\u000f"
+          },
+          {
+            "args": [
+              "\u0010"
+            ],
+            "rust_blood_result": "key.keyboard.\u0010"
+          },
+          {
+            "args": [
+              "\u0011"
+            ],
+            "rust_blood_result": "key.keyboard.\u0011"
+          },
+          {
+            "args": [
+              "\u0012"
+            ],
+            "rust_blood_result": "key.keyboard.\u0012"
+          },
+          {
+            "args": [
+              "\u0013"
+            ],
+            "rust_blood_result": "key.keyboard.\u0013"
+          },
+          {
+            "args": [
+              "\u0014"
+            ],
+            "rust_blood_result": "key.keyboard.\u0014"
+          },
+          {
+            "args": [
+              "\u0015"
+            ],
+            "rust_blood_result": "key.keyboard.\u0015"
+          },
+          {
+            "args": [
+              "\u0016"
+            ],
+            "rust_blood_result": "key.keyboard.\u0016"
+          },
+          {
+            "args": [
+              "\u0017"
+            ],
+            "rust_blood_result": "key.keyboard.\u0017"
+          },
+          {
+            "args": [
+              "\u0018"
+            ],
+            "rust_blood_result": "key.keyboard.\u0018"
+          },
+          {
+            "args": [
+              "\u0019"
+            ],
+            "rust_blood_result": "key.keyboard.\u0019"
+          },
+          {
+            "args": [
+              "\u001a"
+            ],
+            "rust_blood_result": "key.keyboard.\u001a"
+          },
+          {
+            "args": [
+              "\u001b"
+            ],
+            "rust_blood_result": "key.keyboard.\u001b"
+          },
+          {
+            "args": [
+              "\u001c"
+            ],
+            "rust_blood_result": "key.keyboard.\u001c"
+          },
+          {
+            "args": [
+              "\u001d"
+            ],
+            "rust_blood_result": "key.keyboard.\u001d"
+          },
+          {
+            "args": [
+              "\u001e"
+            ],
+            "rust_blood_result": "key.keyboard.\u001e"
+          },
+          {
+            "args": [
+              "\u001f"
+            ],
+            "rust_blood_result": "key.keyboard.\u001f"
+          },
+          {
+            "args": [
+              " "
+            ],
+            "rust_blood_result": "key.keyboard. "
+          },
+          {
+            "args": [
+              "!"
+            ],
+            "rust_blood_result": "key.keyboard.!"
+          },
+          {
+            "args": [
+              "\""
+            ],
+            "rust_blood_result": "key.keyboard.\""
+          },
+          {
+            "args": [
+              "#"
+            ],
+            "rust_blood_result": "key.keyboard.#"
+          },
+          {
+            "args": [
+              "$"
+            ],
+            "rust_blood_result": "key.keyboard.$"
+          },
+          {
+            "args": [
+              "%"
+            ],
+            "rust_blood_result": "key.keyboard.%"
+          },
+          {
+            "args": [
+              "&"
+            ],
+            "rust_blood_result": "key.keyboard.&"
+          },
+          {
+            "args": [
+              "'"
+            ],
+            "rust_blood_result": "key.keyboard.'"
+          },
+          {
+            "args": [
+              "("
+            ],
+            "rust_blood_result": "key.keyboard.("
+          },
+          {
+            "args": [
+              ")"
+            ],
+            "rust_blood_result": "key.keyboard.)"
+          },
+          {
+            "args": [
+              "*"
+            ],
+            "rust_blood_result": "key.keyboard.*"
+          },
+          {
+            "args": [
+              "+"
+            ],
+            "rust_blood_result": "key.keyboard.+"
+          },
+          {
+            "args": [
+              ","
+            ],
+            "rust_blood_result": "key.keyboard.,"
+          },
+          {
+            "args": [
+              "-"
+            ],
+            "rust_blood_result": "key.keyboard.-"
+          },
+          {
+            "args": [
+              "."
+            ],
+            "rust_blood_result": "key.keyboard.."
+          },
+          {
+            "args": [
+              "/"
+            ],
+            "rust_blood_result": "key.keyboard./"
+          },
+          {
+            "args": [
+              "0"
+            ],
+            "rust_blood_result": "key.keyboard.0"
+          },
+          {
+            "args": [
+              "1"
+            ],
+            "rust_blood_result": "key.keyboard.1"
+          },
+          {
+            "args": [
+              "2"
+            ],
+            "rust_blood_result": "key.keyboard.2"
+          },
+          {
+            "args": [
+              "3"
+            ],
+            "rust_blood_result": "key.keyboard.3"
+          },
+          {
+            "args": [
+              "4"
+            ],
+            "rust_blood_result": "key.keyboard.4"
+          },
+          {
+            "args": [
+              "5"
+            ],
+            "rust_blood_result": "key.keyboard.5"
+          },
+          {
+            "args": [
+              "6"
+            ],
+            "rust_blood_result": "key.keyboard.6"
+          },
+          {
+            "args": [
+              "7"
+            ],
+            "rust_blood_result": "key.keyboard.7"
+          },
+          {
+            "args": [
+              "8"
+            ],
+            "rust_blood_result": "key.keyboard.8"
+          },
+          {
+            "args": [
+              "9"
+            ],
+            "rust_blood_result": "key.keyboard.9"
+          },
+          {
+            "args": [
+              ":"
+            ],
+            "rust_blood_result": "key.keyboard.:"
+          },
+          {
+            "args": [
+              ";"
+            ],
+            "rust_blood_result": "key.keyboard.;"
+          },
+          {
+            "args": [
+              "<"
+            ],
+            "rust_blood_result": "key.keyboard.<"
+          },
+          {
+            "args": [
+              "="
+            ],
+            "rust_blood_result": "key.keyboard.="
+          },
+          {
+            "args": [
+              ">"
+            ],
+            "rust_blood_result": "key.keyboard.>"
+          },
+          {
+            "args": [
+              "?"
+            ],
+            "rust_blood_result": "key.keyboard.?"
+          },
+          {
+            "args": [
+              "@"
+            ],
+            "rust_blood_result": "key.keyboard.@"
+          },
+          {
+            "args": [
+              "A"
+            ],
+            "rust_blood_result": "key.keyboard.a"
+          },
+          {
+            "args": [
+              "B"
+            ],
+            "rust_blood_result": "key.keyboard.b"
+          },
+          {
+            "args": [
+              "C"
+            ],
+            "rust_blood_result": "key.keyboard.c"
+          },
+          {
+            "args": [
+              "D"
+            ],
+            "rust_blood_result": "key.keyboard.d"
+          },
+          {
+            "args": [
+              "E"
+            ],
+            "rust_blood_result": "key.keyboard.e"
+          },
+          {
+            "args": [
+              "F"
+            ],
+            "rust_blood_result": "key.keyboard.f"
+          },
+          {
+            "args": [
+              "G"
+            ],
+            "rust_blood_result": "key.keyboard.g"
+          },
+          {
+            "args": [
+              "H"
+            ],
+            "rust_blood_result": "key.keyboard.h"
+          },
+          {
+            "args": [
+              "I"
+            ],
+            "rust_blood_result": "key.keyboard.i"
+          },
+          {
+            "args": [
+              "J"
+            ],
+            "rust_blood_result": "key.keyboard.j"
+          },
+          {
+            "args": [
+              "K"
+            ],
+            "rust_blood_result": "key.keyboard.k"
+          },
+          {
+            "args": [
+              "L"
+            ],
+            "rust_blood_result": "key.keyboard.l"
+          },
+          {
+            "args": [
+              "M"
+            ],
+            "rust_blood_result": "key.keyboard.m"
+          },
+          {
+            "args": [
+              "N"
+            ],
+            "rust_blood_result": "key.keyboard.n"
+          },
+          {
+            "args": [
+              "O"
+            ],
+            "rust_blood_result": "key.keyboard.o"
+          },
+          {
+            "args": [
+              "P"
+            ],
+            "rust_blood_result": "key.keyboard.p"
+          },
+          {
+            "args": [
+              "Q"
+            ],
+            "rust_blood_result": "key.keyboard.q"
+          },
+          {
+            "args": [
+              "R"
+            ],
+            "rust_blood_result": "key.keyboard.r"
+          },
+          {
+            "args": [
+              "S"
+            ],
+            "rust_blood_result": "key.keyboard.s"
+          },
+          {
+            "args": [
+              "T"
+            ],
+            "rust_blood_result": "key.keyboard.t"
+          },
+          {
+            "args": [
+              "U"
+            ],
+            "rust_blood_result": "key.keyboard.u"
+          },
+          {
+            "args": [
+              "V"
+            ],
+            "rust_blood_result": "key.keyboard.v"
+          },
+          {
+            "args": [
+              "W"
+            ],
+            "rust_blood_result": "key.keyboard.w"
+          },
+          {
+            "args": [
+              "X"
+            ],
+            "rust_blood_result": "key.keyboard.x"
+          },
+          {
+            "args": [
+              "Y"
+            ],
+            "rust_blood_result": "key.keyboard.y"
+          },
+          {
+            "args": [
+              "Z"
+            ],
+            "rust_blood_result": "key.keyboard.z"
+          },
+          {
+            "args": [
+              "["
+            ],
+            "rust_blood_result": "key.keyboard.["
+          },
+          {
+            "args": [
+              "\\"
+            ],
+            "rust_blood_result": "key.keyboard.\\"
+          },
+          {
+            "args": [
+              "]"
+            ],
+            "rust_blood_result": "key.keyboard.]"
+          },
+          {
+            "args": [
+              "^"
+            ],
+            "rust_blood_result": "key.keyboard.^"
+          },
+          {
+            "args": [
+              "_"
+            ],
+            "rust_blood_result": "key.keyboard._"
+          },
+          {
+            "args": [
+              "`"
+            ],
+            "rust_blood_result": "key.keyboard.`"
+          },
+          {
+            "args": [
+              "a"
+            ],
+            "rust_blood_result": "key.keyboard.a"
+          },
+          {
+            "args": [
+              "b"
+            ],
+            "rust_blood_result": "key.keyboard.b"
+          },
+          {
+            "args": [
+              "c"
+            ],
+            "rust_blood_result": "key.keyboard.c"
+          },
+          {
+            "args": [
+              "d"
+            ],
+            "rust_blood_result": "key.keyboard.d"
+          },
+          {
+            "args": [
+              "e"
+            ],
+            "rust_blood_result": "key.keyboard.e"
+          },
+          {
+            "args": [
+              "f"
+            ],
+            "rust_blood_result": "key.keyboard.f"
+          },
+          {
+            "args": [
+              "g"
+            ],
+            "rust_blood_result": "key.keyboard.g"
+          },
+          {
+            "args": [
+              "h"
+            ],
+            "rust_blood_result": "key.keyboard.h"
+          },
+          {
+            "args": [
+              "i"
+            ],
+            "rust_blood_result": "key.keyboard.i"
+          },
+          {
+            "args": [
+              "j"
+            ],
+            "rust_blood_result": "key.keyboard.j"
+          },
+          {
+            "args": [
+              "k"
+            ],
+            "rust_blood_result": "key.keyboard.k"
+          },
+          {
+            "args": [
+              "l"
+            ],
+            "rust_blood_result": "key.keyboard.l"
+          },
+          {
+            "args": [
+              "m"
+            ],
+            "rust_blood_result": "key.keyboard.m"
+          },
+          {
+            "args": [
+              "n"
+            ],
+            "rust_blood_result": "key.keyboard.n"
+          },
+          {
+            "args": [
+              "o"
+            ],
+            "rust_blood_result": "key.keyboard.o"
+          },
+          {
+            "args": [
+              "p"
+            ],
+            "rust_blood_result": "key.keyboard.p"
+          },
+          {
+            "args": [
+              "q"
+            ],
+            "rust_blood_result": "key.keyboard.q"
+          },
+          {
+            "args": [
+              "r"
+            ],
+            "rust_blood_result": "key.keyboard.r"
+          },
+          {
+            "args": [
+              "s"
+            ],
+            "rust_blood_result": "key.keyboard.s"
+          },
+          {
+            "args": [
+              "t"
+            ],
+            "rust_blood_result": "key.keyboard.t"
+          },
+          {
+            "args": [
+              "u"
+            ],
+            "rust_blood_result": "key.keyboard.u"
+          },
+          {
+            "args": [
+              "v"
+            ],
+            "rust_blood_result": "key.keyboard.v"
+          },
+          {
+            "args": [
+              "w"
+            ],
+            "rust_blood_result": "key.keyboard.w"
+          },
+          {
+            "args": [
+              "x"
+            ],
+            "rust_blood_result": "key.keyboard.x"
+          },
+          {
+            "args": [
+              "y"
+            ],
+            "rust_blood_result": "key.keyboard.y"
+          },
+          {
+            "args": [
+              "z"
+            ],
+            "rust_blood_result": "key.keyboard.z"
+          },
+          {
+            "args": [
+              "{"
+            ],
+            "rust_blood_result": "key.keyboard.{"
+          },
+          {
+            "args": [
+              "|"
+            ],
+            "rust_blood_result": "key.keyboard.|"
+          },
+          {
+            "args": [
+              "}"
+            ],
+            "rust_blood_result": "key.keyboard.}"
+          },
+          {
+            "args": [
+              "~"
+            ],
+            "rust_blood_result": "key.keyboard.~"
+          },
+          {
+            "args": [
+              "\u007f"
+            ],
+            "rust_blood_result": "key.keyboard.\u007f"
+          },
+          {
+            "args": [
+              ""
+            ],
+            "rust_blood_result": null
+          },
+          {
+            "args": [
+              "UNKNOWN"
+            ],
+            "rust_blood_result": null
+          },
+          {
+            "args": [
+              "return"
+            ],
+            "rust_blood_result": null
+          },
+          {
+            "args": [
+              "\u00e9"
+            ],
+            "rust_blood_result": null
+          },
+          {
+            "args": [
+              "\u6f22"
+            ],
+            "rust_blood_result": null
+          },
+          {
+            "args": [
+              "\uff26\uff11"
+            ],
+            "rust_blood_result": null
+          },
+          {
+            "args": [
+              "F\u0661"
+            ],
+            "rust_blood_result": null
+          },
+          {
+            "args": [
+              "F"
+            ],
+            "rust_blood_result": "key.keyboard.f"
+          },
+          {
+            "args": [
+              "F0"
+            ],
+            "rust_blood_result": "key.keyboard.f0"
+          },
+          {
+            "args": [
+              "F000"
+            ],
+            "rust_blood_result": "key.keyboard.f000"
+          },
+          {
+            "args": [
+              "F+1"
+            ],
+            "rust_blood_result": null
+          },
+          {
+            "args": [
+              "F-1"
+            ],
+            "rust_blood_result": null
+          },
+          {
+            "args": [
+              "f12"
+            ],
+            "rust_blood_result": null
+          },
+          {
+            "args": [
+              "F9999999999999999999999999"
+            ],
+            "rust_blood_result": "key.keyboard.f9999999999999999999999999"
+          },
+          {
+            "args": [
+              "NUMPAD"
+            ],
+            "rust_blood_result": null
+          },
+          {
+            "args": [
+              "NUMPAD0"
+            ],
+            "rust_blood_result": "key.keyboard.keypad.0"
+          },
+          {
+            "args": [
+              "NUMPAD9"
+            ],
+            "rust_blood_result": "key.keyboard.keypad.9"
+          },
+          {
+            "args": [
+              "NUMPAD10"
+            ],
+            "rust_blood_result": null
+          },
+          {
+            "args": [
+              "NUMPADx"
+            ],
+            "rust_blood_result": null
+          },
+          {
+            "args": [
+              "NUMPAD\uff19"
+            ],
+            "rust_blood_result": null
+          },
+          {
+            "args": [
+              "NUMPAD\u0661"
+            ],
+            "rust_blood_result": null
+          },
+          {
+            "args": [
+              "NUMPAD01"
+            ],
+            "rust_blood_result": null
+          },
+          {
+            "args": [
+              "F1\u0000"
+            ],
+            "rust_blood_result": null
+          },
+          {
+            "args": [
+              "NUMPAD2\r"
+            ],
+            "rust_blood_result": null
+          }
+        ]
+      }
+    ]
+  },
+  "synthetic": {
+    "vectors": 213,
+    "engines": [
+      "vm",
+      "native"
+    ],
+    "new_vectors": 71
+  },
+  "refusal_and_ref_regression": {
+    "count": 54,
+    "by_kind": {
+      "real_rust_refusal": 10,
+      "unicode_exact_span": 1,
+      "read_only_diff": 1,
+      "synthetic_refusal": 36,
+      "structured_error": 4,
+      "differential_mismatch": 1,
+      "compiler_refusal": 1
+    }
+  },
+  "rust_unit_tests": 19,
+  "ledger_identity_unit_tests": 5,
+  "ledger": {
+    "file_sha256": "95949b6ca3b09c838982431e4d5decf0872cabb51777776c90e927253bb95c93",
+    "matched": 479,
+    "unmatched": [],
+    "draftable": 18,
+    "refused": 461,
+    "trait_aliases": [
+      {
+        "ledger": "Translator as Hook::graphics",
+        "canonical": "<Translator < 'a > as Hook < 'a >>::graphics",
+        "draft_status": "refused"
+      },
+      {
+        "ledger": "Translator as Hook::value",
+        "canonical": "<Translator < 'a > as Hook < 'a >>::value",
+        "draft_status": "refused"
+      },
+      {
+        "ledger": "Counted as Read::read",
+        "canonical": "<Counted < '_ , R > as Read>::read",
+        "draft_status": "refused"
+      },
+      {
+        "ledger": "TempFile as Drop::drop",
+        "canonical": "<TempFile as Drop>::drop",
+        "draft_status": "refused"
+      },
+      {
+        "ledger": "Remote as Read::read",
+        "canonical": "<Remote < F > as Read>::read",
+        "draft_status": "refused"
+      },
+      {
+        "ledger": "Remote as Seek::seek",
+        "canonical": "<Remote < F > as Seek>::seek",
+        "draft_status": "refused"
+      }
+    ]
+  }
+}

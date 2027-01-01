@@ -1,0 +1,279 @@
+namespace hopper.native_converter
+
+priv struct NativeClassPiece{file:u64,class_node:u64,class_name:str,module:str,code:str,methods:u64,statements:u64,left:u64=0,link:Option<converter.NestedRecordLink>=.None}
+priv fn native_class_piece(c:java_ast.EnumClassEmission)->NativeClassPiece{
+    NativeClassPiece{file:c.file,class_node:c.class_node,class_name:c.class_name.clone(),module:c.module.clone(),code:c.code.clone(),methods:c.methods,statements:c.statements}
+}
+// The previous AST record writer remains authoritative for ordinary record
+// methods. Its deliberate refusals cannot be bypassed by the lexical fallback.
+// Admit only the independently proved closed integer self-construction slice:
+// a new record made from its own/same-record parameter components. No
+// arbitrary calls, literals/constant overflow, division, or partial bodies.
+priv fn ncp_record_field(f:java_ast.AstFile,node:u64,field:str)->Option<str>{
+    .Some(java_ast.source_text(f,java_ast.child_by_field(f,node,field)?))
+}
+priv fn ncp_record_receiver(f:java_ast.AstFile,node:u64,receivers:Set<str>)->bool{
+    let n=java_ast.class_inner(f,node)
+    f.nodes[n].kind=="this"||(f.nodes[n].kind=="identifier"&&receivers.contains(java_ast.source_text(f,n)))
+}
+priv fn ncp_record_expression(f:java_ast.AstFile,node:u64,fields:Set<str>,receivers:Set<str>,scalars:Set<str>,depth:u64)->bool{
+    if depth>64{return false}
+    let n=java_ast.class_inner(f,node)
+    let kind=f.nodes[n].kind
+    if kind=="identifier"{return scalars.contains(java_ast.source_text(f,n))}
+    if kind=="field_access"||kind=="method_invocation"{
+        let .Some(ob)=java_ast.child_by_field(f,n,"object") else{return false}
+        if !ncp_record_receiver(f,ob,receivers){return false}
+        let member=if kind=="field_access"{"field"}else{"name"}
+        let .Some(name)=ncp_record_field(f,n,member) else{return false}
+        if !fields.contains(name){return false}
+        if kind=="method_invocation"{
+            let .Some(args)=java_ast.child_by_field(f,n,"arguments") else{return false}
+            if java_ast.class_children(f,args).len()!=0{return false}
+        }
+        return true
+    }
+    if kind=="binary_expression"{
+        let .Some(op)=ncp_record_field(f,n,"operator") else{return false}
+        if op!="+"&&op!="-"&&op!="*"{return false}
+        let .Some(a)=java_ast.child_by_field(f,n,"left") else{return false}
+        let .Some(b)=java_ast.child_by_field(f,n,"right") else{return false}
+        return ncp_record_expression(f,a,fields,receivers,scalars,depth+1)&&ncp_record_expression(f,b,fields,receivers,scalars,depth+1)
+    }
+    false
+}
+priv fn ncp_record_self_construction(f:java_ast.AstFile,c:java_ast.OriginalClass)->bool{
+    let .Some(components)=java_ast.child_by_field(f,c.node,"parameters") else{return false}
+    let fields=Set.new<str>()
+    for n in java_ast.class_children(f,components){
+        if f.nodes[n].kind!="formal_parameter"||ncp_record_field(f,n,"type")!=.Some("int"){return false}
+        let .Some(name)=ncp_record_field(f,n,"name") else{return false}
+        if fields.contains(name){return false}
+        fields.insert(name)
+    }
+    if fields.len()==0{return false}
+    let .Some(body)=java_ast.child_by_field(f,c.node,"body") else{return false}
+    let methods=java_ast.class_children(f,body)
+    if methods.len()==0{return false}
+    for m in methods{
+        if f.nodes[m].kind!="method_declaration"||java_ast.own_is(f,m,"static")||java_ast.own_is(f,m,"synchronized")||ncp_record_field(f,m,"type")!=.Some(c.written.clone()){return false}
+        let .Some(params)=java_ast.child_by_field(f,m,"parameters") else{return false}
+        let receivers=Set.new<str>();let scalars=fields.clone();let names=Set.new<str>()
+        for p in java_ast.class_children(f,params){
+            if f.nodes[p].kind!="formal_parameter"{return false}
+            let .Some(ty)=ncp_record_field(f,p,"type") else{return false}
+            let .Some(name)=ncp_record_field(f,p,"name") else{return false}
+            if names.contains(name)||fields.contains(name){return false}
+            names.insert(name.clone())
+            if ty==c.written{receivers.insert(name)}else if ty=="int"{scalars.insert(name)}else{return false}
+        }
+        let .Some(block)=java_ast.child_by_field(f,m,"body") else{return false}
+        let statements=java_ast.class_children(f,block)
+        if statements.len()!=1||f.nodes[statements[0]].kind!="return_statement"{return false}
+        let values=java_ast.class_children(f,statements[0])
+        if values.len()!=1{return false}
+        let value=java_ast.class_inner(f,values[0])
+        if f.nodes[value].kind!="object_creation_expression"||ncp_record_field(f,value,"type")!=.Some(c.written.clone()){return false}
+        let .Some(args)=java_ast.child_by_field(f,value,"arguments") else{return false}
+        let arguments=java_ast.class_children(f,args)
+        if arguments.len()!=fields.len(){return false}
+        for n in java_ast.class_children(f,value){
+            if f.nodes[n].kind=="class_body"{return false}
+        }
+        for arg in arguments{
+            if !ncp_record_expression(f,arg,fields,receivers,scalars,0){return false}
+        }
+    }
+    true
+}
+priv fn native_nested_projection(files:Vec<java_ast.AstFile>,inventory:Vec<java_ast.OriginalClass>,c:java_ast.OriginalClass)->Option<NativeClassPiece>{
+    let parent=c.outer?
+    if parent>=inventory.len()||inventory[parent].outer is .Some(_)||inventory[parent].file!=c.file{return .None}
+    if c.extends||c.open||c.interface||c.main||c.mixin{return .None}
+    let f=files[c.file]
+    let kind=f.nodes[c.node].kind
+    if f.nodes[f.root].has_error||f.nodes[c.node].has_error||java_ast.child_by_field(f,c.node,"interfaces") is .Some(_){return .None}
+    if kind!="record_declaration"&&!(kind=="class_declaration"&&java_ast.own_is(f,c.node,"static")){return .None}
+    if kind=="record_declaration"&&!ncp_record_self_construction(f,c){return .None}
+    // A source-scope provider or same-name type might shadow an apparent
+    // Java builtin after the declaration is projected. Prefer explicit
+    // refusal over flattening a different source class identity.
+    let same:u64=0
+    for other in inventory{
+        if other.written==c.written{same+=1}
+        if other.node==c.node&&other.file==c.file{continue}
+        for bad in ["String","Math","StrictMath","Integer","Long","Boolean","Float","Double","BlockPos","ChunkPos","Vec3","Direction","Identifier","ResourceLocation","Component","MutableComponent","List","ArrayList","Map","HashMap","ARGB"]{
+            if bad==other.written{return .None}
+        }
+    }
+    if same!=1{return .None}
+    let lines:Vec<str>=[]
+    for n in java_ast.named_children(f,f.root){
+        if f.nodes[n].kind=="package_declaration"||f.nodes[n].kind=="import_declaration"{lines.push(java_ast.source_text(f,n))}
+    }
+    let prefix=std.text.join(lines,"\n")
+    let declaration=java_ast.source_text(f,c.node)
+    let piece=converter.project_nested_class(f.path,prefix,declaration,c.written)?
+    if kind=="record_declaration"&&piece.left!=0{return .None}
+    // A public nested immutable record under a public top-level owner has
+    // an actual Java import path. Do not expose mutable class ownership or
+    // package-private nested types through this cross-package contract.
+    let link:Option<converter.NestedRecordLink>=.None
+    if kind=="record_declaration"&&piece.left==0&&java_ast.own_is(f,c.node,"public")&&java_ast.own_is(f,inventory[parent].node,"public"){
+        link=.Some(converter.NestedRecordLink{path:f.path.clone(),prefix:prefix.clone(),declaration:declaration.clone(),name:c.written.clone(),owner:inventory[parent].name.clone()})
+    }
+    .Some(NativeClassPiece{file:c.file,class_node:c.node,class_name:piece.class_name.clone(),module:piece.module.clone(),code:piece.code.clone(),methods:piece.methods,statements:piece.statements,left:piece.left,link})
+}
+
+// Native class augmentation uses validated C tree-sitter AST. No FFI is added
+// to pure converter/generator/WASM. Preserve existing module output and every
+// unrelated hook/variable/counter. A collision is an explicit fallback.
+pub fn augment_native_classes(legacy:converter.Converted,files:Vec<converter.JavaFile>,allow_replace:bool=false)->converter.Converted needs {java_ast.ParserC}{
+    let cache=NativeSourceCache{}
+    augment_native_classes_cached(legacy,files,allow_replace,mut cache)
+}
+priv fn augment_native_classes_cached(legacy:converter.Converted,files:Vec<converter.JavaFile>,allow_replace:bool,mut cache:NativeSourceCache)->converter.Converted needs {java_ast.ParserC}{
+    // Project only class-only sources: inserting a helper into a callback's
+    // existing module could pre-empt a later native graph proof.
+    let may_project=!legacy.complete&&legacy.hooks.keys_cloned().len()==0&&legacy.sunrise.keys_cloned().len()==0&&
+        legacy.variables.len()==0&&legacy.settings.len()==0&&legacy.resource_fragments.len()==0&&legacy.warnings.len()==0&&legacy.statements==0&&legacy.converted==0&&legacy.kept==0
+    let has_enum=for file in files{if file.text.contains("enum")||file.text.contains("record")||(may_project&&file.text.contains("static")&&file.text.split("class").len()>2){break true}}else{false}
+    if !has_enum{return legacy.clone()}
+    if !ensure_native_project(mut cache,files){return legacy.clone()}
+    let .Some(project)=cache.project else{return legacy.clone()}
+    let enums=java_ast.original_enum_classes(project.files)
+    let records=java_ast.original_record_classes(project.files,enums)
+    let inventory=java_ast.original_classes(project.files)
+    let candidates:Vec<NativeClassPiece>=[]
+    // Keep every existing AST enum/record's order and bytes. Newly proved
+    // projections follow those pieces without overwriting their module.
+    for c in inventory{
+        for e in enums{if e.file==c.file&&e.class_node==c.node{candidates.push(native_class_piece(e));break}}
+        for r in records{if r.file==c.file&&r.class_node==c.node{candidates.push(native_class_piece(r));break}}
+    }
+    if may_project{
+        let prior_bytes:u64=0;let legacy_bytes:u64=0
+        for p in candidates{prior_bytes+=p.code.len()+8u64}
+        for (_,code) in legacy.classes.files{legacy_bytes+=code.len()}
+        for c in inventory{
+            let exists=false
+            for piece in candidates{if piece.file==c.file&&piece.class_node==c.node{exists=true;break}}
+            if exists{continue}
+            if native_nested_projection(project.files,inventory,c) is .Some(piece){
+                // A projected declaration cannot make a previously emitted
+                // enum or record disappear through module/byte-budget
+                // collision. Keep existing native candidates authoritative.
+                let collision=false
+                for old in candidates{
+                    if old.module==piece.module&&old.class_name==piece.class_name||old.file==piece.file&&old.module!=piece.module{collision=true;break}
+                }
+                for (name,_) in legacy.classes.files{if name==piece.module{collision=true;break}}
+                if collision||prior_bytes+piece.code.len()+8u64>java_ast.ORIGINAL_MAX_CODE||legacy_bytes+prior_bytes+piece.code.len()+8192u64>16777216{continue}
+                prior_bytes+=piece.code.len()+8u64
+                candidates.push(piece)
+            }
+        }
+        let links:Vec<converter.NestedRecordLink>=[]
+        for p in candidates{if p.link is .Some(link){links.push(link.clone())}}
+        if links.len()!=0{
+            for c in inventory{
+                if c.outer is .Some(_)||c.extends||c.interface||c.main||c.mixin||c.open{continue}
+                let found=false
+                for p in candidates{if p.file==c.file{found=true;break}}
+                if found{continue}
+                let piece=converter.project_linked_nested_class(files[c.file],links)
+                if piece is .Some(p){
+                    if p.class_name!=c.written{continue}
+                    let collision=false
+                    for old in candidates{if old.module==p.module{collision=true;break}}
+                    for (name,_) in legacy.classes.files{if name==p.module{collision=true;break}}
+                    if collision||prior_bytes+p.code.len()+8u64>java_ast.ORIGINAL_MAX_CODE||legacy_bytes+prior_bytes+p.code.len()+8192u64>16777216{continue}
+                    prior_bytes+=p.code.len()+8u64
+                    candidates.push(NativeClassPiece{file:c.file,class_node:c.node,class_name:p.class_name.clone(),module:p.module.clone(),code:p.code.clone(),methods:p.methods,statements:p.statements,left:p.left})
+                }
+            }
+        }
+        // Only fragments which actually own their destination are visible to
+        // a consumer. A skipped legacy/module/type collision must not create
+        // a Rust import of an un-emitted provider.
+        let consumer_providers:Vec<java_ast.EnumClassEmission>=[]
+        for p in candidates{
+            if p.left!=0{continue}
+            let collision=false
+            for (name,_) in legacy.classes.files{if name==p.module{collision=true;break}}
+            for q in candidates{
+                if q.module==p.module&&q.file!=p.file||q.file==p.file&&q.module!=p.module{collision=true;break}
+                if q.file==p.file{
+                    for sibling in candidates{
+                        if sibling.file==p.file&&sibling.class_node!=q.class_node&&sibling.class_name==q.class_name{collision=true;break}
+                    }
+                }
+                if collision{break}
+            }
+            if !collision{consumer_providers.push(java_ast.EnumClassEmission{file:p.file,class_node:p.class_node,class_name:p.class_name.clone(),module:p.module.clone(),code:p.code.clone(),methods:p.methods,statements:p.statements})}
+        }
+        for e in java_ast.original_enum_consumers(project.files,consumer_providers){
+            let collision=false
+            for (name,_) in legacy.classes.files{if name==e.module{collision=true;break}}
+            for q in candidates{
+                if q.module==e.module&&q.file!=e.file||q.file==e.file&&(q.class_node==e.class_node||q.class_name==e.class_name||q.module!=e.module){collision=true;break}
+            }
+            if collision||prior_bytes+e.code.len()+8u64>java_ast.ORIGINAL_MAX_CODE||legacy_bytes+prior_bytes+e.code.len()+8192u64>16777216{continue}
+            prior_bytes+=e.code.len()+8u64
+            candidates.push(native_class_piece(e))
+        }
+    }
+    let out=legacy.clone()
+    // A standalone record with all methods/body certified has no other
+    // internal module or hook depending on lexical-only synthetic helpers.
+    // In that one closed case choose the exact original emitted module text.
+    if allow_replace&&project.files.len()==1&&inventory.len()==1&&records.len()==1&&enums.len()==0&&legacy.classes.files.len()==1&&
+        !legacy.complete&&!legacy.classes.keeps&&!legacy.classes.draws&&legacy.classes.left==0&&legacy.hooks.keys_cloned().len()==0&&legacy.sunrise.keys_cloned().len()==0&&
+        legacy.variables.len()==0&&legacy.settings.len()==0&&legacy.keys.len()==0&&legacy.key_ids.keys_cloned().len()==0&&legacy.key_defaults.keys_cloned().len()==0&&
+        legacy.resource_fragments.len()==0&&legacy.warnings.len()==0&&legacy.statements==0&&legacy.converted==0&&legacy.kept==0{
+        let c=records[0]
+        if legacy.classes.files[0].0==c.module&&legacy.classes.methods==c.methods&&legacy.classes.statements==c.statements&&c.code.len()<java_ast.ORIGINAL_MAX_CODE{
+            out.classes.files[0]=(c.module.clone(),"//! Converted from ${project.files[0].path} by Hopper's rules: check it.\n\n${c.code}")
+            return out
+        }
+    }
+    let bytes=0u64
+    let native_body_bytes=0u64
+    for (_,code) in out.classes.files{bytes+=code.len()}
+    let modules=Set.new<str>()
+    for (module,_) in out.classes.files{modules.insert(module.clone())}
+    for i in 0..project.files.len(){
+        let same:Vec<NativeClassPiece>=[]
+        for c in candidates{if c.file==i{same.push(c.clone())}}
+        if same.len()==0{continue}
+        let module=same[0].module.clone()
+        if modules.contains(module){continue}
+        // A duplicate type name changes original file-local name allocation;
+        // prefer the legacy result to guessing a collision resolution.
+        let names=Set.new<str>()
+        let invalid=false
+        let body:Vec<str>=[]
+        let methods=0u64
+        let statements=0u64;let left=0u64
+        for c in same{
+            if names.contains(c.class_name){invalid=true;break}
+            names.insert(c.class_name.clone());body.push(c.code.clone());methods+=c.methods;statements+=c.statements;left+=c.left
+        }
+        if invalid{continue}
+        let written=std.text.join(body,"\n")
+        // The old writer uses a separate aggregate bound. The exact upstream
+        // body-only 4 MiB check is applied to our new body before its header.
+        // Original classes::one ends each component in two newlines;
+        // returned module text trims the final blank line. Account for it
+        // before admission, so the exact body boundary includes that byte.
+        let body_code_bytes=written.len()+1
+        if body_code_bytes>java_ast.ORIGINAL_MAX_CODE-native_body_bytes{return legacy.clone()}
+        native_body_bytes+=body_code_bytes
+        let code="//! Converted from ${project.files[i].path} by Hopper's rules: check it.\n\n$written"
+        if bytes+code.len()>16777216{return legacy.clone()}
+        bytes+=code.len()
+        out.classes.files.push((module.clone(),code));modules.insert(module.clone())
+        out.classes.methods+=methods;out.classes.statements+=statements;out.classes.left+=left
+    }
+    out
+}

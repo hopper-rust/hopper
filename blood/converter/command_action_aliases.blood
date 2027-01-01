@@ -1,0 +1,47 @@
+namespace converter
+
+// Closed local aliases of the exact Brigadier/Fabric client context. No
+// Java object identity or arbitrary method dispatch is introduced.
+priv fn cmd_alias_authority(ts:Vec<Token>,u:Usage)->bool{
+    for p in u.parts{if !p.trusted{return false}}
+    verified_command_class(ts,"ClientCommandRegistrationCallback","net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback")||
+    verified_command_class(ts,"ClientCommandRegistrationCallback","net.fabricmc.fabric.api.client.command.v1.ClientCommandRegistrationCallback")
+}
+priv fn cmd_alias_decl(ts:Vec<Token>,a:u64,b:u64)->Option<(str,str,Range,u64)>{
+    let eq=a+1u64
+    while eq<b&&t(ts,eq)!="="{eq+=1u64}
+    if eq<=a+1u64||eq+1u64>=b||!ident(t(ts,eq-1u64)){return .None}
+    let name=t(ts,eq-1u64)
+    if name.starts_with("__hopper_command_"){return .None}
+    .Some((compact(ts,a,eq-1u64),name,Range{a:eq+1u64,b},eq))
+}
+priv fn cmd_context_alias(ts:Vec<Token>,a:u64,b:u64,u:Usage,contexts:Vec<str>)->Option<str>{
+    if !cmd_alias_authority(ts,u){return .None}
+    let (type_,name,value,eq)=cmd_alias_decl(ts,a,b)?
+    if value.b!=value.a+1u64||!contexts.contains(t(ts,value.a)){return .None}
+    if type_!="var"&&!helper_context_type(ts,Range{a,b:eq}){return .None}
+    .Some(name)
+}
+priv fn cmd_source_alias(ts:Vec<Token>,a:u64,b:u64,u:Usage,contexts:Vec<str>,sources:Vec<str>)->Option<str>{
+    if !cmd_alias_authority(ts,u){return .None}
+    let (type_,name,value,_)=cmd_alias_decl(ts,a,b)?
+    let old=compact(ts,value.a,value.b)
+    let good=sources.contains(old)
+    for context in contexts{if old=="$context.getSource()"{good=true}}
+    if !good{return .None}
+    if type_!="var"{
+        let v2=verified_command_class(ts,"ClientCommandRegistrationCallback","net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback")
+        let expected="net.fabricmc.fabric.api.client.command.${if v2{"v2"}else{"v1"}}.FabricClientCommandSource"
+        if !command_class(ts,type_,expected,false){return .None}
+    }
+    .Some(name)
+}
+priv fn cmd_text_alias(ts:Vec<Token>,a:u64,b:u64,u:Usage,contexts:Vec<str>,locals:std.BTreeMap<str,CmdPart>,mut used:Vec<str>)->Option<(str,str)>{
+    if !cmd_alias_authority(ts,u){return .None}
+    let (type_,name,value,_)=cmd_alias_decl(ts,a,b)?
+    let factory=t(ts,value.a)
+    let full=if factory=="Component"{"net.minecraft.network.chat.Component"}else if factory=="Text"{"net.minecraft.text.Text"}else{return .None}
+    if !command_class(ts,factory,full,false)||receiver_shadowed(ts,factory){return .None}
+    if type_!="var"&&!command_class(ts,type_,full,false){return .None}
+    .Some((name,command_text(ts,value,contexts,u.parts,locals,mut used)?))
+}

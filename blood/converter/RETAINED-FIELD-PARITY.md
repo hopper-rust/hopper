@@ -1,0 +1,21 @@
+# Retained fields: repeated effects and interface constants
+
+A private no-argument helper whose entire body is proved writes to owned primitive fields can run more than once in a tick listener. All uses of the helper name in the supplied file must be its declaration or complete, direct call statements in the **same immediate block**. The walker consumes whole statements, not matching text: a bare call in an unbraced conditional is not a sibling. Each written call emits its own block in original order, including repeated atomic operations and Java-width wrapping. Up to 16 calls are admitted; unknown or escaping calls, incomplete bodies, caller-local dependencies, recursion and method references keep the mutable state unconverted. This does not make arbitrary private methods safe to inline.
+
+The existing field resolver now also recognizes the Java-implied `public static final` of a plain top-level interface's fields. It uses the existing proofs of owner, initializer type and literal value. A public interface can expose a constant by an explicit type import; a package-private interface cannot do that across packages. Explicit static imports may succeed where original Hopper leaves the name as TODO. No annotation types, inherited members, symbolic method initializers or arbitrary interface logic are evaluated. Java code writing these final fields is not translated as a successful write.
+
+## Evidence
+
+[The replay results](retained-field-results.json) cover 18 source fixtures. The normal Blood release CLI, `hopper-blood convert FOLDER --json`, reproduced the independently linked converter’s six-field projection on all 18 with an unavailable Rust fallback. The frozen pre-change 4162e3b converter retained all seven positive inputs as TODO with no state declarations. The new positive cases produced real mutable Rust hook state, including an i32 wrap, interleaved writes, the 16-call boundary, a Boolean toggle and interface references. Fourteen generated fragment binaries (Horizon and effective Sunrise variants for seven inputs) compiled and executed two hook invocations each. Every observed state after each hook matched running the same unmodified Java fixture on OpenJDK 21 with a small local event-registration stub. For example, the wrapping case went from 2147483647 to -2147483647 after the first tick and -2147483645 after the second. Eleven negative cases retained an explicit Java TODO and emitted no mutable state. A refused state operation does not imply every unrelated statement was refused.
+
+Seven of 18 had identical values under both JSON projections (six of seven positives plus one refusal). The remaining differences are **not** silently treated as parity. Six fields are compared to original `hopper convert` JSON, and nine to the original Rust core including variables, settings and Sunrise overrides. Every row records its differences and both implementations' converted/total counts. The deliberate differences include explicit static imports, invalid owner/initializer use, class-report output unrelated to this change, and tighter bounds on helpers. Whitespace in JSON serialization is not compared. The original Rust code under test is the reference in fork revision 4162e3b; both Rust executables were built from that code with Rust 1.101.0. A separate replay of the prior 22 state and 11 copy fixtures was byte-identical before and after the patch (SHA-256 of both complete JSON reports: `2bd48d9396767bbcaee660016e942be0751ba915979b4b928687fe5d3651383c`). These checks do not prove a whole mod will run in either game.
+
+To reproduce on Linux from the repository root, use Blood 0.0.29 with its pinned packages and Clang/LLD 19. Build the standard Blood backends with `bash blood/build.sh` and the original reference with `cargo build --locked -p hopper-cli`. Build the existing [own_oracle.rs](own_oracle.rs) as described in [OWNERSHIP-COPIES.md](OWNERSHIP-COPIES.md); when making its temporary crate, start with the repository Cargo.lock to preserve the dependency pins.
+
+```sh
+python3 blood/converter/retained_field_parity.py \
+  --blood blood/bin/hopper-converter --front blood/bin/hopper-blood \
+  --reference target/debug/hopper --oracle /path/to/hopper-owned-reference \
+  --rustc "$(command -v rustc)" --java "$(command -v java)" \
+  --baseline /path/to/unmodified-4162e3b/hopper-converter
+```

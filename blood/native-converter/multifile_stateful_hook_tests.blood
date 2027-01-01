@@ -1,0 +1,82 @@
+namespace hopper.native_converter
+
+priv fn multifile_stateful_main(callback:str="if(client.isPaused()) return; State.tick(2); int n=State.size(); if(n>4) State.tick(n);",members:str="",imp:str="import support.Support.Ledger;")->str{
+    let m=if members==""{cross_stateful_members()}else{members}
+    "package demo; $imp import java.util.List; import java.util.ArrayList; import net.fabricmc.api.ClientModInitializer; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; public final class Main implements ClientModInitializer { static class State {$m} public void onInitializeClient(){ClientTickEvents.END_CLIENT_TICK.register(client -> {$callback});}}"
+}
+priv fn multifile_stateful_support()->str{
+    "package support; import util.Utilities.Calc; public final class Support { public static class Ledger {private static int tally=5; public static int bump(int n){tally+=Calc.adjust(n);return tally;} public static int value(){return tally;} } }"
+}
+priv fn multifile_stateful_util()->str{
+    "package util; public final class Utilities { public static class Calc {public static int adjust(int n){return n*3+1;}}}"
+}
+priv fn multifile_stateful_files(main:str="",support:str="",util:str="",util_path:str="util/Utilities.java")->Vec<converter.JavaFile>{
+    let m=if main==""{multifile_stateful_main()}else{main.clone()}
+    let s=if support==""{multifile_stateful_support()}else{support.clone()}
+    let u=if util==""{multifile_stateful_util()}else{util.clone()}
+    [converter.JavaFile{path:"demo/Main.java",text:m},converter.JavaFile{path:"support/Support.java",text:s},converter.JavaFile{path:util_path.clone(),text:u}]
+}
+test "Native multifile retained state hook links explicit public nested classes and exact module imports"{
+    provide {java_ast.ParserC}{
+        let files=multifile_stateful_files()
+        let cache=NativeSourceCache{}
+        assert ensure_native_graph(mut cache,files)
+        let .Some(g)=cache.graph else{assert false;return}
+        let p=semantic.nested_stateful_hook_proofs(g)
+        assert p.len()==1u64&&p[0].used.len()==6u64&&p[0].modules.len()==3u64
+        let c=convert_native_selected(converter.ParsedRequest{files})
+        assert c.converted==6u64&&c.classes.keeps&&c.classes.files.len()==3u64&&c.classes.methods==7u64
+        assert c.classes.files[0].0=="main"&&c.classes.files[0].1.contains("use super::support::Ledger;")
+        assert c.classes.files[1].0=="support"&&c.classes.files[1].1.contains("use super::utilities::Calc;")
+        assert c.classes.files[2].0=="utilities"&&c.classes.files[2].1.contains("pub struct Calc {}")
+        assert c.classes.files[1].1.contains("super::Kept::new(|| 5)")
+    }
+}
+test "Native multifile retained state hook can bind foreign public method directly from callback"{
+    provide {java_ast.ParserC}{
+        let files=multifile_stateful_files(multifile_stateful_main("State.tick(Ledger.bump(2)); int n=State.size(); if(n>4) State.tick(n);"))
+        let c=convert_native_selected(converter.ParsedRequest{files})
+        assert c.converted==4u64&&c.classes.files.len()==3u64&&c.classes.keeps
+        assert (c.hooks.get_cloned("client_tick_post")??[])[0].lines[0]=="classes::main::State::tick(classes::support::Ledger::bump(2));"
+    }
+}
+test "Native multifile retained state hook refuses ambiguous visibility aliases and module collision"{
+    provide {java_ast.ParserC}{
+        let m=multifile_stateful_main();let s=multifile_stateful_support();let u=multifile_stateful_util()
+        for files in [
+            multifile_stateful_files(m.replace("import support.Support.Ledger;","// absent"),s,u),
+            multifile_stateful_files(m.replace("import support.Support.Ledger;","import support.Support.*;"),s,u),
+            multifile_stateful_files(m,s.replace("public static class Ledger","static class Ledger"),u),
+            multifile_stateful_files(m,s.replace("public final class Support","final class Support"),u),
+            multifile_stateful_files(m,s.replace("public static int bump","static int bump"),u),
+            multifile_stateful_files(m,s.replace("import util.Utilities.Calc;","import fake.Utilities.Calc;"),u),
+            multifile_stateful_files(m,s,u.replace("public static int adjust","private static int adjust")),
+            multifile_stateful_files(m.replace("Ledger.value()","Ledger.tally"),s.replace("private static int tally","public static int tally"),u),
+            multifile_stateful_files(m,s.replace("tally=5","tally=Calc.adjust(5)"),u),
+            multifile_stateful_files(m,s.replace("public static class Ledger","static { Calc.adjust(1); } public static class Ledger"),u),
+            multifile_stateful_files(m,s.replace("util.Utilities.Calc","util.Support.Calc"),u.replace("class Utilities","class Support"),"util/Support.java"),
+            multifile_stateful_files(m,s,u,"util/Other.java"),
+            multifile_stateful_files(m.replace("int m=Ledger.bump(n);","Ledger alias=null; int m=alias.bump(n);"),s,u),
+            multifile_stateful_files(multifile_stateful_main("State.tick(2); foreign(State.size());"),s,u)
+        ]{
+            let request=converter.ParsedRequest{files:files.clone()}
+            let legacy=converter.convert(files)
+            let cache=NativeSourceCache{}
+            let c=augment_nested_stateful_hooks_cached(legacy,request,mut cache)
+            assert std.json.encode(c)==std.json.encode(legacy)
+        }
+        // Existing top-level pure/partial class modules are authoritative.
+        // Even a valid imported retained candidate cannot replace them.
+        let files:Vec<converter.JavaFile>=[
+            converter.JavaFile{path:"demo/Main.java",text:m.replace("support.Support.Ledger","support.Ledger")},
+            converter.JavaFile{path:"support/Ledger.java",text:"package support; import util.Calc; public final class Ledger { private static int tally=5; public static int bump(int n){tally+=Calc.adjust(n);return tally;} public static int value(){return tally;} }"},
+            converter.JavaFile{path:"util/Calc.java",text:"package util; public final class Calc { public static int adjust(int n){return n*3+1;} }"}
+        ]
+        let request=converter.ParsedRequest{files:files.clone()}
+        let legacy=converter.convert(files)
+        assert legacy.classes.files.len()>0u64
+        let cache=NativeSourceCache{}
+        let c=augment_nested_stateful_hooks_cached(legacy,request,mut cache)
+        assert std.json.encode(c)==std.json.encode(legacy)
+    }
+}

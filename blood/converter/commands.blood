@@ -1,0 +1,625 @@
+namespace converter
+
+// A small structural Brigadier translator. The parser must consume the entire registration
+// and every action before emitting runnable Rust. Unknown branches are not executed.
+priv struct CmdPart {name:str, kind:str="",java_type:str="",lo:Option<str>=.None,hi:Option<str>=.None,bound_source:str="",trusted:bool=false}
+priv struct Usage {parts:Vec<CmdPart>, exec:Listener, original:Range, requires_player:Option<Range>=.None,requires_true:u64=0,method_ref:Option<Range>=.None}
+priv struct CmdCode {register:Vec<str>=[],run:Vec<str>=[],sunrise:Vec<str>=[],seen:u64=0,done:u64=0}
+priv fn valid_word(w:str)->bool{
+    if w.len()==0{return false}
+    for c in byte_vec(w){if !(alpha(c)||digit(c)||c=='_'||c=='-'){return false}}
+    true
+}
+priv fn command_variable(name:str)->str{
+    let v=variable(name)
+    if " break const continue else enum false for if return static super true try union while _ host event invocation ".contains(" $v ")||v.starts_with("__hopper_command_"){"${v}_"}else{v}
+}
+priv fn command_static_import(ts:Vec<Token>,method:str)->bool{
+    let found=false
+    for i in 0..ts.len(){
+        if ts[i].braces==0&&t(ts,i)=="import"&&t(ts,i+1)=="static"{
+            let end=i+2
+            while end<ts.len()&&t(ts,end)!=";"{end+=1}
+            let name=compact(ts,i+2,end)
+            if name=="net.fabricmc.fabric.api.client.command.v2.ClientCommands.$method"||name=="net.fabricmc.fabric.api.client.command.v2.ClientCommands.*"||name=="net.fabricmc.fabric.api.client.command.v1.ClientCommands.$method"||name=="net.fabricmc.fabric.api.client.command.v1.ClientCommands.*"{found=true}
+            else if name.ends_with(".$method")||name.ends_with(".*"){return false}
+        }
+        if ts[i].braces==1&&t(ts,i)==method&&t(ts,i+1)=="("&&t(ts,ts[i+1].pair+1)=="{"{return false}
+    }
+    found
+}
+priv fn verified_command_class(ts:Vec<Token>,name:str,full:str)->bool{
+    for i in 0..ts.len(){
+        if (t(ts,i)=="class"||t(ts,i)=="interface"||t(ts,i)=="enum"||t(ts,i)=="record")&&t(ts,i+1)==name{return false}
+    }
+    imports(ts).get_cloned(name)==.Some(full.clone())
+}
+// Brigadier's double range accepts Java's literal f64 values and widening
+// integer literals. Reuse the converter's validated Java numeric literals;
+// accept f32 suffixes only when exact under widening, avoiding a double-round.
+priv fn command_double_bound(ts:Vec<Token>,r:Range)->Option<(f64,str)>{
+    if decimal_integer(ts,r) is .Some(n){
+        let value=n.value.to_f64()
+        return .Some((value,number_text(value)))
+    }
+    if r.a>=r.b{return .None}
+    let neg=t(ts,r.a)=="-"
+    let a=if neg||t(ts,r.a)=="+"{r.a+1}else{r.a}
+    let v=hdecimal(ts,Range{a,b:r.b})?
+    let float=v.kind=="float"
+    let base=if float{v.rust[..v.rust.len()-3].clone()}else{v.rust.clone()}
+    let parsed:Option<f64>=try std.num.parse_f64(base)
+    let p=parsed?
+    if float{
+        let exact:Option<f32>=try std.num.parse_f32(base)
+        let narrowed=exact?
+        if !std.f32.is_finite(narrowed){return .None}
+        let value=if neg{-narrowed.to_f64()}else{narrowed.to_f64()}
+        return .Some((value,number_text(value)))
+    }
+    let value=if neg{-p}else{p}
+    .Some((value,if neg{"-$base"}else{base.clone()}))
+}
+priv fn command_float_bound(ts:Vec<Token>,r:Range)->Option<(f64,str)>{
+    let value:f32=if decimal_integer(ts,r) is .Some(n){n.value.to_f32()}else{
+        if r.a>=r.b{return .None}
+        let neg=t(ts,r.a)=="-"
+        let a=if neg||t(ts,r.a)=="+"{r.a+1u64}else{r.a}
+        let v=hdecimal(ts,Range{a,b:r.b})?
+        if v.kind!="float"{return .None}
+        let base=v.rust[..v.rust.len()-3u64].clone()
+        let parsed:Option<f32>=try std.num.parse_f32(base)
+        let n=parsed?
+        if neg{-n}else{n}
+    }
+    if !std.f32.is_finite(value){return .None}
+    .Some((value.to_f64(),number_text(value.to_f64())))
+}
+// Resolve known class method calls from either simple/explicit qualified
+// spelling or an exact static import. A conflicting local class is not an API.
+priv struct CommandCall {class:str,method:str,open:u64}
+priv fn command_call(ts:Vec<Token>,a:u64,b:u64)->Option<CommandCall>{
+    if a>=b||!ident(t(ts,a)){return .None}
+    let i=a+1u64
+    while i+1u64<b&&t(ts,i)=="."&&ident(t(ts,i+1u64)){i+=2u64}
+    if i>=b||t(ts,i)!="("||ts[i].pair>=b{return .None}
+    .Some(CommandCall{class:if i>a+1u64{compact(ts,a,i-2u64)}else{""},method:t(ts,i-1u64),open:i})
+}
+priv fn command_class(ts:Vec<Token>,written:str,expected:str,allow_legacy:bool)->bool{
+    if written==expected{return true}
+    let short=last_part(expected,".")
+    if written!=short{return false}
+    if verified_command_class(ts,short,expected){return true}
+    if !allow_legacy||imports(ts).contains(short){return false}
+    for i in 0u64..ts.len(){if (t(ts,i)=="class"||t(ts,i)=="interface"||t(ts,i)=="enum"||t(ts,i)=="record")&&t(ts,i+1u64)==short{return false}}
+    true
+}
+priv fn command_static_api(ts:Vec<Token>,class:str,method:str)->bool{
+    let found=false
+    for i in 0u64..ts.len(){
+        if ts[i].braces==0u64&&t(ts,i)=="import"&&t(ts,i+1u64)=="static"{
+            let end=i+2u64
+            while end<ts.len()&&t(ts,end)!=";"{end+=1u64}
+            let name=compact(ts,i+2u64,end)
+            if name=="$class.$method"||name=="$class.*"{found=true}
+            else if name.ends_with(".$method")||name.ends_with(".*"){return false}
+        }
+        if ts[i].braces==1u64&&t(ts,i)==method&&t(ts,i+1u64)=="("&&t(ts,ts[i+1u64].pair+1u64)=="{"{return false}
+    }
+    found
+}
+priv fn brigadier_kind(method:str)->Option<(str,str,str)>{
+    match method{
+        "integer"=>.Some(("integer","int","IntegerArgumentType")),
+        "longArg"=>.Some(("integer","long","LongArgumentType")),
+        "bool"=>.Some(("boolean","boolean","BoolArgumentType")),
+        "doubleArg"=>.Some(("number","double","DoubleArgumentType")),
+        "floatArg"=>.Some(("number","float","FloatArgumentType")),
+        "word"=>.Some(("word","String","StringArgumentType")),
+        "greedyString"=>.Some(("text","String","StringArgumentType")),
+        "string"=>.Some(("quoted","String","StringArgumentType")),
+        _=>.None
+    }
+}
+priv fn recognized_builder(ts:Vec<Token>,c:CommandCall,legacy:bool)->bool{
+    if c.method!="literal"&&c.method!="argument"{return false}
+    if c.class==""{return command_static_import(ts,c.method)}
+    command_class(ts,c.class,"net.fabricmc.fabric.api.client.command.v2.ClientCommands",legacy)||command_class(ts,c.class,"net.fabricmc.fabric.api.client.command.v1.ClientCommands",legacy)
+}
+priv fn part_at(ts:Vec<Token>,a:u64,b:u64)->Option<(CmdPart,u64)>{
+    let c=command_call(ts,a,b)?
+    if !recognized_builder(ts,c,true){return .None}
+    let builder_trusted=recognized_builder(ts,c,false)&&(c.class==""||!receiver_shadowed(ts,c.class))
+    let method=c.method;let open=c.open;let close=ts[open].pair
+    let args=split_args(ts,open+1,close)
+    if args.len()==0{return .None}
+    let quoted=literal(ts,args[0])?
+    let name=quoted[1..quoted.len()-1].clone()
+    if method=="literal"&&args.len()==1&&valid_word(name){return .Some((CmdPart{name,trusted:builder_trusted},close+1))}
+    if method!="argument"||args.len()!=2||!ident(name){return .None}
+    let r=args[1]
+    let ctor=command_call(ts,r.a,r.b)?
+    if ts[ctor.open].pair!=r.b-1u64{return .None}
+    let (kind,java_type,expected)=brigadier_kind(ctor.method)?
+    let class="com.mojang.brigadier.arguments.$expected"
+    if ctor.class==""{if !command_static_api(ts,class,ctor.method){return .None}}
+    else if !command_class(ts,ctor.class,class,true){return .None}
+    let trusted=builder_trusted&&(if ctor.class==""{command_static_api(ts,class,ctor.method)}else{command_class(ts,ctor.class,class,false)&&!receiver_shadowed(ts,ctor.class)})
+    let bounds=split_args(ts,ctor.open+1u64,r.b-1u64)
+    let lo:Option<str>=.None;let hi:Option<str>=.None;let bound_source=""
+    if bounds.len()>0{
+        if bounds.len()>2{return .None}
+        if kind=="integer"{
+            let minimum=decimal_integer(ts,bounds[0])?
+            if java_type=="int"&&minimum.kind!="int"{return .None}
+            lo=.Some("${minimum.value}")
+            if bounds.len()==2{
+                let maximum=decimal_integer(ts,bounds[1])?
+                if (java_type=="int"&&maximum.kind!="int")||maximum.value<minimum.value{return .None}
+                hi=.Some("${maximum.value}")
+            }
+        }else if (java_type=="double"||java_type=="float")&&(if ctor.class==""{command_static_api(ts,class,ctor.method)}else{command_class(ts,ctor.class,class,false)}){
+            let (min,min_code)=(if java_type=="float"{command_float_bound(ts,bounds[0])}else{command_double_bound(ts,bounds[0])})?
+            lo=.Some(min_code)
+            if bounds.len()==2{
+                let (max,max_code)=(if java_type=="float"{command_float_bound(ts,bounds[1])}else{command_double_bound(ts,bounds[1])})?
+                if max<min{return .None}
+                hi=.Some(max_code)
+            }
+            bound_source=compact(ts,r.a,r.b)
+        }else{return .None}
+    }
+    .Some((CmdPart{name,kind,java_type,lo,hi,bound_source,trusted},close+1))
+}
+priv fn command_true_requirement(ts:Vec<Token>,p:Listener)->bool{
+    (p.b==p.a+1&&t(ts,p.a)=="true")||
+    (p.b==p.a+3&&t(ts,p.a)=="return"&&t(ts,p.a+1)=="true"&&t(ts,p.a+2)==";")
+}
+priv fn collect_usage(ts:Vec<Token>,a:u64,b:u64,path:Vec<CmdPart>,inherited:Option<Range>,inherited_true:u64,mut found:Vec<Usage>,depth:u64)->bool{
+    if depth>=16||found.len()>=128{return false}
+    let before=found.len()
+    let pair=part_at(ts,a,b)
+    let (part,after)=match pair{.Some(p)=>p,.None=>return false}
+    if path.len()==0&&part.kind!=""{return false}
+    for p in path{if p.kind=="text"||p.kind=="quoted"&&!p.trusted{return false};if p.kind!=""&&part.kind!=""&&command_variable(p.name)==command_variable(part.name){return false}}
+    let parts=path.clone();parts.push(part.clone())
+    let i=after
+    let requirement=inherited
+    let true_count=inherited_true
+    let local_requirement=false
+    let chain:Vec<(str,Range,u64)>=[]
+    while i<b{
+        if i+2>=b||t(ts,i)!="."||t(ts,i+2)!="("{return false}
+        let close=ts[i+2].pair
+        if close>=b{return false}
+        let args=split_args(ts,i+3,close)
+        if args.len()!=1{return false}
+        let method=t(ts,i+1)
+        if method=="requires"{
+            if local_requirement{return false}
+            let r=args[0]
+            let .Some(pred)=lambda(ts,r.a,r.b) else{return false}
+            if pred.params.len()!=1u64||!ident(pred.params[0]){return false}
+            if command_true_requirement(ts,pred){
+                let .Some(builder)=command_call(ts,a,b) else{return false}
+                if !recognized_builder(ts,builder,false){return false}
+                true_count+=1u64
+            }
+            else if requirement is .None&&compact(ts,pred.a,pred.b)=="${pred.params[0]}.getPlayer()!=null"{requirement=.Some(Range{a:i+2u64,b:close+1u64})}
+            else{return false}
+            local_requirement=true
+        }else if method=="then"||method=="executes"{chain.push((method,args[0],close+1u64))}
+        else{return false}
+        i=close+1u64
+    }
+    let seen=false
+    for item in chain{
+        if item.0=="then"{
+            if !collect_usage(ts,item.1.a,item.1.b,parts,requirement,true_count,mut found,depth+1u64){return false}
+        }else{
+            if seen{return false};seen=true
+            let l=lambda(ts,item.1.a,item.1.b)
+            if l is .Some(listener){
+                if listener.params.len()!=1u64{return false}
+                // Preserve the full builder chain so a trailing requires is not lost.
+                let finish=if local_requirement{b}else{item.2}
+                found.push(Usage{parts:parts.clone(),exec:listener.clone(),original:Range{a,b:finish},requires_player:requirement,requires_true:true_count})
+            }else if command_reference_shape(ts,item.1){
+                let finish=if local_requirement{b}else{item.2}
+                // Even an unresolved reference reserves its original usage.
+                // Action resolution happens before routing and omissions.
+                found.push(Usage{parts:parts.clone(),exec:Listener{params:[],a:item.1.a,b:item.1.b},original:Range{a,b:finish},requires_player:requirement,requires_true:true_count,method_ref:.Some(item.1)})
+            }else{return false}
+        }
+    }
+    found.len()>before
+}
+priv fn usage_text(parts:Vec<CmdPart>)->str{
+    let words:Vec<str>=[]
+    for p in parts{words.push(if p.kind==""{p.name.clone()}else{"<${snake(p.name)}:${p.kind}>"})}
+    std.text.join(words," ")
+}
+priv fn get_arg(ts:Vec<Token>,r:Range,contexts:Vec<str>,parts:Vec<CmdPart>)->Option<CmdPart>{
+    let call=command_call(ts,r.a,r.b)?
+    if ts[call.open].pair!=r.b-1u64{return .None}
+    let args=split_args(ts,call.open+1u64,r.b-1u64)
+    if args.len()!=2u64||args[0].b!=args[0].a+1u64||!contexts.contains(t(ts,args[0].a)){return .None}
+    let q=literal(ts,args[1])?
+    let name=q[1..q.len()-1]
+    for part in parts{
+        if part.name!=name{continue}
+        let (class,method)=match part.java_type{
+            "String"=>("StringArgumentType","getString"),"int"=>("IntegerArgumentType","getInteger"),
+            "long"=>("LongArgumentType","getLong"),"boolean"=>("BoolArgumentType","getBool"),
+            "double"=>("DoubleArgumentType","getDouble"),"float"=>("FloatArgumentType","getFloat"),_=>return .None
+        }
+        if call.method!=method{return .None}
+        let expected="com.mojang.brigadier.arguments.$class"
+        if call.class==""{if !command_static_api(ts,expected,method){return .None}}
+        else if !command_class(ts,call.class,expected,true){return .None}
+        return .Some(part.clone())
+    }
+    .None
+}
+priv fn command_value(ts:Vec<Token>,r:Range,contexts:Vec<str>,parts:Vec<CmdPart>,locals:std.BTreeMap<str,CmdPart>)->Option<(str,bool,Option<str>)>{
+    if literal(ts,r) is .Some(q){return .Some((q.clone(),true,.None))}
+    if r.b==r.a+1&&locals.get_cloned(t(ts,r.a)) is .Some(p){
+        if p.kind=="number"{return .None}
+        return .Some((command_variable(p.name),p.kind=="word"||p.kind=="text"||p.kind=="quoted",.Some(p.name.clone())))
+    }
+    if get_arg(ts,r,contexts,parts) is .Some(p){
+        if p.kind=="number"{return .None}
+        return .Some((command_variable(p.name),p.kind=="word"||p.kind=="text"||p.kind=="quoted",.Some(p.name.clone())))
+    }
+    .None
+}
+priv fn command_text(ts:Vec<Token>,r:Range,contexts:Vec<str>,parts:Vec<CmdPart>,locals:std.BTreeMap<str,CmdPart>,mut used:Vec<str>)->Option<str>{
+    if r.b<r.a+5||(t(ts,r.a)!="Text"&&t(ts,r.a)!="Component")||t(ts,r.a+1)!="."||t(ts,r.a+2)!="literal"||t(ts,r.a+3)!="("||ts[r.a+3].pair!=r.b-1{return .None}
+    let a=r.a+4;let b=r.b-1
+    let chunks:Vec<Range>=[]
+    let i=a;let start=a
+    while i<b{
+        if t(ts,i)=="("{i=ts[i].pair+1;continue}
+        if t(ts,i)=="+"{chunks.push(Range{a:start,b:i});start=i+1}
+        i+=1
+    }
+    chunks.push(Range{a:start,b})
+    let values:Vec<str>=[]
+    let formatstr:str=""
+    for c in chunks{
+        let (value,is_string,arg)=command_value(ts,c,contexts,parts,locals)?
+        if values.len()==0&&!is_string{return .None}
+        if arg is .Some(name){if !used.contains(name){used.push(name.clone())}}
+        values.push(value)
+        formatstr.push("{}")
+    }
+    if values.len()==1{return .Some("Text::literal(${values[0]})")}
+    .Some("Text::literal(format!(\"$formatstr\", ${std.text.join(values,", ")}))")
+}
+priv struct Action {lines:Vec<str>,used:Vec<str>,seen:u64,typed_route:bool=false}
+priv fn actions(ts:Vec<Token>,u:Usage)->Option<Action>{
+    if u.method_ref is .Some{return command_reference_actions(ts,u)}
+    if command_helper_actions(ts,u) is .Some(action){return .Some(action)}
+    if actions_direct(ts,u) is .Some(action){return .Some(action)}
+    command_rich_actions(ts,u)
+}
+priv fn actions_direct(ts:Vec<Token>,u:Usage)->Option<Action>{
+    let parameter=u.exec.params[0]
+    let locals=std.BTreeMap.new<str,CmdPart>()
+    let text_locals=std.BTreeMap.new<str,str>()
+    let contexts:Vec<str>=[parameter.clone()];let sources:Vec<str>=[]
+    let used:Vec<str>=[]
+    let lines:Vec<str>=[]
+    let seen:u64=0
+    let i=u.exec.a
+    let returned=false
+    while i<u.exec.b{
+        let e=stmt_end(ts,i,u.exec.b,0)
+        if e<=i||returned{return .None}
+        let b=if t(ts,e-1)==";"{e-1}else{e}
+        if b<=i{return .None}
+        let decl=if t(ts,i)=="final"{i+1u64}else{i}
+        if cmd_context_alias(ts,decl,b,u,contexts) is .Some(name){
+            if contexts.contains(name)||sources.contains(name)||locals.contains(name)||text_locals.contains(name){return .None}
+            contexts.push(name.clone())
+        }else if cmd_source_alias(ts,decl,b,u,contexts,sources) is .Some(name){
+            if contexts.contains(name)||sources.contains(name)||locals.contains(name)||text_locals.contains(name){return .None}
+            sources.push(name.clone())
+        }else if cmd_text_alias(ts,decl,b,u,contexts,locals,mut used) is .Some((name,code)){
+            if contexts.contains(name)||sources.contains(name)||locals.contains(name)||text_locals.contains(name){return .None}
+            let temp="__hopper_command_text_${text_locals.len()}"
+            lines.push("let $temp = $code;");text_locals.insert(name,temp)
+        }else if (t(ts,decl)=="String"||t(ts,decl)=="int"||t(ts,decl)=="long"||t(ts,decl)=="boolean"||t(ts,decl)=="double"||t(ts,decl)=="float"||t(ts,decl)=="var")&&b>decl+3u64&&t(ts,decl+2u64)=="="&&ident(t(ts,decl+1u64)){
+            let name=t(ts,decl+1u64)
+            let value=Range{a:decl+3u64,b}
+            let p=if get_arg(ts,value,contexts,u.parts) is .Some(arg){arg}else if value.b==value.a+1u64&&cmd_alias_authority(ts,u){locals.get_cloned(t(ts,value.a))?}else{return .None}
+            if locals.contains(name)||contexts.contains(name)||sources.contains(name)||text_locals.contains(name){return .None}
+            if t(ts,decl)!="var"&&t(ts,decl)!=p.java_type{return .None}
+            locals.insert(name,p.clone())
+        }else if (t(ts,i)=="return"&&((b==i+2&&t(ts,i+1)=="1")||compact(ts,i+1,b)=="Command.SINGLE_SUCCESS"))||(i==u.exec.a&&e==u.exec.b&&compact(ts,i,b)=="1"){
+            lines.push("return Flow::Cancel;");returned=true
+        }else if t(ts,b-1)==")"{
+            let open=ts[b-1].pair
+            if open<i+3{return .None}
+            let method=t(ts,open-1);let receiver=compact(ts,i,open-2)
+            let source=sources.contains(receiver)
+            for context in contexts{if receiver=="$context.getSource()"{source=true}}
+            if (method!="sendFeedback"&&method!="sendError")||t(ts,open-2)!="."||!source{return .None}
+            let args=split_args(ts,open+1,b-1)
+            if args.len()!=1{return .None}
+            let r=args[0]
+            let text=if r.b==r.a+1u64&&text_locals.contains(t(ts,r.a)){"${text_locals.get_cloned(t(ts,r.a))?}.clone()"}else{command_text(ts,r,contexts,u.parts,locals,mut used)?}
+            lines.push("let _ = host.chat_line($text);")
+        }else{return .None}
+        seen+=1;i=e
+    }
+    if !returned{return .None}
+    for name in locals.keys_cloned(){let part=locals.get_cloned(name)?;if !used.contains(part.name){return .None}}
+    .Some(Action{lines,used,seen})
+}
+priv fn bound(p:CmdPart,used:Vec<str>)->str{
+    let name=command_variable(p.name)
+    if used.contains(p.name){name}else{"_$name"}
+}
+priv fn arg_parse(p:CmdPart)->str{
+    match p.java_type{"int"=>"i32","long"=>"i64","boolean"=>"bool","float"=>"f32","double"=>"f64",_=>""}
+}
+priv fn arg_validate(p:CmdPart,name:str)->str{
+    let checks:Vec<str>=[]
+    if p.kind=="number"{checks.push("$name.is_finite()")}
+    if p.kind=="word"{checks.push("!$name.is_empty() && $name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'+'))")}
+    if p.kind=="text"{checks.push("!$name.is_empty()")}
+    if p.lo is .Some(lo){checks.push("$name >= $lo")}
+    if p.hi is .Some(hi){checks.push("$name <= $hi")}
+    std.text.join(checks," && ")
+}
+priv fn checked_arg(p:CmdPart)->bool{p.kind=="number"||p.kind=="word"||p.kind=="text"||p.lo is .Some(_)||p.hi is .Some(_)}
+priv fn overlaps(a:Vec<CmdPart>,b:Vec<CmdPart>)->bool{
+    // Distinct literals cannot collide. Different argument choices are conservative refusals.
+    // Exact prefixes with different lengths are distinct, unless a greedy branch eats the suffix.
+    for i in 0..std.num.min(a.len(),b.len()){
+        let x=a[i];let y=b[i]
+        if x.kind==""&&y.kind==""&&x.name!=y.name{return false}
+        if x.kind=="text"||y.kind=="text"||x.kind=="quoted"||y.kind=="quoted"{return true}
+        if x.kind!=y.kind||x.name!=y.name{return true}
+    }
+    a.len()==b.len()
+}
+// The pinned Sunrise usage parser accepts lowercase ASCII literals only.
+// Horizon accepts both cases. Do not rename Java commands or drop only a
+// bad sibling: removing an uppercase literal can expose a greedy/argument
+// fallback. Retain the complete affected root in Java for Sunrise.
+priv fn command_sunrise_case_roots(found:Vec<Usage>)->Vec<str>{
+    let roots:Vec<str>=[]
+    for u in found{
+        let bad=for p in u.parts{if p.kind==""&&p.name!=p.name.ascii_lower_str(){break true}}else{false}
+        if bad&&!roots.contains(u.parts[0].name){roots.push(u.parts[0].name.clone())}
+    }
+    roots
+}
+priv fn command_sunrise_case_todo(s:str,ts:Vec<Token>,u:Usage,usage:str,mut lines:Vec<str>){
+    lines.push("// TODO: port /$usage on Sunrise: its Brigadier root has uppercase literals (only lowercase literals are registered).")
+    for line in raw(s,ts,u.original.a,u.original.b).lines(){lines.push("// TODO (Java): ${line.trim()}")}
+}
+priv fn command_block(s:str,ts:Vec<Token>,l:Listener)->Option<CmdCode>{
+    if l.params.len()!=2||!ident(l.params[0])||!ident(l.params[1]){return .None}
+    let found:Vec<Usage>=[]
+    let i=l.a
+    let dispatcher=l.params[0]
+    while i<l.b{
+        if t(ts,i)!=dispatcher||t(ts,i+1)!="."||t(ts,i+2)!="register"||t(ts,i+3)!="("{return .None}
+        let close=ts[i+3].pair
+        if close>=l.b{return .None}
+        let args=split_args(ts,i+4,close)
+        if args.len()!=1||!collect_usage(ts,args[0].a,args[0].b,[],.None,0u64,mut found,0){return .None}
+        if close+1==l.b{i=close+1}
+        else if t(ts,close+1)==";"{i=close+2}
+        else{return .None}
+    }
+    if found.len()==0{return .None}
+    let typed=command_typed_routes(ts,found)
+    let (blocked,sunrise_overlap)=command_blocked(ts,found,typed)
+    let sunrise_case_roots=command_sunrise_case_roots(found)
+    // Keep the complete original registration and its surrounding authority
+    // when no path can execute; do not fragment a wholly omitted callback.
+    if !blocked.contains(false)&&!typed.contains(true){return .None}
+    let tried=CommandTried{}
+    let ordered:Vec<(Vec<u64>,Vec<str>)>=[]
+    let out=CmdCode{}
+    let typed_run:Vec<str>=[]
+    for index in 0u64..found.len(){
+        let u=found[index]
+        let sunrise_case=sunrise_case_roots.contains(u.parts[0].name)
+        if typed[index]{
+            let code=command_typed_code(ts,u)?
+            out.seen+=code.seen;out.done+=code.done
+            for l in code.register{out.register.push(l.clone())}
+            for l in code.run{typed_run.push(l.clone())}
+            if sunrise_case{command_sunrise_case_todo(s,ts,u,cmd_typed_usage(u.parts),mut out.sunrise)}
+            else{for l in code.sunrise{out.sunrise.push(l.clone())}}
+            continue
+        }
+        let usage=usage_text(u.parts)
+        let action=if blocked[index]{Option<Action>.None}else{actions(ts,u)}
+        out.seen+=1
+        if action is .None{
+            let lines:Vec<str>=["// TODO: port /$usage with its original Brigadier parsing."]
+            for line in raw(s,ts,u.original.a,u.original.b).lines(){lines.push("// TODO (Java): ${line.trim()}")}
+            for line in lines{out.register.push(line.clone())}
+            if sunrise_case{command_sunrise_case_todo(s,ts,u,usage,mut out.sunrise)}
+            else{for line in lines{out.sunrise.push(line.clone())}}
+            continue
+        }
+        let order=command_order(mut tried,u.parts)
+        let from=out.run.len()
+        let action=action?
+        out.done+=1+action.seen;out.seen+=action.seen
+        out.seen+=u.requires_true;out.done+=u.requires_true
+        for p in u.parts{
+            if p.lo is .Some(_)||p.hi is .Some(_){
+                out.seen+=1
+                // The runtime guard enforces numeric comparisons but the
+                // stock unrestricted "number" usage cannot advertise bounds.
+                if p.bound_source==""{out.done+=1}
+            }
+        }
+        out.register.push("event.commands.push(Command::new(\"$usage\"));")
+        out.run.push("// /$usage")
+        let words:Vec<str>=[]
+        let prefix:Vec<str>=[]
+        let text:Option<str>=.None
+        for p in u.parts{
+            if p.kind==""{words.push("\"${p.name}\"");prefix.push(p.name.clone())}
+            else if p.kind=="text"{text=.Some(bound(p,action.used))}
+            else{words.push(if arg_parse(p)!=""{command_variable(p.name)}else{bound(p,action.used)})}
+        }
+        let greedy_group=command_greedy_sibling_literals(found,blocked,index)
+        let last=u.parts[u.parts.len()-1u64]
+        let depth:u64=1
+        if greedy_group is .Some(reserved){
+            if last.kind==""{
+                out.run.push("if event.command == \"${std.text.join(prefix," ")}\" {")
+            }else{
+                if prefix.len()+1!=u.parts.len(){return .None}
+                let rest=if arg_parse(last)!=""{command_variable(last.name)}else{bound(last,action.used)}
+                out.run.push("if let Some($rest) = event.command.strip_prefix(\"${std.text.join(prefix," ")} \") {")
+                // Only one ASCII-space separator starts the next Brigadier
+                // reader. If it sees a literal token, no argument is tried.
+                if reserved.len()>0{
+                    let checks:Vec<str>=[]
+                    for literal in reserved{checks.push("$rest.split(' ').next() != Some(\"$literal\")")}
+                    out.run.push("    if ${std.text.join(checks," && ")} {")
+                    depth+=1
+                }
+            }
+        }else if text is .Some(rest){
+            if prefix.len()+1!=u.parts.len(){return .None}
+            out.run.push("if let Some($rest) = event.command.strip_prefix(\"${std.text.join(prefix," ")} \") {")
+        }else{
+            out.run.push("if let [${std.text.join(words,", ")}] = event.command.split_whitespace().collect::<Vec<_>>()[..] {")
+        }
+        for p in u.parts{
+            let ty=arg_parse(p)
+            if ty!=""{
+                let var=command_variable(p.name)
+                let binding=bound(p,action.used)
+                if p.kind=="integer"||p.kind=="number"{
+                    out.run.push("${"    ".repeat(depth)}if $var.bytes().all(|b| b.is_ascii_digit() || b == b'-'${if p.kind=="number"{" || b == b'.'"}else{""}}) {");depth+=1
+                }
+                out.run.push("${"    ".repeat(depth)}if let Ok($binding) = $var.parse::<$ty>() {");depth+=1
+                let validate=arg_validate(p,binding)
+                if p.bound_source!=""{out.run.push("${"    ".repeat(depth)}// TODO (Java): also preserve registration bounds ${p.bound_source}")}
+                if validate!=""{out.run.push("${"    ".repeat(depth)}if $validate {");depth+=1}
+            }else{
+                let validate=arg_validate(p,bound(p,action.used))
+                if validate!=""{out.run.push("${"    ".repeat(depth)}if $validate {");depth+=1}
+            }
+        }
+        if u.requires_player is .Some(req){
+            out.seen+=1
+            let condition=std.text.join(raw(s,ts,req.a,req.b).split_whitespace()," ")
+            out.run.push("${"    ".repeat(depth)}// TODO (Java): only if .requires$condition (also preserve command availability)")
+            out.run.push("${"    ".repeat(depth)}if host.local_player().is_none() { return Flow::Continue; }")
+        }
+        for line in action.lines{out.run.push("${"    ".repeat(depth)}$line")}
+        while depth>0{depth-=1;out.run.push("${"    ".repeat(depth)}}")}
+        let group=out.run.slice(from,out.run.len());out.run.truncate(from);ordered.push((order,group))
+        if sunrise_case{
+            command_sunrise_case_todo(s,ts,u,usage,mut out.sunrise)
+            continue
+        }
+        if sunrise_overlap[index]{
+            out.sunrise.push("// TODO: port /$usage with its original Brigadier sibling dispatch on Sunrise.")
+            for line in raw(s,ts,u.original.a,u.original.b).lines(){out.sunrise.push("// TODO (Java): ${line.trim()}")}
+            continue
+        }
+        // The legacy raw route registers Java long as integer, whose Sunrise
+        // value is i32. Only the independently proved typed route registers
+        // the full long kind. Retain other legacy long domains as Java.
+        let sunrise_ok=true
+        for p in u.parts{
+            if p.java_type=="long"{
+                let lo:Option<i64>=try std.num.parse_i64(p.lo??"")
+                let hi:Option<i64>=try std.num.parse_i64(p.hi??"")
+                if lo is .Some(a)&&hi is .Some(b){
+                    if a < -2147483648i64||b>2147483647i64{sunrise_ok=false}
+                }else{sunrise_ok=false}
+            }
+        }
+        if !sunrise_ok{
+            out.sunrise.push("// TODO: port /$usage with its full Java long argument domain.")
+            for line in raw(s,ts,u.original.a,u.original.b).lines(){out.sunrise.push("// TODO (Java): ${line.trim()}")}
+            continue
+        }
+        let real=u.requires_player is .Some(_)
+        for line in action.lines{if line.contains("host."){real=true}}
+        let host=if real{"host"}else{"_host"}
+        let validates=for p in u.parts{if checked_arg(p){break true}}else{false}
+        let invocation=if action.used.len()>0||validates{"invocation"}else{"_invocation"}
+        out.sunrise.push("event.commands.push(Command::new(\"$usage\").executes_client(|$host, $invocation| {")
+        for p in u.parts{
+            if p.kind==""||(!action.used.contains(p.name)&&!checked_arg(p)){continue}
+            let v=command_variable(p.name)
+            let kind=match p.kind{"integer"=>"Integer","number"=>"Number","boolean"=>"Boolean",_=>"String"}
+            out.sunrise.push("    let Some(CommandArgumentValue::$kind($v)) = invocation.argument(\"${snake(p.name)}\") else { return None };")
+            let binding=match p.java_type{"int"=>"*$v","long"=>"i64::from(*$v)","double"=>"*$v","float"=>"*$v as f32","boolean"=>"*$v",_=>"$v.as_str()"}
+            out.sunrise.push("    let $v = $binding;")
+            let validate=arg_validate(p,v)
+            if p.bound_source!=""{out.sunrise.push("    // TODO (Java): also preserve registration bounds ${p.bound_source}")}
+            if validate!=""{out.sunrise.push("    if !($validate) { return None; }")}
+        }
+        if u.requires_player is .Some(req){
+            let condition=std.text.join(raw(s,ts,req.a,req.b).split_whitespace()," ")
+            out.sunrise.push("    // TODO (Java): only if .requires$condition (also preserve command availability)")
+            out.sunrise.push("    if host.local_player().is_none() { return None; }")
+        }
+        for line in action.lines{
+            if line=="return Flow::Cancel;"{out.sunrise.push("    Some(1)")}
+            else{out.sunrise.push("    $line")}
+        }
+        out.sunrise.push("}));")
+    }
+    // One actual parse for all fully proved typed roots; each arm matches the
+    // resolved literal and ordered argument names, never guesses token splits.
+    if typed_run.len()>0{
+        out.run.push("if let Some(__hopper_command_invocation) = host.client_session().client_command_invocation(event.command) {")
+        for l in typed_run{out.run.push("    $l")}
+        out.run.push("}")
+    }
+    ordered.sort_by {a,b=>a.0.cmp(b.0)}
+    for group in ordered{for line in group.1{out.run.push(line.clone())}}
+    .Some(out)
+}
+priv fn record_commands(mut out:Converted,file:JavaFile,ts:Vec<Token>,i:u64,close:u64)->bool{
+    if !plain_registration(ts,i,close){return false}
+    let args=split_args(ts,i+6,close)
+    if args.len()!=1{return false}
+    let l=lambda(ts,args[0].a,args[0].b)
+    if l is .Some(listener){
+        if command_block(file.text,ts,listener) is .Some(code){
+            out.statements+=code.seen;out.converted+=code.done
+            if code.register.len()>0{emit_block(mut out,"register_client_commands",file.path,code.register)}
+            if code.run.len()>0{
+                emit_block(mut out,"command",file.path,code.run)
+                if !out.sunrise.contains("command"){out.sunrise.insert("command",[])}
+            }
+            if code.sunrise.len()>0{emit_sunrise(mut out,"register_client_commands",file.path,code.sunrise)}
+            return true
+        }
+    }
+    false
+}
+
+priv fn record_command_listener(mut out:Converted,src:EventFile,l:Listener)->bool{
+    if command_block(src.file.text,src.ts,l) is .Some(code){
+        out.statements+=code.seen;out.converted+=code.done
+        if code.register.len()>0{emit_block(mut out,"register_client_commands",src.file.path,code.register)}
+        if code.run.len()>0{
+            emit_block(mut out,"command",src.file.path,code.run)
+            if !out.sunrise.contains("command"){out.sunrise.insert("command",[])}
+        }
+        if code.sunrise.len()>0{emit_sunrise(mut out,"register_client_commands",src.file.path,code.sunrise)}
+        return true
+    }
+    false
+}

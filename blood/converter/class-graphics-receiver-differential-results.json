@@ -1,0 +1,160 @@
+{
+  "hook_cases": {
+    "modern_alias": {
+      "previous_hook": [
+        "{",
+        "    let g = &mut classes::Graphics::new(event.draw, host);",
+        "    classes::main::Panel::draw(g, classes::Font, 3);",
+        "}"
+      ],
+      "new_hook": [
+        "{",
+        "    let graphics = &mut classes::Graphics::new(event.draw, host);",
+        "    classes::main::Panel::draw(graphics, classes::Font, 3);",
+        "}"
+      ],
+      "exact_original_horizon": true,
+      "exact_original_sunrise": true
+    },
+    "legacy_alias": {
+      "previous_hook": [
+        "// TODO (Java): Panel.draw(g,MC.font,3);"
+      ],
+      "new_hook": [
+        "{",
+        "    let graphics = &mut classes::Graphics::new(event.draw, host);",
+        "    classes::main::Panel::draw(graphics, classes::Font, 3);",
+        "}"
+      ],
+      "exact_original_horizon": true,
+      "exact_original_sunrise": true
+    },
+    "modern_collision": {
+      "previous_hook": [
+        "let graphics: i32 = 3;",
+        "{",
+        "    let g = &mut classes::Graphics::new(event.draw, host);",
+        "    classes::main::Panel::draw(g, classes::Font, graphics);",
+        "}"
+      ],
+      "new_hook": [
+        "let graphics: i32 = 3;",
+        "{",
+        "    let g = &mut classes::Graphics::new(event.draw, host);",
+        "    classes::main::Panel::draw(g, classes::Font, graphics);",
+        "}"
+      ],
+      "exact_original_horizon": false,
+      "exact_original_sunrise": false
+    },
+    "case_collision": {
+      "previous_hook": [
+        "let graphics: i32 = 3;",
+        "{",
+        "    let g = &mut classes::Graphics::new(event.draw, host);",
+        "    classes::main::Panel::draw(g, classes::Font, graphics);",
+        "}"
+      ],
+      "new_hook": [
+        "let graphics: i32 = 3;",
+        "{",
+        "    let g = &mut classes::Graphics::new(event.draw, host);",
+        "    classes::main::Panel::draw(g, classes::Font, graphics);",
+        "}"
+      ],
+      "exact_original_horizon": false,
+      "exact_original_sunrise": false
+    },
+    "legacy_collision": {
+      "previous_hook": [
+        "// TODO (Java): int graphics=3;Panel.draw(g,MC.font,graphics);"
+      ],
+      "new_hook": [
+        "let graphics: i32 = 3;",
+        "{",
+        "    let g = &mut classes::Graphics::new(event.draw, host);",
+        "    classes::main::Panel::draw(g, classes::Font, graphics);",
+        "}"
+      ],
+      "exact_original_horizon": false,
+      "exact_original_sunrise": false
+    },
+    "non_draw_role_named_graphics": {
+      "previous_hook": [
+        "{",
+        "    let g = &mut classes::Graphics::new(event.draw, host);",
+        "    classes::main::Panel::draw(g, classes::Font, 3);",
+        "}"
+      ],
+      "new_hook": [
+        "{",
+        "    let graphics = &mut classes::Graphics::new(event.draw, host);",
+        "    classes::main::Panel::draw(graphics, classes::Font, 3);",
+        "}"
+      ],
+      "exact_original_horizon": true,
+      "exact_original_sunrise": true
+    },
+    "unused_outer_binding": {
+      "previous_hook": [
+        "{",
+        "    let g = &mut classes::Graphics::new(event.draw, host);",
+        "    classes::main::Panel::draw(g, classes::Font, 3);",
+        "}"
+      ],
+      "new_hook": [
+        "{",
+        "    let graphics = &mut classes::Graphics::new(event.draw, host);",
+        "    classes::main::Panel::draw(graphics, classes::Font, 3);",
+        "}"
+      ],
+      "exact_original_horizon": true,
+      "exact_original_sunrise": true
+    }
+  },
+  "refusals": {
+    "unverified_legacy_type": "no typed Graphics hook",
+    "reassigned_draw": "no typed Graphics hook",
+    "unknown_registration": "no typed Graphics hook",
+    "no_distinct_borrower": "no typed Graphics hook",
+    "annotation_lookalike": "no scoped override or lifecycle hook",
+    "unknown_override": "no scoped override or lifecycle hook",
+    "incorrect_override_signature": "no scoped override or lifecycle hook",
+    "super_lifecycle": "no scoped override or lifecycle hook"
+  },
+  "targets": {
+    "horizon": {
+      "original_and_native_and_jvm_matching_draw_traces": {
+        "modern_alias": "[\"text \\\"hi\\\" [3, 2] 4294967295 true clip=None pose=[]\"]",
+        "legacy_alias": "[\"text \\\"hi\\\" [3, 2] 4294967295 true clip=None pose=[]\"]",
+        "modern_collision": "[\"text \\\"hi\\\" [3, 2] 4294967295 true clip=None pose=[]\"]",
+        "case_collision": "[\"text \\\"hi\\\" [3, 2] 4294967295 true clip=None pose=[]\"]",
+        "legacy_collision": "[\"text \\\"hi\\\" [3, 2] 4294967295 true clip=None pose=[]\"]",
+        "non_draw_role_named_graphics": "[\"text \\\"hi\\\" [3, 2] 4294967295 true clip=None pose=[]\"]",
+        "unused_outer_binding": "[\"text \\\"hi\\\" [3, 2] 4294967295 true clip=None pose=[]\"]",
+        "screen_override_helper": "[\"fill [0, 0, 120, 80] 4294967295 clip=None pose=[]\", \"text \\\"panel\\\" [5, 6] 4294967295 true clip=None pose=[]\"]"
+      },
+      "sdk_source_check": "passed using actual RenderGuiPostEvent and ScreenRenderPostEvent; helper only, no registration inferred"
+    },
+    "sunrise": {
+      "original_and_native_and_jvm_matching_draw_traces": {
+        "modern_alias": "[\"text \\\"hi\\\" [3, 2] 4294967295 true clip=None pose=[]\"]",
+        "legacy_alias": "[\"text \\\"hi\\\" [3, 2] 4294967295 true clip=None pose=[]\"]",
+        "modern_collision": "[\"text \\\"hi\\\" [3, 2] 4294967295 true clip=None pose=[]\"]",
+        "case_collision": "[\"text \\\"hi\\\" [3, 2] 4294967295 true clip=None pose=[]\"]",
+        "legacy_collision": "[\"text \\\"hi\\\" [3, 2] 4294967295 true clip=None pose=[]\"]",
+        "non_draw_role_named_graphics": "[\"text \\\"hi\\\" [3, 2] 4294967295 true clip=None pose=[]\"]",
+        "unused_outer_binding": "[\"text \\\"hi\\\" [3, 2] 4294967295 true clip=None pose=[]\"]",
+        "screen_override_helper": "[\"fill [0, 0, 120, 80] 4294967295 clip=None pose=[]\", \"text \\\"panel\\\" [5, 6] 4294967295 true clip=None pose=[]\"]"
+      },
+      "sdk_source_check": "passed using actual RenderGuiPostEvent and ScreenRenderPostEvent; helper only, no registration inferred"
+    }
+  },
+  "screen_override_helper": {
+    "methods": 1,
+    "constructor_todo": true,
+    "lifecycle_hook_registered": false
+  },
+  "actual_native_folder_entry": "all proved cases match app converter class modules and hooks",
+  "scope": "Typed original canonical Hook::graphics where free, preserved distinct alias on collision, exact Fabric legacy registration, scoped annotated screen render helper only. Real Java execution with recording API doubles; actual SDK typechecks and same pinned Graphics adapters. No Minecraft screen identity, constructor, registration, gameplay or hmod admission."
+}

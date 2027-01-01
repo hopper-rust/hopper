@@ -1,0 +1,181 @@
+namespace hopper.server_data
+
+pub const READY: u64 = 300
+pub const WANTED: u64 = 100
+pub const FOUND: u64 = 20
+pub const MAX_QUERY: u64 = 80
+
+// Match upstream serde_json::Value's sorted map keys directly when emitting a
+// search result. The named fields and optional omission rules are unchanged.
+@derive(std.Json)
+pub struct SurveyMod {
+    @std.Json(omit_empty: true) classes: Option<u32> = .None,
+    downloads: u64, loader: Option<str> = .None,
+    @std.Json(omit_empty: true) missing: Option<u32> = .None,
+    @std.Json(omit_empty: true) needs: Vec<str> = [],
+    slug: str, title: str, unknown: u32,
+    @std.Json(omit_empty: true) unknown_mixins: Option<u32> = .None,
+    @std.Json(omit_empty: true) uses: Vec<str> = [],
+    verdict: str,
+}
+
+@derive(std.Json)
+pub struct Survey {
+    date: str, mods: Vec<SurveyMod>, verdicts: std.json.Value,
+    unknown_members: Vec<(str,u32)>, unknown_mixins: Vec<(str,u32)>, missing_apis: Vec<(str,u32)>
+}
+
+fn row_for_page(m: SurveyMod) -> SurveyMod {
+    let out = m.clone()
+    if out.unknown_mixins == .Some(0u32) { out.unknown_mixins = .None }
+    if out.missing == .Some(0u32) { out.missing = .None }
+    move out
+}
+
+pub struct SearchRow { mod: SurveyMod, title_lower: str, slug_lower: str, hay: str }
+
+// Compact immutable per-row byte signatures. A true substring of the row
+// necessarily contributes every 2/3-byte gram of the query word. Hash collisions
+// only admit false positives; the original exact UTF-8 substring and stable
+// rank checks below still validate every candidate. No result/query cache.
+@derive(Copy,Eq)
+struct SearchSig {pairs:u64,grams:u64}
+fn search_sig(text:str)->SearchSig {
+    let bytes:[u8]=text
+    let pairs:u64=0u64;let grams:u64=0u64
+    if bytes.len()<2u64 {return SearchSig{pairs,grams}}
+    for i in 0u64..bytes.len()-1u64 {
+        let a=bytes[i].to_u64();let b=bytes[i+1u64].to_u64()
+        pairs |= 1u64 << ((a*53u64+b*37u64+(a>>2u64))&63u64)
+        if i+2u64<bytes.len(){let c=bytes[i+2u64].to_u64();grams |= 1u64 << ((a*53u64+b*37u64+c*29u64+(a>>2u64)+(c>>3u64))&63u64)}
+    }
+    SearchSig{pairs,grams}
+}
+fn search_sig_matches(row:SearchSig,need:SearchSig)->bool {(row.pairs&need.pairs)==need.pairs&&(row.grams&need.grams)==need.grams}
+pub struct Finder { date: str, mods: Vec<SearchRow>, signatures:Vec<SearchSig> }
+@derive(std.Json)
+pub struct SearchResult { date: str, mods: Vec<SurveyMod>, total: u64 }
+
+pub fn Finder.empty()->Finder {Finder{date:"",mods:[],signatures:[]}}
+pub fn Finder.from_survey(data:Survey)->Finder {
+    let rows = Vec.new<SearchRow>()
+    let signatures=Vec.with_capacity<SearchSig>(data.mods.len())
+    for m in data.mods {
+        let title = std.text.lower(m.title)
+        let slug = std.text.lower(m.slug)
+        let hay="${title} ${slug}"
+        signatures.push(search_sig(hay))
+        rows.push(SearchRow { mod: m.clone(), title_lower: title.clone(), slug_lower: slug.clone(), hay:move hay })
+    }
+    Finder { date: data.date.clone(), mods: move rows,signatures:move signatures }
+}
+pub fn Finder.load(text: str) -> Finder {
+    let data = std.json.decode<Survey>(text) catch { std.json.Bad { .. } => { return Finder.empty() } }
+    Finder.from_survey(data)
+}
+
+fn query_limit(q: str) -> str {
+    let text = std.text.lower(q.trim())
+    let n: u64 = 0
+    // char_width reports terminal display columns, not a UTF-8 byte count.
+    // char_indices supplies true byte boundaries and truncates by Rust scalar count.
+    for (offset, _) in text.char_indices() {
+        if n >= MAX_QUERY { return text[0..offset].clone() }
+        n += 1u64
+    }
+    move text
+}
+
+@derive(Copy,Eq,Ord)
+struct Ranked { rank: u64, downloads_desc: u64, index: u64 }
+
+// The page needs only the best K rows, not a full sorted copy of all matches.
+// Keep the greatest (worst) retained key at the max-heap root. Including the
+// original index gives exactly the original stable tie order.
+fn keep_rank(mut ranks:std.BinaryHeap<Ranked>,cap:u64,row:Ranked){
+    if ranks.len()<cap{ranks.push(row)}
+    else if ranks.peek_cloned() is .Some(worst) && row<worst{let _=ranks.replace_top(row)}
+}
+
+pub fn Finder.find(f: Finder, query: str) -> SearchResult {
+    let q = query_limit(query)
+    let words = std.text.split_whitespace(q)
+    let result = SearchResult { date: f.date.clone(), total: 0u64, mods: [] }
+    if words.len() == 0u64 { return move result }
+    let ranks:std.BinaryHeap<Ranked>=std.BinaryHeap.with_capacity(FOUND)
+    let need=SearchSig{pairs:0u64,grams:0u64}
+    for word in words {let sig=search_sig(word);need.pairs |= sig.pairs;need.grams |= sig.grams}
+    let use_sig=need.pairs!=0u64||need.grams!=0u64
+    for i in 0..f.mods.len() {
+        if use_sig&&!search_sig_matches(f.signatures[i],need){continue}
+        let row = f.mods[i]
+        let ok = for word in words { if !row.hay.contains(word) { break false } } else { true }
+        if !ok { continue }
+        let rank = if row.title_lower == q || row.slug_lower == q { 0u64 } else if row.title_lower.starts_with(q) || row.slug_lower.starts_with(q) { 1u64 } else { 2u64 }
+        result.total+=1u64
+        keep_rank(mut ranks,FOUND,Ranked { rank, downloads_desc: std.u64.MAX - row.mod.downloads, index: i })
+    }
+    let selected=std.BinaryHeap.into_sorted_vec(move ranks)
+    for row in selected { result.mods.push(row_for_page(f.mods[row.index].mod)) }
+    move result
+}
+
+// Caller supplies the current library's known class/member keys, known Horizon
+// mixin targets, and IDs still marked missing. This interface has no network or disk.
+@derive(std.Json)
+pub struct KnownInput { members: Vec<str>, mixins: Vec<str>, missing_ids: Vec<str> }
+pub struct Known { members: Set<str>, mixins: Set<str>, missing_ids: Set<str> }
+pub fn Known.new(input: KnownInput) -> Known {
+    let known = Known { members: Set.new<str>(), mixins: Set.new<str>(), missing_ids: Set.new<str>() }
+    for m in input.members { let _ = known.members.insert(m.clone()) }
+    for m in input.mixins { let _ = known.mixins.insert(m.clone()) }
+    for m in input.missing_ids { let _ = known.missing_ids.insert(m.clone()) }
+    move known
+}
+
+@derive(std.Json)
+pub struct SurveyPage {
+    date: str, verdicts: std.json.Value, fully_portable: Vec<SurveyMod>,
+    easy: Vec<SurveyMod>, partial: Vec<SurveyMod>, members: Vec<(str,u32)>, mixins: Vec<(str,u32)>, missing: Vec<(str,u32)>
+}
+
+fn sorted_group(s: Survey, verdict: str) -> Vec<SurveyMod> {
+    let ranks:std.BinaryHeap<Ranked>=std.BinaryHeap.with_capacity(READY)
+    for i in 0..s.mods.len() {
+        let m = s.mods[i]
+        if m.verdict != verdict { continue }
+        let rank = if verdict == "partial" { m.unknown.to_u64() + (m.unknown_mixins ?? 0u32).to_u64() } else { 0u64 }
+        keep_rank(mut ranks,READY,Ranked { rank, downloads_desc: std.u64.MAX - m.downloads, index: i })
+    }
+    let selected=std.BinaryHeap.into_sorted_vec(move ranks)
+    let out = Vec.new<SurveyMod>()
+    for row in selected { out.push(row_for_page(s.mods[row.index])) }
+    move out
+}
+
+fn wanted(rows: [(str,u32)], known: Set<str>, keep_known: bool) -> Vec<(str,u32)> {
+    let out = Vec.new<(str,u32)>()
+    for row in rows {
+        if known.contains(row.0) == keep_known {
+            out.push(row.clone())
+            if out.len() >= WANTED { break }
+        }
+    }
+    move out
+}
+
+pub fn page_data(survey_text: str, known: Known) -> str {
+    let s = std.json.decode<Survey>(survey_text) catch { std.json.Bad { .. } => { return "{}" } }
+    page_from(s, known)
+}
+
+fn page_from(s: Survey, known: Known) -> str {
+    let page = SurveyPage {
+        date: s.date.clone(), verdicts: s.verdicts.clone(), fully_portable: sorted_group(s,"fully_portable"),
+        easy: sorted_group(s,"easy"), partial: sorted_group(s,"partial"),
+        members: wanted(s.unknown_members,known.members,false),
+        mixins: wanted(s.unknown_mixins,known.mixins,false),
+        missing: wanted(s.missing_apis,known.missing_ids,true)
+    }
+    std.json.encode(page)
+}

@@ -1,0 +1,59 @@
+namespace hopper.starters
+
+test "exact original empty class bytes" {
+    let got=class_file("demo.Main",[],.None)?
+    let want:Vec<u8>=[202,254,186,190,0,0,0,65,0,3,1,0,9,100,101,109,111,47,77,97,105,110,7,0,1,0,33,0,2,0,0,0,0,0,0,0,0,0,0]
+    assert got==want
+}
+test "original mixin and Neoforge class payloads" {
+    let m=class_file("demo.Main",[],.Some(("net.minecraft.client.gui.Gui","extractRenderState")))?
+    assert std.enc.hex_str(std.crypto.sha256(m))=="1f8b3bba4f4648aff181d608520bce598836feed4ad7c8a3781ce8ff037b1802"
+    let n=class_file("demo.Main",uses([("net.neoforged.neoforge.client.event.ClientTickEvent$$Post","<init>")]),.None)?
+    assert std.enc.hex_str(std.crypto.sha256(n))=="412fc95dc3c340a1efa6119723b025ba204476039725e05d69192a3fbe68e5c2"
+}
+test "all nine fixtures, exact converted source and ZIP roundtrip" {
+    let all=mods(hopper.checker.Library.new([]))?
+    assert all.len()==9u64
+    assert all[0].id=="keys" && all[8].id=="everything"
+    assert all[0].jar.len()==3u64 && all[6].jar.len()==5u64 && all[7].jar.len()==2u64
+    assert std.enc.hex_str(std.crypto.sha256(all[0].jar[1].bytes))=="e73d9bc1990f017c3bf17b5f51789ef89ba937e55cd9f7083d70da1fb5ffcdda"
+    assert std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(KEYS_JAVA)))=="57ecfaacf635255d98a4c8b883c578b48b8c84b28928e222206868978b93973f"
+    let archived=fixture_zip(all[0].jar)?
+    let arc=zip.Archive.from_bytes(archived)?
+    assert arc.entries().len()==3u64
+    assert arc.entries()[0].path=="fabric.mod.json"
+    assert arc.entries()[1].path=="demo/Main.class"
+    assert arc.entries()[2].path=="assets/keys/lang/en_us.json"
+}
+test "newest per exact game preserves order and repeated game entries" {
+    let data=r#"[[build]]
+commit="aaaaaaaa"
+date="2026-01-01"
+game="26.3"
+mixins="aa"
+[[build]]
+commit="bbbbbbbb"
+date="2026-02-01"
+game="26.4.1"
+mixins="bb"
+[[build]]
+commit="cccccccc"
+date="2026-03-01"
+game="26.3"
+mixins="cc"
+"#
+    let c=hopper.checker.BuildCatalog.new(.Horizon,data,"","")?
+    let selected=newest_per_game(c)
+    assert selected.len()==2u64
+    assert selected[0].folder=="horizon-bbbbbbb" && selected[1].folder=="horizon-ccccccc"
+}
+test "original project assertions fail on absent hook or unconverted classes" {
+    let all=mods(hopper.checker.Library.new([]))?
+    let files=[FixtureFile{path:"src/lib.rs",bytes:std.bytes.of_str("struct X;\n    fn register() {}\n    fn client_tick_post() {}\n")}]
+    assert verify_project(all[0],files)?==1u64
+    assert (try verify_project(all[2],files)) is .Err
+    assert (try verify_project(all[1],files)) is .Err
+    let b=BuildPlan{target:"horizon",commit:"abc",game:"26.4.1",folder:"horizon-abc"}
+    let req=project_request(all[0],b,.None)
+    assert req.title=="keys"&&req.sha512.len()==128u64&&req.converted is .None&&req.converted_from is .None
+}

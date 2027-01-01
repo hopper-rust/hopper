@@ -1,0 +1,210 @@
+namespace converter
+
+// A closed command action evaluator using the existing Java-width scalar
+// expression rules. Only immutable primitive/String locals, fresh literal
+// Text aliases, known typed argument getters and bounded if/else statements
+// are admitted. No unknown host effects, loops, assignments, exceptions or
+// early command returns are inferred.
+priv struct CmdRichEnv{
+    context:Vec<str>,sources:Vec<str>=[],expr:CEnv,
+    texts:std.BTreeMap<str,str>=std.BTreeMap.new<str,str>(),
+}
+priv struct CmdRichBody{lines:Vec<str>=[],seen:u64=0,returned:bool=false}
+// A final String local is an ordinary Java type declaration, not a
+// shadow of java.lang.String. Refuse competing imports or actual bindings.
+priv fn cmd_rich_string_authority(ts:Vec<Token>)->bool{
+    let imported=imports(ts).get_cloned("String")
+    if imported is .Some(full)&&full!="java.lang.String"{return false}
+    for i in 0u64..ts.len(){
+        if t(ts,i)!="String"{continue}
+        let before=if i>0u64{t(ts,i-1u64)}else{""}
+        let next=t(ts,i+1u64)
+        if ident(before)&&!ct_in(["import","static","final","public","private","protected","return","new"],before)||ct_in(["=","++","--"],next){return false}
+    }
+    true
+}
+priv fn cmd_rich_type(s:str)->Option<CT>{
+    match s{"int"=>.Some(.Int),"long"=>.Some(.Long),"boolean"=>.Some(.Bool),"String"=>.Some(.Str),_=>.None}
+}
+priv fn cmd_rich_atom_allowed(ts:Vec<Token>,r:Range,env:CEnv)->bool{
+    for i in r.a..r.b{
+        let token=t(ts,i)
+        if token=="?"||token==":"||token=="/"||token=="%"||token=="="||token=="++"||token=="--"||token=="["||token=="{"||token=="new"{return false}
+        if !ident(token){continue}
+        if token=="true"||token=="false"||token=="int"||token=="long"||token=="boolean"{continue}
+        if cv_find(env,token) is .Some{continue}
+        if i>r.a&&t(ts,i-1u64)=="."&&ct_in(["length","isEmpty","equals"],token){continue}
+        return false
+    }
+    true
+}
+priv fn cmd_rich_value_allowed(t:CT)->bool{t==.Int||t==.Long||t==.Bool||t==.Str}
+priv fn cmd_rich_expr(ts:Vec<Token>,r:Range,u:Usage,env:CmdRichEnv,mut used:Vec<str>,depth:u64=0)->Option<CE>{
+    if r.a>=r.b||depth>24u64||r.b-r.a>512u64{return .None}
+    if t(ts,r.a)=="("&&ts[r.a].pair==r.b-1u64{return cmd_rich_expr(ts,Range{a:r.a+1u64,b:r.b-1u64},u,env,mut used,depth+1u64)}
+    if get_arg(ts,r,env.context,u.parts) is .Some(p){
+        let ty=cmd_rich_type(p.java_type)?
+        if !used.contains(p.name){used.push(p.name.clone())}
+        return .Some(CE{code:command_variable(p.name),ty,borrowed:ty==.Str})
+    }
+    // Follow Java precedence/associativity, so direct typed getter leaves
+    // can occur inside an expression without string-rewriting source text.
+    let best:Option<(u64,str,u64,u64)>=.None
+    let i=r.a;let prior=false
+    while i<r.b{
+        let token=t(ts,i)
+        if token=="?"||token==":"||token=="["||token=="{"||token=="="||token=="++"||token=="--"{return .None}
+        if token=="("{
+            if ts[i].pair>=r.b{return .None}
+            i=ts[i].pair+1u64;prior=true;continue
+        }
+        if ct_op(ts,i,r.b) is .Some((op,n,p)){
+            if prior&&i+n<r.b{
+                let take=match best{.Some((_,_,_,bp))=>p<=bp,.None=>true}
+                if take{best=.Some((i,op,n,p))}
+                prior=false
+            }
+            i+=n;continue
+        }
+        prior=token!="!"&&token!="~"&&token!="."
+        i+=1
+    }
+    if best is .Some((at,op,n,_)){
+        let a=cmd_rich_expr(ts,Range{a:r.a,b:at},u,env,mut used,depth+1u64)?
+        let b=cmd_rich_expr(ts,Range{a:at+n,b:r.b},u,env,mut used,depth+1u64)?
+        if op=="/"||op=="%"{
+            // Java throws on a zero divisor. Only a proved nonzero literal
+            // divisor lets this native route avoid an unintended host panic.
+            if !b.lit||!ct_integral(b.ty){return .None}
+            let value:Option<i64>=try std.num.parse_i64(b.code)
+            if (value??0i64)==0i64{return .None}
+        }
+        let made=ce_binary(a,b,op,ct_rust_priority(op))?
+        if !cmd_rich_value_allowed(made.ty){return .None}
+        return .Some(made)
+    }
+    let first=t(ts,r.a)
+    if first=="!"||first=="-"||first=="+"||first=="~"{
+        let x=cmd_rich_expr(ts,Range{a:r.a+1u64,b:r.b},u,env,mut used,depth+1u64)?
+        if first=="!"{
+            if x.ty!=.Bool{return .None}
+            return .Some(CE{code:"!${ce_at(x,15)}",ty:.Bool,p:15,busy:true})
+        }
+        if x.ty!=.Int&&x.ty!=.Long{return .None}
+        if first=="+"{return .Some(x)}
+        if first=="~"{return .Some(CE{code:"!${ce_at(x,15)}",ty:x.ty,p:15,busy:true})}
+        if x.lit{return .Some(CE{code:"-${ce_at(x,15)}",ty:x.ty,p:15,lit:true,busy:true})}
+        return .Some(CE{code:"${ct_rust(x.ty)}::wrapping_neg(${x.code})",ty:x.ty,busy:true})
+    }
+    if !cmd_rich_atom_allowed(ts,r,env.expr){return .None}
+    let x=ct_expr(ts,r.a,r.b,env.expr,0u64)?
+    if !cmd_rich_value_allowed(x.ty){return .None}
+    .Some(x)
+}
+priv fn cmd_rich_text(ts:Vec<Token>,r:Range,u:Usage,env:CmdRichEnv,mut used:Vec<str>)->Option<str>{
+    if r.b==r.a+1u64&&env.texts.get_cloned(t(ts,r.a)) is .Some(temp){return .Some("$temp.clone()")}
+    if r.b<r.a+5u64||t(ts,r.a+1u64)!="."||t(ts,r.a+2u64)!="literal"||t(ts,r.a+3u64)!="("||ts[r.a+3u64].pair!=r.b-1u64{return .None}
+    let name=t(ts,r.a)
+    let full=if name=="Component"{"net.minecraft.network.chat.Component"}else if name=="Text"{"net.minecraft.text.Text"}else{return .None}
+    if !command_class(ts,name,full,false)||receiver_shadowed(ts,name){return .None}
+    let v=cmd_rich_expr(ts,Range{a:r.a+4u64,b:r.b-1u64},u,env,mut used)?
+    if v.ty!=.Str{return .None}
+    .Some("Text::literal(${ce_owned(v,.Str)?})")
+}
+priv fn cmd_rich_name(env:CmdRichEnv,name:str)->bool{
+    ident(name)&&!name.starts_with("__hopper_command_")&&!env.context.contains(name)&&!env.sources.contains(name)&&!env.texts.contains(name)&&cv_find(env.expr,name) is .None
+}
+priv fn cmd_rich_branch(ts:Vec<Token>,a:u64,b:u64,u:Usage,env:CmdRichEnv,mut used:Vec<str>,depth:u64)->Option<CmdRichBody>{
+    if a>=b{return .None}
+    if t(ts,a)=="{"{
+        if ts[a].pair!=b-1u64{return .None}
+        return cmd_rich_body(ts,a+1u64,b-1u64,u,env,mut used,depth,false)
+    }
+    cmd_rich_body(ts,a,b,u,env,mut used,depth,false)
+}
+priv fn cmd_rich_body(ts:Vec<Token>,a:u64,b:u64,u:Usage,env:CmdRichEnv,mut used:Vec<str>,depth:u64,top:bool)->Option<CmdRichBody>{
+    if depth>12u64||b-a>2048u64{return .None}
+    let active=env.clone();let out=CmdRichBody{}
+    let i=a
+    while i<b{
+        let end=stmt_end(ts,i,b,0u64)
+        if end<=i||out.returned{return .None}
+        if t(ts,i)=="if"&&t(ts,i+1u64)=="("{
+            let close=ts[i+1u64].pair
+            if close+1u64>=end{return .None}
+            let condition=cmd_rich_expr(ts,Range{a:i+2u64,b:close},u,active,mut used)?
+            if condition.ty!=.Bool{return .None}
+            let then=stmt_end(ts,close+1u64,end,0u64)
+            if then<=close+1u64{return .None}
+            let yes=cmd_rich_branch(ts,close+1u64,then,u,active,mut used,depth+1u64)?
+            out.lines.push("if ${condition.code} {")
+            for line in yes.lines{out.lines.push("    $line")}
+            out.seen+=1u64+yes.seen
+            if then<end{
+                if t(ts,then)!="else"{return .None}
+                let no=cmd_rich_branch(ts,then+1u64,end,u,active,mut used,depth+1u64)?
+                out.lines.push("} else {")
+                for line in no.lines{out.lines.push("    $line")}
+                out.seen+=no.seen
+            }
+            out.lines.push("}")
+            i=end;continue
+        }
+        if t(ts,end-1u64)!=";"{return .None}
+        let r=Range{a:i,b:end-1u64}
+        if t(ts,i)=="return"{
+            if !top||end!=b||!(compact(ts,i+1u64,r.b)=="1"||compact(ts,i+1u64,r.b)=="Command.SINGLE_SUCCESS"){return .None}
+            out.lines.push("return Flow::Cancel;");out.returned=true
+        }else{
+            let decl=if t(ts,i)=="final"{i+1u64}else{i}
+            if cmd_context_alias(ts,decl,r.b,u,active.context) is .Some(name){
+                if !cmd_rich_name(active,name){return .None}
+                active.context.push(name.clone())
+            }else if cmd_source_alias(ts,decl,r.b,u,active.context,active.sources) is .Some(name){
+                if !cmd_rich_name(active,name){return .None}
+                active.sources.push(name.clone())
+            }else if cmd_alias_decl(ts,decl,r.b) is .Some((type_,name,value,_)){
+                if !cmd_rich_name(active,name){return .None}
+                let temp="__hopper_command_local_$i"
+                if type_=="Component"||type_=="Text"||type_=="var"&&(t(ts,value.a)=="Component"||t(ts,value.a)=="Text"){
+                    let known=if type_=="var"{t(ts,value.a)}else{type_.clone()}
+                    let full=if known=="Component"{"net.minecraft.network.chat.Component"}else{"net.minecraft.text.Text"}
+                    if !command_class(ts,known,full,false){return .None}
+                    let code=cmd_rich_text(ts,value,u,active,mut used)?
+                    active.texts.insert(name,temp.clone());out.lines.push("let $temp = $code;")
+                }else{
+                    let x=cmd_rich_expr(ts,value,u,active,mut used)?
+                    let ty=if type_=="var"{x.ty}else{cmd_rich_type(type_)?}
+                    if ty==.Str&&!cmd_rich_string_authority(ts){return .None}
+                    let code=ce_owned(x,ty)?
+                    active.expr.vars.push(CV{java:name,rust:temp.clone(),ty})
+                    out.lines.push("let $temp: ${ct_rust(ty)} = $code;")
+                }
+            }else if t(ts,r.b-1u64)==")"{
+                let open=ts[r.b-1u64].pair
+                if open<i+3u64||t(ts,open-2u64)!="."{return .None}
+                let method=t(ts,open-1u64)
+                if method!="sendFeedback"&&method!="sendError"{return .None}
+                let recv=compact(ts,i,open-2u64)
+                let valid=active.sources.contains(recv)
+                for ctx in active.context{if recv=="$ctx.getSource()"{valid=true}}
+                if !valid{return .None}
+                let args=split_args(ts,open+1u64,r.b-1u64)
+                if args.len()!=1u64{return .None}
+                let text=cmd_rich_text(ts,args[0],u,active,mut used)?
+                out.lines.push("let _ = host.chat_line($text);")
+            }else{return .None}
+        }
+        out.seen+=1u64;i=end
+    }
+    .Some(out)
+}
+priv fn command_rich_actions(ts:Vec<Token>,u:Usage)->Option<Action>{
+    if u.exec.params.len()!=1u64||!cmd_alias_authority(ts,u)||!helper_body_types(ts,u.exec){return .None}
+    if !cmd_rich_string_authority(ts){return .None}
+    let env=CmdRichEnv{context:u.exec.params.clone(),expr:CEnv{class_name:"",imp:std.BTreeMap.new<str,str>(),vars:[],methods:[],ready:[],static_:true,extended_values:false}}
+    let used:Vec<str>=[]
+    let b=cmd_rich_body(ts,u.exec.a,u.exec.b,u,env,mut used,0u64,true)?
+    if !b.returned{return .None}
+    .Some(Action{lines:b.lines.clone(),used,seen:b.seen,typed_route:true})
+}

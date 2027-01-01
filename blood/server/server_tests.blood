@@ -1,0 +1,311 @@
+namespace hopper.server
+
+priv fn SiteSnapshot.empty()->SiteSnapshot{
+    SiteSnapshot{pages:Map.new<str,str>(),style:[],logo:[],og:[],security:[],builds:builds_json()}
+}
+
+priv fn MemoryCache.len(m:MemoryCache)->u64{m.entries.len()}
+
+priv fn PublicData.empty() -> PublicData {
+    PublicData {stats:"{\"entries\":0,\"mods_checked\":0,\"direct\":0,\"partial\":0,\"missing\":0}",entries_json:"[]",full_json:"[]",survey_json:"{}",
+        finder:hopper.server_data.Finder.load(""),roadmap:hopper.server_data.render(""),library:hopper.checker.Library.new([])}
+}
+
+priv fn Runtime.empty()->Runtime needs {std.sys.Fs}{
+    Runtime.new(.None,Cache.open(.None,"",0i64))
+}
+
+priv fn WebAssets.empty()->WebAssets{
+    WebAssets{style_version:"",image_version:"",checker_version:"",js:[],wasm:[],worker:""}
+}
+
+priv fn Cache.memory_count(c:Cache)->u64{c.memory.len()}
+
+test "local HTTP contract" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide {NativeApp(SiteSnapshot.empty(),PublicData.empty(),WebAssets.empty())} {
+            let h = http.call(.Get, "/health")
+            assert h.status == 200u16
+            assert h.header("X-Frame-Options") == .Some("DENY")
+            assert http.call(.Get,"/api/builds").status==200u16
+            assert http.call(.Get,"/api/library").status==200u16
+            assert http.call(.Get,"/api/library/full").status==200u16
+            assert http.call(.Get,"/api/library/entries").status==200u16
+            assert http.call(.Get,"/api/survey").status==200u16
+            assert http.call(.Get,"/api/survey/find?q=Sodium").status==200u16
+            assert http.call(.Get,"/api/survey/find").status==400u16
+            assert http.call(.Get,"/api/check?mod=sodium").status==503u16
+            assert http.call(.Get,"/api/check").status==503u16
+            assert http.call(.Post,"/api/builds").status==405u16
+            assert http.call(.Get,"/etc/passwd").status==404u16
+            assert http.call(.Get,"/api/missing").status==404u16
+            assert http.call(.Get,"/ports/legacy").status==308u16
+        }
+    }
+}
+test "builds catalog" {
+    assert builds_json().contains("\"commit\":\"b7fad5b4222906033b3a3621924169e9256b1eee\"")
+}
+test "memory cache evicts oldest insertion and not hits" {
+    let m=MemoryCache.new(2u64,true)
+    m.remember("a","1")
+    m.remember("b","2")
+    assert m.get("a")==.Some("1")
+    m.remember("c","3")
+    assert m.get("a") is .None
+    assert m.get("b")==.Some("2")
+    m.remember("b","4")
+    m.remember("d","5")
+    assert m.get("b")==.Some("4")
+    assert m.get("c") is .None
+    assert m.len()==2u64
+}
+test "cache validates path and lookup TTL" {
+    assert valid_cache_key("mod/v1/check.json")
+    assert valid_cache_key("mod/v1/01234/check.json")
+    assert !valid_cache_key("../v1/check.json")
+    assert !valid_cache_key("/mod/v1/check.json")
+    assert !valid_cache_key("mod/..//check.json")
+    assert !valid_cache_key("mod/v1/secret.txt")
+    let l=LookupCache.new()
+    l.put("x|",7u64,100u64)
+    assert l.get("x|",100u64)==.Some(7u64)
+    assert l.get("x|",100u64+LOOKUP_NS-1u64)==.Some(7u64)
+    assert l.get("x|",100u64+LOOKUP_NS) is .None
+}
+test "cache disk persists and protects unrelated directories" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/cache/another-app")?
+        std.sys.write_text("/cache/another-app/keep.txt","keep")?
+        std.sys.Fs.make_dir_all("/cache/1111111111111111")?
+        std.sys.write_text("/cache/1111111111111111/keep.txt","keep")?
+        let old=Cache.open(.Some("/cache"),"aaaaaaaaaaaaaaaa",0i64)
+        assert old.disk_enabled()
+        old.put("mod/v1/check.json","{}")
+        assert old.memory_count()==1u64
+        let again=Cache.open(.Some("/cache"),"aaaaaaaaaaaaaaaa",0i64)
+        assert again.get("mod/v1/check.json")==.Some("{}")
+        let fresh=Cache.open(.Some("/cache"),"bbbbbbbbbbbbbbbb",0i64)
+        assert fresh.disk_enabled()
+        assert fresh.get("mod/v1/check.json") is .None
+        assert !(std.sys.Fs.exists("/cache/aaaaaaaaaaaaaaaa")??true)
+        assert std.sys.Fs.read_text("/cache/another-app/keep.txt")?=="keep"
+        assert std.sys.Fs.read_text("/cache/1111111111111111/keep.txt")?=="keep"
+        let foreign=Cache.open(.Some("/cache"),"1111111111111111",0i64)
+        assert !foreign.disk_enabled()
+        foreign.put("mod/v1/check.json","{}")
+        assert foreign.get("mod/v1/check.json")==.Some("{}")
+        assert !(std.sys.Fs.exists("/cache/1111111111111111/mod")??true)
+    }
+}
+test "cache stamp changes with selected TOML bytes" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/library/events")?
+        std.sys.write_text("/library/events/a.toml","x")?
+        let a=stamp("/library","")
+        assert a=="a33344aa7dc015c2"
+        assert a==stamp("/library","")
+        std.sys.write_text("/library/events/a.toml","y")?
+        assert a!=stamp("/library","")
+    }
+}
+test "metadata report key exact original JSON tuple SHA256" {
+    let p=hopper.modrinth.Project{slug:"test",title:"Test",icon_url:.None,license:"MIT",source_url:.None}
+    let v=hopper.modrinth.Version{id:"v1",number:"1",file_name:"test.jar",file_url:"https://cdn.modrinth.com/data/a/v1/test.jar",size:11u64,sha512:.None,games:["26.3"]}
+    assert report_key(p,v)==.Some("test/v1/d48dc25bd6fd5b5c09ad6131f684bb4d89a80923f8007be431179f2f7cfa8c03/check.json")
+}
+test "offline fixture report cache, stopped report, limit and live refusal" {
+    provide {std.sys.MemFs} {
+        let project=hopper.modrinth.Project{slug:"test",title:"Test",icon_url:.None,license:"MIT",source_url:.None}
+        let version=hopper.modrinth.Version{id:"v1",number:"1",file_name:"t.jar",file_url:"https://cdn.modrinth.com/data/a/v1/t.jar",size:1u64,sha512:.None,games:["26.3"]}
+        let row=FixtureRow{lookup:"test",project:project.clone(),version:.Some(version),report:std.json.Value.parse("{}")?}
+        let stopped=FixtureRow{lookup:"closed",project,version:.None,stopped:true,report:std.json.Value.parse("{\"stopped\":true}")?}
+        let rt=Runtime.new(.Some([row,stopped]),Cache.open(.None,"",0i64))
+        assert rt.check("mod=test",0u64).header("X-Hopper-Cache")==.Some("miss")
+        assert rt.check("mod=test",0u64).header("X-Hopper-Cache")==.Some("hit")
+        assert rt.check("mod=closed",0u64).header("X-Hopper-Cache")==.Some("hit")
+        for i in 0..27u64 { assert rt.check("mod=unknown${i}",0u64).status==422u16 }
+        assert rt.check("mod=extra",0u64).status==429u16
+        assert rt.check("mod=test",0u64).status==200u16
+        assert rt.check("mod=extra",LOOKUP_NS).status==422u16
+        let live=Runtime.empty()
+        assert live.check("mod=test",0u64).status==501u16
+    }
+}
+test "browser cache token and versioned paths" {
+    // Independent Rust DefaultHasher outputs on the pinned 64-bit toolchain.
+    assert version_of([])=="58c79e45"
+    assert version_of([utf8_bytes("")])=="a51fbffa"
+    assert version_of([utf8_bytes("hello"),utf8_bytes("world")])=="80335a5d"
+    assert versioned("new Worker(\"/web/check-worker.js\")","abc")=="new Worker(\"/web/check-worker.js?v=abc\")"
+    assert versioned("\"/api/library/full\"","a")=="\"/api/library/full?v=a\""
+    let tags=preview_tags("<title>Docs</title><meta name=\"description\" content=\"description\">","docs","42")
+    assert tags.contains("content=\"Docs · Hopper\"")
+    assert tags.contains("href=\"https://usehopper.dev/docs\"")
+    assert tags.contains("/og.png?v=42")
+    assert !tags.contains("application/ld+json")
+    assert preview_tags("<title>Hopper</title>","check","42").contains("application/ld+json")
+}
+test "survey form decoding matches lossy original query without loosening mod query" {
+    assert one_query("q","q")==.Some("")
+    assert one_query("q=abc%ZZ","q")==.Some("abc%ZZ")
+    assert one_query("unused=%FF&%71=sodium","q")==.Some("sodium")
+    assert one_query("q=%FF","q")==.Some("�")
+    assert one_query("q=%E2%82","q")==.Some("�")
+    assert one_query("q=mod+menu","q")==.Some("mod menu")
+    assert one_query("q=mod%2Bmenu","q")==.Some("mod+menu")
+    assert one_query("q=x&%71=y","q") is .None
+    assert one_query("q=x&unused=%FF&unused=%ZZ","q")==.Some("x")
+    assert one_query("Q=sodium","q") is .None
+    assert parse_check("mod=sodium&unused=%FF") is .Err
+}
+test "explicit browser files validate and serve without external fetch" {
+    provide {std.sys.MemFs}{
+        std.sys.Fs.make_dir_all("/up/server/static")?
+        std.sys.Fs.make_dir_all("/up/assets")?
+        std.sys.Fs.make_dir_all("/web")?
+        std.sys.write_text("/up/server/static/site.css","body{}")?
+        std.sys.write_text("/up/assets/og.png","image fixture")?
+        std.sys.write_text("/up/server/static/check-worker.js","import init from \"/web/hopper_web.js\";")?
+        let absent=WebAssets.load("/up",.None,"[]")?
+        assert absent.js_response().status==404u16
+        assert absent.wasm_response().status==404u16
+        assert absent.worker_response().status==404u16
+        std.sys.write_text("/web/hopper_web.js","export default function init(){}")?
+        let malformed:Option<WebAssets>=try WebAssets.load("/up",.Some("/web"),"[]")
+        assert malformed is .None
+        std.sys.Fs.write("/web/hopper_web_bg.wasm",[0u8,97u8,115u8,109u8,1u8,0u8,0u8,0u8])?
+        let loaded=WebAssets.load("/up",.Some("/web"),"[]")?
+        assert loaded.js_response().status==200u16
+        assert loaded.wasm_response().header("content-type")==.Some("application/wasm")
+        assert loaded.worker_response().header("cache-control")==.Some("public, max-age=600")
+        assert loaded.worker.contains("/web/hopper_web.js?v=${loaded.checker_version}")
+        let relative:Option<WebAssets>=try WebAssets.load("/up",.Some("web"),"[]")
+        assert relative is .None
+        let changed=WebAssets.load("/up",.Some("/web"),"[{}]")?
+        assert changed.checker_version!=loaded.checker_version
+    }
+}
+
+priv layer RefuseTransport:hopper.network.Transport {
+    fn send(request:hopper.network.Request)->hopper.network.Response fails {hopper.network.NetworkError}{
+        fail hopper.network.NetworkError{kind:.Transport,message:"Unexpected request in offline server test"}
+    }
+}
+
+// Synthetic resource-only JAR, generated for the test rather than downloaded.
+const LIVE_TEST_JAR:str="504b0304140000000000c1b59f5dc509909a42000000420000000f0000006661627269632e6d6f642e6a736f6e7b226964223a2022736d616c6c222c202276657273696f6e223a202231222c20226c6963656e7365223a20224d4954222c20226e616d65223a2022736d616c6c227d504b0304140000000000c1b59f5d43bfa6a302000000020000001b0000006173736574732f64656d6f2f6c616e672f656e5f75732e6a736f6e7b7d504b01021403140000000000c1b59f5dc509909a42000000420000000f00000000000000000000008001000000006661627269632e6d6f642e6a736f6e504b01021403140000000000c1b59f5d43bfa6a302000000020000001b000000000000000000000080016f0000006173736574732f64656d6f2f6c616e672f656e5f75732e6a736f6e504b0506000000000200020086000000aa0000000000"
+const LIVE_TEST_SHA:str="08a0d02fce8a364444c77b1e0ee939656ac1382b86766c25d977a59e32c502318d189378a7519347b5ba663fcd6cea2b89a051d77a37ea1f3a3118bb4bfb0361"
+
+priv fn bytes(s:str)->Vec<u8>{let b:Vec<u8>=[];b.push_bytes(s);b}
+priv layer LiveTestTransport:hopper.network.Transport {
+    fn send(request:hopper.network.Request)->hopper.network.Response fails {hopper.network.NetworkError}{
+        let api="https://api.modrinth.com/v2/project/"
+        if request.url.starts_with(api){
+            let path=std.text.split(request.url,"?")[0]
+            let parts=std.text.split(path,"/")
+            if parts.len()<6u64{return hopper.network.Response{status:404u16}}
+            let slug=parts[5]
+            if slug=="missing"{return hopper.network.Response{status:404u16}}
+            let license=if slug=="closed"{"All-Rights-Reserved"}else{"MIT"}
+            if parts.len()==6u64{
+                let body="{\"project_type\":\"mod\",\"slug\":\"${slug}\",\"title\":\"Small\",\"icon_url\":\"https://cdn.modrinth.com/icon.png\",\"license\":{\"id\":\"${license}\"},\"source_url\":\"https://github.com/a/b\",\"loaders\":[\"fabric\"],\"game_versions\":[\"26.3\"]}"
+                return hopper.network.Response{status:200u16,body:bytes(body)}
+            }
+            if slug=="closed"{fail hopper.network.NetworkError{kind:.License,message:"Closed project must not retrieve versions"}}
+            let sha=if slug=="tampered"{"00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}else{LIVE_TEST_SHA}
+            let body="[{\"id\":\"smallv1\",\"version_number\":\"1.0\",\"loaders\":[\"fabric\"],\"game_versions\":[\"26.3\"],\"files\":[{\"primary\":true,\"filename\":\"small.jar\",\"url\":\"https://cdn.modrinth.com/data/small.jar\",\"size\":${LIVE_TEST_JAR.len()/2u64},\"hashes\":{\"sha512\":\"${sha}\"}}]}]"
+            return hopper.network.Response{status:200u16,body:bytes(body)}
+        }
+        if request.url=="https://cdn.modrinth.com/data/small.jar"{
+            let body=std.enc.hex_decode_vec(LIVE_TEST_JAR) catch {_=>{fail hopper.network.NetworkError{kind:.BadResponse,message:"Invalid test data"}}}
+            return hopper.network.Response{status:200u16,body:move body,sha512:.Some(LIVE_TEST_SHA)}
+        }
+        fail hopper.network.NetworkError{kind:.Transport,message:"Unexpected test URL"}
+    }
+}
+test "live check compatibility and evidence with bounded injected transport" {
+    provide {std.sys.MemFs,std.sys.Clock.Fixed,LiveTestTransport}{
+        let state=std.sync.Mutex.new(Runtime.new(.None,Cache.open(.None,"",0i64),true))
+        let library=std.sync.Mutex.new(hopper.checker.Library.new([]))
+        let gate=std.sync.Mutex.new(FlightQueue.new())
+        let turns=std.sync.Semaphore.new(AT_ONCE)
+        provide {std.tasks.PoolTasks}{
+            let first=check_live_concurrent(state,library,gate,turns,bytes("mod=small"),0u64,.Checked,"local")
+            assert first.status==200u16
+            assert first.header("X-Hopper-Cache")==.Some("miss")
+            assert first.header("X-Hopper-SHA512")==.Some("verified")
+            assert first.header("X-Hopper-Port-Verified")==.Some("false")
+            let hit=check_live_concurrent(state,library,gate,turns,bytes("mod=small"),0u64,.Envelope,"local")
+            assert hit.status==200u16
+            assert hit.header("X-Hopper-Cache")==.Some("hit")
+            assert check_live_concurrent(state,library,gate,turns,bytes("mod=closed"),0u64,.Checked,"local").header("X-Hopper-SHA512")==.Some("not-downloaded")
+            assert check_live_concurrent(state,library,gate,turns,bytes("mod=tampered"),0u64,.Checked,"local").status==422u16
+            assert check_live_concurrent(state,library,gate,turns,bytes("mod=missing"),0u64,.Checked,"local").status==422u16
+            for i in 0..12u64{assert check_live_concurrent(state,library,gate,turns,bytes("mod=unique${i}"),0u64,.Checked,"local").status==200u16}
+            assert check_live_concurrent(state,library,gate,turns,bytes("mod=extra"),0u64,.Checked,"local").status==429u16
+            assert check_live_concurrent(state,library,gate,turns,bytes("mod=small"),0u64,.Checked,"local").header("X-Hopper-Cache")==.Some("hit")
+        }
+        let _=std.sync.Mutex.into_inner(move state)
+        let _=std.sync.Mutex.into_inner(move library)
+        let _=std.sync.Mutex.into_inner(move gate)
+    }
+}
+
+test "production memory cap and large body policy" {
+    let m=MemoryCache.new(IN_MEMORY,true)
+    for i in 0..IN_MEMORY{m.remember("key${i}","${i}")}
+    assert m.len()==500u64
+    assert m.get("key0")==.Some("0")
+    m.remember("key500","500")
+    assert m.get("key0") is .None
+    assert m.get("key1")==.Some("1")
+    m.remember("key1","updated")
+    m.remember("key501","501")
+    assert m.get("key2") is .None && m.get("key1")==.Some("updated")
+    assert m.len()==500u64
+    let large=std.text.repeat("x",MAX_IN_MEMORY+1u64)
+    provide {std.sys.MemFs} {
+        let disk=Cache.open(.Some("/deep/nested/cache"),"aaaaaaaaaaaaaaaa",0i64)
+        assert disk.disk_enabled()
+        disk.put("mod/v1/check.json","{}")
+        disk.put("mod/v2/check.json",large)
+        assert disk.memory_count()==1u64
+        assert disk.get("mod/v2/check.json")==.Some(large.clone())
+        assert disk.memory_count()==1u64
+        let memory=Cache.open(.None,"",0i64)
+        memory.put("mod/v2/check.json",large)
+        assert memory.get("mod/v2/check.json")==.Some(large)
+        assert memory.memory_count()==1u64
+    }
+}
+
+test "cache root safety and stale report threshold" {
+    assert !expired(0i64,1i64)
+    assert !expired(UNUSED_NS,0i64)
+    assert expired(UNUSED_NS+1i64,0i64)
+    assert expired(UNUSED_NS-1i64,-2i64)
+    assert expired(std.i64.MAX,std.i64.MIN)
+    provide {std.sys.MemFs} {
+        std.sys.Fs.make_dir_all("/outside")?
+        std.sys.Fs.symlink("/outside","/redirect")?
+        let refused=Cache.open(.Some("/redirect/deep/cache"),"aaaaaaaaaaaaaaaa",0i64)
+        assert !refused.disk_enabled()
+        assert !(std.sys.Fs.exists("/outside/deep")??true)
+        let traversal=Cache.open(.Some("/not-created/../outside"),"aaaaaaaaaaaaaaaa",0i64)
+        assert !traversal.disk_enabled()
+        assert !(std.sys.Fs.exists("/not-created")??true)
+        let original=Cache.open(.Some("/safe/deep/cache"),"aaaaaaaaaaaaaaaa",0i64)
+        assert original.disk_enabled()
+        original.put("mod/v1/check.json","{}")
+        original.put("mod/v2/check.json","[]")
+        let root="/safe/deep/cache/aaaaaaaaaaaaaaaa"
+        std.sys.Fs.set_times_nofollow("${root}/mod/v1/check.json",.Omit,.At{value:std.time.Timestamp{ns:0i64}})?
+        std.sys.Fs.set_times_nofollow("${root}/mod/v2/check.json",.Omit,.At{value:std.time.Timestamp{ns:1i64}})?
+        let after=Cache.open(.Some("/safe/deep/cache"),"aaaaaaaaaaaaaaaa",UNUSED_NS+1i64)
+        assert after.disk_enabled()
+        assert after.get("mod/v1/check.json") is .None
+        assert after.get("mod/v2/check.json")==.Some("[]")
+        assert std.sys.Fs.read_text("${root}/.hopper-cache")?=="Hopper Blood cache generation\n"
+    }
+}

@@ -1,0 +1,123 @@
+{
+  "scope": "Actual linked native converter of captured original c059; actual local Java source JVM vs emitted Rust fragment with recording host stub (not game proof)",
+  "c059_original": {
+    "classes": [],
+    "converted": 4,
+    "hooks": {
+      "client_tick_post": [
+        {
+          "file": "Test.java",
+          "lines": [
+            "let _ = host.chat_line(Text::literal(format!(\"{}{}\", \"a\", (20 * 60))));",
+            "let half = 1.0 / 2.0;",
+            "if half > (((20 * 60)) as f64) {",
+            "    return;",
+            "}",
+            "// TODO (Java): foo(own + Y);"
+          ]
+        }
+      ]
+    },
+    "kept": 0,
+    "key_defaults": {
+      "key.a.go": "key.keyboard.n"
+    },
+    "statements": 5
+  },
+  "c059_before": {
+    "classes": [],
+    "converted": 0,
+    "hooks": {
+      "client_tick_post": [
+        {
+          "file": "Test.java",
+          "lines": [
+            "// TODO (Java): client.player.sendSystemMessage(Component.literal(NAME + LIMIT));",
+            "// TODO (Java): float half = 1 / SIZE;",
+            "// TODO (Java): if (half > Main.LIMIT) return;",
+            "// TODO: the code below must only run when the Java above doesn't leave first.",
+            "// TODO (Java): foo(own + Y);"
+          ]
+        }
+      ]
+    },
+    "kept": 0,
+    "key_defaults": {
+      "key.a.go": "key.keyboard.n"
+    },
+    "statements": 4
+  },
+  "c059_after": {
+    "classes": [],
+    "converted": 4,
+    "hooks": {
+      "client_tick_post": [
+        {
+          "file": "Test.java",
+          "lines": [
+            "let _ = host.chat_line(Text::literal(format!(\"{}{}\", \"a\", (20 * 60))));",
+            "let half = ((1) as f32) / 2.0f32;",
+            "if half > (((20 * 60)) as f32) {",
+            "    return;",
+            "}",
+            "// TODO (Java): foo(own + Y);"
+          ]
+        }
+      ]
+    },
+    "kept": 0,
+    "key_defaults": {
+      "key.a.go": "key.keyboard.n"
+    },
+    "statements": 5
+  },
+  "c059_exact_json": false,
+  "f32_edge": {
+    "classes": [],
+    "converted": 2,
+    "hooks": {
+      "client_tick_post": [
+        {
+          "file": "Edge.java",
+          "lines": [
+            "if ((1) as f32) / -0.0f32 < ((0) as f32) && 16777217.0f32 == 16777216.0f32 && (2.0f32 as f64) == 2.0 {",
+            "    let _ = host.chat_line(Text::literal(format!(\"{}{}\", \"edge\", 1410065408)));",
+            "}"
+          ]
+        }
+      ]
+    },
+    "kept": 0,
+    "key_defaults": {},
+    "statements": 2
+  },
+  "proofs": [
+    {
+      "case": "c059_candidate",
+      "rustc_compile": true,
+      "jvm_source_execute": true,
+      "rust_stdout": "a1200\ntail\n",
+      "jvm_stdout": "a1200\ntail\n",
+      "rust_fragment": "struct Text; impl Text {fn literal<S: Into<String>>(s:S)->String{s.into()}}\nstruct Host; impl Host {fn chat_line(&self,s:String)->Result<(),()>{println!(\"{}\",s);Ok(())}}\nfn main(){let host=Host;\nlet _ = host.chat_line(Text::literal(format!(\"{}{}\", \"a\", (20 * 60))));\nlet half = ((1) as f32) / 2.0f32;\nif half > (((20 * 60)) as f32) {\n    return;\n}\n// TODO (Java): foo(own + Y);\nprintln!(\"tail\");\n}",
+      "java_harness": "class ConstantRunner { static final int LIMIT=20*60; static final float SIZE=2; static final String NAME=\"a\"; public static void main(String[] args){System.out.println(NAME+LIMIT);float half=1/SIZE;if(half>ConstantRunner.LIMIT)return;System.out.println(\"tail\");}}"
+    },
+    {
+      "case": "c059_original",
+      "rustc_compile": true,
+      "jvm_source_execute": true,
+      "rust_stdout": "a1200\ntail\n",
+      "jvm_stdout": "a1200\ntail\n",
+      "rust_fragment": "struct Text; impl Text {fn literal<S: Into<String>>(s:S)->String{s.into()}}\nstruct Host; impl Host {fn chat_line(&self,s:String)->Result<(),()>{println!(\"{}\",s);Ok(())}}\nfn main(){let host=Host;\nlet _ = host.chat_line(Text::literal(format!(\"{}{}\", \"a\", (20 * 60))));\nlet half = 1.0 / 2.0;\nif half > (((20 * 60)) as f64) {\n    return;\n}\n// TODO (Java): foo(own + Y);\nprintln!(\"tail\");\n}",
+      "java_harness": "class ConstantRunner { static final int LIMIT=20*60; static final float SIZE=2; static final String NAME=\"a\"; public static void main(String[] args){System.out.println(NAME+LIMIT);float half=1/SIZE;if(half>ConstantRunner.LIMIT)return;System.out.println(\"tail\");}}"
+    },
+    {
+      "case": "f32_signed_zero_wrap_rounding",
+      "rustc_compile": true,
+      "jvm_source_execute": true,
+      "rust_stdout": "edge1410065408\n",
+      "jvm_stdout": "edge1410065408\n",
+      "rust_fragment": "struct Text; impl Text {fn literal<S: Into<String>>(s:S)->String{s.into()}}\nstruct Host; impl Host {fn chat_line(&self,s:String)->Result<(),()>{println!(\"{}\",s);Ok(())}}\nfn main(){let host=Host;\nif ((1) as f32) / -0.0f32 < ((0) as f32) && 16777217.0f32 == 16777216.0f32 && (2.0f32 as f64) == 2.0 {\n    let _ = host.chat_line(Text::literal(format!(\"{}{}\", \"edge\", 1410065408)));\n}\n}",
+      "java_harness": "class ConstantRunner { static final float ZERO=-0.0f; static final float EDGE=16777217; static final double D=2.0f; static final int WRAP=100000*100000; public static void main(String[] args){if(1/ZERO<0 && EDGE==16777216.0f && D==2.0)System.out.println(\"edge\"+WRAP);}}"
+    }
+  ]
+}

@@ -1,0 +1,741 @@
+{
+  "cases": 28,
+  "positive": 8,
+  "prior_unchanged": 3,
+  "negative_preserved": 17,
+  "original_invalid_borrow_proof": {
+    "compiled": false,
+    "diagnostics": "error[E0502]: cannot borrow `items` as mutable because it is also borrowed as immutable\n --> /tmp/hopper-live-collections-22qi4ehg/old.rs:4:5\n  |\n3 |   for i in items.iter().copied() {\n  |   -        ---------------------\n  |   |        |\n  |   |        immutable borrow occurs here\n  |  _|        immutable borrow later used here\n  | |\n4 | |     items[0] = i;\n  | |     ^^^^^ mutable borrow occurs here\n5 | | }\n  | |_- this for loop borrows `items` immutably, preventing mutation within its body\n  |\n  = help: consider using an index-based loop instead, or collecting modifications into a separate collection\n\nerror[E0596]: cannot borrow `items` as mutable, as it is not declared as mutable\n --> /tmp/hopper-live-collections-22qi4ehg/old.rs:4:5\n  |\n4 |     items[0] = i;\n  |     ^^^^^ cannot borrow as mutable\n  |\nhelp: consider changing this to be mutable\n  |\n2 | let mut items = vec![0; 3];\n  |     +++\n\nerror: aborting due to 2 previous errors\n\nSome errors have detailed explanations: E0502, E0596.\nFor more information about an error, try `rustc --explain E0502`.\n"
+  },
+  "default_cli_replays": 0,
+  "sdk": {
+    "horizon": {
+      "cases": 8,
+      "actual_sdk_host_typecheck": "passed",
+      "recording_rust_runtime": "passed",
+      "sdk_linked_runtime": "not-run",
+      "test_output": "running 8 tests\ntest case_0 ... ok\ntest case_1 ... ok\ntest case_3 ... ok\ntest case_2 ... ok\ntest case_4 ... ok\ntest case_5 ... ok\ntest case_6 ... ok\ntest case_7 ... ok\n\ntest result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+      "sdk_manifest_sha256": "431f5da622332e2c85e92b2c5f84403da13fe3281891d066adc88cfb389b400d",
+      "host_source_sha256": "76ff6f9b6f36980b994b6f421c012985d9e94c7aa1fb9eb9edb0d9be7d83942b"
+    },
+    "sunrise": {
+      "cases": 8,
+      "actual_sdk_host_typecheck": "passed",
+      "recording_rust_runtime": "passed",
+      "sdk_linked_runtime": "not-run",
+      "test_output": "running 8 tests\ntest case_0 ... ok\ntest case_3 ... ok\ntest case_7 ... ok\ntest case_5 ... ok\ntest case_1 ... ok\ntest case_4 ... ok\ntest case_6 ... ok\ntest case_2 ... ok\n\ntest result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+      "sdk_manifest_sha256": "5f3d1d83c7def75c93b0ca4b77f58e46506fe066514d288c7762ea32e0327c59",
+      "host_source_sha256": "76ff6f9b6f36980b994b6f421c012985d9e94c7aa1fb9eb9edb0d9be7d83942b"
+    }
+  },
+  "binary_sha256": {
+    "baseline": "cf1153bd869db3b03be2ff536794d24920e985c387372cb058fd99bbd395f37d",
+    "backend": "0e1063772138c76e9a755d7d15769416041e01f368da5ecf413411e87512948c",
+    "reference": "6722de96b24568c3d0709608435b9d4792c3a55eb05ed0711add8d0c0bec6cb4",
+    "oracle": "716b6beb5ddc68560991183f778acf358226890771b33fb5eb7c54692962b8f9"
+  },
+  "rows": [
+    {
+      "case": "original-enhanced-array-write",
+      "mode": "positive",
+      "source_sha256": "6df1b0912bb74b8239a1e106a4140b897da6da69d21de2c06100d441cfc9d259",
+      "baseline": [
+        0,
+        2
+      ],
+      "blood": [
+        3,
+        3
+      ],
+      "rust": [
+        3,
+        3
+      ],
+      "original_core_differences": [
+        "hooks"
+      ],
+      "original_cli_exact": false,
+      "java_rust_expected_trace": []
+    },
+    {
+      "case": "live-future-slot",
+      "mode": "positive",
+      "source_sha256": "cf1c325ee2f47e833e0853ce15564d137728de2c6ea92cb037ecf03294599a9f",
+      "baseline": [
+        0,
+        4
+      ],
+      "blood": [
+        6,
+        6
+      ],
+      "rust": [
+        3,
+        4
+      ],
+      "original_core_differences": [
+        "hooks",
+        "converted",
+        "statements"
+      ],
+      "original_cli_exact": false,
+      "java_rust_expected_trace": [
+        "1",
+        "2",
+        "0",
+        "1",
+        "1",
+        "2",
+        "0",
+        "1"
+      ]
+    },
+    {
+      "case": "live-same-array-rhs",
+      "mode": "positive",
+      "source_sha256": "3994c777a0f1156665b0c3fc7dc79e9b8c8d688f3385c59ab71cfe7b4acbd85e",
+      "baseline": [
+        0,
+        5
+      ],
+      "blood": [
+        7,
+        7
+      ],
+      "rust": [
+        4,
+        5
+      ],
+      "original_core_differences": [
+        "hooks",
+        "converted",
+        "statements"
+      ],
+      "original_cli_exact": false,
+      "java_rust_expected_trace": [
+        "2",
+        "1",
+        "2",
+        "3",
+        "2",
+        "1",
+        "2",
+        "3"
+      ]
+    },
+    {
+      "case": "live-overflow-future-slot",
+      "mode": "positive",
+      "source_sha256": "3eb544004f69cd85990e5c2ac2e79f3f0b3d830f1c64b80a53a2c7d6bdf1f0a1",
+      "baseline": [
+        0,
+        4
+      ],
+      "blood": [
+        6,
+        6
+      ],
+      "rust": [
+        3,
+        4
+      ],
+      "original_core_differences": [
+        "hooks",
+        "converted",
+        "statements"
+      ],
+      "original_cli_exact": false,
+      "java_rust_expected_trace": [
+        "2147483647",
+        "-2147483648",
+        "-2147483647",
+        "2147483647",
+        "-2147483648",
+        "-2147483647"
+      ]
+    },
+    {
+      "case": "array-list-append-order",
+      "mode": "positive",
+      "source_sha256": "f001050099429f83a2e9ada491cd841f86d334d72c7a0c7a33a9286565c794f1",
+      "baseline": [
+        0,
+        5
+      ],
+      "blood": [
+        8,
+        8
+      ],
+      "rust": [
+        4,
+        6
+      ],
+      "original_core_differences": [
+        "hooks",
+        "converted",
+        "statements"
+      ],
+      "original_cli_exact": false,
+      "java_rust_expected_trace": [
+        "one",
+        "two",
+        "one",
+        "two",
+        "three",
+        "one",
+        "two",
+        "one",
+        "two",
+        "three"
+      ]
+    },
+    {
+      "case": "list-interface-two-iterations",
+      "mode": "positive",
+      "source_sha256": "03788aed4b6c98b71179047f1744d8f06e3e290472339c112b6ae7315f09accb",
+      "baseline": [
+        0,
+        4
+      ],
+      "blood": [
+        7,
+        7
+      ],
+      "rust": [
+        3,
+        5
+      ],
+      "original_core_differences": [
+        "hooks",
+        "converted",
+        "statements"
+      ],
+      "original_cli_exact": false,
+      "java_rust_expected_trace": [
+        "x",
+        "x",
+        "y",
+        "x",
+        "x",
+        "y"
+      ]
+    },
+    {
+      "case": "live-list-nonstructural-set",
+      "mode": "positive",
+      "source_sha256": "03acae22e6807308544e66e5e23145fbe680d51dc0e11a2dae1e4e10952ef2d4",
+      "baseline": [
+        0,
+        6
+      ],
+      "blood": [
+        10,
+        10
+      ],
+      "rust": [
+        4,
+        6
+      ],
+      "original_core_differences": [
+        "hooks",
+        "converted",
+        "statements"
+      ],
+      "original_cli_exact": false,
+      "java_rust_expected_trace": [
+        "one",
+        "next",
+        "next",
+        "one",
+        "next",
+        "next",
+        "one",
+        "next",
+        "next",
+        "one",
+        "next",
+        "next"
+      ]
+    },
+    {
+      "case": "live-concrete-list-element-copy",
+      "mode": "positive",
+      "source_sha256": "7102292fc15a507a7396222da3233dafb007d8f0d69d1494f7ec2fec78aa01d9",
+      "baseline": [
+        0,
+        4
+      ],
+      "blood": [
+        6,
+        6
+      ],
+      "rust": [
+        3,
+        4
+      ],
+      "original_core_differences": [
+        "hooks",
+        "converted",
+        "statements"
+      ],
+      "original_cli_exact": false,
+      "java_rust_expected_trace": [
+        "first",
+        "first",
+        "first",
+        "first"
+      ]
+    },
+    {
+      "case": "read-only-enhanced-pure-prior",
+      "mode": "prior",
+      "source_sha256": "e4eb902d2c47330983b4a3b8a881783ad396866a687747fa98facb84022e744e",
+      "baseline": [
+        6,
+        6
+      ],
+      "blood": [
+        6,
+        6
+      ],
+      "rust": [
+        6,
+        6
+      ],
+      "original_core_differences": [
+        "hooks"
+      ],
+      "original_cli_exact": false,
+      "java_rust_expected_trace": null
+    },
+    {
+      "case": "read-only-enhanced-host-prior",
+      "mode": "prior",
+      "source_sha256": "325479710a646e3b7ed5e744da60c827285c0ae4d8b1f041fdefbf6acb72c47e",
+      "baseline": [
+        4,
+        4
+      ],
+      "blood": [
+        4,
+        4
+      ],
+      "rust": [
+        2,
+        3
+      ],
+      "original_core_differences": [
+        "hooks",
+        "converted",
+        "statements"
+      ],
+      "original_cli_exact": false,
+      "java_rust_expected_trace": null
+    },
+    {
+      "case": "list-add-prior",
+      "mode": "prior",
+      "source_sha256": "327fb24b22b65ddbc9b53764caf72d3b20ca683f45f35af14b6ffccbccab2056",
+      "baseline": [
+        4,
+        4
+      ],
+      "blood": [
+        4,
+        4
+      ],
+      "rust": [
+        4,
+        4
+      ],
+      "original_core_differences": [
+        "hooks"
+      ],
+      "original_cli_exact": false,
+      "java_rust_expected_trace": null
+    },
+    {
+      "case": "refuse-dynamic-index",
+      "mode": "refuse",
+      "source_sha256": "63e0bc4693199bcbc4e3e5cf14540429d95609ae145c888600081cd3a951cdc3",
+      "baseline": [
+        0,
+        2
+      ],
+      "blood": [
+        0,
+        2
+      ],
+      "rust": [
+        3,
+        3
+      ],
+      "original_core_differences": [
+        "hooks",
+        "converted",
+        "statements"
+      ],
+      "original_cli_exact": false,
+      "java_rust_expected_trace": null
+    },
+    {
+      "case": "refuse-out-of-bounds",
+      "mode": "refuse",
+      "source_sha256": "6f273164534b7fddfc8dc18a96ef7081ae788089de7753f8458e6bccd46a0bf8",
+      "baseline": [
+        0,
+        2
+      ],
+      "blood": [
+        0,
+        2
+      ],
+      "rust": [
+        3,
+        3
+      ],
+      "original_core_differences": [
+        "hooks",
+        "converted",
+        "statements"
+      ],
+      "original_cli_exact": false,
+      "java_rust_expected_trace": null
+    },
+    {
+      "case": "refuse-owner-escape",
+      "mode": "refuse",
+      "source_sha256": "f84f19deca0b801bfb32f2ea1f14c7991655fb78aaa4038e6f25b94e242da5c4",
+      "baseline": [
+        0,
+        2
+      ],
+      "blood": [
+        0,
+        2
+      ],
+      "rust": [
+        0,
+        2
+      ],
+      "original_core_differences": [],
+      "original_cli_exact": true,
+      "java_rust_expected_trace": null
+    },
+    {
+      "case": "refuse-owner-alias",
+      "mode": "refuse",
+      "source_sha256": "84fcc4f643127b0cdf21e3b8e4d78959a00896a550e76a294523887d5c400cbe",
+      "baseline": [
+        0,
+        2
+      ],
+      "blood": [
+        0,
+        2
+      ],
+      "rust": [
+        0,
+        2
+      ],
+      "original_core_differences": [],
+      "original_cli_exact": true,
+      "java_rust_expected_trace": null
+    },
+    {
+      "case": "refuse-owner-capture",
+      "mode": "refuse",
+      "source_sha256": "7a9b0e1275dff4caeaa8bf077f20fc8accaa14f4a02bdd663f16e44174c218fa",
+      "baseline": [
+        0,
+        2
+      ],
+      "blood": [
+        0,
+        2
+      ],
+      "rust": [
+        0,
+        2
+      ],
+      "original_core_differences": [],
+      "original_cli_exact": true,
+      "java_rust_expected_trace": null
+    },
+    {
+      "case": "refuse-nested-array-write",
+      "mode": "refuse",
+      "source_sha256": "41a9b8d75fe5dde7acf1a9b6caa9e2a1c4711fa7ae0a75e1f518e54b12ad9818",
+      "baseline": [
+        0,
+        2
+      ],
+      "blood": [
+        0,
+        2
+      ],
+      "rust": [
+        4,
+        4
+      ],
+      "original_core_differences": [
+        "hooks",
+        "converted",
+        "statements"
+      ],
+      "original_cli_exact": false,
+      "java_rust_expected_trace": null
+    },
+    {
+      "case": "refuse-unknown-rhs",
+      "mode": "refuse",
+      "source_sha256": "76f645f3f90cb65d6268e50f1c92f4eb571cbf2d040e562828aa630d30cd2ac8",
+      "baseline": [
+        0,
+        2
+      ],
+      "blood": [
+        0,
+        2
+      ],
+      "rust": [
+        0,
+        2
+      ],
+      "original_core_differences": [],
+      "original_cli_exact": true,
+      "java_rust_expected_trace": null
+    },
+    {
+      "case": "refuse-element-write",
+      "mode": "refuse",
+      "source_sha256": "6ad142180d3f38a1b86a503c384d7fd7269bf1e7e61f02b80d3cc1db3d5d1777",
+      "baseline": [
+        0,
+        2
+      ],
+      "blood": [
+        0,
+        2
+      ],
+      "rust": [
+        4,
+        4
+      ],
+      "original_core_differences": [
+        "hooks",
+        "converted",
+        "statements"
+      ],
+      "original_cli_exact": false,
+      "java_rust_expected_trace": null
+    },
+    {
+      "case": "refuse-long-narrowing",
+      "mode": "refuse",
+      "source_sha256": "5ec412f4c88f7071314e9b7be77d6f155e0d3abe8f69165ba174c61a0b98df13",
+      "baseline": [
+        0,
+        2
+      ],
+      "blood": [
+        0,
+        2
+      ],
+      "rust": [
+        0,
+        2
+      ],
+      "original_core_differences": [],
+      "original_cli_exact": true,
+      "java_rust_expected_trace": null
+    },
+    {
+      "case": "refuse-zero-length-write",
+      "mode": "refuse",
+      "source_sha256": "1080580353a194ac6afda5da9c7b1062c94832513fba5c101ebe37a15817c654",
+      "baseline": [
+        0,
+        2
+      ],
+      "blood": [
+        0,
+        2
+      ],
+      "rust": [
+        3,
+        3
+      ],
+      "original_core_differences": [
+        "hooks",
+        "converted",
+        "statements"
+      ],
+      "original_cli_exact": false,
+      "java_rust_expected_trace": null
+    },
+    {
+      "case": "refuse-list-structural-write",
+      "mode": "refuse",
+      "source_sha256": "d03c4436440074ad2f1d23d1ecb5e55c29a55ecfdad7085a78fe1fa0e78b2482",
+      "baseline": [
+        0,
+        3
+      ],
+      "blood": [
+        0,
+        3
+      ],
+      "rust": [
+        2,
+        3
+      ],
+      "original_core_differences": [
+        "hooks",
+        "converted"
+      ],
+      "original_cli_exact": false,
+      "java_rust_expected_trace": null
+    },
+    {
+      "case": "refuse-list-escape",
+      "mode": "refuse",
+      "source_sha256": "22fc9db51c84eeacbfb57fe1c22b023bd777de1b4eb63f7437ffdab577eed870",
+      "baseline": [
+        0,
+        3
+      ],
+      "blood": [
+        0,
+        3
+      ],
+      "rust": [
+        2,
+        3
+      ],
+      "original_core_differences": [
+        "hooks",
+        "converted"
+      ],
+      "original_cli_exact": false,
+      "java_rust_expected_trace": null
+    },
+    {
+      "case": "refuse-list-element-alias-assignment",
+      "mode": "refuse",
+      "source_sha256": "a60f0dc84f01c9965ea166a13b700df0d3c71ad94cd57d3269db4c5f68e46504",
+      "baseline": [
+        0,
+        3
+      ],
+      "blood": [
+        0,
+        3
+      ],
+      "rust": [
+        2,
+        3
+      ],
+      "original_core_differences": [
+        "hooks",
+        "converted"
+      ],
+      "original_cli_exact": false,
+      "java_rust_expected_trace": null
+    },
+    {
+      "case": "refuse-list-later-length",
+      "mode": "refuse",
+      "source_sha256": "9a399d17c50477436e8e13078bb19762d30c896969494e1384826f140097c0db",
+      "baseline": [
+        0,
+        4
+      ],
+      "blood": [
+        0,
+        4
+      ],
+      "rust": [
+        5,
+        5
+      ],
+      "original_core_differences": [
+        "hooks",
+        "converted",
+        "statements"
+      ],
+      "original_cli_exact": false,
+      "java_rust_expected_trace": null
+    },
+    {
+      "case": "refuse-list-unknown-set",
+      "mode": "refuse",
+      "source_sha256": "673d5956c4f28f24235696b9d0bab2cba8dbcc6ee3d3cdd946c72c0b26d7c7ba",
+      "baseline": [
+        0,
+        3
+      ],
+      "blood": [
+        0,
+        3
+      ],
+      "rust": [
+        2,
+        3
+      ],
+      "original_core_differences": [
+        "hooks",
+        "converted"
+      ],
+      "original_cli_exact": false,
+      "java_rust_expected_trace": null
+    },
+    {
+      "case": "refuse-list-remove",
+      "mode": "refuse",
+      "source_sha256": "96eff5e1c862f41f2f12c6acb40d3764229d0eacb0f1e99035e5b4db68e6e244",
+      "baseline": [
+        0,
+        3
+      ],
+      "blood": [
+        0,
+        3
+      ],
+      "rust": [
+        4,
+        4
+      ],
+      "original_core_differences": [
+        "hooks",
+        "converted",
+        "statements"
+      ],
+      "original_cli_exact": false,
+      "java_rust_expected_trace": null
+    },
+    {
+      "case": "refuse-foreign-list",
+      "mode": "refuse",
+      "source_sha256": "b73cac46350cbb095a6636f90166edbc813961117a9fd991fc9cd7f0135717d1",
+      "baseline": [
+        0,
+        3
+      ],
+      "blood": [
+        0,
+        3
+      ],
+      "rust": [
+        2,
+        3
+      ],
+      "original_core_differences": [
+        "hooks",
+        "converted"
+      ],
+      "original_cli_exact": false,
+      "java_rust_expected_trace": null
+    }
+  ]
+}

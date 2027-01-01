@@ -1,0 +1,102 @@
+namespace hopper.checker
+
+// Only the projection the source converter reads. The complete parsed Entry
+// is still validated; unrelated (including invalid) mapping files are never
+// skipped. This avoids retaining the full mapping index for a folder report.
+@derive(Eq,Show)
+pub struct EventHookRef {pub class:str,pub member:Option<str>,pub hook:str}
+priv struct EventEntryProjection {id:str,refs:Vec<EventHookRef>}
+priv fn event_entry_refs(e:Entry)->Vec<EventHookRef>{
+    let out:Vec<EventHookRef>=[]
+    if e.to.hook is .Some(h)&&h!="register"{
+        for key in e.keys(){
+            if !(key.class.starts_with("net.fabricmc.")||key.class.starts_with("net.neoforged.")){continue}
+            out.push(EventHookRef{class:key.class.clone(),member:key.member.clone(),hook:h.clone()})
+        }
+    }
+    out
+}
+priv fn event_ref_key(r:EventHookRef)->str{"${r.class}#${r.member??""}:${r.hook}"}
+priv fn append_event_refs(refs:Vec<EventHookRef>,mut out:Vec<EventHookRef>,mut seen:Set<str>){
+    for r in refs{if seen.insert(event_ref_key(r)){out.push(r.clone())}}
+}
+pub fn project_event_hook_refs(entries:[Entry])->Vec<EventHookRef>{
+    let out:Vec<EventHookRef>=[];let seen=Set.new<str>()
+    for e in entries{append_event_refs(event_entry_refs(e),mut out,mut seen)}
+    out.sort_by_key { r => event_ref_key(r) }
+    out
+}
+priv struct EventPaths {files:Vec<str>,pending:Option<LibraryError>=.None}
+priv fn event_library_paths(dir:str)->EventPaths needs {std.sys.Fs}{
+    let stack:Vec<str>=[dir.clone()]
+    let paths:Vec<str>=[]
+    while stack.len()>0u64{
+        let d=stack.pop()??""
+        let listing:Result<Vec<std.sys.DirEntry>,std.sys.IoError>=try std.sys.Fs.list(d)
+        match move listing{
+            .Err(e)=>{return EventPaths{files:paths,pending:.Some(LibraryError{path:d.clone(),message:"${e.kind} ${e.path}"})}},
+            .Ok(items)=>{
+                // Identical discovery order to Library.load. An error while
+                // opening a later directory is reported only after checking
+                // all earlier paths, as in the original serial reader.
+                for item in items{
+                    let path=std.path.join(d,item.name)
+                    if item.kind is .Dir{stack.push(path);continue}
+                    if item.name.ends_with(".toml"){paths.push(path)}
+                }
+            },
+        }
+    }
+    EventPaths{files:paths}
+}
+priv fn load_event_part(dir:str,files:[str],start:u64,end:u64)->Result<Vec<EventEntryProjection>,LibraryError> needs {std.sys.Fs}{
+    let refs:Vec<EventEntryProjection>=[]
+    for i in start..end{
+        let parsed:Result<Entry,LibraryError>=try read_library_entry(dir,files[i])
+        match move parsed{
+            .Err(e)=>return .Err(e),
+            .Ok(entry)=>{
+                let wanted=event_entry_refs(entry)
+                if wanted.len()>0u64{refs.push(EventEntryProjection{id:entry.id.clone(),refs:wanted})}
+            },
+        }
+    }
+    .Ok(refs)
+}
+pub fn load_event_hook_refs(dir:str)->Vec<EventHookRef> needs {std.sys.Fs,std.tasks.Tasks} fails {LibraryError}{
+    let paths=event_library_paths(dir)
+    let n=paths.files.len()
+    let projected:Vec<EventEntryProjection>=[]
+    if n<128u64{
+        match load_event_part(dir,paths.files,0u64,n){
+            .Ok(rows)=>{for r in rows{projected.push(r.clone())}},
+            .Err(e)=>fail e,
+        }
+    }else{
+        // Bound concurrent reads to the same eight-worker ceiling as the
+        // original Rust Library::load. Results are collected by contiguous
+        // path-order shard, not completion order, preserving first error.
+        let parts={
+            let width=std.num.min(8u64,std.tasks.Tasks.width())
+            let workers=std.num.max(1u64,std.num.min(width,(n+127u64)/128u64))
+            std.tasks.run_workers(workers,|i:u64|->Result<Vec<EventEntryProjection>,LibraryError>{
+                load_event_part(dir,paths.files,n*i/workers,n*(i+1u64)/workers)
+            })
+        }
+        for part in parts{
+            match part{
+                .Ok(rows)=>{for r in rows{projected.push(r.clone())}},
+                .Err(e)=>fail e.clone(),
+            }
+        }
+    }
+    if paths.pending is .Some(e){fail e}
+    // Full Library.load sorts entries by ID before projection; retain that
+    // exact ordering for duplicate class/member/hook keys (including empty
+    // member vs None), then sort the same composite keys in the final map.
+    projected.sort_by_key { r => r.id.clone() }
+    let out:Vec<EventHookRef>=[];let seen=Set.new<str>()
+    for entry in projected{append_event_refs(entry.refs,mut out,mut seen)}
+    out.sort_by_key { r => event_ref_key(r) }
+    out
+}

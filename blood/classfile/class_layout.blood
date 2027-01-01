@@ -1,0 +1,210 @@
+namespace hopper.bytecode_layout
+
+// Inventory of executable Code attributes in a bounded class file. Unknown
+// attributes are recorded, not treated as harmless or automatically portable.
+@derive(Eq,Show,std.Json)
+pub struct ExceptionRegion { pub start:u64,pub end:u64,pub handler:u64,pub catch_type:u64 }
+@derive(Eq,Show,std.Json)
+pub struct MethodLayout {
+    pub name:str,pub descriptor:str,pub flags:u64,
+    pub attributes:Vec<str>,pub code_attributes:Vec<str>,
+    pub max_stack:u64,pub max_locals:u64,
+    pub layout:Option<CodeLayout>,pub exceptions:Vec<ExceptionRegion>,
+}
+@derive(Eq,Show,std.Json)
+pub struct MemberLayout {pub name:str,pub descriptor:str,pub flags:u64,pub attributes:Vec<str>}
+@derive(Eq,Show,std.Json)
+pub struct ClassLayout {
+    pub major:u64,pub minor:u64,pub name:str,pub flags:u64,
+    pub superclass:Option<str>,pub interfaces:Vec<str>,
+    pub fields:Vec<MemberLayout>,pub methods:Vec<MethodLayout>,
+    pub attributes:Vec<str>,
+}
+priv struct LayoutReader {at:u64=0,end:u64}
+priv struct Slot {tag:u64=0,a:u64=0,span:u64=0,size:u64=0}
+
+priv fn LayoutReader.take(mut r:LayoutReader,n:u64)->u64 fails {LayoutError} {
+    if r.at>r.end || n>r.end-r.at {fail LayoutError{at:r.at,message:"Truncated class layout"}}
+    let start=r.at;r.at+=n;start
+}
+priv fn LayoutReader.u1(mut r:LayoutReader,d:[u8])->u64 fails {LayoutError} {d[r.take(1)?].to_u64()}
+priv fn LayoutReader.u2(mut r:LayoutReader,d:[u8])->u64 fails {LayoutError} {std.bytes.load_u16_be(d,r.take(2)?).to_u64()}
+priv fn LayoutReader.u4(mut r:LayoutReader,d:[u8])->u64 fails {LayoutError} {std.bytes.load_u32_be(d,r.take(4)?).to_u64()}
+priv fn parse_slots(mut r:LayoutReader,d:[u8])->Vec<Slot> fails {LayoutError} {
+    let count=r.u2(d)?
+    if count<1 {fail LayoutError{at:r.at,message:"Missing constant pool"}}
+    let slots:Vec<Slot>=[Slot{}]
+    while slots.len()<count {
+        let tag=r.u1(d)?
+        let entry=match tag {
+            1=>{let size=r.u2(d)?;let span=r.take(size)?;Slot{tag,span,size}},
+            3=>Slot{tag,a:r.u4(d)?},
+            4=>{let _=r.take(4)?;Slot{tag}},
+            5|6=>{let _=r.take(8)?;Slot{tag}},
+            7|8|16|19|20=>Slot{tag,a:r.u2(d)?},
+            9|10|11|12|17|18=>{let _=r.take(4)?;Slot{tag}},
+            15=>{let _=r.take(3)?;Slot{tag}},
+            _=>fail LayoutError{at:r.at-1,message:"Unknown constant pool tag"}
+        }
+        slots.push(entry)
+        if tag==5 || tag==6 {
+            if slots.len()>=count {fail LayoutError{at:r.at,message:"Missing reserved double-width constant slot"}}
+            slots.push(Slot{})
+        }
+    }
+    slots
+}
+priv fn require_slot(slots:[Slot],index:u64,tag:u64,at:u64)->Slot fails {LayoutError} {
+    if index==0 || index>=slots.len() || slots[index].tag!=tag {fail LayoutError{at,message:"Unexpected constant pool slot type/index"}}
+    slots[index]
+}
+priv fn text_slot(slots:[Slot],d:[u8],index:u64,at:u64)->str fails {LayoutError} {
+    let slot=require_slot(slots,index,1,at)?
+    if slot.size>4096 {fail LayoutError{at,message:"Class metadata name/descriptor exceeds bound"}}
+    match try std.bytes.to_str(d[slot.span..slot.span+slot.size]) {.Ok(s)=>s.clone(),.Err(_)=>fail LayoutError{at,message:"Metadata name is not ordinary UTF-8 (modified UTF-8 unsupported)"}}
+}
+priv fn class_slot(slots:[Slot],d:[u8],index:u64,at:u64)->str fails {LayoutError} {
+    text_slot(slots,d,require_slot(slots,index,7,at)?.a,at)?
+}
+priv fn attr_names(mut r:LayoutReader,d:[u8],slots:[Slot],count:u64)->Vec<str> fails {LayoutError} {
+    if count>256 {fail LayoutError{at:r.at,message:"Class attribute count exceeds bound"}}
+    let names:Vec<str>=[]
+    for _ in 0..count {
+        let name=text_slot(slots,d,r.u2(d)?,r.at)?
+        let _=r.take(r.u4(d)?)?
+        names.push(name)
+    }
+    names
+}
+
+// Constant-pool operand tags and local-slot bounds (still no JVM type/stack
+// verification). Reject an instruction whose operand aliases a reserved slot.
+priv fn validate_operands(layout:CodeLayout,slots:[Slot],locals:u64) fails {LayoutError} {
+    for inst in layout.instructions {
+        let op=inst.opcode;let args=inst.operands
+        let allowed:Vec<u64>=match op {
+            0x12|0x13=>[3,4,7,8,15,16,17],
+            0x14=>[5,6,17],
+            0xb2|0xb3|0xb4|0xb5=>[9],
+            0xb6=>[10],
+            0xb7|0xb8=>[10,11],
+            0xb9=>[11],
+            0xba=>[18],
+            0xbb|0xbd|0xc0|0xc1|0xc5=>[7],
+            _=>[]
+        }
+        if allowed.len()!=0 {
+            let index=if op==0x12 {args[0].to_u64()}else{u16_at(args,0)?}
+            if index==0 || index>=slots.len() || !allowed.contains(slots[index].tag) {fail LayoutError{at:inst.pc,message:"Instruction references invalid constant-pool slot/tag"}}
+        }
+        let index:Option<u64>=.None;let width=1u64
+        if op>=0x15 && op<=0x19 || op>=0x36 && op<=0x3a || op==0x84 {
+            index=.Some(args[0].to_u64())
+            if op==0x16 || op==0x18 || op==0x37 || op==0x39 {width=2}
+        }else if op>=0x1a && op<=0x2d {
+            let family=(op-0x1a)/4
+            index=.Some((op-0x1a)%4)
+            if family==1 || family==3 {width=2}
+        }else if op>=0x3b && op<=0x4e {
+            let family=(op-0x3b)/4
+            index=.Some((op-0x3b)%4)
+            if family==1 || family==3 {width=2}
+        }else if op==0xc4 {
+            let inner=args[0].to_u64()
+            index=.Some(u16_at(args,1)?)
+            if inner==0x16 || inner==0x18 || inner==0x37 || inner==0x39 {width=2}
+        }
+        if index is .Some(i) {
+            if i>=locals || width>locals-i {fail LayoutError{at:inst.pc,message:"Instruction local index exceeds max_locals"}}
+        }
+    }
+}
+priv fn code_inventory(mut r:LayoutReader,d:[u8],slots:[Slot],mut method:MethodLayout) fails {LayoutError} {
+    method.max_stack=r.u2(d)?;method.max_locals=r.u2(d)?
+    let count=r.u4(d)?;let offset=r.take(count)?
+    let layout=decode(d[offset..offset+count])?
+    validate_operands(layout,slots,method.max_locals)?
+    let starts=Set.new<u64>()
+    for inst in layout.instructions {let _=starts.insert(inst.pc)}
+    for _ in 0..r.u2(d)? {
+        let start=r.u2(d)?;let end=r.u2(d)?;let handler=r.u2(d)?;let catch_type=r.u2(d)?
+        if start>=end || !starts.contains(start) || !(end==count || starts.contains(end)) || !starts.contains(handler) {fail LayoutError{at:r.at,message:"Exception region references invalid instruction boundary"}}
+        if catch_type!=0 {let _=require_slot(slots,catch_type,7,r.at)?}
+        method.exceptions.push(ExceptionRegion{start,end,handler,catch_type})
+    }
+    let count=r.u2(d)?
+    method.code_attributes=attr_names(mut r,d,slots,count)?
+    if r.at!=r.end {fail LayoutError{at:r.at,message:"Trailing Code attribute bytes"}}
+    method.layout=.Some(layout)
+}
+priv fn method_inventory(mut r:LayoutReader,d:[u8],slots:[Slot])->MethodLayout fails {LayoutError} {
+    let flags=r.u2(d)?;let name=text_slot(slots,d,r.u2(d)?,r.at)?;let descriptor=text_slot(slots,d,r.u2(d)?,r.at)?
+    let method=MethodLayout{name,descriptor,flags,attributes:[],code_attributes:[],max_stack:0,max_locals:0,layout:.None,exceptions:[]}
+    let count=r.u2(d)?
+    if count>256 {fail LayoutError{at:r.at,message:"Method attribute count exceeds bound"}}
+    for _ in 0..count {
+        let attr=text_slot(slots,d,r.u2(d)?,r.at)?;let size=r.u4(d)?;let offset=r.take(size)?
+        if attr=="Code" {
+            if method.layout is .Some {fail LayoutError{at:offset,message:"Duplicate method Code attribute"}}
+            let sub=LayoutReader{at:offset,end:offset+size}
+            code_inventory(mut sub,d,slots,mut method)?
+        }
+        method.attributes.push(attr)
+    }
+    let abstract_or_native=(flags&0x0500)!=0
+    if (method.layout is .Some)==abstract_or_native {fail LayoutError{at:r.at,message:"Code attribute conflicts with abstract/native flags"}}
+    method
+}
+
+priv fn names_cost(names:[str])->u64 {
+    let count=0u64
+    for name in names {count+=name.len()+64}
+    count
+}
+priv fn charge_metadata(mut cost:u64,extra:u64,at:u64) fails {LayoutError} {
+    if extra>16777216 || cost>16777216-extra {fail LayoutError{at,message:"Class metadata inventory exceeds 16 MiB budget"}}
+    cost+=extra
+}
+pub fn class_layout(d:[u8])->ClassLayout fails {LayoutError} {
+    if d.len()<10 || d.len()>8388608 {fail LayoutError{at:0,message:"Class layout input outside 8 MiB bound"}}
+    let r=LayoutReader{end:d.len()}
+    if r.u4(d)?!=0xcafebabe {fail LayoutError{at:0,message:"Invalid class magic"}}
+    let minor=r.u2(d)?;let major=r.u2(d)?
+    if major<51 || major>70 {fail LayoutError{at:6,message:"Only modern classfile versions 51 through 70 supported"}}
+    let slots=parse_slots(mut r,d)?
+    let flags=r.u2(d)?;let name=class_slot(slots,d,r.u2(d)?,r.at)?
+    let super=r.u2(d)?
+    let superclass:Option<str>=if super==0 {.None}else{.Some(class_slot(slots,d,super,r.at)?)}
+    let interfaces:Vec<str>=[]
+    let count=r.u2(d)?
+    if count>1024 {fail LayoutError{at:r.at,message:"Interface count exceeds bound"}}
+    for _ in 0..count {interfaces.push(class_slot(slots,d,r.u2(d)?,r.at)?)}
+    let metadata_cost=name.len()+names_cost(interfaces)+128
+    charge_metadata(mut metadata_cost,0,r.at)?
+    let fields:Vec<MemberLayout>=[]
+    let field_names=Set.new<str>()
+    let count=r.u2(d)?
+    if count>8192 {fail LayoutError{at:r.at,message:"Field count exceeds bound"}}
+    for _ in 0..count {
+        let flags=r.u2(d)?;let name=text_slot(slots,d,r.u2(d)?,r.at)?;let descriptor=text_slot(slots,d,r.u2(d)?,r.at)?
+        if !field_names.insert("$name:$descriptor") {fail LayoutError{at:r.at,message:"Duplicate field identity"}}
+        let count=r.u2(d)?;let attributes=attr_names(mut r,d,slots,count)?
+        charge_metadata(mut metadata_cost,name.len()+descriptor.len()+names_cost(attributes)+128,r.at)?
+        fields.push(MemberLayout{name,descriptor,flags,attributes})
+    }
+    let methods:Vec<MethodLayout>=[]
+    let method_names=Set.new<str>();let total_instructions=0u64
+    let count=r.u2(d)?
+    if count>8192 {fail LayoutError{at:r.at,message:"Method count exceeds bound"}}
+    for _ in 0..count {
+        let method=method_inventory(mut r,d,slots)?
+        charge_metadata(mut metadata_cost,method.name.len()+method.descriptor.len()+names_cost(method.attributes)+names_cost(method.code_attributes)+method.exceptions.len()*64+128,r.at)?
+        if method.layout is .Some(layout) {total_instructions+=layout.instructions.len();if total_instructions>200000 {fail LayoutError{at:r.at,message:"Class instruction inventory exceeds bound"}}}
+        if !method_names.insert("${method.name}:${method.descriptor}") {fail LayoutError{at:r.at,message:"Duplicate method identity"}}
+        methods.push(method)
+    }
+    let count=r.u2(d)?;let attributes=attr_names(mut r,d,slots,count)?
+    charge_metadata(mut metadata_cost,names_cost(attributes),r.at)?
+    if r.at!=r.end {fail LayoutError{at:r.at,message:"Trailing classfile bytes"}}
+    ClassLayout{major,minor,name,flags,superclass,interfaces,fields,methods,attributes}
+}

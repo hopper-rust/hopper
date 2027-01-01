@@ -1,0 +1,89 @@
+{
+  "scope": "source and exact signed SDK metadata only; no certified port or game run",
+  "real_mod": {
+    "project": "e8MHqdVK",
+    "version": "OkZCQBVh",
+    "games": [
+      "26.4.1"
+    ],
+    "license": "MIT",
+    "source_commit": "62b188999a6a3d2cf800d7844067022709298654",
+    "source_url": "https://github.com/henrymmey/hm-scoreboard-toggle",
+    "published_url": "https://cdn.modrinth.com/data/e8MHqdVK/versions/OkZCQBVh/hm-scoreboard-toggle-26.4.1-1.1.0-fabric.jar",
+    "jar_sha512": "03a4e809184941febeaaa1a39f980e1a07d774a90a8411355782e9ce61657dda288237745205d608f0dd50b2bc180dac2b0e95ff667d0e3caa1d3cc3fecab0c5",
+    "source_sha512": "26d3b63172f69f313c919f59998b4ddb5e6367bca021e177b456e41585786f3f7028f88fd209468961af091955726e7e6208b8646464352298dc4e020d9f8658",
+    "decision": "refuse_complete_port"
+  },
+  "fabric_rendering_source": {
+    "artifact": "fabric-rendering-v1-30.0.4+d014d2f6ed-sources.jar",
+    "sha256": "f24b973b1009fb93e268ddcc47848bce9ad5ec46882a74f75fff301d0476d050",
+    "sha1": "abbd14b8e42adac0378f67c3642a6b57aa00085d",
+    "basis": "previous independent publisher-verified source cache"
+  },
+  "signed_surface": {
+    "horizon": {
+      "pin": "b7fad5b4222906033b3a3621924169e9256b1eee",
+      "sha256": "85d471d8cb2225ef2cd1c7060df68a46eec96bed87d315d2fb0e12fb069027f5"
+    },
+    "sunrise": {
+      "pin": "814d486a73389a36d02a4e5b1e04e43edd13a439",
+      "sha256": "08589a4272d520da0ab78333d6b05504b0ac7e711e4d08aadc4996544ad13bff"
+    }
+  },
+  "event_decisions": [
+    {
+      "id": "HM-scoreboard-toggle",
+      "decision": "refuse_complete_port",
+      "blockers": [
+        "different vanilla HUD ordering",
+        "different cancellation/attached sibling contract",
+        "screen identity excludes remote loading overlay; Java gui.screen non-null there",
+        "input queue cannot reconstruct Java queue/visibility gate",
+        "Sunrise pinned original game unsupported"
+      ]
+    },
+    {
+      "id": "ClientPlayConnectionEvents.JOIN",
+      "decision": "candidate_only_trigger_verified",
+      "next_gate": "whole-source and JVM callback body proof, no handler/sender dependence, static local state reset only unless separate exact host behavior proof"
+    },
+    {
+      "id": "SERVER_STARTED",
+      "decision": "candidate_only_trigger_verified",
+      "next_gate": "unused MinecraftServer argument, restricted process-local state, successful open trace, no unverified world operations"
+    },
+    {
+      "id": "CLIENT_STARTED/STOPPING",
+      "decision": "refuse_general_mapping",
+      "blockers": [
+        "startup before splash first tick vs postresource setup",
+        "shutdown before integrated stop vs after saved/left"
+      ]
+    },
+    {
+      "id": "SERVER_STOPPING/STOPPED",
+      "decision": "refuse_general_mapping",
+      "blockers": [
+        "Sunrise orderly-only stopping vs Fabric stopServer HEAD",
+        "Fabric stopServer tail fails on thrown teardown vs target stopped final exception handling"
+      ]
+    },
+    {
+      "id": "ClientReceiveMessageEvents",
+      "decision": "refuse_general_mapping",
+      "blockers": [
+        "Fabric staged allow/modify/game/canceled callbacks vs target one cancellable hook",
+        "Horizon prefilter; unrepresentable text skip both targets",
+        "payload and narrator semantics differ"
+      ]
+    },
+    {
+      "id": "ClientSendMessageEvents",
+      "decision": "refuse_general_mapping",
+      "blockers": [
+        "Fabric packet-listener sendChat/sendCommand vs Horizon screen path only",
+        "target command contract and dispatch not equivalent"
+      ]
+    }
+  ]
+}

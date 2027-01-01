@@ -1,0 +1,217 @@
+namespace generator
+
+// Reconcile an independently classified typed source operation tree with the
+// semantic graph typed statement/expression arenas by IDs and exact AST
+// identity. No per-fixture node indices or arbitrary Rust snippets accepted.
+struct CounterArenaProof {
+    source_seen:Set<u64>
+    statement_seen:Set<u64>
+    expression_seen:Set<u64>
+}
+priv fn claim_node(cert:java_coverage.CounterTickCertificate,file:u64,node:u64)->java_coverage.NodeClaim fails {Invalid} {
+    if file!=0 || node>=cert.coverage.claims.len() {fail Invalid{message:"Typed counter AST claim outside one-file certificate"}}
+    let c=cert.coverage.claims[node]
+    if c.file!=file || c.node!=node {fail Invalid{message:"Typed counter AST node identity mismatch"}}
+    c.clone()
+}
+priv fn counter_expr(ir:semantic.TypedCallback,mut proof:CounterArenaProof,id:u64)->semantic.TypedExpr fails {Invalid} {
+    if id>=ir.expressions.len() || !proof.expression_seen.insert(id) {fail Invalid{message:"Missing, duplicated or cyclic typed counter expression"}}
+    ir.expressions[id].clone()
+}
+priv fn exact_i32_literal(e:semantic.TypedExpr,file:u64,node:u64,value:i64) ->bool {
+    e.at.file==file && e.at.node==node && e.ty=="i32" && e.op=="int_literal" && e.integer==value && e.args.len()==0 && e.field_id is .None && e.binding_id is .None && e.text=="" && !e.boolean
+}
+priv fn counter_sequence(cert:java_coverage.CounterTickCertificate,ir:semantic.TypedCallback,state:semantic.StateVariable,source_ids:[u64],graph_ids:[u64],mut proof:CounterArenaProof,depth:u64) fails {Invalid} {
+    if depth>8 || source_ids.len()!=graph_ids.len() {fail Invalid{message:"Typed source/graph statement tree shape mismatch"}}
+    for i in 0..source_ids.len() {
+        let sid=source_ids[i];let gid=graph_ids[i]
+        if sid>=cert.operations.len() || gid>=ir.statements.len() || !proof.source_seen.insert(sid) || !proof.statement_seen.insert(gid) {fail Invalid{message:"Missing, duplicated or cyclic typed counter statement"}}
+        let source=cert.operations[sid];let graph=ir.statements[gid]
+        if source.id!=sid || source.file!=graph.at.file || source.node!=graph.at.node || source.kind!=graph.op || graph.binding_id is .Some || graph.otherwise.len()!=0 {fail Invalid{message:"Typed operation identity, order or control flow differs from independent Java coverage"}}
+        let claim=claim_node(cert,source.file,source.node)?
+        if claim.start!=source.start || claim.end!=source.end {fail Invalid{message:"Typed operation source span mismatch"}}
+        if source.kind=="return" {
+            if graph.expr is .Some || graph.field_id is .Some || source.children.len()!=0 || graph.body.len()!=0 {fail Invalid{message:"Unexpected typed early-return operation"}}
+            continue
+        }
+        let .Some(expr_id)=graph.expr else {fail Invalid{message:"Typed counter statement has no certified expression"}}
+        let expr=counter_expr(ir,mut proof,expr_id)?
+        if source.kind=="if" {
+            if graph.field_id is .Some || expr.ty!="bool" || expr.at.file!=source.file || source.expression_node!=.Some(expr.at.node) || expr.field_id is .Some {fail Invalid{message:"Typed conditional expression identity mismatch"}}
+            if source.operator=="player_absent" {
+                if expr.op!="player_absent" || expr.args.len()!=0 || expr.binding_id is .None || source.field_id is .Some {fail Invalid{message:"Typed callback guard does not test the certified client binding"}}
+            }else if source.operator=="=="||source.operator==">="||source.operator==">" {
+                let expected_op=match source.operator {"=="=>"eq",">="=>"ge",_=>"gt"}
+                if expr.op!=expected_op || expr.args.len()!=2 || expr.binding_id is .Some || source.field_id!=.Some(cert.field_id) {fail Invalid{message:"Typed counter comparison is not the exact certified signed int32 operation"}}
+                let lhs=counter_expr(ir,mut proof,expr.args[0])?;let rhs=counter_expr(ir,mut proof,expr.args[1])?
+                if lhs.ty!="i32" || lhs.op!="field_read" || lhs.at.file!=source.file || source.field_ref_node!=.Some(lhs.at.node) || lhs.field_id!=.Some(state.field_id) || lhs.args.len()!=0 || lhs.binding_id is .Some {fail Invalid{message:"Typed counter read does not resolve the independently certified static field"}}
+                let .Some(value_node)=source.value_node else {fail Invalid{message:"Missing certified comparison literal node"}}
+                let .Some(value)=source.value else {fail Invalid{message:"Missing certified comparison literal"}}
+                if !exact_i32_literal(rhs,source.file,value_node,value) {fail Invalid{message:"Typed counter threshold differs from independent Java literal"}}
+            }else{fail Invalid{message:"Unsupported typed counter condition"}}
+            counter_sequence(cert,ir,state,source.children,graph.body,mut proof,depth+1)?
+        }else if source.kind=="field_add" || source.kind=="field_store" {
+            if source.field_id!=.Some(cert.field_id) || graph.field_id!=.Some(state.field_id) || source.children.len()!=0 || graph.body.len()!=0 {fail Invalid{message:"Typed counter mutation does not resolve certified static field"}}
+            let .Some(value)=source.value else {fail Invalid{message:"Missing independently classified counter mutation value"}}
+            let expected_node=if source.kind=="field_add" {
+                if source.operator=="++post" && value==1 {source.expression_node}
+                else if source.operator=="+=" && value>=2 && value<=2147483647 {source.value_node}
+                else {fail Invalid{message:"Only exact certified postfix increment or positive compound stride admitted"}}
+            }else{
+                if source.operator!="=" || value!=0 {fail Invalid{message:"Only exact certified counter zero-reset admitted"}}
+                source.value_node
+            }
+            let .Some(node)=expected_node else {fail Invalid{message:"Missing independent counter mutation expression node"}}
+            if !exact_i32_literal(expr,source.file,node,value) {fail Invalid{message:"Typed counter mutation expression or integer differs"}}
+        }else if source.kind=="chat" {
+            let .Some(message)=source.message else {fail Invalid{message:"Missing independently classified literal chat"}}
+            let .Some(literal_node)=source.value_node else {fail Invalid{message:"Missing independently claimed literal chat node"}}
+            let literal=claim_node(cert,source.file,literal_node)?
+            let expression=claim_node(cert,expr.at.file,expr.at.node)?
+            // Graph expression is Component.literal, an exact nested call,
+            // not the outer sendSystemMessage statement. Its independently
+            // claimed AST span must contain the exact string literal.
+            if expr.op!="text_literal" || expr.ty!="text" || expr.text!=message || expr.args.len()!=0 || expr.field_id is .Some || expr.binding_id is .Some || graph.field_id is .Some || source.children.len()!=0 || graph.body.len()!=0 || expr.at.file!=source.file || source.expression_node==.Some(expr.at.node) || expression.kind!="method_invocation" || expression.rule!="fabric.tick.send-literal-chat.v1" || literal.kind!="string_literal" || expression.start<source.start || expression.end>source.end || literal.start<expression.start || literal.end>expression.end {
+                fail Invalid{message:"Typed literal chat expression differs from independently claimed Java operation"}
+            }
+        }else{fail Invalid{message:"Unexpected typed counter operation: ${source.kind}"}}
+    }
+}
+priv fn safe_counter_symbol(name:str)->bool {
+    if name.len()==0 || name.len()>256 || name.byte(0)<65u8 || name.byte(0)>90u8 {return false}
+    for b in std.bytes.of_str(name) {if !(b>=65u8&&b<=90u8 || b>=48u8&&b<=57u8 || b==95u8) {return false}}
+    true
+}
+priv fn certified_counter_step(cert:java_coverage.CounterTickCertificate)->i64 fails {Invalid} {
+    if cert.roots.len()!=3 || cert.roots[1]>=cert.operations.len() {fail Invalid{message:"Missing exact counter mutation"}}
+    let op=cert.operations[cert.roots[1]]
+    let .Some(step)=op.value else{fail Invalid{message:"Missing exact counter step"}}
+    let ordered=cert.coverage.profile=="fabric.stateful-static-ordered-counter-tick.${cert.source_game}.v1"
+    if op.kind=="field_add" && op.field_id==.Some(cert.field_id) {
+        if op.operator=="++post" && step==1 && (ordered||cert.coverage.profile=="fabric.stateful-static-counter-tick.${cert.source_game}.v1") {return step}
+        if op.operator=="+=" && step>=2 && step<=2147483647 && (ordered||cert.coverage.profile=="fabric.stateful-static-stride-counter-tick.${cert.source_game}.v1") {return step}
+    }
+    fail Invalid{message:"Counter source certificate and mutation step differ"}
+}
+priv fn certified_counter_compare(cert:java_coverage.CounterTickCertificate)->str fails {Invalid} {
+    if cert.roots.len()!=3 || cert.roots[2]>=cert.operations.len() {fail Invalid{message:"Missing exact certified counter condition"}}
+    let op=cert.operations[cert.roots[2]]
+    if op.kind!="if" || op.field_id!=.Some(cert.field_id) || op.value!=.Some(cert.threshold) {fail Invalid{message:"Missing exact same-field counter comparison"}}
+    if cert.coverage.profile=="fabric.stateful-static-ordered-counter-tick.${cert.source_game}.v1" {
+        if op.operator==">="||op.operator==">" {return op.operator.clone()}
+    }else if (cert.coverage.profile=="fabric.stateful-static-counter-tick.${cert.source_game}.v1"||cert.coverage.profile=="fabric.stateful-static-stride-counter-tick.${cert.source_game}.v1") && op.operator=="==" {return "=="}
+    fail Invalid{message:"Counter source certificate and comparison operator differ"}
+}
+priv fn counter_typed_lines(cert:java_coverage.CounterTickCertificate,graph:semantic.SemanticEmit,converted:converter.Converted)->(Vec<str>,str) fails {Invalid} {
+    let count=cert.messages.len()+5u64
+    let step=certified_counter_step(cert)?
+    let comparison=certified_counter_compare(cert)?
+    if graph.source_game!=cert.source_game || graph.recognized!=1 || graph.emitted!=1 || graph.statements!=count || graph.converted!=count || graph.kept!=0 || graph.gaps.len()!=0 || graph.keys.len()!=0 || graph.key_defaults.keys_cloned().len()!=0 || graph.key_ids.keys_cloned().len()!=0 || graph.key_bindings.len()!=0 || graph.hud_bindings.len()!=0 || graph.callback_bindings.len()!=1 || graph.state_variables.len()!=1 || graph.typed_callbacks.len()!=1 || graph.variables.len()!=1 || graph.hooks.keys_cloned()!=["client_tick_post"] || graph.sunrise.keys_cloned().len()!=0 {fail Invalid{message:"Semantic graph does not prove exactly one complete typed stateful tick callback"}}
+    if converted.statements!=count || converted.converted!=count || converted.kept!=0 || converted.warnings.len()!=0 || converted.classes.files.len()!=0 || converted.classes.keeps || converted.classes.draws || converted.classes.statements!=0 || converted.classes.methods!=0 || converted.classes.left!=0 || converted.settings.len()!=0 || converted.keys.len()!=0 || converted.key_defaults.keys_cloned().len()!=0 || converted.key_ids.keys_cloned().len()!=0 || converted.resource_fragments.len()!=0 || converted.hooks.keys_cloned()!=["client_tick_post"] || converted.sunrise.keys_cloned().len()!=0 {fail Invalid{message:"Generic local converter stateful projection differs from typed graph scope"}}
+    if cert.fields.len()!=1 || cert.operations.len()!=count || cert.coverage.files.len()!=1 || !cert.coverage.source_complete || cert.coverage.claims.len()!=cert.coverage.files[0].nodes || cert.coverage.files[0].path!=cert.source_path {fail Invalid{message:"Incomplete native typed Java source inventory"}}
+    let field=cert.fields[0];let state=graph.state_variables[0];let ir=graph.typed_callbacks[0];let bind=graph.callback_bindings[0]
+    if field.id!=cert.field_id || field.node!=cert.field_node || field.owner!=cert.class_name || field.name!=cert.field_name || field.type_name!="int" || field.initial!=0 || !field.is_static || state.owner!=field.owner || state.field_name!=field.name || state.declaration.file!=field.file || state.declaration.node!=field.declarator || state.ty!="i32" || state.initial!=field.initial || !safe_counter_symbol(state.rust_name) {fail Invalid{message:"Typed graph state does not match independent exact private static Java int declaration"}}
+    if bind.installer_owner!=cert.class_name || bind.installer_name!="onInitializeClient" || bind.callback_file!=cert.source_path || bind.callback_method is .Some || bind.callback_owner!="" || bind.callback_name!="" || bind.hook!="client_tick_post" || bind.roles!=["client"] || bind.registration.file!=cert.registration.file || bind.registration.node!=cert.registration.node || ir.registration!=bind.registration || ir.body.file!=cert.body.file || ir.body.node!=cert.body.node || ir.hook!=bind.hook || ir.callback_file!=cert.source_path || ir.callback_method is .Some || ir.state_fields!=[state.field_id] || ir.statements.len()!=count || ir.expressions.len()>128 {fail Invalid{message:"Typed graph callback registration or static field scope differs from exact independent AST"}}
+    let proof=CounterArenaProof{source_seen:Set.new<u64>(),statement_seen:Set.new<u64>(),expression_seen:Set.new<u64>()}
+    counter_sequence(cert,ir,state,cert.roots,ir.roots,mut proof,0)?
+    if proof.source_seen.len()!=cert.operations.len() || proof.statement_seen.len()!=ir.statements.len() || proof.expression_seen.len()!=ir.expressions.len() {fail Invalid{message:"Typed counter arena has unaccounted operations, expressions or statements"}}
+    let parts=cert.class_name.split(".");let cls=parts[parts.len()-1]
+    let symbol=state.rust_name
+    let declaration="/// `$cls.${cert.field_name}` in the original.\nstatic $symbol: AtomicI32 = AtomicI32::new(0);"
+    if state.rust_declaration!=declaration || graph.variables!=[(symbol.clone(),declaration.clone())] || converted.variables!=graph.variables {fail Invalid{message:"Typed static state lowering or independent converter declaration differs from exact certified type"}}
+    let blocks=graph.hooks.get_cloned("client_tick_post")??[]
+    let original_blocks=converted.hooks.get_cloned("client_tick_post")??[]
+    if blocks.len()!=1 || original_blocks.len()!=1 || blocks[0].file!=cert.source_path || original_blocks[0].file!=cert.source_path {fail Invalid{message:"Typed graph counter callback file mismatch"}}
+    let body=blocks[0].lines.clone()
+    let expected:Vec<str>=["if host.local_player().is_none() {","    return;","}","${symbol}.fetch_add($step, Relaxed);","if $symbol.load(Relaxed) $comparison ${cert.threshold} {"]
+    for message in cert.messages {expected.push("    let _ = host.chat_line(Text::literal(${toml_str(message)}));")}
+    expected.push("    $symbol.store(0, Relaxed);")
+    expected.push("}")
+    if body!=expected || body!=original_blocks[0].lines {fail Invalid{message:"Typed graph Rust counter body differs from independently certified operations or generic local converter"}}
+    (body,state.rust_declaration.clone())
+}
+priv fn counter_source_rust(target:AutoportTarget,body:[str],declaration:str)->str {
+    let code="// Automatically emitted from fully certified Java static i32 client-tick source via the local typed semantic graph.\nuse mod_api::{ClientHost, ClientTickPostEvent, Hooks, Text};\nuse std::sync::atomic::{AtomicI32, Ordering::Relaxed};\n\n$declaration\n\n#[derive(Default)]\nstruct AutoportMod;\n\n#[mod_api::${target.target}_mod]\nimpl Hooks for AutoportMod {\n    fn client_tick_post(&self, host: &mut dyn ClientHost, _event: &mut ClientTickPostEvent) {\n"
+    for line in body {code.push("        $line\n")}
+    code.push("    }\n}\n");code
+}
+
+// Shared data-driven complete code-only inventory validation. A profile must
+// first independently prove all listed source/classes; this helper cannot
+// grant completeness to arbitrary source or archive content.
+struct CertifiedCodeInputs {
+    jar_digest:str,source_digest:str,mod_url:str,source_url:str,ref_name:str,source_root:str
+}
+struct CertifiedCodeIdentity {
+    id:str,name:str,version:str,authors:Vec<str>,metadata:Vec<u8>,license:Vec<u8>,source_license:Vec<u8>
+}
+priv fn verify_certified_code_inventory(target:AutoportTarget,ex:zip.Archive,original:zip.Archive,source:zip.Archive,mut exl:hopper.limits.Limits,mut jl:hopper.limits.Limits,mut sl:hopper.limits.Limits,root:std.json.DocNode,p:CertifiedCodeInputs,entry_class_name:str,class_files:[str],source_paths:[str])->CertifiedCodeIdentity fails {Invalid,hopper.limits.LimitError,zip.Error,std.Malformed} {
+    if class_files.len()==0 || source_paths.len()==0 || class_files.len()!=source_paths.len() || class_files.len()>16 {fail Invalid{message:"Invalid certified code-only archive inventory"}}
+    let mb=export_member(original,"fabric.mod.json",mut jl,65_536)?
+    let metadata=doc_checked(mb,65_536)?;let meta=metadata.root()
+    check_autoport_metadata(meta,entry_class_name,target)?
+    if export_member(source,"${p.source_root}/src/main/resources/fabric.mod.json",mut sl,65_536)?!=mb {fail Invalid{message:"Source archive Fabric metadata differs from original JAR"}}
+    let id=node_str(meta,"id");let name=node_str(meta,"name");let version=node_str(meta,"version")
+    let .Some(authorsnode)=meta.get("authors") else {fail Invalid{message:"Original authors required for complete certified source attribution"}}
+    let authors=string_array(authorsnode,64)?
+    if authors.len()==0 {fail Invalid{message:"Original author attribution missing"}}
+    let original_license=if original.find("LICENSE.txt") is .Some {"LICENSE.txt"}else{"LICENSE"}
+    let license=export_member(original,original_license,mut jl,65_536)?
+    if !canonical_mit_notice(std.bytes.to_str(license)?) {fail Invalid{message:"Original canonical MIT notice required"}}
+    let classes=Set.new<str>()
+    for path in class_files {if !classes.insert(path.clone()) || !portable_member(path) || !path.ends_with(".class") {fail Invalid{message:"Invalid certified class path inventory"}}}
+    for e in original.entries() {
+        if e.path.ends_with("/") {continue}
+        if classes.contains(e.path) || e.path=="fabric.mod.json" || e.path==original_license {continue}
+        if e.path=="META-INF/MANIFEST.MF" {check_manifest_mf(export_member(original,e.path,mut jl,65_536)?)?;continue}
+        fail Invalid{message:"Unaccounted file in original certified code-only JAR: ${e.path}"}
+    }
+    let .Some(sn)=root.get("source_notices") else {fail Invalid{message:"Missing source notice inventory"}}
+    let snames=string_array(sn,1)?
+    if snames.len()!=1 || !(snames[0]=="LICENSE" || snames[0]=="LICENSE.txt") {fail Invalid{message:"Complete certified source requires exactly one canonical MIT notice"}}
+    let source_license_name=snames[0].clone()
+    let source_license=export_member(source,"${p.source_root}/$source_license_name",mut sl,65_536)?
+    if !canonical_mit_notice(std.bytes.to_str(source_license)?) || export_member(ex,"licenses/source/$source_license_name",mut exl,65_536)?!=source_license {fail Invalid{message:"Source MIT notice differs from independently verified source"}}
+    let allowed:Vec<str>=[]
+    for path in source_paths {allowed.push("${p.source_root}/$path")}
+    for e in source.entries() {
+        if e.path.ends_with("/") {continue}
+        if allowed.contains(e.path) || e.path=="${p.source_root}/src/main/resources/fabric.mod.json" || e.path=="${p.source_root}/$source_license_name" {continue}
+        fail Invalid{message:"Unaccounted source archive file outside whole code certificate: ${e.path}"}
+    }
+    CertifiedCodeIdentity{id,name,version,authors,metadata:move mb,license:move license,source_license:move source_license}
+}
+
+priv fn prepare_complete_counter(target:AutoportTarget,ex:zip.Archive,original:zip.Archive,source:zip.Archive,mut exl:hopper.limits.Limits,mut jl:hopper.limits.Limits,mut sl:hopper.limits.Limits,root:std.json.DocNode,p:CertifiedCodeInputs,cert:java_coverage.CounterTickCertificate,text:str)->AutoportPackage needs {java_ast.ParserC} fails {Invalid,hopper.limits.LimitError,zip.Error,std.Malformed} {
+    if cert.source_game!=target.game || cert.event!="END_CLIENT_TICK" || cert.callback_arity!=1 || cert.initial!=0 || cert.reset!=0 || cert.threshold<1 || cert.threshold>2147483647 || cert.messages.len()==0 || cert.messages.len()>16 || !cert.coverage.source_complete || cert.coverage.files.len()!=1 || cert.coverage.files[0].path!=cert.source_path || cert.coverage.files[0].sha256!=std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(text))) {fail Invalid{message:"Incomplete independent typed counter source coverage"}}
+    let report=doc_checked(export_member(ex,"report.json",mut exl,4*1024*1024)?,4*1024*1024)?
+    check_autoport_scan(report.root(),target,false)?
+    let class_file="${cert.class_path}.class"
+    let step=certified_counter_step(cert)?
+    let comparison=certified_counter_compare(cert)?
+    let class_bytes=export_member(original,class_file,mut jl,1_048_576)?
+    if comparison!="==" {certify_ordered_counter_class(class_bytes,cert.class_path,cert.field_name,cert.initial,cert.threshold,cert.reset,step,comparison,cert.messages)?}
+    else if step==1 {certify_counter_class(class_bytes,cert.class_path,cert.field_name,cert.initial,cert.threshold,cert.reset,cert.messages)?}
+    else {certify_stride_class(class_bytes,cert.class_path,cert.field_name,cert.initial,cert.threshold,cert.reset,step,cert.messages)?}
+    let identity=verify_certified_code_inventory(target,ex,original,source,mut exl,mut jl,mut sl,root,p,cert.class_name,[class_file],[cert.source_path.clone()])?
+    exl.check()?;jl.check()?;sl.check()?
+    let files:Vec<java_ast.SourceFile>=[java_ast.SourceFile{path:cert.source_path.clone(),text:text.clone()}]
+    let graph=match semantic.emit_sources_for_game(files,target.game) {
+        .Ok(v)=>v.clone(),
+        .Err(e)=>fail Invalid{message:"Native typed Java semantic graph failed: $e"}
+    }
+    let converted=converter.convert([converter.JavaFile{path:cert.source_path.clone(),text:text.clone()}])
+    let (body,declaration)=counter_typed_lines(cert,graph,converted)?
+    let certificate=AutoportCertificate{schema:1,target:target.target.clone(),game:target.game.clone(),sdk:target.sdk.clone(),mixins:target.mixins.clone(),original_jar_sha512:p.jar_digest.clone(),source_archive_sha512:p.source_digest.clone(),modrinth_url:p.mod_url.clone(),source_url:p.source_url.clone(),source_files:[cert.source_path.clone()],source_class:cert.class_name.clone(),certification:if comparison==">="{"strict_fabric_static_i32_at_least_counter_guarded_literal_chat_v1"}else if comparison==">"{"strict_fabric_static_i32_greater_counter_guarded_literal_chat_v1"}else if step==1{"strict_fabric_static_i32_counter_guarded_literal_chat_v1"}else{"strict_fabric_static_i32_stride_counter_guarded_literal_chat_v1"},source_bytecode_verified:true,converter_statements:graph.statements,converter_converted:graph.converted,converter_kept:graph.kept,converter_generic_complete:graph.complete,missing:[],complete:true,sdk_compilation_verified:false}
+    let credits="Certified whole-source Java static counter port of ${identity.name} ${identity.version}, ${p.mod_url}. Original MIT notices retained."
+    let manifest=autoport_manifest(target,identity.id,identity.name,identity.version,identity.authors,credits)?.replace("Automatically converted certified guarded client-tick chat source.","Automatically converted certified static i32 client-tick counter source.")
+    let cargo=cargo_toml(identity.id,identity.name,"MIT",target.target,false)?.replace("version = \"0.1.0\"","version = ${toml_str(identity.version)}").replace("publish = false","publish = false\nbuild = false")
+    let operation=if step==1{"increments"}else{"adds positive stride $step to the field"}
+    let check=if comparison=="=="{"compares exact threshold ${cert.threshold}"}else{"compares the signed int32 field $comparison ${cert.threshold}"}
+    let provenance="Verified original JAR SHA-512: ${p.jar_digest}\nIndependently supplied source ZIP SHA-512: ${p.source_digest}\nSource URL: ${p.source_url}\nReported tree ref: ${p.ref_name}\nComplete typed static Java int source operations and original JVM executable certified. The actual semantic graph and independent source operation arenas agree by exact field, callback, expression and statement identity; the local generic converter agrees on the actual Rust declaration and hook body. Java wrapping int32 static state initializes once at load, $operation only while local player is present, $check, sends ordered literal chat, then resets to zero. The signed native target client dispatch is sequential and native libraries remain loaded for their process lifetime. Module static AtomicI32 with relaxed order preserves this restricted callback state and wrapping arithmetic; no arbitrary concurrent or hot-reload equivalence claimed. Stock SDK compilation and gameplay are separate.\nOriginal Fabric metadata (not loaded by native SDK):\n${std.bytes.to_str(identity.metadata)?}\n"
+    provenance.push(local_analysis_provenance(report.root(),root,p.source_digest)?)
+    let readme="# Certified static i32 client tick counter source port\n\nWhole Java source and original JVM executable, independent typed source operations and semantic graph arena certified. Actual graph emits static AtomicI32 declaration and guarded wrapping increment/equality/literal-chat/reset body, matching the local converter. Source-only candidate requires stock pinned SDK build and API-use evidence before installation. Sequential client callback and process-static scope only; no native binary, hot-reload or gameplay test claimed by this archive.\n"
+    if comparison!="==" {readme=readme.replace("increment/equality/literal-chat/reset","increment/signed $comparison threshold/literal-chat/reset")}
+    let members:Vec<File>=[text_file("${target.target}-mod.toml",manifest),text_file("Cargo.toml",cargo),text_file("src/lib.rs",counter_source_rust(target,body,declaration)),File{path:"LICENSE",bytes:identity.license.clone()},File{path:"NOTICE-Source-MIT.txt",bytes:identity.source_license.clone()},text_file("NOTICE-Hopper.txt",HOPPER_NOTICE),text_file("NOTICE-Port.txt",provenance),text_file("NOTICE-AUTOPORT.json",std.json.encode(certificate)),text_file("README.md",readme)]
+    AutoportPackage{bytes:zip_stored(members)?,certificate}
+}

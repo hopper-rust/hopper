@@ -1,0 +1,18 @@
+namespace hopper.server_data
+test "library fallback exact vs whole class mixin" {
+    let rows = [
+        LibraryEntry { id:"class", from:LibraryFrom {class:"C", aliases:["Alias"]}, info:LibraryInfo {status:"partial"} },
+        LibraryEntry { id:"method", from:LibraryFrom {class:"C",member:.Some("m"), aliases:["Other#m"]}, info:LibraryInfo {status:"direct"} },
+        LibraryEntry { id:"missing", from:LibraryFrom {class:"D"}, info:LibraryInfo {status:"missing"} },
+    ]
+    let l = LibraryIndex.new(rows)
+    assert l.known("C",false)
+    assert !l.known("Other",false)
+    assert l.known("C#m",true)
+    assert l.known("C#n",false)
+    assert !l.known("C#n",true)
+    assert l.known("Other#m",true)
+    assert l.known("Alias#n",false)
+    assert !l.known("Alias#n",true)
+    assert l.known("D#n",true)
+}

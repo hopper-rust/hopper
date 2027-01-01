@@ -1,0 +1,44 @@
+namespace hopper.java_apps.java_converter
+// Compatibility app entry and test-facing wrappers use one shared native converter.
+pub fn convert_native_request(input:[u8])->Option<converter.Converted> needs {java_ast.ParserC}{hopper.native_converter.convert_native_request(input)}
+pub fn augment_owned_graph(legacy:converter.Converted,graph:semantic.SemanticEmit)->converter.Converted{hopper.native_converter.augment_owned_graph(legacy,graph)}
+priv fn has_todo(block:converter.Block)->bool{hopper.native_converter.has_todo(block)}
+pub fn main()->u8 needs {std.sys.Stdio}{
+    provide {java_ast.ParserC}{
+        try{
+            let input=std.sys.Stdio.read_all_bytes(33554432)?
+            let result=convert_native_request(input.view_of())
+            if result is .Some(value){
+                std.sys.Stdio.write_out(std.json.encode(value))?
+                std.sys.Stdio.write_out("\n")?
+                return 0u8
+            }
+            std.sys.Stdio.eprintln("converter: invalid request or too many files for version selection");1u8
+        }catch{_=>{std.sys.Stdio.eprintln("converter: invalid request, input exceeds limit, or I/O failed");1u8}}
+    }
+}
+test "Native owned helper bridge replaces only fully proved original TODO"{
+    provide {java_ast.ParserC}{
+        let files:Vec<converter.JavaFile>=[converter.JavaFile{path:"Main.java",text:"package demo; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.network.chat.Component; class Main {static int twice(int n){return n*2;} void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{if(twice(2)+1>3)c.player.sendSystemMessage(Component.literal(\"Hi\"));});}}"}]
+        let before=converter.convert(files)
+        let result=convert_native_request(std.bytes.of_str(std.json.encode(files)))
+        let .Some(after)=result else{assert false;return}
+        assert before.converted==0&&after.converted==2&&!after.complete
+        let old=before.hooks.get_cloned("client_tick_post")??[]
+        let new=after.hooks.get_cloned("client_tick_post")??[]
+        assert old.len()==1&&new.len()==1&&has_todo(old[0])&&!has_todo(new[0])
+        assert after.classes.files==before.classes.files&&after.classes.left==before.classes.left&&after.classes.methods==before.classes.methods
+    }
+}
+test "Native bridge never overwrites an already converted or unresolved recursive route"{
+    provide {java_ast.ParserC}{
+        let imports="package demo; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.network.chat.Component;"
+        for decl in ["class Main{void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{c.player.sendSystemMessage(Component.literal(\"Hi\"));});}}","class Main{static int f(int n){return f(n);}void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{int x=f(1);if(x==1)c.player.sendSystemMessage(Component.literal(\"Hi\"));});}}"]{
+            let files:Vec<converter.JavaFile>=[converter.JavaFile{path:"Main.java",text:"$imports $decl"}]
+            let expected=std.json.encode(converter.convert(files))
+            let result=convert_native_request(std.bytes.of_str(std.json.encode(files)))
+            let .Some(actual)=result else{assert false;return}
+            assert std.json.encode(actual)==expected
+        }
+    }
+}

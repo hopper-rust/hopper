@@ -1,0 +1,29 @@
+namespace hopper.cli
+priv fn example_static_code(p:AutoportPin)->str{
+    "// Automatically emitted from certified cross-file Java client-tick method reference via the local semantic graph.\nuse mod_api::{ClientHost, ClientTickPostEvent, Hooks, Text};\n\n#[derive(Default)]\nstruct AutoportMod;\n\n#[mod_api::${p.target}_mod]\nimpl Hooks for AutoportMod {\n    fn client_tick_post(&self, host: &mut dyn ClientHost, _event: &mut ClientTickPostEvent) {\n        if host.local_player().is_none() {\n            return;\n        }\n        let _ = host.chat_line(Text::literal(\"Example\"));\n    }\n}\n"
+}
+test "autoport cross-file stock grammar: exact static graph output only" {
+    for target in ["horizon","sunrise"]{
+        let p=fixture_pin(target)
+        let code=example_static_code(p)
+        assert stock_cross_body_certified(code,p,3u64)
+        assert !stock_body_certified(code,p,3u64)
+        assert !stock_cross_body_certified(code,p,4u64)
+        assert !stock_cross_body_certified(code.replace("host.chat_line","unknown_call"),p,3u64)
+        assert !stock_cross_body_certified(code.replace("local semantic graph.","fake graph."),p,3u64)
+    }
+}
+test "autoport cross-file stock grammar: exact two source paths and entry owner" {
+    let p=fixture_pin("horizon");let c=fixture_cert(p)
+    c.certification="strict_fabric_static_methodref_guarded_literal_chat_v1"
+    c.converter_statements=3u64;c.converter_converted=3u64
+    assert !certificate_matches(c,p,"jar","mod-url","source","repo-url")
+    c.source_files=["src/main/java/demo/Demo.java","src/main/java/demo/Helper.java"]
+    assert certificate_matches(c,p,"jar","mod-url","source","repo-url")
+    c.source_files=["src/main/java/demo/Helper.java","src/main/java/demo/Demo.java"]
+    assert !certificate_matches(c,p,"jar","mod-url","source","repo-url")
+    c.source_files=["src/main/java/demo/Wrong.java","src/main/java/demo/Helper.java"]
+    assert !certificate_matches(c,p,"jar","mod-url","source","repo-url")
+    c.source_files=["src/main/java/demo/Demo.java","src/main/java/demo/Helper.java","src/main/java/demo/Other.java"]
+    assert !certificate_matches(c,p,"jar","mod-url","source","repo-url")
+}

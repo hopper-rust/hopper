@@ -1,0 +1,70 @@
+namespace hopper.java_apps.owned_game_values
+
+// Isolated entry for actual typed, previously lowered Rust expressions. It
+// exercises the complete component without pretending to be Java writer::expr.
+@derive(std.Json)
+struct Query {
+    operation:str,
+    kind:str="",
+    name:str="",
+    code:str="",
+    style:str="",
+    values:Vec<java_ast.IndexedGameExpr>=[],
+    bindings:Vec<java_ast.IndexedGameBind>=[],
+    strings:Vec<str>=[],
+    changed_text:Vec<str>=[],
+    vars:Vec<java_ast.IndexedGameVar>=[],
+    hook:Option<str>=.None,
+    pipeline:Option<str>=.None,
+    of:Option<java_ast.IndexedGameExpr>=.None,
+    sizes:bool=false,
+    enum_has_to_string:bool=false,
+}
+@derive(std.Json)
+struct Answer {
+    expression:Option<java_ast.IndexedGameExpr>=.None,
+    text:Option<str>=.None,
+    flag:Option<bool>=.None,
+    error:Option<str>=.None,
+}
+priv fn answer(q:Query)->Answer{
+    match q.operation{
+        "style"=>Answer{text:java_ast.indexed_game_style(q.name)},
+        "styled"=>Answer{text:.Some(java_ast.indexed_game_styled(q.code,q.style))},
+        "is_id"=>if q.of is .Some(v){Answer{flag:.Some(java_ast.indexed_game_is_id(v))}}else{Answer{}},
+        "with"=>Answer{text:.Some(java_ast.indexed_game_with(q.bindings,q.code))},
+        "each"=>Answer{text:.Some(java_ast.indexed_game_each(q.code))},
+        "fractions"=>Answer{text:java_ast.indexed_game_fractions(q.values)},
+        "numbers"=>Answer{text:java_ast.indexed_game_numbers(q.values)},
+        "text"=>if q.of is .Some(v){Answer{text:java_ast.indexed_game_text(v,q.changed_text,q.enum_has_to_string)}}else{Answer{}},
+        "new"=>Answer{expression:java_ast.indexed_game_new(q.kind,q.values)},
+        "id"=>if q.values.len()==2{Answer{expression:java_ast.indexed_game_id(q.values[0],q.values[1])}}else{Answer{}},
+        "constant"=>Answer{expression:java_ast.indexed_game_constant(q.kind,q.name)},
+        "static"=>Answer{expression:java_ast.indexed_game_static(q.kind,q.name,q.values,q.changed_text)},
+        "writer_styled"=>if q.of is .Some(v){Answer{expression:java_ast.indexed_game_writer_styled(v,q.strings)}}else{Answer{}},
+        "graphics"=>Answer{text:java_ast.indexed_game_graphics(q.vars,q.hook)},
+        "apart"=>Answer{text:.Some(java_ast.indexed_game_apart(q.name,q.code,q.strings,q.sizes))},
+        "member"=>if q.of is .Some(v){Answer{expression:java_ast.indexed_game_member(q.kind,v,q.name,q.values,q.vars,q.hook,q.changed_text)}}else{Answer{}},
+        "field"=>if q.of is .Some(v){Answer{expression:java_ast.indexed_game_field(q.kind,v,q.name)}}else{Answer{}},
+        "same"=>if q.values.len()==2{Answer{expression:java_ast.indexed_game_same(q.kind,q.values[0],q.values[1])}}else{Answer{}},
+        "draw"=>if q.of is .Some(v){
+            match java_ast.indexed_game_draw(q.kind,v,q.name,q.values,q.pipeline,q.changed_text){
+                .Ok(t)=>Answer{text:t},
+                .Err(e)=>Answer{error:.Some(e)},
+            }
+        }else{Answer{}},
+        _=>Answer{error:.Some("unknown typed game operation")},
+    }
+}
+pub fn main()->u8 needs {std.sys.Stdio}{
+    try{
+        let bytes=std.sys.Stdio.read_all_bytes(16777216)?
+        let input=std.json.decode<Vec<Query>>(std.text.from_utf8_slice(bytes.view_of())?)?
+        if input.len()>8192{std.sys.Stdio.eprintln("game expression query limit");return 1u8}
+        let out:Vec<Answer>=[]
+        for q in input{out.push(answer(q))}
+        std.sys.Stdio.write_out(std.json.encode(out))?
+        std.sys.Stdio.write_out("\n")?
+        0u8
+    }catch{_=>{std.sys.Stdio.eprintln("typed game expressions: invalid input or I/O failure");1u8}}
+}

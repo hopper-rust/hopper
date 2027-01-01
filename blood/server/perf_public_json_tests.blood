@@ -1,0 +1,11 @@
+namespace hopper.server
+
+test "perf immutable JSON response preserves bytes and secure HEAD length" {
+    let text="{\"some\":\"é😀\"}"
+    for cache in [false,true]{
+        let old=secure(json_body(text,cache));let new=public_json(text,cache,false);let head=public_json(text,cache,true)
+        assert old.status==new.status&&old.content_type==new.content_type&&old.headers==new.headers
+        assert old.body.as_bytes()==new.body.as_bytes()&&head.body.as_bytes().len()==0u64
+        assert head.body.len()==new.body.len()&&head.headers==new.headers
+    }
+}

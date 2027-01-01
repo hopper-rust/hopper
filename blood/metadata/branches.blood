@@ -1,0 +1,213 @@
+namespace hopper_metadata.branches
+@derive(Eq, Ord, Show)
+pub struct Span { from: Vec<u32>, to: Vec<u32> }
+@derive(Eq, Show)
+pub struct Ref { name: str, tag: bool }
+pub struct Refs { default: str, all: Vec<Ref> }
+
+fn ascii_digits(s: str) -> bool {
+    let bytes: [u8] = s
+    for b in bytes { if !std.text.is_ascii_digit(b) { return false } }
+    true
+}
+fn u32_parse(s: str) -> Option<u32> {
+    let x = if s.starts_with("+") { s[1..].clone() } else { s.clone() }
+    if x.len() == 0 || !ascii_digits(x) { return .None }
+    let r: Option<u32> = try std.num.parse_u32(x); r
+}
+fn undotted(s: str) -> Option<Vec<u32>> {
+    if s.len() < 3 || s.len() > 5 || !ascii_digits(s) { return .None }
+    let first: u32 = 0
+    let minor: u32 = 0
+    let at: u64 = 3
+    if s.starts_with("1") {
+        first = 1
+        let .Some(m) = u32_parse(s[1..3]) else { return .None }
+        minor = m
+        if minor < 14 || minor > 21 { return .None }
+    } else {
+        let .Some(n) = u32_parse(s[..2]) else { return .None }
+        first = n
+        let .Some(m) = u32_parse(s[2..3]) else { return .None }
+        minor = m
+        if first < 26 || first >= 40 || minor == 0 || s.len()-at >= 2 { return .None }
+    }
+    let ns: Vec<u32> = [first,minor]
+    if s.len() > at {
+        let .Some(p) = u32_parse(s[at..]) else { return .None }
+        ns.push(p)
+    }
+    .Some(move ns)
+}
+pub fn version(input: str) -> Option<Vec<u32>> {
+    let at: u64 = 0
+    while at < input.len() && std.text.is_ascii_alpha(input.byte(at)) { at += 1 }
+    let word = input[at..].clone()
+    if undotted(word) is .Some(v) { return .Some(v.clone()) }
+    let ps = word.replace("_",".").split(".")
+    if ps.len() < 2 { return .None }
+    if ps[ps.len()-1] == "x" { let _ = ps.try_pop() }
+    let out: Vec<u32> = []
+    for p in ps {
+        let .Some(n) = u32_parse(p) else { return .None }
+        out.push(n)
+    }
+    if out[0] == 1 || out[0] >= 26 { .Some(move out) } else { .None }
+}
+fn prefix(xs: [u32], p: [u32]) -> bool {
+    if p.len() > xs.len() { return false }
+    for i in 0..p.len() { if xs[i] != p[i] { return false } }
+    true
+}
+pub fn Span.holds(s: Span, game: Vec<u32>) -> bool {
+    game >= s.from && (game <= s.to || prefix(game,s.to))
+}
+fn tokenize(s: str, underscores: bool) -> Vec<str> {
+    let parts: Vec<str> = []
+    let tmp = ""
+    let data: [u8] = s
+    for b in data {
+        if std.text.is_ascii_alnum(b) || b == 46 || (underscores && b == 95) {
+            tmp.push_ascii(std.text.Ascii(b))
+        } else {
+            parts.push(move tmp)
+            tmp = ""
+        }
+    }
+    parts.push(move tmp)
+    parts
+}
+pub fn span(folder: str) -> Option<(str,Span)> {
+    let versions: Vec<Vec<u32>> = []
+    let names = ""
+    let count: u64 = 0
+    for w in tokenize(folder,true) {
+        if version(w) is .Some(v) { versions.push(v.clone()) }
+        else { if count > 0 { names.push("-") }; names.push(w); count += 1 }
+    }
+    if versions.len() == 0 { return .None }
+    versions.sort()
+    .Some((move names,Span { from: versions[0].clone(), to: versions[versions.len()-1].clone() }))
+}
+pub fn wanted(spans: [Span], game: Vec<u32>) -> Vec<Span> {
+    let all = spans.to_vec()
+    all.sort(); all.dedup()
+    let holding: Vec<Span> = []
+    for s in all { if s.holds(game) { holding.push(s.clone()) } }
+    if holding.len() > 0 { return holding }
+    if all.len() == 0 { return [] }
+    let best: u64 = 0
+    let found = false
+    for i in 0..all.len() {
+        if all[i].to < game && (!found || all[i].to >= all[best].to) { best=i; found=true }
+    }
+    [all[best].clone()]
+}
+const LOADERS: Vec<str> = ["fabric","neoforge","forge","quilt"]
+const PASSING: Vec<str> = ["feat","feature","fix","l10n","dependabot","renovate","revert","backport","test","snapshot"]
+fn words(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in tokenize(s,false) {
+        let v = w.ascii_lower_str()
+        let drop: u64 = if v.starts_with("mc") { 2 } else if v.starts_with("v") { 1 } else { 0 }
+        if drop > 0 && (v.len() == drop || std.text.is_ascii_digit(v.byte(drop))) { v=v[drop..].clone() }
+        if v != "" && v != "minecraft" && v != "version" && v != "ver" && v != "release" { out.push(move v) }
+    }
+    out.sort(); out.dedup()
+    out
+}
+fn others(ws: Vec<str>, loader: str) -> bool {
+    if ws.contains(loader) { return false }
+    for w in ws { if LOADERS.contains(w) { return true } }
+    false
+}
+fn left(ws: Vec<str>, game: Vec<u32>) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in ws {
+        if LOADERS.contains(w) { continue }
+        if version(w) is .Some(v) {
+            let s = Span { from: v.clone(), to: v.clone() }
+            if s.holds(game) { continue }
+        }
+        out.push(w.clone())
+    }
+    out
+}
+struct Candidate { index: u64, span: Span, count: u64, own: bool }
+pub fn fitting(refs: Refs, version_of_mod: str, game_text: str, loader: hopper_metadata.meta.Loader) -> Option<Ref> {
+    let .Some(game) = version(game_text) else { return .None }
+    let loader_name = loader.name().ascii_lower_str()
+    let want = left(words(version_of_mod),game)
+    let tag: Option<u64> = .None
+    let tag_len: u64 = 0
+    for i in 0..refs.all.len() {
+        let r = refs.all[i]
+        if !r.tag { continue }
+        let ws = words(r.name)
+        if want.len() > 0 && !others(ws,loader_name) && left(ws,game)==want && ws.len()>=tag_len {
+            tag=.Some(i); tag_len=ws.len()
+        }
+    }
+    if tag is .Some(i) { return .Some(refs.all[i].clone()) }
+    let candidates: Vec<Candidate> = []
+    let spans: Vec<Span> = []
+    let default_has_span = span(refs.default) is .Some(_)
+    for i in 0..refs.all.len() {
+        let r = refs.all[i]
+        if r.tag { continue }
+        let .Some((_,s)) = span(r.name) else { continue }
+        let ws = words(r.name)
+        let passing = false
+        for w in ws { if PASSING.contains(w) { passing=true; break } }
+        let ls = left(ws,game)
+        if others(ws,loader_name) || passing || ls.len()>=4 { continue }
+        if !default_has_span && !s.holds(game) {
+            let n = if s.to.len() < 2 { s.to.len() } else { 2 }
+            if !prefix(game,s.to.view_of()[..n]) || s.to>game { continue }
+        }
+        spans.push(s.clone())
+        candidates.push(Candidate { index:i, span:s.clone(), count:ls.len(), own:ws.contains(loader_name) })
+    }
+    let keep = wanted(spans,game)
+    let best: Option<u64> = .None
+    let rank: (u64,bool,bool,u64) = (0,false,false,0)
+    for c in candidates {
+        if !keep.contains(c.span) { continue }
+        let r = (c.span.from.len()+c.span.to.len(),refs.all[c.index].name==refs.default,c.own,4-c.count)
+        if best is .None || r >= rank { rank=r; best=.Some(c.index) }
+    }
+    if best is .Some(i) { if refs.all[i].name != refs.default { return .Some(refs.all[i].clone()) } }
+    .None
+}
+fn read(branches: [str], tags: [str], v: str, loader: hopper_metadata.meta.Loader) -> str {
+    let all: Vec<Ref> = []
+    for b in branches { all.push(Ref { name:b.clone(),tag:false }) }
+    for t in tags { all.push(Ref { name:t.clone(),tag:true }) }
+    let refs=Refs {default:branches[0].clone(),all}
+    if fitting(refs,v,"26.4.1",loader) is .Some(ref) { ref.name.clone() } else { branches[0].clone() }
+}
+test "tag of mod version" {
+    let tags: Vec<str> = ["1.2.3+1.21.1", "v1.2.3+26.4", "v1.2.3+26.4-neoforge", "v1.2.30+26.4", "1.2.3-beta.1+26.4", "other-1.2.3"]
+    for v in ["1.2.3","1.2.3+mc26.4.1","1.2.3+26.4-fabric"] { assert read(["main","26.4"],tags,v,.Fabric)=="v1.2.3+26.4" }
+    assert read(["main"],tags,"1.2.3",.NeoForge)=="v1.2.3+26.4-neoforge"
+    assert read(["main"],tags,"1.2.3-beta.1",.Fabric)=="1.2.3-beta.1+26.4"
+    assert read(["main"],["v26.4.2-mc26.4.x"],"26.4.2",.Fabric)=="v26.4.2-mc26.4.x"
+    assert read(["main"],tags,"2.0.0",.Fabric)=="main"
+}
+test "branch of Minecraft version" {
+    assert read(["main", "1.20.1", "26.3", "26.4.x"], [], "2.0.0", .Fabric)=="26.4.x"
+    assert read(["1.20.1", "26.x", "feat/26.4-new-screen", "26.4/dev"], [], "2.0.0", .Fabric)=="26.4/dev"
+    assert read(["1.20.1", "neoforge-26.4", "fabric-26.4"], [], "2.0.0", .Fabric)=="fabric-26.4"
+    assert read(["mc/26.4", "26.4"], [], "2.0.0", .Fabric)=="mc/26.4"
+    assert read(["main", "26.3.0", "26.4.0"], [], "2.0.0", .Fabric)=="26.4.0"
+    assert read(["main", "1.21.1", "26.3"], [], "2.0.0", .Fabric)=="main"
+    assert read(["1.20.1", "1.21.1", "26.3", "26.9"], [], "2.0.0", .Fabric)=="26.3"
+    assert read(["main", "l10n_26.4"], [], "2.0.0", .Fabric)=="main"
+}
+test "version undotted" {
+    assert version("1201") == .Some([1u32,20,1])
+    assert version("12111") == .Some([1u32,21,11])
+    assert version("mc263") == .Some([26u32,3])
+    assert version("2612") == .Some([26u32,1,2])
+    for v in ["100", "2024", "260", "12", "1300", "26123", "fabric"] { assert version(v) is .None }
+}

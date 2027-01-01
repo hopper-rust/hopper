@@ -1,0 +1,94 @@
+namespace generator
+
+// Exact Building Wand v0.1.1 MIT template, gutirodrii/horizon-mods-src ea186c6002434752e39092af2c33599f554382a1.
+pub fn native_wand_hmod(source:str,dir:str)->Vec<u8> needs {std.sys.Fs} fails {Invalid,std.Malformed,std.sys.IoError} {
+    let files:Vec<File>=[]
+    let rust=match generator.typed_codegen.emit(source) {.Some(v)=>v.clone(),.None=>fail Invalid{message:"Unsupported typed Blood input; no Building Wand source archive emitted"}}
+    let lines=rust.trim_end().split("\n")
+    if lines.len()!=10 {fail Invalid{message:"Building Wand requires exactly nine typed kernel signatures"}}
+    if !lines[1].starts_with("pub fn span(a: i64, b: i64) -> u64 ") {fail Invalid{message:"Building Wand typed kernel signature 1 mismatched"}}
+    if !lines[2].starts_with("pub fn dominant(a: [i64; 3], b: [i64; 3]) -> u64 ") {fail Invalid{message:"Building Wand typed kernel signature 2 mismatched"}}
+    if !lines[3].starts_with("pub fn axes(a: [i64; 3], b: [i64; 3], mode: u64, plane: u64) -> [u64; 4] ") {fail Invalid{message:"Building Wand typed kernel signature 3 mismatched"}}
+    if !lines[4].starts_with("pub fn shape_len(a: [i64; 3], b: [i64; 3], mode: u64, plane: u64) -> u64 ") {fail Invalid{message:"Building Wand typed kernel signature 4 mismatched"}}
+    if !lines[5].starts_with("pub fn floor_div_positive(n: i64, d: i64) -> i64 ") {fail Invalid{message:"Building Wand typed kernel signature 5 mismatched"}}
+    if !lines[6].starts_with("pub fn line_coord(a: i64, b: i64, i: i64, n: i64) -> i64 ") {fail Invalid{message:"Building Wand typed kernel signature 6 mismatched"}}
+    if !lines[7].starts_with("pub fn point_at(a: [i64; 3], b: [i64; 3], mode: u64, plane: u64, index: u64) -> [i64; 3] ") {fail Invalid{message:"Building Wand typed kernel signature 7 mismatched"}}
+    if !lines[8].starts_with("pub fn resized_b(a: [i64; 3], b: [i64; 3], mode: u64, plane: u64, axis: u64, delta: i64, max: u64) -> [i64; 3] ") {fail Invalid{message:"Building Wand typed kernel signature 8 mismatched"}}
+    if !lines[9].starts_with("pub fn in_range(eye: [f64; 3], pos: [i64; 3], max_distance: u64) -> bool ") {fail Invalid{message:"Building Wand typed kernel signature 9 mismatched"}}
+    let f0=std.sys.Fs.read_regular_bounded_nofollow("${dir}/LICENSE",65536)?
+    if std.enc.hex_str(std.crypto.sha256(f0))!="b07bf24251f1f141b5add8f3ad6bb92bd2f88ced669579941d91a9cbc1589ddd" {fail Invalid{message:"Building Wand template LICENSE does not match pinned upstream"}}
+    if !canonical_mit_notice(std.bytes.to_str(f0)?) {fail Invalid{message:"Original Building Wand MIT notice invalid"}}
+    files.push(File{path:"LICENSE",bytes:f0.view_of().to_vec()})
+    let f1=std.sys.Fs.read_regular_bounded_nofollow("${dir}/README.md",65536)?
+    if std.enc.hex_str(std.crypto.sha256(f1))!="5a0f3382f655d8defc5d33df77c3b9d35761c1a59b0c165fceeaa48c6499a722" {fail Invalid{message:"Building Wand template README.md does not match pinned upstream"}}
+    files.push(File{path:"README.md",bytes:f1.view_of().to_vec()})
+    let f2=std.sys.Fs.read_regular_bounded_nofollow("${dir}/assets/building_wand/items/building_wand.json",65536)?
+    if std.enc.hex_str(std.crypto.sha256(f2))!="d95f095b61c7f56dc85d882e428b9cd8b783d026c3c1af07461fd4f60cf4c2f1" {fail Invalid{message:"Building Wand template assets/building_wand/items/building_wand.json does not match pinned upstream"}}
+    files.push(File{path:"assets/building_wand/items/building_wand.json",bytes:f2.view_of().to_vec()})
+    let f3=std.sys.Fs.read_regular_bounded_nofollow("${dir}/assets/building_wand/lang/en_us.json",65536)?
+    if std.enc.hex_str(std.crypto.sha256(f3))!="d43edf72842c786f276d376adcd97443cf29ef4657fb058ecfffd2a7e72d8e36" {fail Invalid{message:"Building Wand template assets/building_wand/lang/en_us.json does not match pinned upstream"}}
+    files.push(File{path:"assets/building_wand/lang/en_us.json",bytes:f3.view_of().to_vec()})
+    let f4=std.sys.Fs.read_regular_bounded_nofollow("${dir}/assets/building_wand/lang/es_es.json",65536)?
+    if std.enc.hex_str(std.crypto.sha256(f4))!="85cd0e61d505016c189cdffc7886b2d6e2df4316d671d2bd8c4d420c00cb922b" {fail Invalid{message:"Building Wand template assets/building_wand/lang/es_es.json does not match pinned upstream"}}
+    files.push(File{path:"assets/building_wand/lang/es_es.json",bytes:f4.view_of().to_vec()})
+    let f5=std.sys.Fs.read_regular_bounded_nofollow("${dir}/assets/building_wand/models/item/building_wand.json",65536)?
+    if std.enc.hex_str(std.crypto.sha256(f5))!="4cd7e2e7eb98608d11ecf93b8ab8f8df324f33649bae047f677a8fc65ac61498" {fail Invalid{message:"Building Wand template assets/building_wand/models/item/building_wand.json does not match pinned upstream"}}
+    files.push(File{path:"assets/building_wand/models/item/building_wand.json",bytes:f5.view_of().to_vec()})
+    let f6=std.sys.Fs.read_regular_bounded_nofollow("${dir}/assets/building_wand/textures/item/building_wand.png",65536)?
+    if std.enc.hex_str(std.crypto.sha256(f6))!="57734c9b312ca51fae53d19da5751cb3e15d311ce05bd7b64eef727fea951f3a" {fail Invalid{message:"Building Wand template assets/building_wand/textures/item/building_wand.png does not match pinned upstream"}}
+    files.push(File{path:"assets/building_wand/textures/item/building_wand.png",bytes:f6.view_of().to_vec()})
+    let f7=std.sys.Fs.read_regular_bounded_nofollow("${dir}/data/building_wand/horizon/creative_tab/tools.json",65536)?
+    if std.enc.hex_str(std.crypto.sha256(f7))!="fde346bb30e6f6f2bfe09aa374b35106a9283cf953615b44252acc5c83b2bc81" {fail Invalid{message:"Building Wand template data/building_wand/horizon/creative_tab/tools.json does not match pinned upstream"}}
+    files.push(File{path:"data/building_wand/horizon/creative_tab/tools.json",bytes:f7.view_of().to_vec()})
+    let f8=std.sys.Fs.read_regular_bounded_nofollow("${dir}/data/building_wand/horizon/item/building_wand.json",65536)?
+    if std.enc.hex_str(std.crypto.sha256(f8))!="d5ab6b8bcd47b7a7f262677fd13f1dcf25de9039320db9606c3d2c0c95eedf45" {fail Invalid{message:"Building Wand template data/building_wand/horizon/item/building_wand.json does not match pinned upstream"}}
+    files.push(File{path:"data/building_wand/horizon/item/building_wand.json",bytes:f8.view_of().to_vec()})
+    let f9=std.sys.Fs.read_regular_bounded_nofollow("${dir}/data/building_wand/recipe/building_wand.json",65536)?
+    if std.enc.hex_str(std.crypto.sha256(f9))!="87652e401b9db81a2bd00b7dbb10e4c86cd6e8889266b30887af55a03b7b79ce" {fail Invalid{message:"Building Wand template data/building_wand/recipe/building_wand.json does not match pinned upstream"}}
+    files.push(File{path:"data/building_wand/recipe/building_wand.json",bytes:f9.view_of().to_vec()})
+    let f10=std.sys.Fs.read_regular_bounded_nofollow("${dir}/src/client.rs",65536)?
+    if std.enc.hex_str(std.crypto.sha256(f10))!="5ef336034a7e965423268a94ebdc86e53cf9b1cb539bb84b5552f69dc63b0371" {fail Invalid{message:"Building Wand template src/client.rs does not match pinned upstream"}}
+    files.push(File{path:"src/client.rs",bytes:f10.view_of().to_vec()})
+    let f11=std.sys.Fs.read_regular_bounded_nofollow("${dir}/src/config.rs",65536)?
+    if std.enc.hex_str(std.crypto.sha256(f11))!="b22fabf5db2efc8e64e683b77e78ee92d820c0bf23a8e4f4c6a1597a0f2833fe" {fail Invalid{message:"Building Wand template src/config.rs does not match pinned upstream"}}
+    files.push(File{path:"src/config.rs",bytes:f11.view_of().to_vec()})
+    let f12=std.sys.Fs.read_regular_bounded_nofollow("${dir}/src/gui.rs",65536)?
+    if std.enc.hex_str(std.crypto.sha256(f12))!="29d24a9ee475b9a073710f9714c8d6dcb5b9a7ad56bf9ae3498faaf9857c7f96" {fail Invalid{message:"Building Wand template src/gui.rs does not match pinned upstream"}}
+    files.push(File{path:"src/gui.rs",bytes:f12.view_of().to_vec()})
+    let f13=std.sys.Fs.read_regular_bounded_nofollow("${dir}/src/lib.rs",65536)?
+    if std.enc.hex_str(std.crypto.sha256(f13))!="7586dc2225e857c48439cb31e5fb0726ca1f3e7cfcbe5780660a8358e7706eec" {fail Invalid{message:"Building Wand template src/lib.rs does not match pinned upstream"}}
+    let patch13=std.bytes.to_str(f13)?.replace("mod shape;","mod shape;\nmod wand_logic_generated;")
+    if std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(patch13)))!="3ffc7c9d75ad2243d8f991154223e9cff32209adb301fe396505aac49cc5ce43" {fail Invalid{message:"Building Wand patched src/lib.rs failed exact verification"}}
+    files.push(text_file("src/lib.rs",patch13))
+    let f14=std.sys.Fs.read_regular_bounded_nofollow("${dir}/src/net.rs",65536)?
+    if std.enc.hex_str(std.crypto.sha256(f14))!="0a436f61f55eb09182f94f7fba30d01c1513f62549487eb55afa6a20aee6a31f" {fail Invalid{message:"Building Wand template src/net.rs does not match pinned upstream"}}
+    files.push(File{path:"src/net.rs",bytes:f14.view_of().to_vec()})
+    let f15=std.sys.Fs.read_regular_bounded_nofollow("${dir}/src/plan.rs",65536)?
+    if std.enc.hex_str(std.crypto.sha256(f15))!="b7afb268f0ea0ced442cdd940fb46990f8da83ecfbfd56dca5f18b99f44e0147" {fail Invalid{message:"Building Wand template src/plan.rs does not match pinned upstream"}}
+    let patch15=std.bytes.to_str(f15)?
+    patch15=patch15.replace("pub fn in_range(eye: [f64; 3], pos: Pos, max_distance: u32) -> bool {\n    let d: f64 = (0..3)\n        .map(|i| {\n            let c = f64::from(pos[i]) + 0.5 - eye[i];\n            c * c\n        })\n        .sum();\n    d <= f64::from(max_distance) * f64::from(max_distance)\n}","pub fn in_range(eye: [f64; 3], pos: Pos, max_distance: u32) -> bool {\n    crate::wand_logic_generated::in_range(eye, pos.map(i64::from), u64::from(max_distance))\n}")
+    if std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(patch15)))!="7e6d1c7b8ff3e34ddf7896d35cb8888d1655e368194d6010b047c8f36bfb637a" {fail Invalid{message:"Building Wand patched src/plan.rs failed exact verification"}}
+    files.push(text_file("src/plan.rs",patch15))
+    let f16=std.sys.Fs.read_regular_bounded_nofollow("${dir}/src/server.rs",65536)?
+    if std.enc.hex_str(std.crypto.sha256(f16))!="32879ac7984b474275f5033b3ba4439b5f88696820e880e663b51c13d6b0f97e" {fail Invalid{message:"Building Wand template src/server.rs does not match pinned upstream"}}
+    files.push(File{path:"src/server.rs",bytes:f16.view_of().to_vec()})
+    let f17=std.sys.Fs.read_regular_bounded_nofollow("${dir}/src/shape.rs",65536)?
+    if std.enc.hex_str(std.crypto.sha256(f17))!="34e518d3dc0b4ae0ffb67cc6bbf0917f803c6ef133c6a79989806438022a8f59" {fail Invalid{message:"Building Wand template src/shape.rs does not match pinned upstream"}}
+    let patch17=std.bytes.to_str(f17)?
+    patch17=patch17.replace("fn span(a: i32, b: i32) -> u64 {\n    (i64::from(a) - i64::from(b)).unsigned_abs() + 1\n}","fn span(a: i32, b: i32) -> u64 {\n    crate::wand_logic_generated::span(i64::from(a), i64::from(b))\n}")
+    patch17=patch17.replace("pub fn axes(&self) -> Vec<usize> {\n        match self.mode {\n            Mode::Line => vec![self.dominant_axis()],\n            Mode::Floor => vec![0, 2],\n            Mode::Wall => match self.plane {\n                Plane::Z => vec![0, 1],\n                Plane::X => vec![2, 1],\n            },\n            Mode::Cube => vec![0, 1, 2],\n        }\n    }","pub fn axes(&self) -> Vec<usize> {\n        let out = crate::wand_logic_generated::axes(self.a.map(i64::from), self.b.map(i64::from), self.mode.code() as u64, self.plane.code() as u64);\n        out[1..=out[0] as usize].iter().map(|&axis| axis as usize).collect()\n    }")
+    patch17=patch17.replace("fn dominant_axis(&self) -> usize {\n        let d = [\n            span(self.a[0], self.b[0]),\n            span(self.a[1], self.b[1]),\n            span(self.a[2], self.b[2]),\n        ];\n        (0..3).max_by_key(|&i| (d[i], 3 - i)).unwrap_or(0)\n    }","fn dominant_axis(&self) -> usize {\n        crate::wand_logic_generated::dominant(self.a.map(i64::from), self.b.map(i64::from)) as usize\n    }")
+    patch17=patch17.replace("pub fn len(&self) -> u64 {\n        let [sx, sy, sz] = [\n            span(self.a[0], self.b[0]),\n            span(self.a[1], self.b[1]),\n            span(self.a[2], self.b[2]),\n        ];\n        match self.mode {\n            Mode::Line => sx.max(sy).max(sz),\n            Mode::Floor => sx.saturating_mul(sz),\n            Mode::Wall => match self.plane {\n                Plane::Z => sx.saturating_mul(sy),\n                Plane::X => sz.saturating_mul(sy),\n            },\n            Mode::Cube => sx.saturating_mul(sy).saturating_mul(sz),\n        }\n    }","pub fn len(&self) -> u64 {\n        crate::wand_logic_generated::shape_len(self.a.map(i64::from), self.b.map(i64::from), self.mode.code() as u64, self.plane.code() as u64)\n    }")
+    patch17=patch17.replace("pub fn resized(&self, axis: usize, delta: i32, max: u32) -> Shape {\n        let mut out = *self;\n        let Some(&i) = self.axes().get(axis) else {\n            return out;\n        };\n        let extent = span(self.a[i], self.b[i]).min(u64::from(u32::MAX)) as i64;\n        let next = (extent + i64::from(delta)).clamp(1, i64::from(max.max(1)));\n        let dir = if self.b[i] >= self.a[i] { 1 } else { -1 };\n        out.b[i] = (i64::from(self.a[i]) + dir * (next - 1)) as i32;\n        out\n    }","pub fn resized(&self, axis: usize, delta: i32, max: u32) -> Shape {\n        let mut out = *self;\n        out.b = crate::wand_logic_generated::resized_b(self.a.map(i64::from), self.b.map(i64::from), self.mode.code() as u64, self.plane.code() as u64, axis as u64, i64::from(delta), u64::from(max)).map(|x| x as i32);\n        out\n    }")
+    patch17=patch17.replace("pub fn positions(&self) -> Vec<Pos> {\n        if self.len() > MAX_SHAPE {\n            return Vec::new();\n        }\n        let (a, b) = (self.a, self.b);\n        let lo = [a[0].min(b[0]), a[1].min(b[1]), a[2].min(b[2])];\n        let hi = [a[0].max(b[0]), a[1].max(b[1]), a[2].max(b[2])];\n        let mut out = Vec::with_capacity(self.len() as usize);\n        match self.mode {\n            Mode::Line => {\n                let d = [\n                    i64::from(b[0]) - i64::from(a[0]),\n                    i64::from(b[1]) - i64::from(a[1]),\n                    i64::from(b[2]) - i64::from(a[2]),\n                ];\n                let n = d.iter().map(|v| v.abs()).max().unwrap_or(0);\n                for i in 0..=n {\n                    let at = |k: usize| -> i32 {\n                        if n == 0 {\n                            return a[k];\n                        }\n                        (i64::from(a[k]) + (2 * d[k] * i + n).div_euclid(2 * n)) as i32\n                    };\n                    out.push([at(0), at(1), at(2)]);\n                }\n            }\n            Mode::Floor => {\n                for x in lo[0]..=hi[0] {\n                    for z in lo[2]..=hi[2] {\n                        out.push([x, a[1], z]);\n                    }\n                }\n            }\n            Mode::Wall => match self.plane {\n                Plane::Z => {\n                    for y in lo[1]..=hi[1] {\n                        for x in lo[0]..=hi[0] {\n                            out.push([x, y, a[2]]);\n                        }\n                    }\n                }\n                Plane::X => {\n                    for y in lo[1]..=hi[1] {\n                        for z in lo[2]..=hi[2] {\n                            out.push([a[0], y, z]);\n                        }\n                    }\n                }\n            },\n            Mode::Cube => {\n                for y in lo[1]..=hi[1] {\n                    for x in lo[0]..=hi[0] {\n                        for z in lo[2]..=hi[2] {\n                            out.push([x, y, z]);\n                        }\n                    }\n                }\n            }\n        }\n        out\n    }","pub fn positions(&self) -> Vec<Pos> {\n        let len = self.len();\n        if len > MAX_SHAPE { return Vec::new(); }\n        let (a, b) = (self.a.map(i64::from), self.b.map(i64::from));\n        let (mode, plane) = (self.mode.code() as u64, self.plane.code() as u64);\n        (0..len).map(|i| crate::wand_logic_generated::point_at(a, b, mode, plane, i).map(|x| x as i32)).collect()\n    }")
+    if std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(patch17)))!="a76235acdb135237a35be3d451213487d41eff200f22b33e07989ed3d17b6660" {fail Invalid{message:"Building Wand patched src/shape.rs failed exact verification"}}
+    files.push(text_file("src/shape.rs",patch17))
+    let f18=std.sys.Fs.read_regular_bounded_nofollow("${dir}/src/world.rs",65536)?
+    if std.enc.hex_str(std.crypto.sha256(f18))!="900c0e1da4f85486391499be2ab07652d6f2f2c2ec02ce6502e5febb357e4826" {fail Invalid{message:"Building Wand template src/world.rs does not match pinned upstream"}}
+    files.push(File{path:"src/world.rs",bytes:f18.view_of().to_vec()})
+    files.push(text_file("horizon-mod.toml","id = \"building_wand\"\nname = \"Building Wand (Blood geometry)\"\nversion = \"0.1.1\"\ndescription = \"Original Building Wand with generated Blood shape geometry, resize, and reach checks.\"\nauthors = [\"gutirodrii\"]\nlicense = \"MIT\"\nhomepage = \"https://github.com/gutirodrii/horizon-mods-src/tree/ea186c6002434752e39092af2c33599f554382a1/building_wand\"\napi = \"0.2\"\nside = \"both\"\ncapabilities = [\"registries\"]\n\n[native]\ngame = \"26.4.1\"\nhorizon = \"b7fad5b4222906033b3a3621924169e9256b1eee\"\nmixins = \"4b21053b491513f3991272cca1898e39889de06c\"\n"))
+    files.push(text_file("Cargo.toml","[package]\nname = \"mod-building_wand\"\nversion = \"0.1.1\"\nedition = \"2024\"\nlicense = \"MIT\"\npublish = false\nbuild = false\n\n[dependencies]\nhorizon-mod-api = { path = \".horizon/sdk/api/crates/horizon-mod-api\" }\n"))
+    files.push(text_file("NOTICE-Hopper.txt",HOPPER_NOTICE))
+    files.push(text_file("src/wand_logic_generated.rs",rust))
+    zip_stored(files)?
+}

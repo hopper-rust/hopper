@@ -1,0 +1,73 @@
+namespace hopper.native_converter
+
+priv fn mixed_retained_source(imports:bool=true)->str{
+    let prefix=if imports{"package demo; import java.util.List; import java.util.ArrayList; "}else{"package demo; "}
+    "$prefix class Demo { static int ticks; static String last = null; private static final List<Integer> SEEN = new ArrayList<>(); static final int[] SLOTS = {1, 2}; static void tick(int n) { ticks++; ticks += n; SEEN.add(n); SEEN.add(SEEN.size()); last = \"a\" + n; } static int size() { return SEEN.size() + ticks + SLOTS[1]; } static String shown() { if (last == null) return \"none\"; return last; } }"
+}
+priv fn retained_class_convert(source:str)->converter.Converted needs {java_ast.ParserC}{
+    convert_native_selected(converter.ParsedRequest{files:[converter.JavaFile{path:"demo/Demo.java",text:source.clone()}]})
+}
+test "Native stateful class admits captured mixed primitive nullable list and constant array fields"{
+    provide {java_ast.ParserC}{
+        let files:Vec<converter.JavaFile>=[converter.JavaFile{path:"demo/Demo.java",text:mixed_retained_source()}]
+        let cache=NativeSourceCache{}
+        assert ensure_native_graph(mut cache,files)
+        let .Some(g)=cache.graph else{assert false;return}
+        assert semantic.standalone_stateful_class(g) is .Some(_)
+        let c=convert_native_selected(converter.ParsedRequest{files})
+        assert c.classes.files.len()==1u64&&c.classes.keeps&&c.classes.left==0u64&&c.classes.methods==3u64
+        let code=c.classes.files[0].1
+        assert code.contains("pub const SLOTS: &'static [i32] = &[1, 2];")
+        assert code.contains("super::Kept<Option<String>>")&&code.contains("super::Kept<Vec<i32>>")
+        assert code.contains("Self::ticks().get().wrapping_add(1)")
+        assert code.contains("let a = Self::seen().read().len() as i32;")
+        assert code.contains("Self::last().set(Some(format!(\"a{}\", n)));")
+        assert code.contains("Self::last().get().is_none()")
+        assert code.contains("pub fn shown() -> Option<String>")
+    }
+}
+test "Native stateful class keeps private array mutation and snapshots list arguments"{
+    provide {java_ast.ParserC}{
+        let c=retained_class_convert("package demo; import java.util.List; import java.util.ArrayList; class Demo { private static final int[] slots = {1,2}; private static final List<Integer> seen = new ArrayList<>(); static String last=null; static void tick(int n) { slots[0]=n; slots[1]+=n; seen.add(slots[0]); last=\"v\"+slots[1]; } static int size(){return slots[1]+seen.size();} static String shown(){if(last==null)return \"none\";return last;} }")
+        assert c.classes.files.len()==1u64&&c.classes.keeps&&c.classes.methods==3u64&&c.classes.left==0u64
+        let code=c.classes.files[0].1
+        assert code.contains("pub fn slots() -> &'static super::Kept<Vec<i32>>")
+        assert code.contains("Self::slots().change(|all| all[0] = value);")
+        assert code.contains("Self::slots().change(|all| all[1] = value);")
+        assert code.contains("let a = Self::slots().read()[0];")
+    }
+}
+test "Native stateful class proof refuses aliases external calls bad bounds and missing imports"{
+    provide {java_ast.ParserC}{
+        let prefix="package demo; import java.util.List; import java.util.ArrayList; class Demo { private static final List<Integer> seen=new ArrayList<>(); static String last=null; static int ticks; "
+        for source in [
+            mixed_retained_source(false),
+            "$prefix static void tick(int n){List<Integer> alias=seen; alias.add(n);last=\"a\"+n;} }",
+            "$prefix static void tick(int n){foreign(seen);seen.add(n);} }",
+            "$prefix static { seen.add(1); } static void tick(int n){seen.add(n);} }",
+            "$prefix static void tick(int n){seen.add(n); ticks/=n;} }",
+            "$prefix private static final int[] slots={1,2}; static void tick(int n){slots[n]=n;seen.add(n);} }",
+            "$prefix public static final int[] slots={1,2}; static void tick(int n){slots[1]=n;seen.add(n);} }",
+            "$prefix private static final int[] slots={1,2}; static void tick(int n){slots[4]=n;seen.add(n);} }",
+            "$prefix static String shown(){if(null==null)return \"none\";return last;} }",
+            "$prefix static void tick(int n){int[] local={1,2};local[n]=n;seen.add(local[n]);} }"
+        ]{
+            let files:Vec<converter.JavaFile>=[converter.JavaFile{path:"demo/Demo.java",text:source.clone()}]
+            let request=converter.ParsedRequest{files:files.clone()}
+            let legacy=converter.convert(files)
+            let cache=NativeSourceCache{}
+            let actual=augment_stateful_classes_cached(legacy,request,mut cache)
+            assert std.json.encode(actual)==std.json.encode(legacy)
+        }
+    }
+}
+
+test "Native stateful class nullable reset and retained boolean preserve both branch writes"{
+    provide {java_ast.ParserC}{
+        let source="package demo; import java.util.List; import java.util.ArrayList; class Demo { static int ticks; static boolean on=true; static String last=null; private static final List<Integer> seen=new ArrayList<>(); static void tick(int n){if(n>0){on=!on;last=\"yes\"+n;}else{last=null;}ticks+=n;seen.add(n);} static int size(){return ticks+(on?1:0)+seen.size();} static String shown(){if(last==null)return \"none\";return last;} }"
+        let c=retained_class_convert(source)
+        assert c.classes.files.len()==1u64&&c.classes.keeps&&c.classes.methods==3u64&&c.classes.left==0u64
+        let code=c.classes.files[0].1
+        assert code.contains("Self::last().set(None);")&&code.contains("Self::on().set(!Self::on().get());")
+    }
+}

@@ -1,0 +1,11 @@
+namespace hopper.starters
+
+test "source project paths and duplicate names are validated before writing" {
+    let p=projectgen.Project{id:"keys",files:[projectgen.File{path:"src/lib.rs",bytes:std.bytes.of_str("hello")},projectgen.File{path:"README.md",bytes:[]}]}
+    let fs=project_files(p)?;assert fs.len()==2u64&&fs[0].path=="src/lib.rs"
+    let collision=projectgen.Project{id:"keys",files:[projectgen.File{path:"README.md",bytes:[]},projectgen.File{path:"readme.md",bytes:[]}]}
+    assert (try project_files(collision)) is .Err
+    let bad=projectgen.Project{id:"keys",files:[projectgen.File{path:"../../outside",bytes:[]}]}
+    assert (try project_files(bad)) is .Err
+    assert !valid_relative("../bad")&&!valid_relative("a/../b")&&!valid_relative("/a")&&!valid_relative("a//b")&&!valid_relative("a\\b")
+}

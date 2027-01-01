@@ -1,0 +1,17 @@
+namespace generator
+
+priv fn start_guard_text()->str{
+    "package demo; import net.fabricmc.api.ClientModInitializer; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.network.chat.Component; public final class Main implements ClientModInitializer { @Override public void onInitializeClient() { ClientTickEvents.START_CLIENT_TICK.register(client -> { if (client.player == null) return; client.player.sendSystemMessage(Component.literal(\"start\")); }); } }"
+}
+test "strict lexical START and END certificate phases remain distinct" {
+    let src=start_guard_text()
+    let c=certify_java_source("src/main/java/demo/Main.java",src,true)?
+    assert c.start && c.key is .None && c.class_name=="demo.Main" && c.messages==["start"]
+    assert (try certify_java_source("src/main/java/demo/Main.java",src)) is .Err
+    let end=src.replace("START_CLIENT_TICK","END_CLIENT_TICK")
+    assert !certify_java_source("src/main/java/demo/Main.java",end)?.start
+    assert (try certify_java_source("src/main/java/demo/Main.java",end,true)) is .Err
+    for bad in [src.replace("START_CLIENT_TICK","START_WORLD_TICK"),src.replace("== null","!= null"),src.replace("}); } }","}); ClientTickEvents.END_CLIENT_TICK.register(client -> {if(client.player==null)return;client.player.sendSystemMessage(Component.literal(\"other\"));}); } }"),src.replace("public final class Main","public final class Main2"),src.replace("Component.literal","Component.translatable")] {
+        assert (try certify_java_source("src/main/java/demo/Main.java",bad,true)) is .Err
+    }
+}

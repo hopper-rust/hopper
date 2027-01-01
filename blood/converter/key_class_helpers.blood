@@ -1,0 +1,378 @@
+namespace converter
+
+// A class helper can carry the actual registered key identity into a typed
+// KeyMapping parameter. The callback/source resolver certifies the complete
+// call before statement lowering; no arbitrary text substitution or key
+// registration is performed here.
+priv struct KeyClassHelperPlan{a:u64,b:u64,horizon:Output,sunrise:Output}
+priv struct KHClass{site:ClassSite,public_:bool,final_:bool}
+priv struct KHMethod{site:MethodSite,final_:bool}
+priv struct KHKey{owner:str,source:u64,name:str,id:str,lang:str,public_:bool}
+// Type occurrences may follow a declaration modifier; actual variable/type
+// rebinding and writes may not. Relevant declared shadow types are also
+// checked once across the complete source set before building plans.
+priv fn kh_type_shadowed(ts:Vec<Token>,name:str)->bool{
+    for i in 1..ts.len(){
+        if t(ts,i)!=name||import_token(ts,i){continue}
+        let before=t(ts,i-1);let next=t(ts,i+1)
+        if next=="="||next=="++"||next=="--"{return true}
+        if ident(before)&&!ct_in(["new","static","final","public","private","protected","class","interface","enum","record","extends","implements","return","throw"],before){return true}
+    }
+    false
+}
+priv fn kh_type(ts:Vec<Token>,name:str,full:str)->bool{
+    if name==full{return true}
+    name==last_part(full,".")&&owned_text_import(ts,name,full)&&!kh_type_shadowed(ts,name)
+}
+priv fn kh_class(ts:Vec<Token>,site:ClassSite)->Option<KHClass>{
+    if site.a<3||t(ts,site.a-3)!="class"||t(ts,site.a-2)!=site.name||t(ts,site.a-1)!="{"{return .None}
+    let start=site.a-3
+    while start>0&&t(ts,start-1)!=";"&&t(ts,start-1)!="}"&&t(ts,start-1)!="{"{start-=1}
+    let result=KHClass{site:site.clone(),public_:false,final_:false}
+    for i in start..site.a-3{
+        let tok=t(ts,i)
+        if tok=="public"{result.public_=true}else if tok=="final"{result.final_=true}else{return .None}
+    }
+    .Some(result)
+}
+priv fn kh_method(ts:Vec<Token>,owner:KHClass,name:str)->Option<KHMethod>{
+    if name==owner.site.name{return .None}
+    // Reject all same-name overloads, including unsupported declarations.
+    let m=method_at(ts,owner.site,name,.None)?
+    let found=false;let fixed=false
+    for i in owner.site.a..owner.site.b{
+        if ts[i].braces!=1||t(ts,i)!=name||t(ts,i+1)!="("||t(ts,i-1)=="."||t(ts,i-1)=="new"{continue}
+        let close=ts[i+1].pair
+        if !ct_in(["{",";","throws"],t(ts,close+1)){continue}
+        if found||close+2!=m.listener.a||t(ts,i-1)!="void"{return .None}
+        found=true
+        let start=i-1
+        while start>owner.site.a&&t(ts,start-1)!=";"&&t(ts,start-1)!="}"&&t(ts,start-1)!="{"{start-=1}
+        for j in start..i-1{
+            let tok=t(ts,j)
+            if tok=="final"{fixed=true}
+            else if !ct_in(["private","public","protected","static"],tok){return .None}
+        }
+    }
+    if !found{return .None}
+    .Some(KHMethod{site:m,final_:fixed})
+}
+// The original owner-graph closure permits a package-local class with no
+// subclasses in the complete supplied source project. Public virtual
+// receivers and anonymous/declared inheritance remain refused.
+priv fn kh_closed_instance(sources:Vec<EventFile>,owner:KHClass)->bool{
+    if owner.final_{return true}
+    if owner.public_{return false}
+    for src in sources{
+        let ts=src.ts
+        for i in 0..ts.len(){
+            if t(ts,i)=="extends"||t(ts,i)=="getDeclaredMethod"||t(ts,i)=="getDeclaredConstructor"||t(ts,i)=="forName"{return false}
+            if t(ts,i)=="new"{
+                let j=i+1
+                while j<ts.len()&&(ident(t(ts,j))||t(ts,j)=="."){j+=1}
+                if t(ts,j)=="("&&t(ts,ts[j].pair+1)=="{"{return false}
+            }
+        }
+    }
+    true
+}
+// A cross-file static helper may trigger Java class initialization. Admit
+// only default/literal fields and a closed default-constructed singleton;
+// never erase an initializer, explicit constructor, or arbitrary field call.
+priv fn kh_external_init(ts:Vec<Token>,owner:KHClass)->bool{
+    let i=owner.site.a
+    while i<owner.site.b{
+        if t(ts,i)==";"{i+=1;continue}
+        let j=i
+        while j<owner.site.b&&!ct_in(["(","=",";","{"],t(ts,j)){j+=1}
+        if j==owner.site.b||t(ts,j)=="{"{return false}
+        if t(ts,j)=="("{
+            if t(ts,j-1)==owner.site.name{return false}
+            let close=ts[j].pair
+            if t(ts,close+1)!="{"||ts[close+1].pair>=owner.site.b{return false}
+            i=ts[close+1].pair+1;continue
+        }
+        if t(ts,j)==";"{i=j+1;continue}
+        let .Some(end)=ct_end_stmt(ts,i,owner.site.b) else{return false}
+        let value=compact(ts,j+1,end)
+        if value=="new${owner.site.name}()"{
+            if j<i+4||t(ts,j-2)!=owner.site.name{return false}
+            let static_=false;let final_=false
+            for k in i..j-2{if t(ts,k)=="static"{static_=true};if t(ts,k)=="final"{final_=true}}
+            if !static_||!final_{return false}
+        }else if end!=j+2||!(literal(ts,Range{a:j+1,b:end}) is .Some(_)||ce_number(t(ts,j+1)) is .Some(_)||ct_in(["true","false","null"],t(ts,j+1))){return false}
+        i=end+1
+    }
+    true
+}
+priv fn kh_keys(sources:Vec<EventFile>)->Vec<KHKey>{
+    let out:Vec<KHKey>=[]
+    let counts=std.BTreeMap.new<str,u64>();let total=0u64
+    for source in sources{
+        for k in find_keys(source.ts){
+            total+=1;if total>128{return []}
+            counts.insert(k.lang.clone(),(counts.get_cloned(k.lang)??0)+1)
+        }
+    }
+    for source in sources{
+        let ts=source.ts
+        if !owned_text_import(ts,"KeyMapping","net.minecraft.client.KeyMapping")||kh_type_shadowed(ts,"KeyMapping"){continue}
+        let declared=find_keys(ts)
+        for decl in declared{
+            if decl.lazy||decl.default_key==""{continue}
+            if counts.get_cloned(decl.lang)!=.Some(1u64){continue}
+            let .Some(id)=source.keys.get_cloned(decl.name) else{continue}
+            if id==""{continue}
+            for i in 3..ts.len(){
+                if ts[i].braces!=1||t(ts,i)!="new"||t(ts,i+1)!="KeyMapping"||t(ts,i+2)!="("||t(ts,i-1)!="="||t(ts,i-2)!=decl.name||t(ts,i-3)!="KeyMapping"{continue}
+                let .Some(site)=enclosing_class(ts,i) else{continue}
+                if site.name!=decl.class||site.pkg!=decl.pkg{continue}
+                let .Some(owner)=kh_class(ts,site) else{continue}
+                let start=i-3
+                while start>site.a&&t(ts,start-1)!=";"&&t(ts,start-1)!="}"&&t(ts,start-1)!="{"{start-=1}
+                let static_=false;let final_=false;let public_=false;let ok=true
+                for j in start..i-3{
+                    let tok=t(ts,j)
+                    if tok=="static"{static_=true}else if tok=="final"{final_=true}else if tok=="public"{public_=true}else if tok!="private"&&tok!="protected"{ok=false}
+                }
+                let close=ts[i+2].pair
+                if !ok||!static_||!final_||t(ts,close+1)!=";"||ct_writes(ts,close+2,site.b,decl.name){continue}
+                let args=split_args(ts,i+3,close)
+                if args.len()!=3&&args.len()!=4{continue}
+                let .Some(lang)=literal(ts,args[0]) else{continue}
+                if lang!="\"${decl.lang}\""{continue}
+                let key=compact(ts,args[if args.len()==3{1u64}else{2u64}].a,args[if args.len()==3{1u64}else{2u64}].b)
+                if glfw_key_name(key)!=.Some(decl.default_key.clone()){continue}
+                if key.starts_with("GLFW."){
+                    if !owned_text_import(ts,"GLFW","org.lwjgl.glfw.GLFW")||kh_type_shadowed(ts,"GLFW"){continue}
+                }else if key.starts_with("InputConstants."){
+                    if !owned_text_import(ts,"InputConstants","com.mojang.blaze3d.platform.InputConstants")||kh_type_shadowed(ts,"InputConstants"){continue}
+                }else{continue}
+                if args.len()==3{
+                    if literal(ts,args[2]) is .None{continue}
+                }else{
+                    if !owned_text_import(ts,"InputConstants","com.mojang.blaze3d.platform.InputConstants")||kh_type_shadowed(ts,"InputConstants")||compact(ts,args[1].a,args[1].b)!="InputConstants.Type.KEYSYM"{continue}
+                    let category=compact(ts,args[3].a,args[3].b)
+                    if !category.starts_with("KeyMapping.Category.")||!ident(last_part(category,".")){continue}
+                }
+                out.push(KHKey{owner:site.full.clone(),source:source.index,name:decl.name.clone(),id:id.clone(),lang:decl.lang.clone(),public_:public_&&owner.public_})
+            }
+        }
+    }
+    out
+}
+priv fn kh_key_argument(source:EventFile,site:ClassSite,l:Listener,r:Range,keys:Vec<KHKey>)->Option<str>{
+    let ref=compact(source.ts,r.a,r.b)
+    let name=last_part(ref,".")
+    if !ident(name)||name_changed(source.ts,l.a,l.b,name){return .None}
+    let id=source.keys.get_cloned(ref)?
+    let owner=site.full.clone()
+    if ref.contains("."){
+        let receiver=ref[..ref.len()-name.len()-1].clone()
+        if receiver=="this"&&!helper_instance_context(source.ts,site,r.a){return .None}
+        if receiver==site.name&&imports(source.ts).get_cloned(receiver) is .Some(conflict)&&conflict!=site.full{return .None}
+        if receiver!="this"&&receiver!=site.name{
+            if receiver_shadowed(source.ts,receiver){return .None}
+            if receiver.contains("."){owner=receiver.clone()}
+            else{
+                let imp=imports(source.ts)
+                owner=imp.get_cloned(receiver)??if site.pkg==""{receiver.clone()}else{"${site.pkg}.$receiver"}
+                if imp.get_cloned(receiver) is .Some(_)&&!owned_text_import(source.ts,receiver,owner){return .None}
+            }
+        }
+    }
+    let found=false
+    for k in keys{
+        if k.owner!=owner||k.name!=name||k.id!=id{continue}
+        if k.source!=source.index&&!k.public_{return .None}
+        if found{return .None};found=true
+    }
+    if !found{return .None}
+    .Some(id)
+}
+priv fn kh_condition(ts:Vec<Token>,a:u64,b:u64,ctx:Context,looping:bool)->bool{
+    let text=compact(ts,a,b)
+    for name in ctx.keys.keys_cloned(){
+        if text=="$name.consumeClick()"{return cond(ts,a,b,ctx) is .Some(_)}
+        if !looping&&(text=="$name.isDown()"||text=="!$name.isDown()"){return cond(ts,a,b,ctx) is .Some(_)}
+    }
+    if !looping&&ctx.client!=""&&(text=="${ctx.client}.player==null"||text=="${ctx.client}.player!=null"){return cond(ts,a,b,ctx) is .Some(_)}
+    false
+}
+priv fn kh_safe_body(src:str,ts:Vec<Token>,a:u64,b:u64,ctx:Context,depth:u64)->bool{
+    if depth>12||a>b||b-a>2048{return false}
+    let i=a
+    while i<b{
+        let end=stmt_end(ts,i,b,0)
+        if end<=i||end>b{return false}
+        let first=t(ts,i)
+        if first=="{"{
+            if ts[i].pair!=end-1||!kh_safe_body(src,ts,i+1,end-1,ctx,depth+1){return false}
+        }else if first=="if"||first=="while"{
+            if t(ts,i+1)!="("{return false}
+            let close=ts[i+1].pair
+            if close+1>=end||!kh_condition(ts,i+2,close,ctx,first=="while"){return false}
+            let start=close+1;let finish=stmt_end(ts,start,end,0)
+            if finish<=start||finish>end||!kh_safe_body(src,ts,start,finish,ctx,depth+1){return false}
+            if finish<end{
+                if first!="if"||t(ts,finish)!="else"||finish+1>=end||!kh_safe_body(src,ts,finish+1,end,ctx,depth+1){return false}
+            }
+        }else if first=="return"{
+            if end!=i+2||t(ts,i+1)!=";"{return false}
+        }else{
+            if ctx.client==""||first!=ctx.client||t(ts,i+1)!="."||t(ts,i+2)!="player"||t(ts,i+3)!="."||t(ts,i+4)!="sendSystemMessage"||t(ts,i+5)!="("||t(ts,end-1)!=";"||ts[i+5].pair!=end-2{return false}
+            let args=split_args(ts,i+6,end-2)
+            if args.len()!=1||!owned_text_factory(ts,args[0].a,args[0].b,"Component")||call_stmt(ts,i,end-1,ctx) is .None{return false}
+        }
+        i=end
+    }
+    true
+}
+priv fn kh_render(target:EventFile,m:KHMethod,shape:Shape,client:str,keys:std.BTreeMap<str,str>,sun:bool,a:u64,comment:str)->Option<Output>{
+    let ctx=Context{shape:Shape{hook:shape.hook.clone(),roles:["client"]},client:client.clone(),keys:keys.clone(),minecraft_known:true,sunrise:sun}
+    ctx.rich=rich_policy(target.ts,m.site.listener)
+    let label="key_helper_$a";let returns=false
+    for i in m.site.listener.a..m.site.listener.b{if t(target.ts,i)=="return"{returns=true}}
+    if returns{ctx.execute_label=label.clone()}
+    let l=m.site.listener
+    if !kh_safe_body(target.file.text,target.ts,l.a,l.b,ctx,0){return .None}
+    let inner=body(target.file.text,target.ts,l.a,l.b,ctx,0,true)
+    if inner.done!=inner.seen||inner.unsafe_flow||inner.seen==0||inner.seen>128{return .None}
+    let out=Output{seen:inner.seen+1,done:inner.done+1,lines:[comment.clone(),if returns{"'$label: {"}else{"{"}]}
+    for line in inner.lines{out.lines.push("    $line")}
+    out.lines.push("}")
+    .Some(out)
+}
+priv fn kh_call_plan(source:EventFile,sources:Vec<EventFile>,shape:Shape,l:Listener,keys:Vec<KHKey>,a:u64,open:u64)->Option<KeyClassHelperPlan>{
+    let ts=source.ts
+    let member=t(ts,open-1)
+    if !ident(member)||member=="if"||member=="while"||member=="for"||member=="switch"{return .None}
+    let close=ts[open].pair
+    if close>=l.b{return .None}
+    let end=if t(ts,close+1)==";"&&close+1<l.b{close+2}else{close+1}
+    let receiver=if open==a+1{""}else{compact(ts,a,open-2)}
+    if open!=a+1&&t(ts,open-2)!="."{return .None}
+    let enclosing=kh_class(ts,enclosing_class(ts,a)?)?
+    let target=source.clone();let owner=enclosing.clone()
+    let same=receiver==""||receiver=="this"||receiver==enclosing.site.name
+    if !same{
+        if receiver_shadowed(ts,receiver){return .None}
+        let full=receiver.clone()
+        if !receiver.contains("."){
+            full=imports(ts).get_cloned(receiver)?
+            if !owned_text_import(ts,receiver,full){return .None}
+        }
+        let chosen:Option<(EventFile,KHClass)>=.None
+        for src in sources{for site in class_sites(src.ts){if site.full==full{
+            if chosen is .Some(_){return .None}
+            let c=kh_class(src.ts,site)?
+            if !c.public_{return .None}
+            chosen=.Some((src.clone(),c))
+        }}}
+        let pair=chosen?;target=pair.0;owner=pair.1
+        if !kh_external_init(target.ts,owner){return .None}
+    }else if receiver==enclosing.site.name{
+        if receiver_shadowed(ts,receiver){return .None}
+        if imports(ts).get_cloned(receiver) is .Some(conflict)&&conflict!=enclosing.site.full{return .None}
+    }
+    let m=kh_method(target.ts,owner,member)?
+    if !same&&(!m.site.public_method||!m.site.static_method){return .None}
+    if same{
+        if receiver=="this"&&m.site.static_method||receiver==enclosing.site.name&&!m.site.static_method{return .None}
+        if !m.site.static_method&&(!helper_instance_context(ts,enclosing.site,a)||!m.site.private_method&&!m.final_&&!kh_closed_instance(sources,owner)){return .None}
+    }
+    let args=split_args(ts,open+1,close)
+    if args.len()!=m.site.types.len()||args.len()==0||args.len()>4{return .None}
+    let client=""
+    let mapped=std.BTreeMap.new<str,str>()
+    for i in 0..args.len(){
+        let name=m.site.listener.params[i]
+        if name=="Component"||name=="KeyMapping"||name=="Minecraft"||name_changed(target.ts,m.site.listener.a,m.site.listener.b,name){return .None}
+        let ty=m.site.types[i]
+        if kh_type(target.ts,ty,"net.minecraft.client.Minecraft"){
+            if client!=""||compact(ts,args[i].a,args[i].b)!=l.params[0]{return .None}
+            client=name.clone()
+        }else if kh_type(target.ts,ty,"net.minecraft.client.KeyMapping"){
+            let id=kh_key_argument(source,enclosing.site,l,args[i],keys)?
+            mapped.insert(name.clone(),id)
+        }else{return .None}
+    }
+    if client!=""&&(!owned_text_import(target.ts,"Component","net.minecraft.network.chat.Component")||kh_type_shadowed(target.ts,"Component")){return .None}
+    let shown=raw(source.file.text,ts,a,close+1)
+    let comment=if same{"// $shown:"}else{"// $shown, from ${target.file.path}:"}
+    let horizon=kh_render(target,m,shape,client,mapped,false,a,comment)?
+    let sunrise=kh_render(target,m,shape,client,mapped,true,a,comment)?
+    .Some(KeyClassHelperPlan{a,b:end,horizon,sunrise})
+}
+// An exact first callback-local alias can be erased only when every later
+// source use is a direct key condition and the entire remainder is a closed
+// proved statement sequence. Render the sequence before publishing any span.
+priv fn kh_alias_plans(source:EventFile,shape:Shape,l:Listener,keys:Vec<KHKey>)->Option<Vec<KeyClassHelperPlan>>{
+    let ts=source.ts;let a=l.a
+    if t(ts,a)!="KeyMapping"||!ident(t(ts,a+1))||t(ts,a+2)!="="||!kh_type(ts,"KeyMapping","net.minecraft.client.KeyMapping"){return .None}
+    let name=t(ts,a+1)
+    if name==l.params[0]||source.keys.contains(name){return .None}
+    let end=stmt_end(ts,a,l.b,0)
+    if end<=a+4||end>=l.b||t(ts,end-1)!=";"{return .None}
+    let owner=enclosing_class(ts,a)?
+    let id=kh_key_argument(source,owner,l,Range{a:a+3,b:end-1},keys)?
+    let uses=0u64
+    for i in end..l.b{
+        if t(ts,i)!=name{continue}
+        if t(ts,i+1)!="."||!ct_in(["consumeClick","isDown"],t(ts,i+2))||t(ts,i+3)!="("||ts[i+3].pair!=i+4{return .None}
+        if i<=end||t(ts,i-1)!="("&&t(ts,i-1)!="!"{return .None}
+        uses+=1
+    }
+    if uses==0||uses>16||!owned_text_import(ts,"Component","net.minecraft.network.chat.Component")||kh_type_shadowed(ts,"Component"){return .None}
+    let mapped=std.BTreeMap.new<str,str>();mapped.insert(name,id)
+    let ctx=Context{shape:Shape{hook:shape.hook.clone(),roles:["client"]},client:l.params[0].clone(),keys:mapped,minecraft_known:true}
+    ctx.rich=rich_policy(ts,l)
+    if !kh_safe_body(source.file.text,ts,end,l.b,ctx,0){return .None}
+    let out:Vec<KeyClassHelperPlan>=[KeyClassHelperPlan{a,b:end,horizon:Output{seen:1,done:1},sunrise:Output{seen:1,done:1}}]
+    let at=end
+    while at<l.b{
+        let finish=stmt_end(ts,at,l.b,0)
+        if finish<=at||finish>l.b||out.len()>=16{return .None}
+        ctx.sunrise=false
+        let h=statement(source.file.text,ts,at,finish,ctx,0,finish==l.b)
+        ctx.sunrise=true
+        let s=statement(source.file.text,ts,at,finish,ctx,0,finish==l.b)
+        if h.seen!=h.done||s.seen!=s.done||h.unsafe_flow||s.unsafe_flow{return .None}
+        out.push(KeyClassHelperPlan{a:at,b:finish,horizon:h,sunrise:s})
+        at=finish
+    }
+    .Some(out)
+}
+priv fn key_class_helper_plans(source:EventFile,sources:Vec<EventFile>,shape:Shape,l:Listener)->Vec<KeyClassHelperPlan>{
+    let result:Vec<KeyClassHelperPlan>=[]
+    if source.keys.keys_cloned().len()==0||shape.hook!="client_tick_pre"&&shape.hook!="client_tick_post"||shape.kept||shape.state_fields.len()!=0||shape.origin!=""||shape.roles.len()!=1||shape.roles[0]!="client"||l.params.len()!=1||l.b-l.a>2048||sources.len()>64{return result}
+    if !owned_text_import(source.ts,"ClientTickEvents","net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents")||name_changed(source.ts,l.a,l.b,l.params[0]){return result}
+    let total=0u64
+    for src in sources{
+        total+=src.ts.len()
+        if total>200000{return result}
+        for i in 0..src.ts.len(){
+            if ct_in(["class","enum","record","interface"],t(src.ts,i))&&ct_in(["KeyMapping","Minecraft","Component","GLFW","InputConstants"],t(src.ts,i+1)){return result}
+        }
+    }
+    let keys=kh_keys(sources)
+    if keys.len()==0{return result}
+    if kh_alias_plans(source,shape,l,keys) is .Some(alias){return alias}
+    for i in l.a..l.b{
+        if !ident(t(source.ts,i))||i!=l.a&&!ct_in(["{","}",";",")","else"],t(source.ts,i-1)){continue}
+        let open=i+1
+        while t(source.ts,open)=="."&&ident(t(source.ts,open+1))&&open+2<l.b{open+=2}
+        if t(source.ts,open)!="("||open>=l.b{continue}
+        if kh_call_plan(source,sources,shape,l,keys,i,open) is .Some(plan){
+            if result.len()>=16{return []}
+            result.push(plan)
+        }
+    }
+    result
+}
+priv fn key_class_helper_effect(a:u64,b:u64,ctx:Context)->Option<Output>{
+    for p in ctx.shape.key_helpers{
+        if p.a==a&&p.b==b{return .Some(if ctx.sunrise{p.sunrise.clone()}else{p.horizon.clone()})}
+    }
+    .None
+}

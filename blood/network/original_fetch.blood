@@ -1,0 +1,114 @@
+namespace hopper.network
+
+// Original Modrinth front-door contract, backed by the existing bounded
+// allowlisted transport. A missing publication is different from a failed
+// lookup. No caller gets a license exception from a connectivity failure.
+pub fn modrinth_get(url:str)->Response needs {Transport} fails {NetworkError}{
+    let answer=fetch(Request{purpose:.ModrinthApi,url:url.clone(),limit:MAX_JSON}) catch {
+        NetworkError{kind,message}=>{if kind is .Transport{fail net_error(kind,"couldn't reach Modrinth")};fail net_error(kind,message)}
+    }
+    if answer.status!=200u16{
+        fail net_error(if answer.status==429u16{.RateLimited}else{.BadResponse},hopper.modrinth.get_error(answer.status))
+    }
+    move answer
+}
+fn publication_json(answer:Response)->std.json.Value fails {NetworkError}{
+    let body=std.text.from_utf8_slice(answer.body) catch {_=>fail net_error(.BadResponse,"Modrinth returned invalid UTF-8")}
+    hopper.modrinth.parse_response(body) catch {hopper.modrinth.Error{message}=>fail net_error(.BadResponse,message)}
+}
+pub fn modrinth_json(url:str)->std.json.Value needs {Transport} fails {NetworkError}{publication_json(modrinth_get(url)?)?}
+pub fn modrinth_found(url:str)->Option<std.json.Value> needs {Transport} fails {NetworkError}{
+    let answer=fetch(Request{purpose:.ModrinthApi,url:url.clone(),limit:MAX_JSON}) catch {
+        NetworkError{kind,message}=>{
+            if kind is .Transport{fail net_error(kind,"couldn't reach Modrinth, so Hopper can't check whether this file is on it. Try again later.")}
+            fail net_error(kind,message)
+        }
+    }
+    if answer.status==404u16{return .None}
+    if answer.status!=200u16{fail net_error(if answer.status==429u16{.RateLimited}else{.BadResponse},"Modrinth answered ${answer.status}, so Hopper can't check whether this file is on it. Try again later.")}
+    .Some(publication_json(answer)?)
+}
+pub struct Publication {project:hopper.modrinth.Project,version:std.json.Value,games:Vec<str>}
+pub fn project_of_bytes(jar:[u8])->Option<Publication> needs {Transport} fails {NetworkError}{
+    if jar.len()>MAX_FILE{fail net_error(.TooLarge,"The local JAR exceeds the publication lookup budget")}
+    project_of_digest(std.enc.hex_str(std.crypto.sha512(jar)),false)?
+}
+// Source fitting asks for the stricter identity contract. The existing public
+// lookup retains its original response shape for report-only callers.
+priv fn project_of_digest(digest:str,strict:bool)->Option<Publication> needs {Transport} fails {NetworkError}{
+    if !valid_sha512(digest){fail net_error(.Integrity,"A complete SHA-512 is required for publication lookup")}
+    let .Some(version)=modrinth_found(hopper.modrinth.file_url(digest))? else{return .None}
+    let id=hopper.modrinth.project_id_of_version(version) catch {hopper.modrinth.Error{message}=>fail net_error(.BadResponse,message)}
+    if hopper.modrinth.slug(id)!=.Some(id.clone())||strict&&!valid_alnum(id,64u64){fail net_error(.BadResponse,"Modrinth gave a version without a usable project id")}
+    let answer=modrinth_json(hopper.modrinth.project_url(id))?
+    if strict && (answer.get("id")??.Null).as_str()!=.Some(id.clone()){fail net_error(.Integrity,"The returned Modrinth project ID differs from the file publication")}
+    let project=hopper.modrinth.read_project(answer,id) catch {hopper.modrinth.Error{message}=>fail net_error(.BadResponse,message)}
+    .Some(Publication{project,version:version.clone(),games:hopper.modrinth.games_of(version)})
+}
+
+// Retained native Fetched value, with the original report, declared license,
+// source URL, whole-file digest and an analysis-only slim archive. The archive
+// is formed only after full-file integrity and embedded-license checks. It is
+// never persisted or returned by /api/check, and private/no-copy analysis
+// deliberately does not expose retained executable or resource bytes.
+pub struct NativeFetched {
+    report:CompatEnvelope,license:str,jar:Option<Vec<u8>>,source_url:Option<str>,sha512:Option<str>,private_port:bool,
+}
+fn fetched_stopped(library:hopper.checker.Library,p:RemotePlan)->NativeFetched needs {Transport} fails {NetworkError}{
+    let .Stopped{project,..}=p else{fail net_error(.InvalidRequest,"Expected a stopped publication")}
+    let report=compatibility(checked_json(library,p)?,"not_downloaded",0u64,0u64)
+    NativeFetched{report,license:project.license.clone(),jar:.None,source_url:project.source_url.clone(),sha512:.None,private_port:false}
+}
+fn fetched_download(library:hopper.checker.Library,ready:ReadyRemote,got:Downloaded,retain:bool)->NativeFetched fails {NetworkError}{
+    let scan=scan_downloaded(library,ready,got.body)?
+    let report=compatibility(check_from_scan(ready,scan),got.mode,got.range_bytes,got.range_requests)
+    let jar:Option<Vec<u8>>=.None
+    if retain && !ready.private_port{
+        let slim=hopper.source.archive.slim_for_analysis(got.body,ready.project.license,false) catch {
+            hopper.source.archive.SourceError{message}=>fail net_error(.BadResponse,message),
+            _=>fail net_error(.BadResponse,"Cannot retain a bounded slim analysis JAR")
+        }
+        jar=.Some(move slim)
+    }
+    NativeFetched{report,license:ready.project.license.clone(),jar,source_url:ready.project.source_url.clone(),sha512:ready.version.sha512.clone(),private_port:ready.private_port}
+}
+pub fn fetch_whole_plan(library:hopper.checker.Library,p:RemotePlan,retain:bool)->NativeFetched needs {Transport} fails {NetworkError}{
+    if p is .Stopped{return fetched_stopped(library,p)?}
+    let .Ready(ready)=p else{fail net_error(.BadResponse,"Invalid resolved remote plan")}
+    if retain{return download_whole_analysis(library,ready)?}
+    let got=Downloaded{body:download(ready)?,mode:"whole_verified",range_bytes:0u64,range_requests:0u64}
+    fetched_download(library,ready,got,retain)?
+}
+pub fn fetch_range_plan(library:hopper.checker.Library,p:RemotePlan,retain:bool)->NativeFetched needs {Transport,ByteDigest} fails {NetworkError}{
+    if p is .Stopped{return fetched_stopped(library,p)?}
+    let .Ready(ready)=p else{fail net_error(.BadResponse,"Invalid resolved remote plan")}
+    if retain{return download_analysis(library,ready)?}
+    let got=download_prefer_ranges(ready)?
+    fetched_download(library,ready,got,retain)?
+}
+// Original download_whole/download return the retained analysis JAR, not
+// every texture/sound byte. Native first verifies the published whole file,
+// checks the embedded license, computes its report, then retains the bounded
+// slim projection for downstream public analysis. Private never exposes it.
+pub fn download_whole_analysis(library:hopper.checker.Library,ready:ReadyRemote)->NativeFetched needs {Transport} fails {NetworkError}{
+    let got=Downloaded{body:download(ready)?,mode:"whole_verified",range_bytes:0u64,range_requests:0u64}
+    fetched_download(library,ready,got,true)?
+}
+pub fn download_analysis(library:hopper.checker.Library,ready:ReadyRemote)->NativeFetched needs {Transport,ByteDigest} fails {NetworkError}{
+    if hopper.modrinth.fetch_mode(ready.version) is .Whole||ready.version.size==0u64{return download_whole_analysis(library,ready)?}
+    let got=download_prefer_ranges(ready)?
+    fetched_download(library,ready,got,true)?
+}
+pub fn modrinth_fetch(library:hopper.checker.Library,target:str,game:Option<str>,max:u64,private:bool)->NativeFetched needs {Transport,ByteDigest} fails {NetworkError}{
+    fetch_range_plan(library,resolve(target,game,max,private)?,true)?
+}
+pub fn modrinth_check(library:hopper.checker.Library,target:str,game:Option<str>,max:u64)->CompatEnvelope needs {Transport,ByteDigest} fails {NetworkError}{
+    fetch_range_plan(library,resolve(target,game,max,false)?,false)?.report
+}
+@derive(std.Json)
+pub struct FetchedIndex {checked:CompatChecked,evidence:RemoteEvidence,license:str,source_url:Option<str>,sha512:Option<str>,private_port:bool,retained_analysis_bytes:u64,retained_analysis_sha256:Option<str>}
+pub fn FetchedIndex.of(f:NativeFetched)->FetchedIndex{
+    let retained_analysis_bytes=if f.jar is .Some(bytes){bytes.len()}else{0u64}
+    let retained_analysis_sha256:Option<str>=if f.jar is .Some(bytes){.Some(std.enc.hex_str(std.crypto.sha256(bytes)))}else{.None}
+    FetchedIndex{checked:f.report.checked.clone(),evidence:f.report.evidence.clone(),license:f.license.clone(),source_url:f.source_url.clone(),sha512:f.sha512.clone(),private_port:f.private_port,retained_analysis_bytes,retained_analysis_sha256}
+}

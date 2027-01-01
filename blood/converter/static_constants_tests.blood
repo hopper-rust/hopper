@@ -1,0 +1,42 @@
+namespace converter
+
+test "source constants survive unrelated TODO with Java f32 width"{
+    let src=r#"import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import org.slf4j.Logger;
+class Main implements ClientModInitializer {
+    static final KeyMapping KEY = new KeyMapping("key.a.go", GLFW.GLFW_KEY_N, "a");
+    static final int LIMIT = 20 * 60; static final float SIZE = 2; static final String NAME = "a"; static final int[] X = {}; final int own = 3; static final String Y = load();
+    public void onInitializeClient() {
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            client.player.sendSystemMessage(Component.literal(NAME + LIMIT)); float half = 1 / SIZE; if (half > Main.LIMIT) return; foo(own + Y);
+        });
+    }
+}"#
+    let c=convert([JavaFile{path:"Test.java",text:src}])
+    let lines=std.text.join(tick_lines(c),"\n")
+    assert c.converted==4u64&&c.statements==5u64&&c.variables.len()==0u64
+    assert lines.contains("format!(\"{}{}\", \"a\", (20 * 60))")
+    assert lines.contains("let half =")&&lines.contains("2.0f32")&&lines.contains("as f32")
+    assert lines.contains("// TODO (Java): foo(own + Y);")&&!lines.contains("must only run")
+    let z=state_test("static final float ZERO = -0.0f; static final float EDGE = 16777217; static final double D = 2.0f;","if (1 / ZERO < 0 && EDGE == 16777216.0f && D == 2.0) return;")
+    assert z.converted==2u64&&z.statements==2u64
+    let code=std.text.join(tick_lines(z),"\n")
+    assert code.contains("-0.0f32")&&code.contains("16777217.0f32")&&code.contains("2.0f32 as f64")
+}
+
+test "static constant proof keeps mutable and unknown state refused"{
+    let c=state_test("static final int LIMIT = 20 * 60; static int n;","n++; client.player.sendSystemMessage(Component.literal(\"x\" + LIMIT)); unknown(n);")
+    assert c.variables.len()==0u64
+    let code=std.text.join(tick_lines(c),"\n")
+    assert code.contains("(20 * 60)")&&!code.contains("N.fetch_add")
+    for declaration in ["static final float F = load();","static float F = 2;","static final float F = 2.0;","final float F = 2;"]{
+        let bad=state_test(declaration,"if (F > 1) return;")
+        assert bad.converted==0u64
+    }
+    let write=state_test("static final int K=1;","K=2; if(K>0)return;")
+    assert write.converted==0u64
+    let reflected=state_test("static final float F=2;","getClass(); if(F>1)return;")
+    assert reflected.converted==0u64
+    let fake=convert([JavaFile{path:"Main.java",text:"import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import custom.String; class Main { static final String NAME=\"a\";void init(){ClientTickEvents.END_CLIENT_TICK.register(client->{client.player.sendSystemMessage(Component.literal(NAME));});}}"}])
+    assert fake.converted==0u64
+}

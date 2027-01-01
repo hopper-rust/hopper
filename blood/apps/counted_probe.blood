@@ -1,0 +1,37 @@
+namespace hopper.apps.counted_probe
+@derive(std.Json)
+struct Op {kind:str,offset:i64=0,count:u64=0}
+@derive(std.Json)
+struct Request {hex:str,opening:bool,list:u64,unpacked:u64,files:u64,ops:Vec<Op>}
+@derive(std.Json)
+struct Row {ok:bool,output:str,error:str,position:u64,list:u64,unpacked:u64,limit_error:str}
+
+pub fn main()->u8 needs {std.sys.Stdio} {
+    try{
+        let raw=std.sys.Stdio.read_all_bytes(1048576)?
+        let q=std.json.decode<Request>(std.text.from_utf8_slice(raw.view_of())?)?
+        let data=std.enc.hex_decode_vec(q.hex)?
+        let cursor=hopper.limits.CountedCursor.new(data.len())
+        let limits=hopper.limits.Limits.default()
+        limits.list=q.list;limits.unpacked=q.unpacked;limits.files=q.files
+        if q.opening{limits.opening_begin()}
+        let rows:Vec<Row>=[]
+        for op in q.ops {
+            let ok=true;let output="";let error=""
+            if op.kind=="read" {
+                match try cursor.read(mut limits,data,op.count) {
+                    .Ok(bytes)=>output=std.enc.hex_str(bytes),
+                    .Err(e)=>{ok=false;error=e.message.clone()}
+                }
+            }else{
+                let to:hopper.limits.CountedSeek=match op.kind{ "start"=>.Start(op.count),"end"=>.End(op.offset),"current"=>.Current(op.offset),_=>.Current(0)}
+                match try cursor.seek(to) {
+                    .Ok(at)=>output=std.json.encode(at),
+                    .Err(e)=>{ok=false;error=e.message.clone()}
+                }
+            }
+            rows.push(Row{ok,output,error,position:cursor.stream_position(),list:limits.list,unpacked:limits.unpacked,limit_error:limits.error().message})
+        }
+        std.sys.Stdio.write_out(std.json.encode(rows))?;std.sys.Stdio.write_out("\n")?;0u8
+    }catch{_=>{std.sys.Stdio.eprintln("counted probe input invalid");1u8}}
+}

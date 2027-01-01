@@ -1,0 +1,73 @@
+namespace converter
+
+priv fn spec_fixture()->str{r#"package demo;
+import net.neoforged.neoforge.common.ModConfigSpec;
+public class ClientConfig {
+    private static final ModConfigSpec.Builder BUILDER = new ModConfigSpec.Builder();
+    public static final ModConfigSpec.BooleanValue ENABLED = BUILDER.comment("On.").translation("demo.enabled").define("isEnabled", true);
+    public static final ModConfigSpec.IntValue SIZE = BUILDER.defineInRange("size", 10, 0, 100);
+    public static final ModConfigSpec.DoubleValue SCALE;
+    public static final ModConfigSpec.EnumValue<Side> SIDE = BUILDER.defineEnum("side", Side.LEFT);
+    public static final ModConfigSpec.ConfigValue<String> NAME = BUILDER.define("name", "x");
+    static { SCALE = BUILDER.defineInRange("range.scale", 1.0, 0.5, 2.0); }
+    public static final ModConfigSpec SPEC = BUILDER.build();
+    enum Side { LEFT, RIGHT }
+}"#}
+priv fn spec_registration(side:str)->str{"package demo; import net.neoforged.fml.ModContainer; import net.neoforged.fml.config.ModConfig; class Mod { Mod(ModContainer container) { container.registerConfig(ModConfig.Type.$side, ClientConfig.SPEC); } }"}
+priv fn spec_tick(code:str)->JavaFile{JavaFile{path:"Events.java",text:"package demo; import net.neoforged.bus.api.SubscribeEvent; import net.neoforged.neoforge.client.event.ClientTickEvent; class Events { @SubscribeEvent public static void onTick(ClientTickEvent.Post event) { $code } }"}}
+priv fn spec_run(config:str,registrations:Vec<str>,code:str)->Converted{
+    let files:Vec<JavaFile>=[JavaFile{path:"ClientConfig.java",text:config.clone()},spec_tick(code)]
+    for i in 0..registrations.len(){files.push(JavaFile{path:"Mod$i.java",text:registrations[i].clone()})}
+    convert(files)
+}
+test "NeoForge client spec holders preserve declared metadata and host reads"{
+    let c=spec_run(spec_fixture(),[spec_registration("CLIENT")],"if(ClientConfig.ENABLED.get() && ClientConfig.SIZE.get() > 3 && ClientConfig.SCALE.get() > 1 && ClientConfig.SIDE.get() == ClientConfig.Side.RIGHT) return; ClientConfig.ENABLED.set(false);")
+    assert c.settings.len()==4
+    assert c.settings[0].get("key")?.as_str()==.Some("is_enabled")
+    assert c.settings[0].get("java")?.as_str()==.Some("ClientConfig.isEnabled")
+    assert c.settings[0].get("label")?.as_str()==.Some("Is enabled")
+    assert std.json.encode(c.settings[0].get("lang")?)=="[\"demo.enabled\",\".configuration.isEnabled\"]"
+    assert c.settings[0].get("kind")?.get("Toggle")?.as_bool()==.Some(true)
+    let range=c.settings[1].get("kind")?.get("Range")?
+    assert range.get("min")?.as_f64()==.Some(0.0)
+    assert range.get("max")?.as_f64()==.Some(100.0)
+    assert range.get("step")?.as_f64()==.Some(1.0)
+    assert range.get("default")?.as_f64()==.Some(10.0)
+    assert c.settings[2].get("kind")?.get("Choice")?.get("default")?.as_f64()==.Some(0.0)
+    assert c.settings[3].get("key")?.as_str()==.Some("scale")
+    assert c.settings[3].get("java")?.as_str()==.Some("ClientConfig.range.scale")
+    assert c.settings[3].get("kind")?.get("Range")?.get("step")?.as_f64()==.Some(0.01)
+    let lines=tick_lines(c)
+    assert lines[0]=="if host.setting_bool(\"is_enabled\").unwrap_or(true) && (host.setting_f64(\"size\").unwrap_or(10.0) as i32) > 3 && host.setting_f64(\"scale\").unwrap_or(1.0) > 1.0 && host.setting_choice(\"side\") == Some(1) {"
+    assert lines[3]=="host.set_setting(ID, \"is_enabled\", \"false\");"
+    let sun=c.sunrise.get_cloned("client_tick_post")??[]
+    assert sun.len()==1&&sun[0].lines[0].starts_with("// TODO (Java):")
+    assert !c.complete
+}
+test "NeoForge holder conversion refuses absent conflicting and unknown registration"{
+    let source=spec_fixture()
+    let code="if(ClientConfig.ENABLED.get()) return;"
+    let cases:Vec<Vec<str>>=[[],[spec_registration("SERVER")],[spec_registration("COMMON")],[spec_registration("CLIENT"),spec_registration("SERVER")],[spec_registration("CLIENT"),spec_registration("CLIENT").replace("ClientConfig.SPEC","spec()")]]
+    for sides in cases{
+        let c=spec_run(source,sides,code)
+        assert c.settings.len()==0&&tick_lines(c)[0].starts_with("// TODO (Java):")
+    }
+    let c=spec_run(source,[spec_registration("CLIENT").replace("ModContainer container","Unknown container")],code)
+    assert c.settings.len()==0
+}
+test "NeoForge holder conversion rejects lookalike classes and unsupported builder mutation"{
+    let code="if(ClientConfig.ENABLED.get()) return;"
+    let fake=spec_fixture().replace("net.neoforged.neoforge.common.ModConfigSpec","example.ModConfigSpec")
+    assert spec_run(fake,[spec_registration("CLIENT")],code).settings.len()==0
+    let category=spec_fixture().replace("static { SCALE","static { BUILDER.push(\"client\"); SCALE")
+    assert spec_run(category,[spec_registration("CLIENT")],code).settings.len()==0
+    let chained=spec_fixture().replace("static { SCALE","static { BUILDER.comment(\"nested\").push(\"client\"); SCALE")
+    assert spec_run(chained,[spec_registration("CLIENT")],code).settings.len()==0
+    let repeated_build=spec_fixture().replace("static { SCALE","static { BUILDER.build(); SCALE")
+    assert spec_run(repeated_build,[spec_registration("CLIENT")],code).settings.len()==0
+    let wrong=spec_fixture().replace("BUILDER.defineInRange(\"size\", 10, 0, 100)","BUILDER.defineInRange(\"size\", 101, 0, 100)")
+    let c=spec_run(wrong,[spec_registration("CLIENT")],"if(ClientConfig.SIZE.get() > 3) return;")
+    assert c.settings.len()==3&&tick_lines(c)[0].starts_with("// TODO (Java):")
+    let bad=spec_fixture().replace("BUILDER.defineEnum(\"side\", Side.LEFT)","BUILDER.defineEnum(\"side\", Side.MISSING)")
+    assert spec_run(bad,[spec_registration("CLIENT")],code).settings.len()==3
+}

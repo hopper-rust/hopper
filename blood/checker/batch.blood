@@ -1,0 +1,68 @@
+namespace hopper.checker
+
+// A manifest is data, not a list of paths; cases refer only to a regular JAR in
+// the chosen input directory. Never execute a class or fetch an absent file.
+@derive(std.Json)
+struct BatchCase {
+    file:str, spdx:str, private:bool=false, target:Option<str>=.None, already_slimmed:bool=false,
+}
+@derive(std.Json)
+struct BatchRow { file:str, report:Option<UpstreamReport>, error:Option<str> }
+
+fn batch_name(name:str) -> bool {
+    if name.len < 5u64 || name.len > 255u64 || !name.ends_with(".jar") || name == "..jar" || name.starts_with(".") { return false }
+    for c in name.chars() {
+        if c < ' ' || c == '/' || c == '\\' || c == ':' || c == '\u{7f}' { return false }
+    }
+    true
+}
+
+fn batch_project(q:BatchCase,move r:JarJson) -> UpstreamReport {
+    let report = as_upstream_report_owned(move r)
+    if q.target is .Some(s) && parse_target(s) is .Some(g) { return UpstreamReport.for_game(move report,g) }
+    move report
+}
+
+fn batch_row(q:BatchCase,folder:str,mapping:Option<Library>) -> BatchRow needs {std.sys.Fs} {
+    let report = try {
+        let license=hopper_metadata.license.check(q.spdx)
+        let private_port=license.verdict is .Stop && q.private && license.private
+        let r=if license.verdict is .Stop && !private_port { refused_report(license) } else {
+            let .Some(lib)=mapping else {fail ScanError {message:"missing mapping library"}}
+            let bytes=std.sys.Fs.read_regular_bounded_nofollow(std.path.join(folder,q.file),256u64<<20) catch {
+                _ => fail ScanError {message:"could not read a regular JAR within the size limit"},
+            }
+            report_for_bytes(lib,bytes,q.spdx,private_port,if q.already_slimmed{.AlreadySlimmed}else{.PublishedArchive})?
+        }
+        BatchRow {file:q.file.clone(),report:.Some(batch_project(q,move r)),error:.None}
+    } catch {
+        ScanError {message} => BatchRow {file:q.file.clone(),report:.None,error:.Some(message.clone())},
+        hopper.limits.LimitError {message} => BatchRow {file:q.file.clone(),report:.None,error:.Some(message.clone())},
+        zip.Error.Truncated | zip.Error.Malformed | zip.Error.InvalidName{..} | zip.Error.DuplicateEntry | zip.Error.Overlap | zip.Error.Unsupported{..} | zip.Error.TooManyEntries{..} | zip.Error.ArchiveTooLarge{..} | zip.Error.EntryTooLarge{..} | zip.Error.AggregateTooLarge{..} | zip.Error.InflatedTooLarge{..} | zip.Error.SizeMismatch | zip.Error.CrcMismatch | zip.Error.Missing | zip.Error.Unretained => BatchRow {file:q.file.clone(),report:.None,error:.Some("Could not read or write checker data")},
+    }
+    move report
+}
+
+pub fn run_jar_batch(root:str,folder:str,spec:str) -> u8 needs {std.sys.Fs,std.sys.Stdio,std.tasks.Tasks}
+    fails {std.sys.IoError,std.json.Bad,ScanError,LibraryError} {
+    let raw=std.sys.Fs.read_regular_bounded_nofollow(spec,4u64<<20)?
+    let text=raw.to_str() catch { _ => fail ScanError {message:"batch manifest must be UTF-8"} }
+    let qs=std.json.decode<Vec<BatchCase>>(text)?
+    if qs.len()>4096u64 {fail ScanError {message:"batch exceeds 4096 cases"}}
+    let needed=false
+    for q in qs {
+        if !batch_name(q.file) {fail ScanError {message:"each case must name one .jar file, without a directory"}}
+        if q.target is .Some(t) && parse_target(t) is .None {fail ScanError {message:"batch target must be horizon or sunrise"}}
+        let l=hopper_metadata.license.check(q.spdx)
+        if !(l.verdict is .Stop) || (l.private && q.private) {needed=true}
+    }
+    let library:Option<Library>=if needed {.Some(load_library_parallel(root)?)} else {.None}
+    std.sys.Stdio.write_out("[")?
+    for i in 0u64..qs.len() {
+        if i>0u64 {std.sys.Stdio.write_out(",")?}
+        let row=batch_row(qs[i],folder,library)
+        std.sys.Stdio.write_out(std.json.encode(row))?
+    }
+    std.sys.Stdio.write_out("]\n")?
+    0u8
+}

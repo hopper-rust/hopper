@@ -1,0 +1,261 @@
+namespace generator
+
+// The analysis ZIP's self-asserted digest is not authority. The caller supplies the
+// independently trusted publication SHA-512 and original JAR, then we verify bytes.
+@derive(Eq,Show)
+pub enum ExportPortKind { Content, Starter }
+pub struct ExportPort { kind:ExportPortKind, bytes:Vec<u8>, reason:str, resource_count:u64 }
+
+priv fn portable_member(path:str)->bool {
+    // Match exporter portable input path semantics. Source and original Java names may
+    // use '$', '+', or interior spaces; none are extracted as filesystem paths.
+    if path=="" || path.len()>512 {return false}
+    for p in path.split("/") {
+        if p=="" || p=="." || p==".." || p.len()>240 || p.ends_with(".") || p.ends_with(" ") {return false}
+        for b in std.bytes.of_str(p) {if b<32u8 || b>=127u8 || b==34u8 || b==42u8 || b==58u8 || b==60u8 || b==62u8 || b==63u8 || b==92u8 || b==124u8 || b==47u8 {return false}}
+        let base=p.split(".")[0].lower()
+        if base.ends_with(" ") || base=="con" || base=="prn" || base=="aux" || base=="nul" || base=="clock$" {return false}
+        if base.len()==4 && (base.starts_with("com") || base.starts_with("lpt")) && base.byte(3)>=49u8 && base.byte(3)<=57u8 {return false}
+    }
+    true
+}
+priv fn safe_file(e:zip.Entry)->bool {
+    if !portable_member(e.path) {return false}
+    let host=e.version_made_by>>8u16
+    if host==3u16 || host==19u16 {
+        let mode=(e.external_attrs>>16u32)&0xf000u32
+        if mode!=0u32 && mode!=0x8000u32 {return false}
+    }
+    true
+}
+priv fn doc_checked(data:[u8],cap:u64)->std.json.Doc fails {Invalid} {
+    if data.len()==0 || data.len()>cap {fail Invalid{message:"Analysis JSON budget exceeded"}}
+    let reader=std.json.Pull.with_surrogates(data,.Reject)
+    if (try reader.decode<std.json.Value>()) is .Err || !reader.at_end() {fail Invalid{message:"Malformed analysis JSON"}}
+    let d=match try std.json.Doc.parse_bytes(data) {.Ok(v)=>v,.Err(_)=>fail Invalid{message:"Malformed analysis object"}}
+    if !object_unique(d.root()) {fail Invalid{message:"Analysis object has duplicate keys"}}
+    d
+}
+priv fn export_member(ar:zip.Archive,name:str,mut limits:hopper.limits.Limits,cap:u64)->Vec<u8> fails {Invalid,hopper.limits.LimitError,zip.Error} {
+    let idx=match ar.find(name) {.Some(i)=>i,.None=>fail Invalid{message:"Missing declared archive member: $name"}}
+    if !safe_file(ar.entries()[idx]) {fail Invalid{message:"Unsafe original or export member: $name"}}
+    hopper.limits.extract(ar,idx,mut limits,cap)?
+}
+priv fn export_date(s:str)->bool {
+    if s.len()!=10 {return false}
+    for i in 0..10u64 {
+        if i==4 || i==7 {if s.byte(i)!=45u8 {return false}}else if !std.text.is_ascii_digit(s.byte(i)) {return false}
+    }
+    true
+}
+priv fn is_notice(path:str)->bool {
+    if path.contains("/") {return false}
+    let lower=path.lower()
+    lower=="license" || lower.starts_with("license.") || lower=="licence" || lower.starts_with("licence.") || lower=="copying" || lower.starts_with("copying.") || lower=="notice" || lower.starts_with("notice.")
+}
+priv fn same_member(ex:zip.Archive,original:zip.Archive,path:str,prefix:str,cap:u64,mut exl:hopper.limits.Limits,mut jl:hopper.limits.Limits)->u64 fails {Invalid,hopper.limits.LimitError,zip.Error} {
+    let a=export_member(ex,"$prefix$path",mut exl,cap)?
+    let b=export_member(original,path,mut jl,cap)?
+    if a!=b {fail Invalid{message:"Export member differs from verified original JAR: $path"}}
+    a.len()
+}
+priv fn string_array(node:std.json.DocNode,max:u64)->Vec<str> fails {Invalid} {
+    if !node.is_array() || node.len()>max {fail Invalid{message:"Invalid analysis array or budget"}}
+    let out:Vec<str>=[]
+    let seen=Set.new<str>()
+    for i in 0..node.len() {
+        let .Some(v)=node.at(i) else {fail Invalid{message:"Malformed analysis array"}}
+        let .Some(s)=v.as_str() else {fail Invalid{message:"Analysis array expected string"}}
+        if !seen.insert(s.clone()) {fail Invalid{message:"Duplicate analysis array entry"}}
+        out.push(s.clone())
+    }
+    out
+}
+priv fn declare(mut names:Set<str>,name:str) fails {Invalid} {
+    if !portable_member(name) || !names.insert(name.clone()) {fail Invalid{message:"Ambiguous declared export path: $name"}}
+}
+priv fn folder(name:str)->Option<str> {
+    let p=name.split("/")
+    if p.len()<3 || !(p[0]=="assets" || p[0]=="data") {return .None}
+    let kind=if p.len()==3 && p[0]=="assets" && p[2]=="sounds.json" {"sounds"}else{p[2].clone()}
+    if p.len()==3 && kind!="sounds" {return .None}
+    for s in [p[1].clone(),kind.clone()] {
+        if s=="" {return .None}
+        for b in std.bytes.of_str(s) {if !std.text.is_ascii_lower(b) && !std.text.is_ascii_digit(b) && b!=95u8 && b!=46u8 && b!=45u8 {return .None}}
+    }
+    .Some("${p[0]}/${p[1]}/$kind")
+}
+priv fn selected_by(name:str,take:Option<Vec<str>>)->bool {
+    if folder(name) is .None || name.ends_with("/") {return false}
+    if take is .None {return true}
+    let .Some(prefixes)=take else {return false}
+    for prefix in prefixes {if name.starts_with("$prefix/") {return true}}
+    false
+}
+priv fn map_missing(scan:std.json.DocNode,reason:str)->str {
+    let out="# INCOMPLETE: no playable mod was generated\n\nReason: ${comment_line(reason)}\n\nThe analysis report is supplied static evidence, not a validated native port. No original Java source or resources are included in this starter.\n\n## Missing API mapping / unsupported behavior\n"
+    for key in ["unknown","unknown_mixins","other_code","optional_code","r#requires"] {
+        let lookup=if key=="r#requires" {"requires"}else{key}
+        if scan.get(lookup) is .Some(v) && v.is_array() {
+            out.push("\n### $lookup (${v.len()})\n")
+            for i in 0..std.num.min(v.len(),128u64) {
+                if v.at(i) is .Some(n) {let raw=std.text.from_utf8_lossy(n.raw_bytes());out.push("- ${comment_line(raw)}\n")}
+            }
+            if v.len()>128 {out.push("- Additional entries exist in the supplied analysis ZIP; review them there.\n")}
+        }
+    }
+    out.push("\nThe empty Rust hook adapter is intentionally not a behavior implementation. Resolve the unmapped Java APIs or unsupported resource schemas, verify authorization and the exact SDK, then run official native package checks/build and gameplay tests.\n")
+    out
+}
+priv fn starter_from_export(id:str,title:str,reason:str,scan:std.json.DocNode,license:[u8],source_url:str)->Vec<u8> fails {Invalid} {
+    let native=native_manifest(id,title,"MIT","horizon","26.4.1","b7fad5b4222906033b3a3621924169e9256b1eee","4b21053b491513f3991272cca1898e39889de06c")?
+    let cargo=cargo_toml(id,title,"MIT","horizon",false)?
+    let src="// INCOMPLETE STARTER: no source behavior or original resource payload was ported.\nuse mod_api::Hooks;\n#[derive(Default)]\nstruct HopperPort;\n#[mod_api::horizon_mod]\nimpl Hooks for HopperPort {}\n"
+    let report=map_missing(scan,reason)
+    report.push("\nOriginal project: ${comment_line(source_url)}. Original MIT notice is retained only for attribution.\n")
+    let files:Vec<File>=[text_file("horizon-mod.toml",native),text_file("Cargo.toml",cargo),text_file("src/lib.rs",src),text_file("PORTING.md",report),text_file("README.md","# INCOMPLETE Rust starter\n\nNot installable, code conversion and original source behavior not implemented. See PORTING.md.\n"),File{path:"LICENSE-Original.txt",bytes:license.to_vec()},text_file("NOTICE-Hopper.txt",HOPPER_NOTICE),text_file(".gitignore","/target\n/.horizon\n")]
+    let p=Project{id:id.clone(),files}
+    p.zip()?
+}
+
+/// Fail closed on altered export or original bytes. A verified but unsupported mapping
+/// produces an explicitly incomplete `.starter.zip`, never a misleading partial `.hmod`.
+pub fn prepare_export_port(export:[u8],jar:[u8],trusted_sha512:str,source_url:str)->ExportPort fails {Invalid,hopper.limits.LimitError,zip.Error,std.Malformed} {
+    prepare_export_port_target(export,jar,trusted_sha512,source_url,"horizon","26.4.1")?
+}
+
+// Other target evidence may be verified for the source-only autoporter, but the ordinary
+// complete content route remains Horizon-only.
+priv fn prepare_export_port_target(export:[u8],jar:[u8],trusted_sha512:str,source_url:str,target:str,target_game:str)->ExportPort fails {Invalid,hopper.limits.LimitError,zip.Error,std.Malformed} {
+    if !((target=="horizon" && target_game=="26.4.1") || (target=="sunrise" && target_game=="26.3")) {fail Invalid{message:"Unsupported exact source verification target"}}
+    if export.len()>64*1024*1024 || jar.len()>64*1024*1024 || trusted_sha512.len()!=128 || std.enc.hex_str(std.crypto.sha512(jar))!=trusted_sha512 {fail Invalid{message:"Independently trusted original SHA-512 required; original/export exceeds budget or digest mismatch"}}
+    let exl=hopper.limits.Limits.default();let jl=hopper.limits.Limits.default()
+    let ex=hopper.limits.open(export,mut exl)?;let original=hopper.limits.open(jar,mut jl)?
+    let seen=Set.new<str>();let dirs=Set.new<str>()
+    if ex.entries().len()>4096 || original.entries().len()>4096 {fail Invalid{message:"Archive entry budget exceeded"}}
+    for e in ex.entries() {
+        if !safe_file(e) || !seen.insert(e.path.lower()) || dirs.contains(e.path.lower()) {fail Invalid{message:"Unsafe or colliding export entry: ${e.path}"}}
+        let key=e.path.lower();let parts=key.split("/")
+        let parent=""
+        for i in 0..parts.len()-1 {if i>0 {parent.push("/")};parent.push(parts[i]);if seen.contains(parent) {fail Invalid{message:"Export file/directory collision"}};dirs.insert(parent.clone())}
+    }
+    let original_seen=Set.new<str>();let original_dirs=Set.new<str>();let explicit_dirs=Set.new<str>()
+    for e in original.entries() {
+        let is_dir=e.path.ends_with("/")
+        let name=if is_dir {e.path[..e.path.len()-1].clone()}else{e.path.clone()}
+        if is_dir {
+            if !portable_member(name) {fail Invalid{message:"Unsafe original directory"}}
+            let host=e.version_made_by>>8u16
+            if host==3u16 || host==19u16 {let mode=(e.external_attrs>>16u32)&0xf000u32;if mode!=0 && mode!=0x4000 {fail Invalid{message:"Unsupported original directory type"}}}
+            let key=name.lower()
+            if original_seen.contains(key) || !explicit_dirs.insert(key.clone()) {fail Invalid{message:"Original directory collision"}}
+            original_dirs.insert(key)
+        } else {
+            let key=name.lower()
+            if !safe_file(e) || !original_seen.insert(key.clone()) || original_dirs.contains(key) {fail Invalid{message:"Unsafe or colliding original entry: $name"}}
+        }
+        let lower=name.lower();let parts=lower.split("/");let parent=""
+        for i in 0..parts.len()-1 {
+            if i>0 {parent.push("/")};parent.push(parts[i])
+            if original_seen.contains(parent) {fail Invalid{message:"Original file/directory collision"}}
+            original_dirs.insert(parent.clone())
+        }
+    }
+    let idxbytes=export_member(ex,"index.json",mut exl,2*1024*1024)?
+    let index=doc_checked(idxbytes,2*1024*1024)?
+    let root=index.root()
+    if !fields_ok(root,["target","build_date","project_license","source_license_asserted","sha512","resource_selection","resources","source","jar_notices","source_notices","note"]) || node_str(root,"target")!=target || !export_date(node_str(root,"build_date")) || node_str(root,"project_license")!="MIT" || node_str(root,"sha512")!=trusted_sha512 {fail Invalid{message:"Export target, MIT project license or independent original digest mismatch"}}
+    let reportbytes=export_member(ex,"report.json",mut exl,4*1024*1024)?
+    let report=doc_checked(reportbytes,4*1024*1024)?
+    let .Some(evidence)=report.root().get("evidence") else {fail Invalid{message:"Missing static analysis evidence"}}
+    if !object_unique(evidence) || !(evidence.get("sha512_verified") is .Some(v) && v.as_bool()==.Some(true)) || !(evidence.get("port_verified") is .Some(v) && v.as_bool()==.Some(false)) {fail Invalid{message:"Export evidence must identify a verified static check, not claim tested port"}}
+    let .Some(checked)=report.root().get("checked") else {fail Invalid{message:"Missing checked project"}}
+    if !object_unique(checked) {fail Invalid{message:"Duplicate project fields"}}
+    let slug=node_str(checked,"slug")
+    if slug=="" || slug.len()>128 || source_url!="https://modrinth.com/mod/$slug" {fail Invalid{message:"Trusted source URL does not match supplied analysis project slug"}}
+    for b in std.bytes.of_str(slug) {if !std.text.is_ascii_lower(b) && !std.text.is_ascii_digit(b) && b!=45u8 && b!=95u8 {fail Invalid{message:"Invalid Modrinth project slug"}}}
+    let .Some(result)=checked.get("report") else {fail Invalid{message:"Missing analysis report"}}
+    if !object_unique(result) {fail Invalid{message:"Duplicate report fields"}}
+    let .Some(lic)=result.get("license") else {fail Invalid{message:"Missing original license analysis"}}
+    if !object_unique(lic) || node_str(lic,"id")!="MIT" || (lic.get("private") is .Some(v) && v.as_bool()==.Some(true)) || (result.get("private") is .Some(v) && v.as_bool()==.Some(true)) {fail Invalid{message:"Only verified non-private MIT exports are accepted"}}
+    let .Some(scan)=result.get("scan") else {fail Invalid{message:"Missing JAR scan in analysis"}}
+    if !object_unique(scan) {fail Invalid{message:"Malformed JAR scan"}}
+    let mb=export_member(original,"fabric.mod.json",mut jl,65_536)?
+    let metadata=doc_checked(mb,65_536)?
+    let meta=metadata.root()
+    let id=node_str(meta,"id");let version=node_str(meta,"version");let title=node_str(meta,"name")
+    if !valid_id(id) || title.trim()=="" || title.len()>256 || version.trim()=="" || node_str(meta,"license")!="MIT" || node_str(scan,"mod_id")!=id || node_str(scan,"version")!=version {fail Invalid{message:"Original Fabric id/version/name/license does not match analysis"}}
+    let original_license=if original.find("LICENSE.txt") is .Some {export_member(original,"LICENSE.txt",mut jl,65_536)?}else{export_member(original,"LICENSE",mut jl,65_536)?}
+    if !canonical_mit_notice(std.bytes.to_str(original_license)?) {fail Invalid{message:"Complete original MIT notice required, no inferred rights"}}
+    let declared=Set.new<str>()
+    for p in ["index.json","report.json","README.txt"] {declare(mut declared,p)?}
+    for p in ["original-jar.toml","original-files.md"] {if ex.find(p) is .Some {declare(mut declared,p)?}}
+    let .Some(notice_node)=root.get("jar_notices") else {fail Invalid{message:"Missing JAR notice inventory"}}
+    let notices=string_array(notice_node,64)?
+    let notice_seen=Set.new<str>()
+    for path in notices {
+        if !is_notice(path) {fail Invalid{message:"Invalid JAR notice path: $path"}}
+        declare(mut declared,"licenses/jar/$path")?
+        let _=same_member(ex,original,path,"licenses/jar/",512*1024,mut exl,mut jl)?
+        let leaf=path.lower()
+        if !(leaf=="notice" || leaf.starts_with("notice.")) {
+            let notice=export_member(original,path,mut jl,512*1024)?
+            if notice!=original_license {fail Invalid{message:"Conflicting additional original license notice: $path"}}
+        }
+        notice_seen.insert(path.clone())
+    }
+    for e in original.entries() {if is_notice(e.path) && !notice_seen.contains(e.path) {fail Invalid{message:"Export omitted original JAR notice: ${e.path}"}}}
+    let .Some(source_notices)=root.get("source_notices") else {fail Invalid{message:"Missing source notice inventory"}}
+    for p in string_array(source_notices,64)? {declare(mut declared,"licenses/source/$p")?}
+    if root.get("source") is .Some(source) && !source.is_null() {
+        if !object_unique(source) {fail Invalid{message:"Malformed source export index"}}
+        let .Some(paths)=source.get("paths") else {fail Invalid{message:"Missing declared source paths"}}
+        for p in string_array(paths,2048)? {declare(mut declared,"sources/$p")?}
+    }
+    let .Some(resource_node)=root.get("resources") else {fail Invalid{message:"Missing resource inventory"}}
+    if !resource_node.is_array() || resource_node.len()>1024 {fail Invalid{message:"Resource inventory budget exceeded"}}
+    let resources=Set.new<str>()
+    let resource_bytes:u64=0
+    for i in 0..resource_node.len() {
+        let .Some(r)=resource_node.at(i) else {fail Invalid{message:"Malformed resource entry"}}
+        if !fields_ok(r,["path","size"]) {fail Invalid{message:"Malformed resource entry fields"}}
+        let path=node_str(r,"path")
+        if !portable_member(path) || folder(path) is .None || !resources.insert(path.clone()) {fail Invalid{message:"Unsafe or duplicate declared resource: $path"}}
+        declare(mut declared,"resources/$path")?
+        let count=same_member(ex,original,path,"resources/",8*1024*1024,mut exl,mut jl)?
+        if !(r.get("size") is .Some(size) && size.as_u64()==.Some(count)) || count>48*1024*1024-resource_bytes {fail Invalid{message:"Resource size mismatch or combined resource limit exceeded: $path"}}
+        resource_bytes+=count
+    }
+    // Validate exact export coverage, no undeclared member, including source paths not used.
+    if declared.len()!=ex.entries().len() {fail Invalid{message:"Undeclared or missing export archive entry"}}
+    for name in declared.items_view() {if ex.find(name) is .None {fail Invalid{message:"Missing declared export archive entry: $name"}}}
+    let selection_full=false
+    if root.get("resource_selection") is .Some(selection) && !selection.is_null() {
+        if !fields_ok(selection,["take","left"]) {fail Invalid{message:"Invalid original resource selection"}}
+        let take:Option<Vec<str>>=.None
+        if selection.get("take") is .Some(t) && !t.is_null() {take=.Some(string_array(t,1024)?)}
+        let .Some(left)=selection.get("left") else {fail Invalid{message:"Missing unhandled resource selection"}}
+        let remaining=string_array(left,1024)?
+        selection_full=take is .None && remaining.len()==0
+        for e in original.entries() {
+            if selected_by(e.path,take) && !resources.contains(e.path) {fail Invalid{message:"Export omitted declared selected original resource: ${e.path}"}}
+        }
+        for path in resources.items_view() {if !selected_by(path,take) {fail Invalid{message:"Resource not included by export selection: $path"}}}
+    }else if resources.len()>0 {fail Invalid{message:"Resources present without declared selection"}}
+    exl.check()?;jl.check()?
+    let reason=""
+    let has_target=false
+    if checked.get("games") is .Some(games) {for game in string_array(games,256)? {if game==target_game {has_target=true}}}
+    if !has_target {reason="Published target game $target_game is not listed in the verified analysis; do not claim target compatibility."}
+    if target!="horizon" {reason="Sunrise source inspection only; the generic direct resource package route remains Horizon-only."}
+    if !selection_full {reason="Analysis selection is incomplete; unselected resources or Java code need manual API mapping."}
+    if !(scan.get("only_files") is .Some(v) && v.as_bool()==.Some(true)) || !(scan.get("classes") is .Some(v) && v.as_u64()==.Some(0u64)) || !(scan.get("mixins") is .Some(v) && v.as_u64()==.Some(0u64)) {reason="Java classes/mixins or missing code-free scan proof; Java SDK mapping not implemented automatically."}
+    if reason=="" {
+        try {
+            let bytes=port_resources_all(jar,trusted_sha512,title,source_url)?
+            return ExportPort{kind:.Content,bytes,reason:"All supported original resources mapped and retained; official admission/gameplay are separate.",resource_count:resources.len()}
+        } catch {Invalid{message}=>reason=message.clone(), _=>fail Invalid{message:"Original resource decoding failed; no artifact written"}}
+    }
+    let bytes=starter_from_export(id,title,reason,scan,original_license,source_url)?
+    ExportPort{kind:.Starter,bytes,reason,resource_count:resources.len()}
+}

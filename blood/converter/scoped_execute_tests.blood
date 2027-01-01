@@ -1,0 +1,30 @@
+namespace converter
+
+test "execute lambda return is scoped to real client Runnable" {
+    let c=state_test("","client.execute(() -> { if (true) return; client.stop(); }); client.close();")
+    assert c.converted==3u64&&c.statements==5u64
+    assert tick_lines(c)==["'execute: {","    if true {","        break 'execute;","    }","    // TODO (Java): client.stop();","}","// TODO (Java): client.close();"]
+    let z=state_test("","client.execute(() -> { if (true) return; client.setScreen(null); }); client.player.sendSystemMessage(Component.literal(\"after\"));")
+    let lines=std.text.join(tick_lines(z),"\n")
+    assert lines.contains("break 'execute;")&&lines.contains("\"after\"")&&!lines.contains("must only run")
+    let nested=state_test("","client.execute(() -> {client.execute(() -> {if(true)return;});client.setScreen(null);});client.setScreen(null);")
+    assert std.text.join(tick_lines(nested),"\n").contains("break 'execute2;")
+    let fake=state_test("","worker.execute(() -> {if(true)return;});client.setScreen(null);")
+    assert tick_lines(fake)[0].starts_with("// TODO (Java): worker.execute")
+    let x=state_test("","client.execute(() -> {if(unknown())return;});client.setScreen(null);")
+    assert x.converted==0u64
+}
+
+test "nested imported Objects equality expressions keep typed precedence" {
+    let c=expr_tick("int n = 1; boolean same = !Objects.equals(n,2); if(same == Objects.equals(n,3)){return;}","import java.util.Objects;")
+    assert c.converted==4u64&&c.statements==4u64
+    assert tick_lines(c)==["let n = 1;","let same = !(n == 2);","if same == (n == 3) {","    return;","}"]
+    let left=expr_tick("if(Objects.equals(1,2)==false)return;","import java.util.Objects;")
+    assert tick_lines(left)[0]=="if (1 == 2) == false {"
+    let unresolved=expr_tick("int n = 1; boolean same = !Objects.equals(n,2); if(same == Objects.equals(n,3)){return;}")
+    assert unresolved.converted==0u64
+    let fake=expr_tick("if(Objects.equals(1,2)==false)return;","import custom.Objects;")
+    assert fake.converted==0u64
+    let mixed=expr_tick("if(Objects.equals(1,1L))return;","import java.util.Objects;")
+    assert mixed.converted==0u64
+}

@@ -1,0 +1,79 @@
+namespace hopper.server
+
+struct LiveLookup { at:u64, plan:hopper.network.RemotePlan }
+@derive(Copy)
+enum ReplyMode { Checked, Envelope }
+
+@derive(std.Json)
+struct ParsedCheck { slug:str, game:Option<str> }
+
+fn parse_check(raw:[u8])->Result<ParsedCheck,http.Response>{
+    let invalid="Say which mod to check, like /api/check?mod=sodium."
+    let b=std.bytes.Bytes.new()
+    b.push_bytes(raw)
+    let query=b.to_str() catch {std.Malformed{..}=>{return .Err(api_error(400u16,invalid))}}
+    let params=std.url.QueryParams.parse(query) catch{std.Malformed{..}=>{return .Err(api_error(400u16,invalid))}}
+    let mods=params.get_all("mod")
+    let games=params.get_all("game")
+    if mods.len()!=1u64||games.len()>1u64{return .Err(api_error(400u16,invalid))}
+    let .Some(slug)=hopper.modrinth.slug(mods[0])else{return .Err(api_error(400u16,"That isn't a Modrinth link or project name."))}
+    let game:Option<str>=if games.len()==1u64&&games[0].trim()!=""{games.get_cloned(0u64)}else{.None}
+    if game is .Some(g){if !hopper.modrinth.game_ok(g){return .Err(api_error(422u16,"that isn't a Minecraft version"))}}
+    .Ok(ParsedCheck{slug,game})
+}
+fn network_error(e:hopper.network.NetworkError)->http.Response{
+    // Match upstream 422 for unreadable remote mods, including upstream rate limits.
+    api_error(422u16,e.message)
+}
+fn native_answer(c:hopper.network.CompatEnvelope,hit:bool,mode:ReplyMode)->http.Response{
+    let body=if mode is .Envelope{std.json.encode(c)}else{std.json.encode(c.checked)}
+    answer_encoded(body,hit,c.evidence.sha512_verified)
+}
+// Return the already validated representation without another typed report
+// encode, as the original Rust answer(body,hit) did. Native evidence headers
+// remain separate and are never inferred from a caller's request.
+fn answer_encoded(body:str,hit:bool,verified:bool)->http.Response{
+    let r=http.Response.text(200u16,body.clone()).with_content_type("application/json")
+    let r=r.with_header("X-Hopper-Cache",if hit{"hit"}else{"miss"})
+    let r=r.with_header("X-Hopper-Backend","native-blood")
+    let r=r.with_header("X-Hopper-SHA512",if verified{"verified"}else{"not-downloaded"})
+    let r=r.with_header("X-Hopper-Port-Verified","false")
+    r.with_header("X-Hopper-Evidence","/api/check-native")
+}
+fn decode_cached(encoded:str,hit:bool,mode:ReplyMode)->Option<http.Response>{
+    let c=std.json.decode<hopper.network.CompatEnvelope>(encoded) catch {std.json.Bad{..}=>{return .None}}
+    if !c.evidence.sha512_verified||c.evidence.port_verified{return .None}
+    if mode is .Envelope{return .Some(answer_encoded(encoded,hit,true))}
+    .Some(native_answer(c,hit,mode))
+}
+
+// The current localhost mode serializes remote checks under Runtime's mutex,
+// so identical lookups/reports are deduplicated and at most one remote worker
+// runs at once. Public static/library HTTP routes do not use that mutex.
+pub fn Runtime.check_live(mut rt:Runtime,raw:[u8],now:u64,library:hopper.checker.Library,mode:ReplyMode)->http.Response
+    needs {std.sys.Fs,std.sys.Clock,hopper.network.Transport}{
+    if !rt.live{return unavailable_live()}
+    let parsed=match parse_check(raw){.Ok(q)=>move q,.Err(r)=>{return move r}}
+    let lookup="${std.text.ascii_lower_str(parsed.slug)}|${parsed.game??""}"
+    rt.live_lookups.retain{_,r=>alive(now,r.at)}
+    let plan:hopper.network.RemotePlan=if rt.live_lookups.get_view_str(lookup) is .Some(r){r.plan.clone()}else{
+        if !rt.limiter.allow_at("local",now){return too_many()}
+        let resolved=hopper.network.resolve(parsed.slug,parsed.game,hopper.network.MAX_FILE,false) catch {
+            hopper.network.NetworkError{kind,message}=>{return network_error(hopper.network.NetworkError{kind,message})}
+        }
+        rt.live_lookups.insert(lookup,LiveLookup{at:std.sys.Clock.now(),plan:resolved.clone()})
+        move resolved
+    }
+    if plan is .Stopped{
+        let c=hopper.network.checked_compat(library,plan) catch {hopper.network.NetworkError{kind,message}=>{return network_error(hopper.network.NetworkError{kind,message})}}
+        return native_answer(c,true,mode)
+    }
+    let .Ready(ready)=plan else{return api_error(500u16,"Invalid native plan")}
+    let .Some(key)=report_key(ready.project,ready.version) else {return api_error(422u16,"The selected version has no safe cache identity.")}
+    if rt.cache.get(key) is .Some(encoded){if decode_cached(encoded,true,mode) is .Some(response){return move response}}
+    if !rt.limiter.allow_at("local",std.sys.Clock.now()){return too_many()}
+    let c=hopper.network.checked_compat(library,plan) catch {hopper.network.NetworkError{kind,message}=>{return network_error(hopper.network.NetworkError{kind,message})}}
+    if !c.evidence.sha512_verified||c.evidence.port_verified{return api_error(422u16,"The native file report has no verified download evidence.")}
+    rt.cache.put(key,std.json.encode(c))
+    native_answer(c,false,mode)
+}

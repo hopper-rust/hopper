@@ -1,0 +1,26 @@
+namespace hopper.apps.int_eval
+@derive(std.Json)
+struct Query {name:str,args:Vec<i64>,budget:u64}
+@derive(std.Json)
+struct Request {class_hex:str,queries:Vec<Query>}
+@derive(std.Json)
+struct ResultRow {ok:bool,result:Option<hopper.bytecode_layout.IntExecution>,error:Option<str>}
+
+pub fn main()->u8 needs {std.sys.Stdio} {
+    try{
+        let raw=std.sys.Stdio.read_all_bytes(33554432)?
+        let request=std.json.decode<Request>(std.text.from_utf8_slice(raw.view_of())?)?
+        if request.class_hex.len()>2097152 || request.queries.len()>2048 || request.class_hex.len()*request.queries.len()>268435456 {std.sys.Stdio.eprintln("Pure-int evaluator request outside bounds");return 1u8}
+        let total_budget=0u64
+        for q in request.queries {if q.budget>100000 || total_budget>1000000-q.budget {std.sys.Stdio.eprintln("Pure-int evaluator aggregate budget exceeded");return 1u8};total_budget+=q.budget}
+        let code=std.enc.hex_decode_vec(request.class_hex)?
+        let rows:Vec<ResultRow>=[]
+        for q in request.queries {
+            match try hopper.bytecode_layout.evaluate_int_class(code,q.name,q.args,q.budget) {
+                .Ok(v)=>rows.push(ResultRow{ok:true,result:.Some(v.clone()),error:.None}),
+                .Err(e)=>rows.push(ResultRow{ok:false,result:.None,error:.Some(e.message.clone())})
+            }
+        }
+        std.sys.Stdio.write_out(std.json.encode(rows))?;std.sys.Stdio.write_out("\n")?;0u8
+    }catch{_=>{std.sys.Stdio.eprintln("Pure-int evaluator malformed request or I/O failed");1u8}}
+}

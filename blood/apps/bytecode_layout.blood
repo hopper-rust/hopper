@@ -1,0 +1,10 @@
+namespace hopper.apps.bytecode_layout
+pub fn main()->u8 needs {std.sys.Stdio} {
+    try {
+        let input=std.sys.Stdio.read_all_bytes(8388608)?
+        match try hopper.bytecode_layout.class_layout(input.view_of()) {
+            .Ok(value)=>{std.sys.Stdio.write_out(std.json.encode(value))?;std.sys.Stdio.write_out("\n")?;0u8},
+            .Err(e)=>{std.sys.Stdio.eprintln("JVM layout refused at ${e.at}: ${e.message}");1u8}
+        }
+    }catch{_=>{std.sys.Stdio.eprintln("JVM layout input exceeds bound or I/O failed");1u8}}
+}

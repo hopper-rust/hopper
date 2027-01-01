@@ -1,0 +1,36 @@
+namespace hopper.cli
+
+// Exercise the actual supervisor (not a fake timeout result), with an
+// isolated child which deliberately stages poison then fails to exit.
+// Only the existing supervised_job budget argument is shortened for this test;
+// production MAX_JOB_NS remains 300 seconds and the release binary is unchanged.
+test "worker actual supervisor kills timed out child and never publishes staged bytes" {
+    provide {std.sys.Host} {
+        let root=std.test.TempDir.with_prefix("hopper-worker-timeout-root")?
+        defer std.test.TempDir.close_quiet(move root)
+        let private=std.test.TempDir.with_prefix("hopper-worker-timeout-child")?
+        defer std.test.TempDir.close_quiet(move private)
+        let exe=private.join("never-finishes")?
+        let script=r#"#!/bin/sh
+root=${4%/*}
+printf 'private unfinished report' > "$root/report.json"
+printf 'child reached' > "$root/reached"
+while :; do :; done
+"#
+        std.sys.write_text(exe,script)?
+        let mode=std.sys.Process.run_status(std.sys.Command{program:"/bin/chmod",args:["700",exe.clone()],cwd:private.path(),stdout:.Capture,stderr:.Capture,timeout_ns:5000000000u64})?
+        assert exit_code(mode.status)==0u8&&!mode.timed_out
+        let dest=root.join("final.json")?
+        std.sys.write_text(dest,"prior complete report")?
+        let stage=private.join("report.json")?
+        let input=private.join("input.json")?
+        let child=WorkerChild{exe,cwd:private.path(),cache:"unused",lib:"unused",file:input,stage:stage.clone(),root:root.path()}
+        let project=std.json.decode<std.json.Value>(r#"{"project_type":"mod","slug":"demo","title":"Demo","license":{"id":"ARR"}}"#)?
+        let job=WorkerJob{slug:"demo",project,report:dest.clone()}
+        let status=supervised_job(child,std.json.encode(job),400000000u64)?
+        assert status==124u8
+        assert std.sys.Fs.read_text(private.join("reached")?)?=="child reached"
+        assert std.sys.Fs.read_text(stage)?=="private unfinished report"
+        assert std.sys.Fs.read_text(dest)?=="prior complete report"
+    }
+}

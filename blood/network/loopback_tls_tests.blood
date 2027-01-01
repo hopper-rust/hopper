@@ -1,0 +1,71 @@
+namespace hopper.network
+
+// Only compiled into the test binary. Production SystemCurl never accepts custom CA files
+// or connect-to overrides. The external harness binds a disposable TLS server to loopback.
+fn loopback_send(request: Request,port:str,ca:Option<str>) -> Response
+    needs { std.sys.Fs,std.sys.Process } fails { NetworkError } {
+    let dir = try { std.test.TempDir.new_in("/tmp","hopper-tls-test")? } catch {
+        _ => fail net_error(.Transport,"Could not create test directory"),
+    }
+    defer std.test.TempDir.close_quiet(move dir)
+    let cwd=dir.path()
+    require_curl(cwd)?
+    let path=checked_path(dir,"body")?
+    try { std.sys.Fs.write(path,[])? } catch { _ => fail net_error(.Transport,"Could not prepare test body") }
+    let payload:Option<str>=.None
+    if request.purpose is .GitRefs {
+        let req_path=checked_path(dir,"request")?
+        let bytes:Vec<u8>=[]
+        bytes.push_bytes(hopper.modrinth.git_refs_request())
+        try {std.sys.Fs.write(req_path,bytes)?} catch {_=>fail net_error(.Transport,"Could not prepare local Git request")}
+        payload=.Some(req_path)
+    }
+    let standard=curl_args(request,path,payload)?
+    let args:Vec<str>=[]
+    let host = match request.purpose {
+        .ModrinthApi=>"api.modrinth.com",
+        .ModrinthFile=>"cdn.modrinth.com",
+        .SourceArchive=>"codeload.github.com",
+        .GitRefs=>"github.com",
+    }
+    for a in standard {
+        if a=="--" {
+            args.push("--connect-to");args.push("$host:443:127.0.0.1:$port")
+            if ca is .Some(file) {args.push("--cacert");args.push(file.clone())}
+        }
+        args.push(a.clone())
+    }
+    run_curl(request,args,path,cwd)?
+}
+
+// Ordinary offline test runs have no fixture endpoint. proof/loopback_tls.py sets both
+// variables, runs this exact test natively, and independently asserts server-side requests.
+@tag("loopback")
+test "real curl adapter with local trusted TLS, chunked size cap, and digest" {
+    provide {std.sys.Host} {
+        let port = std.sys.Env.var("HOPPER_LOOPBACK_TLS_PORT")
+        let certificate = std.sys.Env.var("HOPPER_LOOPBACK_TLS_CERT")
+        if port is .None && certificate is .None {return}
+        let .Some(port)=port else {assert false;return}
+        let .Some(cert)=certificate else {assert false;return}
+        let q=Request{purpose:.ModrinthApi,url:"https://api.modrinth.com/v2/project/ok",limit:1024u64}
+        let response=loopback_send(q,port,.Some(cert.clone()))?
+        assert response.status==200u16 && std.text.from_utf8_lossy(response.body)==r#"{"ok":true}"#
+        let no_ca=try loopback_send(q,port,.None)
+        assert no_ca is .Err
+        let huge=Request{purpose:.ModrinthApi,url:"https://api.modrinth.com/v2/project/oversized",limit:32u64}
+        let .Err(too_large)=try loopback_send(huge,port,.Some(cert.clone())) else {assert false;return}
+        assert too_large.kind is .TooLarge
+        let redirect=loopback_send(Request{purpose:.ModrinthApi,url:"https://api.modrinth.com/v2/project/redirect",limit:1024u64},port,.Some(cert.clone()))?
+        assert redirect.status==302u16 && redirect.location==.Some("https://evil.test/blocked")
+        assert (try redirect_to(q,redirect)) is .Err
+        let rate=loopback_send(Request{purpose:.ModrinthApi,url:"https://api.modrinth.com/v2/project/rate",limit:1024u64},port,.Some(cert.clone()))?
+        assert rate.status==429u16
+        let file=loopback_send(Request{purpose:.ModrinthFile,url:"https://cdn.modrinth.com/data/fixture",limit:10u64},port,.Some(cert.clone()))?
+        assert file.status==200u16 && file.body==[97u8,98u8,99u8] && file.sha512==.Some(DIGEST)
+        verify_digest(.Some(DIGEST),file)?
+        let range=loopback_send(Request{purpose:.ModrinthFile,url:"https://cdn.modrinth.com/data/fixture",limit:2u64,
+            span:.Some(ByteRange{start:0u64,end:2u64,total:3u64})},port,.Some(cert))?
+        assert range.status==206u16 && range.body==[97u8,98u8] && range.content_range==.Some("bytes 0-1/3") && range.sha512 is .None
+    }
+}

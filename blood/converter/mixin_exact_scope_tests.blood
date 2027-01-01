@@ -1,0 +1,109 @@
+namespace converter
+
+priv fn mx_scope_source(head:str,members:str)->str{
+    "package demo; import net.minecraft.client.Minecraft; import net.minecraft.client.gui.Hud; import net.minecraft.client.gui.Gui; import net.minecraft.client.DeltaTracker; import net.minecraft.client.gui.GuiGraphicsExtractor; import net.minecraft.client.player.LocalPlayer; import net.minecraft.network.chat.Component; import org.spongepowered.asm.mixin.Mixin; import org.spongepowered.asm.mixin.Shadow; import org.spongepowered.asm.mixin.Unique; import org.spongepowered.asm.mixin.injection.Inject; import org.spongepowered.asm.mixin.injection.At; import org.spongepowered.asm.mixin.injection.callback.CallbackInfo; import org.jetbrains.annotations.Nullable; $head abstract class DemoMixin { $members }"
+}
+priv fn mx_scope_tick()->str{
+    r#"@Shadow @Nullable public LocalPlayer player;
+    @Shadow private int rightClickDelay;
+    @Unique private int ticks;
+    @Inject(method = "tick()V", at = @At("RETURN"))
+    private void demo$tick(CallbackInfo ci) {
+        if (player == null) return;
+        ticks++;
+        if (ticks == 20) this.player.sendSystemMessage(Component.literal("Hi"));
+        rightClickDelay = 0;
+        demo$greet((Minecraft) (Object) this);
+    }
+    @Unique private void demo$greet(Minecraft client) {
+        if (client.player != null) this.player.sendSystemMessage(Component.literal("Hi"));
+    }"#
+}
+priv fn mx_scope_run(src:str)->Converted{convert([JavaFile{path:"DemoMixin.java",text:src.clone()}])}
+priv fn mx_scope_hook(c:Converted,hook:str,sun:bool=false)->str{
+    let map=if sun{c.sunrise}else{c.hooks}
+    let lines:Vec<str>=[]
+    for b in map.get_cloned(hook)??[]{for line in b.lines{lines.push(line.clone())}}
+    std.text.join(lines,"\n")
+}
+test "mixin exact dollar handler closed unique state and genuine Sunrise delay setter"{
+    let c=mx_scope_run(mx_scope_source("@Mixin(Minecraft.class)",mx_scope_tick()))
+    let h=mx_scope_hook(c,"client_tick_post");let s=mx_scope_hook(c,"client_tick_post",true)
+    assert c.converted==8&&c.statements==9&&c.variables.len()==1
+    let atom=c.variables[0].0
+    assert c.variables[0].1.contains("AtomicI32::new(0)")&&h.contains("$atom.fetch_add(1, Relaxed);")&&h.contains("$atom.load(Relaxed) == 20")
+    assert h.contains("break 'hopper_mixin_handler_")&&h.contains("if host.local_player().is_none()")&&h.contains("demo$$greet((Minecraft) (Object) this):")
+    assert h.contains("TODO (Java): rightClickDelay = 0;")&&!h.contains("set_right_click_delay")
+    assert s.contains("host.set_right_click_delay(0)")&&!s.contains("TODO")&&s.contains("$atom.fetch_add(1, Relaxed);")
+    assert h.split("host.chat_line(").len()==3&&s.split("host.chat_line(").len()==3
+}
+test "mixin exact tick verified owner descriptor and closed helper early return"{
+    let member=mx_scope_tick().replace("tick()V","Lnet/minecraft/client/Minecraft;tick()V").replace("RETURN","HEAD").replace("rightClickDelay = 0;","").replace("if (client.player != null) this.player.sendSystemMessage(Component.literal(\"Hi\"));","if (client.player == null) return; this.player.sendSystemMessage(Component.literal(\"Hi\"));")
+    let c=mx_scope_run(mx_scope_source("@Mixin(value=Minecraft.class, priority=900)",member))
+    let h=mx_scope_hook(c,"client_tick_pre");let s=mx_scope_hook(c,"client_tick_pre",true)
+    assert c.converted==c.statements&&c.converted>0&&c.variables.len()==1
+    assert h.contains("break 'hopper_mixin_helper_")&&h.contains("if host.local_player().is_none()")&&!h.contains("TODO")
+    if s!=""{assert s==h}
+}
+test "mixin exact dollar raw missing imports and forged selectors remain inert"{
+    let valid=mx_scope_source("@Mixin(Minecraft.class)",mx_scope_tick())
+    for s in [
+        valid.replace("import org.spongepowered.asm.mixin.injection.Inject;",""),
+        valid.replace("tick()V","Lother/Minecraft;tick()V"),
+        valid.replace("tick()V","tick(I)V"),
+        valid.replace("tick()V","tick*"),
+        valid.replace("at = @At(\"RETURN\")","at=@At(value=\"RETURN\",ordinal=0)"),
+        valid.replace("at = @At(\"RETURN\")","at=@At(\"RETURN\"), require=2"),
+        valid.replace("CallbackInfo ci","int x, CallbackInfo ci"),
+    ]{
+        let c=mx_scope_run(s)
+        assert c.converted==0&&c.variables.len()==0
+        assert !mx_scope_hook(c,"client_tick_post").contains("fetch_add(")
+    }
+    let risk=mx_scope_run(valid.replace("private int ticks;","private int ticks; public int expose(){return ticks;}"))
+    assert risk.variables.len()==0&&!mx_scope_hook(risk,"client_tick_post").contains("fetch_add(")
+}
+test "mixin exact vanilla HUD layer cancellation and local return preserves flag semantics"{
+    let src=mx_scope_source("@Mixin(Hud.class)",r#"@Inject(method="Lnet/minecraft/client/gui/Hud;extractCrosshair(Lnet/minecraft/client/gui/GuiGraphicsExtractor;Lnet/minecraft/client/DeltaTracker;)V",at=@At("HEAD"),cancellable=true)
+      private void demo$hide(GuiGraphicsExtractor graphics,DeltaTracker delta,CallbackInfo ci){
+        if(Minecraft.getInstance().isPaused()){ci.cancel();return;}
+        if(!Minecraft.getInstance().isPaused()){ci.cancel();}
+      }"#)
+    let c=mx_scope_run(src)
+    let h=mx_scope_hook(c,"gui_layer_pre");let s=mx_scope_hook(c,"gui_layer_pre",true)
+    assert c.converted==c.statements&&c.converted>0
+    assert h.contains("event.layer == \"minecraft:crosshair\"")&&!h.contains("ends_with")
+    assert h.contains("let mut __hopper_mixin_cancelled = false;")&&h.contains("return Flow::Cancel;")&&h.contains("break 'hopper_mixin_cancel_")&&!h.contains("return Flow::Continue;")&&!h.contains("TODO")
+    if s!=""{assert s==h}
+}
+test "mixin exact unsupported replacement HUD body cannot cancel missing drawing"{
+    let src=mx_scope_source("@Mixin(Hud.class)",r#"@Inject(method="extractRenderState",at=@At("HEAD"),cancellable=true)
+      private void demo$hud(GuiGraphicsExtractor graphics,DeltaTracker delta,CallbackInfo ci){
+        graphics.fill(0,0,10,10,-1);ci.cancel();
+      }"#)
+    let c=mx_scope_run(src)
+    let h=mx_scope_hook(c,"render_gui_pre")
+    assert c.converted==0&&h.contains("TODO (Java):")&&!h.contains("return Flow::Cancel")
+    let bad=mx_scope_run(src.replace("GuiGraphicsExtractor graphics,DeltaTracker delta","DeltaTracker delta,GuiGraphicsExtractor graphics"))
+    assert bad.converted==0&&!mx_scope_hook(bad,"render_gui_pre").contains("return Flow::Cancel")
+}
+
+test "mixin exact whole HUD noncancelled HEAD is not crosshair layer"{
+    let src=mx_scope_source("@Mixin(Hud.class)",r#"@Inject(method="extractRenderState",at=@At("HEAD"))
+      private void demo$hud(GuiGraphicsExtractor graphics,CallbackInfo ci){graphics.fill(0,0,10,10,-1);}"#)
+    let c=mx_scope_run(src)
+    assert c.converted==0&&mx_scope_hook(c,"gui_layer_pre")==""&&mx_scope_hook(c,"render_gui_pre").contains("TODO (Java):")
+}
+test "mixin exact local handler exit does not suppress following independent listener"{
+    let tick=mx_scope_source("@Mixin(Minecraft.class)",mx_scope_tick())
+    let follow=mx_scope_source("@Mixin(Minecraft.class)",r#"@Shadow public LocalPlayer player; @Inject(method="tick()V",at=@At("RETURN"))
+        private void demo$follow(CallbackInfo ci){if(player != null)player.sendSystemMessage(Component.literal("following"));}"#).replace("DemoMixin","SecondMixin")
+    let c=convert([JavaFile{path:"DemoMixin.java",text:tick.clone()},JavaFile{path:"SecondMixin.java",text:follow.clone()}])
+    let h=mx_scope_hook(c,"client_tick_post");let blocks=c.hooks.get_cloned("client_tick_post")??[]
+    assert h.contains("break 'hopper_mixin_handler_")&&!h.contains("return;")&&h.contains("following")&&blocks.len()==2
+    let body=mx_scope_source("@Mixin(Hud.class)",r#"@Inject(method="extractCrosshair",at=@At("HEAD"),cancellable=true)
+        private void demo$hide(GuiGraphicsExtractor graphics,CallbackInfo ci){if(Minecraft.getInstance().isPaused())return;ci.cancel();}"#)
+    let cancel=mx_scope_run(body)
+    let ch=mx_scope_hook(cancel,"gui_layer_pre")
+    assert ch.contains("break 'hopper_mixin_cancel_")&&!ch.contains("return Flow::Continue;")&&ch.contains("return Flow::Cancel;")
+}

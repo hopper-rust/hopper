@@ -1,0 +1,120 @@
+namespace hopper.cli
+
+test "worker native next versions and all versions do not write reports" {
+    provide {std.sys.Host,hopper.network.SystemCurl,hopper.network.SystemDigest}{
+        let p=std.json.decode<std.json.Value>(r#"{"project_type":"mod","slug":"demo","title":"Demo","license":{"id":"MIT"},"loaders":["fabric"],"game_versions":["26.2","26.3"]}"#)?
+        let job=WorkerJob{slug:"demo",project:p,report:"not-used"}
+        assert worker_answer("missing-cache","missing-output","missing-library",job)?=="{\"needs\":\"newest\"}"
+        job.versions=.Some([])
+        assert worker_answer("missing-cache","missing-output","missing-library",job)?=="{\"needs\":\"all\"}"
+    }
+}
+test "worker saves a closed license before touching versions or cache" {
+    provide {std.sys.Host,hopper.network.SystemCurl,hopper.network.SystemDigest}{
+        let dir=std.test.TempDir.with_prefix("hop-worker")?;defer std.test.TempDir.close_quiet(move dir)
+        let file=dir.join("report.json")?
+        let p=std.json.decode<std.json.Value>(r#"{"project_type":"mod","slug":"demo","title":"Demo","license":{"id":"ARR"}}"#)?
+        let job=WorkerJob{slug:"demo",project:p,report:file.clone()}
+        assert worker_answer("no-cache",dir.path(),"no-library",job)?=="{\"done\":\"cant_port\"}"
+        let saved=std.sys.Fs.read_text(file)?
+        let report=std.json.decode<hopper.checker.UpstreamReport>(saved)?
+        assert report.scan is .None && report.verdict=="cant_port" && report.sunrise is .None
+    }
+}
+
+test "worker pure staged planning distinguishes absent, partial and final sets" {
+    let project=std.json.decode<std.json.Value>(r#"{"loaders":["fabric"],"game_versions":["26.2","26.3"]}"#)?
+    let j=WorkerJob{slug:"demo",project,report:"./demo.json"}
+    assert worker_versions(j) is .NeedsNewest
+    j.versions=.Some([])
+    assert worker_versions(j) is .NeedsAll
+    j.all=true
+    assert worker_versions(j) is .Versions(v) && v.len()==0u64
+}
+
+test "worker stages in private child storage and supervisor alone publishes final report" {
+    provide {std.sys.Host,hopper.network.SystemCurl,hopper.network.SystemDigest}{
+        let root=std.test.TempDir.with_prefix("hop-final")?;defer std.test.TempDir.close_quiet(move root)
+        let private=std.test.TempDir.with_prefix("hop-child")?;defer std.test.TempDir.close_quiet(move private)
+        let dest=root.join("final.json")?;let staged=private.join("report.json")?;let input=private.join("input.json")?
+        let project=std.json.decode<std.json.Value>(r#"{ "project_type":"mod","slug":"demo","title":"Demo","license":{"id":"ARR"} }"#)?
+        let job=WorkerJob{slug:"demo",project,report:dest.clone()}
+        let reply=worker_answer("no-cache",root.path(),"no-lib",job,.Some(staged.clone()))?
+        assert reply=="{\"done\":\"cant_port\"}"
+        assert !std.sys.Fs.exists(dest)?
+        let expected=std.sys.Fs.read(staged)?
+        let child=WorkerChild{exe:"unused",cwd:".",cache:"unused",lib:"unused",file:input,stage:staged.clone(),root:root.path()}
+        let body=std.json.encode(job)
+        let refused:Option<str>=try final_worker_report(child,body,"{\"needs\":\"newest\"}\n")
+        assert refused is .None
+        assert !std.sys.Fs.exists(dest)?
+        assert final_worker_report(child,body,"$reply\n")?=="$reply\n"
+        assert !std.sys.Fs.exists(staged)?
+        assert std.sys.Fs.read(dest)?==expected
+    }
+}
+test "worker creates dedicated full-file cache below selected user cache root" {
+    provide {std.sys.Host}{
+        let d=std.test.TempDir.with_prefix("hop-new-cache")?;defer std.test.TempDir.close_quiet(move d)
+        let base=d.join("missing")?
+        let cache=worker_cache_root(base,1024u64)?
+        assert cache==std.path.join(base,"blood-full-v1")
+        assert std.sys.Fs.lstat(cache)?.kind==.Dir
+        assert (std.sys.Fs.lstat(cache)?.mode&63u16)==0u16
+        assert worker_cache_root(base,1024u64)?==cache
+    }
+}
+test "worker preserves original retry prefix for transient network errors" {
+    assert worker_network_message(.Transport,"HTTPS transport failed (curl exit 7)")=="couldn't reach Modrinth"
+    assert worker_network_message(.Transport,"The system transport process timed out")=="couldn't reach Modrinth"
+    assert worker_network_message(.RateLimited,"Modrinth answered 429")=="Modrinth answered 429"
+    assert worker_network_message(.BadResponse,"Modrinth answered 503")=="Modrinth answered 503"
+    assert worker_network_message(.Integrity,"bad digest")=="bad digest"
+    assert worker_network_message(.Transport,"Could not create response storage").starts_with("this computer can't save")
+}
+
+test "worker inline metadata is bounded and defers malformed or effectful jobs" {
+    provide {std.sys.Host}{
+        let text=r#"{"slug":"demo","project":{"project_type":"mod","slug":"demo","title":"Demo","license":{"id":"MIT"},"loaders":["fabric"],"game_versions":["26.3"]},"versions":null,"all":false,"report":"not-used"}"#
+        assert worker_inline_bounded(text)
+        assert worker_inline_reply("missing-root",text)==.Some("{\"needs\":\"newest\"}")
+        assert worker_inline_reply("missing-root","not JSON") is .None
+        assert !worker_inline_bounded(r#"{"x":[}]}"#)
+        let deep="[".repeat(13);deep.push("]".repeat(13))
+        assert !worker_inline_bounded(deep)
+        assert !worker_inline_bounded(" ".repeat(4097))
+        // Valid download-ready metadata is never handled inline. No network
+        // provider is in this function's service row, and the original hard
+        // supervised-child route remains the only one to access a JAR.
+        let ready=r#"{"slug":"demo","project":{"project_type":"mod","slug":"demo","title":"Demo","license":{"id":"MIT"},"loaders":["fabric"],"game_versions":["26.3"]},"all":true,"versions":[{"id":"a1B2","loaders":["fabric"],"game_versions":["26.3"],"files":[{"primary":true,"filename":"mod.jar","size":1,"url":"https://cdn.modrinth.com/mod.jar","hashes":{"sha512":"012345"}}]}],"report":"not-used"}"#
+        assert worker_inline_bounded(ready)
+        assert worker_inline_reply("missing-root",ready) is .None
+    }
+}
+test "worker inline shares metadata replies and atomic report authority" {
+    provide {std.sys.Host,hopper.network.SystemCurl,hopper.network.SystemDigest}{
+        let root=std.test.TempDir.with_prefix("hop-inline")?;defer std.test.TempDir.close_quiet(move root)
+        let dest=root.join("closed.json")?
+        let variants:Vec<str>=[
+            r#"{"project_type":"mod","slug":"demo","title":"Demo","license":{"id":"MIT"},"loaders":["fabric"],"game_versions":["26.2","26.3"]}"#,
+            r#"{"project_type":"mod","slug":"demo","title":"Demo","license":{"id":"ARR"}}"#,
+        ]
+        for raw in variants{
+            let p=std.json.decode<std.json.Value>(raw)?
+            let job=WorkerJob{slug:"demo",project:p,report:dest.clone()}
+            let expected=worker_answer("never-cache",root.path(),"never-lib",job)?
+            let emitted:Option<Vec<u8>>=if std.sys.Fs.exists(dest)?{.Some(std.sys.Fs.read(dest)?)}else{.None}
+            if emitted is .Some{std.sys.Fs.remove(dest)?}
+            let encoded=std.json.encode(job)
+            assert worker_inline_reply(root.path(),encoded)==.Some(expected.clone())
+            if emitted is .Some(bytes){assert std.sys.Fs.read(dest)?==bytes}
+        }
+        let p=std.json.decode<std.json.Value>(r#"{"project_type":"mod","slug":"demo","title":"Demo","license":{"id":"ARR"}}"#)?
+        let unrelated=std.test.TempDir.with_prefix("hop-unrelated")?;defer std.test.TempDir.close_quiet(move unrelated)
+        let escape=unrelated.join("escape.json")?
+        let outside=WorkerJob{slug:"demo",project:p,report:escape.clone()}
+        let blocked=worker_inline_reply(root.path(),std.json.encode(outside))
+        assert blocked is .Some(answer)&&answer.contains("error")
+        assert !std.sys.Fs.exists(escape)?
+    }
+}

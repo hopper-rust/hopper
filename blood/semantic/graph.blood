@@ -1,0 +1,499 @@
+namespace semantic
+
+@derive(std.Json)
+pub struct ImportDecl {pub name:str,pub full:str,pub static_:bool=false,pub wildcard:bool=false}
+@derive(std.Json)
+pub struct FileInfo {pub path:str,pub package_name:str,pub imports:Vec<ImportDecl>,pub parse_ok:bool}
+@derive(std.Json)
+pub struct ClassInfo {
+    pub id:u64,pub at:Ref,pub body:Ref,pub parent:Option<u64>=.None,
+    pub name:str,pub qualified:str,pub kind:str,pub modifiers:Vec<str>,pub annotations:Vec<str>,
+    pub superclass:str="",pub interfaces:Vec<str>=[],pub methods:Vec<u64>=[],pub fields:Vec<u64>=[],
+    pub constants:Vec<str>=[],pub interface_:bool=false,pub open:bool=false,pub mixin:bool=false,pub main:bool=false
+}
+@derive(std.Json)
+pub struct TypeInfo {pub written:str,pub canonical:str="",pub class_id:Option<u64>=.None,pub primitive:bool=false,pub dimensions:u64=0,pub reason:str=""}
+@derive(std.Json)
+pub struct FieldInfo {
+    pub id:u64,pub owner:u64,pub at:Ref,pub declaration:Ref,pub name:str,pub type_text:str,
+    pub ty:TypeInfo=TypeInfo{written:""},pub modifiers:Vec<str>,pub annotations:Vec<str>,
+    pub initializer:Option<Ref>=.None,pub record_component:bool=false,pub enum_constant:bool=false
+}
+@derive(std.Json)
+pub struct ParamInfo {pub at:Ref,pub name:str,pub type_text:str,pub ty:TypeInfo=TypeInfo{written:""},pub vararg:bool=false}
+@derive(std.Json)
+pub struct MethodInfo {
+    pub id:u64,pub owner:u64,pub at:Ref,pub name:str,pub kind:str,pub body:Option<Ref>=.None,
+    pub return_text:str="",pub return_type:TypeInfo=TypeInfo{written:""},pub params:Vec<ParamInfo>=[],
+    pub modifiers:Vec<str>,pub annotations:Vec<str>,pub signature_ok:bool=true
+}
+@derive(std.Json)
+pub struct Binding {
+    pub id:u64,pub owner_method:u64,pub at:Ref,pub scope:Ref,pub name:str,pub type_text:str="",
+    pub ty:TypeInfo=TypeInfo{written:""},pub kind:str,pub visible_start:u64,pub visible_end:u64
+}
+@derive(std.Json)
+pub struct Diagnostic {pub file:u64,pub node:Option<u64>=.None,pub message:str}
+pub struct SemanticGraph {
+    pub files:Vec<java_ast.AstFile>,pub file_infos:Vec<FileInfo>,pub classes:Vec<ClassInfo>,pub fields:Vec<FieldInfo>,pub methods:Vec<MethodInfo>,pub bindings:Vec<Binding>,
+    pub diagnostics:Vec<Diagnostic>,pub complete_sources:bool,
+    names:std.BTreeMap<str,Vec<u64>>,class_nodes:Vec<std.BTreeMap<u64,u64>>,class_bodies:Vec<std.BTreeMap<u64,u64>>,
+    method_nodes:Vec<std.BTreeMap<u64,u64>>,method_bindings:Vec<Vec<u64>>
+}
+priv fn contains(xs:[str],s:str)->bool{for x in xs{if x==s{return true}};false}
+priv fn simple(s:str)->str{
+    let name=""
+    for x in s.split("<"){name=x.clone();break}
+    let last=""
+    for x in name.trim().split("."){last=x.clone()}
+    last.trim().clone()
+}
+priv fn no_space(s:str)->str{
+    let out=""
+    for b in 0..s.len(){
+        let c=s.byte(b)
+        if c==32u8||c==9u8||c==10u8||c==13u8{continue}
+        // Java names may be UTF-8. For ASCII names use byte copies; Unicode remains source text.
+        if c>=128u8{return s.trim().clone()}
+        out.push_ascii(std.text.Ascii(c))
+    }
+    out
+}
+priv fn qualify(pkg:str,name:str)->str{if pkg==""{name.clone()}else{"$pkg.$name"}}
+priv fn file_info(files:Vec<java_ast.AstFile>,i:u64)->FileInfo{
+    let f=files[i]
+    let package_name=""
+    let imports:Vec<ImportDecl>=[]
+    for n in ast_named(files,Ref{file:i,node:f.root}){
+        let kind=ast_kind(files,n)
+        if kind=="package_declaration"{
+            let parts=ast_named(files,n)
+            if parts.len()>0{package_name=ast_text(files,parts[parts.len()-1]).trim().clone()}
+        }
+        if kind=="import_declaration"{
+            let text=ast_text(files,n).trim().clone()
+            if !text.starts_with("import"){continue}
+            let written=text[6..].trim().clone()
+            let static_=written.starts_with("static ")
+            let full=if static_{written[7..].trim().clone()}else{written.clone()}
+            if full.ends_with(";"){full=full[..full.len()-1].trim().clone()}
+            let compact=no_space(full)
+            imports.push(ImportDecl{name:simple(compact),full:compact.clone(),static_,wildcard:compact.ends_with(".*")})
+        }
+    }
+    FileInfo{path:f.path.clone(),package_name,imports,parse_ok:!f.nodes[f.root].has_error&&!f.nodes[f.root].error}
+}
+priv fn declaration_kind(s:str)->bool{contains(["class_declaration","record_declaration","enum_declaration","interface_declaration","annotation_type_declaration"],s)}
+priv fn modifier_flags(files:Vec<java_ast.AstFile>,r:Ref)->Vec<str>{ast_modifiers(files,r)}
+priv fn parents_of(files:Vec<java_ast.AstFile>,r:Ref)->(str,Vec<str>){
+    let superclass=""
+    if ast_field(files,r,"superclass") is .Some(n){
+        let children=ast_named(files,n)
+        if children.len()>0{superclass=ast_text(files,children[children.len()-1])}
+    }
+    let interfaces:Vec<str>=[]
+    let parts:Option<Ref>=match ast_field(files,r,"interfaces"){.Some(n)=>.Some(n),.None=>ast_field(files,r,"extends_interfaces")}
+    if parts is .Some(n){
+        for c in ast_named(files,n){
+            if ast_kind(files,c)=="type_list"{for ty in ast_named(files,c){interfaces.push(ast_text(files,ty))}}
+            else{interfaces.push(ast_text(files,c))}
+        }
+    }
+    (superclass,interfaces)
+}
+priv fn add_field(mut g:SemanticGraph,owner:u64,decl:Ref,own:Ref,type_text:str,mods:Vec<str>,annotations:Vec<str>,record:bool,enum_:bool){
+    let name_node=match ast_field(g.files,own,"name"){.Some(n)=>n,.None=>return}
+    let name=ast_text(g.files,name_node)
+    let init=ast_field(g.files,own,"value")
+    let id=g.fields.len()
+    g.fields.push(FieldInfo{id,owner,at:own,declaration:decl,name,type_text:type_text.clone(),modifiers:mods.clone(),annotations:annotations.clone(),initializer:init,record_component:record,enum_constant:enum_})
+    g.classes[owner].fields.push(id)
+}
+priv fn parameter(files:Vec<java_ast.AstFile>,node:Ref)->Option<ParamInfo>{
+    let kind=ast_kind(files,node)
+    if kind!="formal_parameter"&&kind!="spread_parameter"{return .None}
+    let name_node=ast_field(files,node,"name")
+    let type_node=ast_field(files,node,"type")
+    if name_node is .None||type_node is .None{return .None}
+    .Some(ParamInfo{at:node,name:ast_text(files,name_node?),type_text:ast_text(files,type_node?),vararg:kind=="spread_parameter"})
+}
+priv fn add_method(mut g:SemanticGraph,owner:u64,node:Ref){
+    let kind=ast_kind(g.files,node)
+    let name_node=match ast_field(g.files,node,"name"){.Some(n)=>n,.None=>return}
+    let params:Vec<ParamInfo>=[]
+    let signature_ok=true
+    if ast_field(g.files,node,"parameters") is .Some(p){
+        for child in ast_named(g.files,p){
+            let ck=ast_kind(g.files,child)
+            if ck=="receiver_parameter"{continue}
+            if parameter(g.files,child) is .Some(v){if v.vararg{signature_ok=false};params.push(v)}
+            else{signature_ok=false}
+        }
+    }else if kind!="compact_constructor_declaration"{signature_ok=false}
+    let ty=if ast_field(g.files,node,"type") is .Some(t){ast_text(g.files,t)}else{""}
+    let id=g.methods.len()
+    g.methods.push(MethodInfo{id,owner,at:node,name:ast_text(g.files,name_node),kind,body:ast_field(g.files,node,"body"),return_text:ty,
+        params,modifiers:ast_modifiers(g.files,node),annotations:ast_annotations(g.files,node),signature_ok})
+    g.classes[owner].methods.push(id)
+    g.method_nodes[node.file].insert(node.node,id)
+    g.method_bindings.push([])
+}
+priv fn add_members(mut g:SemanticGraph,owner:u64,body:Ref){
+    for member in ast_named(g.files,body){
+        let kind=ast_kind(g.files,member)
+        if contains(["method_declaration","constructor_declaration","compact_constructor_declaration","annotation_type_element_declaration"],kind){add_method(mut g,owner,member)}
+        else if kind=="field_declaration"||kind=="constant_declaration"{
+            if ast_field(g.files,member,"type") is .Some(t){
+                let type_text=ast_text(g.files,t)
+                let mods=ast_modifiers(g.files,member)
+                if kind=="constant_declaration"{mods.push("public");mods.push("static");mods.push("final")}
+                let annotations=ast_annotations(g.files,member)
+                for own in ast_named(g.files,member){
+                    if ast_kind(g.files,own)=="variable_declarator"{add_field(mut g,owner,member,own,type_text,mods,annotations,false,false)}
+                }
+            }
+        }else if kind=="enum_constant"{
+            if ast_field(g.files,member,"name") is .Some(n){
+                let name=ast_text(g.files,n)
+                g.classes[owner].constants.push(name)
+                for child in ast_named(g.files,member){if ast_kind(g.files,child)=="class_body"{g.classes[owner].open=true}}
+                let ty=g.classes[owner].qualified.clone()
+                add_field(mut g,owner,member,member,ty,["public","static","final"],[],false,true)
+            }
+        }else if kind=="enum_body_declarations"{add_members(mut g,owner,member)}
+    }
+}
+priv fn add_class(mut g:SemanticGraph,node:Ref,parent:Option<u64>)->Option<u64>{
+    let kind=ast_kind(g.files,node)
+    if !declaration_kind(kind){return .None}
+    let name=ast_text(g.files,ast_field(g.files,node,"name")?)
+    let body=ast_field(g.files,node,"body")?
+    let within=if parent is .Some(id){g.classes[id].qualified.clone()}else{g.file_infos[node.file].package_name.clone()}
+    let qualified=qualify(within,name)
+    let (superclass,interfaces)=parents_of(g.files,node)
+    let modifiers=modifier_flags(g.files,node)
+    let annotations=ast_annotations(g.files,node)
+    let interface_=kind=="interface_declaration"||kind=="annotation_type_declaration"
+    let mixin=false;let main=false
+    for a in annotations{
+        if simple(a)=="Mixin"{mixin=true}
+        if simple(a)=="Mod"{main=true}
+    }
+    for a in interfaces{if a.contains("ModInitializer"){main=true}}
+    let id=g.classes.len()
+    g.classes.push(ClassInfo{id,at:node,body,parent,name:name.clone(),qualified:qualified.clone(),kind,modifiers:modifiers.clone(),annotations,
+        superclass,interfaces,interface_,open:interface_||contains(modifiers,"abstract")&&!mixin,mixin,main})
+    let found=g.names.get_cloned(qualified)??[]
+    found.push(id);g.names.insert(qualified,found)
+    g.class_nodes[node.file].insert(node.node,id)
+    g.class_bodies[node.file].insert(body.node,id)
+    if g.classes[id].kind=="record_declaration"{
+        if ast_field(g.files,node,"parameters") is .Some(p){
+            for component in ast_named(g.files,p){
+                if parameter(g.files,component) is .Some(arg){
+                    add_field(mut g,id,node,component,arg.type_text,["private","final"],ast_annotations(g.files,component),true,false)
+                }
+            }
+        }
+    }
+    add_members(mut g,id,body)
+    .Some(id)
+}
+pub fn resolve_class(g:SemanticGraph,file:u64,owner:Option<u64>,written:str)->Option<u64>{
+    let ty=no_space(written.split("<")[0])
+    if ty==""{return .None}
+    let current=owner
+    let depth:u64=0
+    while current is .Some(id){
+        if depth>=128{return .None}
+        depth+=1
+        let full=qualify(g.classes[id].qualified,ty)
+        if g.names.get_cloned(full) is .Some(matches){if matches.len()==1{return .Some(matches[0])};return .None}
+        current=g.classes[id].parent
+    }
+    let first=ty.split(".")[0].clone()
+    let resolved:Vec<str>=[]
+    if file>=g.file_infos.len(){return .None}
+    for imp in g.file_infos[file].imports{
+        if !imp.static_&&!imp.wildcard&&imp.name==first{
+            resolved.push(if ty==first{imp.full.clone()}else{"${imp.full}.${ty[first.len()+1..]}"})
+        }
+    }
+    if resolved.len()>1{return .None}
+    if resolved.len()==1{
+        if g.names.get_cloned(resolved[0]) is .Some(matches){if matches.len()==1{return .Some(matches[0])}}
+        // An explicit external import must not be replaced by a same-package lookalike.
+        return .None
+    }
+    for candidate in [ty.clone(),qualify(g.file_infos[file].package_name,ty)]{
+        if g.names.get_cloned(candidate) is .Some(matches){if matches.len()==1{return .Some(matches[0])};return .None}
+    }
+    // Wildcard imports cannot prove external or ambiguous class identity without a complete classpath.
+    .None
+}
+pub fn resolve_type(g:SemanticGraph,file:u64,owner:Option<u64>,written:str)->TypeInfo{
+    let raw=no_space(written)
+    let base=raw.clone();let dimensions:u64=0
+    while base.ends_with("[]"){base=base[..base.len()-2].clone();dimensions+=1}
+    let erasure=base.split("<")[0].clone()
+    let primitive=contains(["byte","short","int","long","float","double","char","boolean","void"],erasure)
+    if primitive{return TypeInfo{written:written.clone(),canonical:erasure,primitive:true,dimensions}}
+    if resolve_class(g,file,owner,erasure) is .Some(id){
+        return TypeInfo{written:written.clone(),canonical:g.classes[id].qualified.clone(),class_id:.Some(id),dimensions}
+    }
+    let result:Vec<str>=[]
+    if file<g.file_infos.len(){
+        let first=erasure.split(".")[0].clone()
+        for imp in g.file_infos[file].imports{if !imp.static_&&!imp.wildcard&&imp.name==first{
+            result.push(if erasure==first{imp.full.clone()}else{"${imp.full}.${erasure[first.len()+1..]}"})
+        }}
+    }
+    if result.len()==1{return TypeInfo{written:written.clone(),canonical:result[0].clone(),dimensions,reason:"external explicitly imported type"}}
+    if result.len()>1{return TypeInfo{written:written.clone(),dimensions,reason:"ambiguous imports"}}
+    if contains(["String","Object","Integer","Long","Boolean","Float","Double","Byte","Short","Character","Void","Math"],erasure){
+        return TypeInfo{written:written.clone(),canonical:"java.lang.$erasure",dimensions,reason:"java.lang type"}
+    }
+    if erasure.contains("."){return TypeInfo{written:written.clone(),canonical:erasure,dimensions,reason:"unverified qualified external type"}}
+    TypeInfo{written:written.clone(),dimensions,reason:"unresolved or wildcard type"}
+}
+
+@derive(std.Json,Copy)
+pub struct Context {pub class_id:Option<u64>=.None,pub method_id:Option<u64>=.None,pub opaque_owner:bool=false}
+pub fn context(g:SemanticGraph,r:Ref)->Context{
+    let result=Context{}
+    let at:Option<Ref>=.Some(r)
+    let depth:u64=0
+    while at is .Some(n){
+        if depth>=256{result.opaque_owner=true;return result}
+        depth+=1
+        if result.method_id is .None{
+            if g.method_nodes[n.file].get_cloned(n.node) is .Some(id){result.method_id=.Some(id)}
+        }
+        if result.class_id is .None&&!result.opaque_owner{
+            if g.class_nodes[n.file].get_cloned(n.node) is .Some(id){result.class_id=.Some(id)}
+            else if contains(["class_body","enum_body","interface_body","annotation_type_body"],ast_kind(g.files,n))&&g.class_bodies[n.file].get_cloned(n.node) is .None{
+                result.opaque_owner=true
+            }
+        }
+        if result.class_id is .Some(_)&&result.method_id is .Some(_){return result}
+        at=ast_parent(g.files,n)
+    }
+    result
+}
+priv fn scope_of(g:SemanticGraph,r:Ref,fallback:Ref)->Ref{
+    let at=ast_parent(g.files,r)
+    let depth:u64=0
+    while at is .Some(n){
+        if depth>=256{return fallback}
+        depth+=1
+        if contains(["block","constructor_body","for_statement","enhanced_for_statement","switch_block","try_with_resources_statement","lambda_expression","catch_clause"],ast_kind(g.files,n)){return n}
+        if n==fallback{return n}
+        at=ast_parent(g.files,n)
+    }
+    fallback
+}
+priv fn binding_type(g:SemanticGraph,owner:u64,raw:str,init:Option<Ref>)->TypeInfo{
+    let method=g.methods[owner]
+    if raw!="var"{return resolve_type(g,method.at.file,.Some(method.owner),raw)}
+    if init is .Some(n){
+        let kind=ast_kind(g.files,n)
+        if kind=="object_creation_expression"{
+            if ast_field(g.files,n,"type") is .Some(t){return resolve_type(g,n.file,.Some(method.owner),ast_text(g.files,t))}
+        }
+        if kind=="array_creation_expression"{
+            if ast_field(g.files,n,"type") is .Some(t){
+                let ty=resolve_type(g,n.file,.Some(method.owner),ast_text(g.files,t))
+                for child in ast_named(g.files,n){
+                    let ck=ast_kind(g.files,child)
+                    if ck=="dimensions_expr"{ty.dimensions+=1}
+                    else if ck=="dimensions"{for b in 0..ast_text(g.files,child).len(){if ast_text(g.files,child).byte(b)==91u8{ty.dimensions+=1}}}
+                }
+                if ty.dimensions>0{return ty}
+            }
+        }
+        let primitive=match kind{
+            "decimal_integer_literal"|"hex_integer_literal"|"octal_integer_literal"|"binary_integer_literal"=>if ast_text(g.files,n).ends_with("L")||ast_text(g.files,n).ends_with("l"){"long"}else{"int"},
+            "decimal_floating_point_literal"|"hex_floating_point_literal"=>if ast_text(g.files,n).ends_with("f")||ast_text(g.files,n).ends_with("F"){"float"}else{"double"},
+            "true"|"false"=>"boolean","character_literal"=>"char","string_literal"=>"String",_=>""
+        }
+        if primitive!=""{return resolve_type(g,n.file,.Some(method.owner),primitive)}
+    }
+    TypeInfo{written:"var",reason:"initializer type not proved"}
+}
+priv fn add_binding(mut g:SemanticGraph,owner:u64,at:Ref,scope:Ref,name:str,type_text:str,kind:str,start:u64,init:Option<Ref>){
+    if name==""||g.bindings.len()>=100000{return}
+    let ty=if type_text==""{TypeInfo{written:"",reason:"inferred or unsupported variable type"}}else{binding_type(g,owner,type_text,init)}
+    let id=g.bindings.len()
+    g.bindings.push(Binding{id,owner_method:owner,at,scope,name:name.clone(),type_text:type_text.clone(),ty,kind:kind.clone(),visible_start:start,visible_end:ast_end(g.files,scope)})
+    g.method_bindings[owner].push(id)
+}
+priv fn collect_bindings(mut g:SemanticGraph,mid:u64){
+    let method=g.methods[mid].clone()
+    let body=match method.body{.Some(n)=>n,.None=>return}
+    for p in method.params{
+        add_binding(mut g,mid,p.at,body,p.name,p.type_text,"parameter",ast_start(g.files,body),.None)
+    }
+    let stack:Vec<Ref>=[body]
+    while stack.try_pop() is .Some(n){
+        let kind=ast_kind(g.files,n)
+        if n!=body&&declaration_kind(kind){continue}
+        if n!=body&&contains(["class_body","enum_body","interface_body","annotation_type_body"],kind){
+            // An anonymous/local class is not silently treated as its enclosing receiver.
+            continue
+        }
+        if kind=="local_variable_declaration"||kind=="resource"{
+            let ty=if ast_field(g.files,n,"type") is .Some(t){ast_text(g.files,t)}else{""}
+            let scope=scope_of(g,n,body)
+            for child in ast_named(g.files,n){
+                if ast_kind(g.files,child)!="variable_declarator"{continue}
+                if ast_field(g.files,child,"name") is .Some(name){
+                    let written=ast_text(g.files,name)
+                    let start=ast_start(g.files,name)
+                    let init=ast_field(g.files,child,"value")
+                    add_binding(mut g,mid,child,scope,written,ty,if kind=="resource"{"resource"}else{"local"},start,init)
+                }
+            }
+            if kind=="resource"{
+                if ast_field(g.files,n,"name") is .Some(name){
+                    let written=ast_text(g.files,name)
+                    let start=ast_start(g.files,name)
+                    let init=ast_field(g.files,n,"value")
+                    add_binding(mut g,mid,n,scope,written,ty,"resource",start,init)
+                }
+            }
+        }else if kind=="enhanced_for_statement"{
+            if ast_field(g.files,n,"name") is .Some(name)&&ast_field(g.files,n,"type") is .Some(t)&&ast_field(g.files,n,"body") is .Some(scope){
+                let written=ast_text(g.files,name);let ty=ast_text(g.files,t);let start=ast_start(g.files,scope)
+                add_binding(mut g,mid,n,scope,written,ty,"enhanced_for",start,.None)
+            }
+        }else if kind=="catch_formal_parameter"{
+            if ast_field(g.files,n,"name") is .Some(name){
+                let parent=ast_parent(g.files,n)
+                let scope=if parent is .Some(p){ast_field(g.files,p,"body")??p}else{body}
+                let type_text=if ast_field(g.files,n,"type") is .Some(t){ast_text(g.files,t)}else{
+                    let found=""
+                    for child in ast_named(g.files,n){if ast_kind(g.files,child)=="catch_type"{found=ast_text(g.files,child)}}
+                    found
+                }
+                let written=ast_text(g.files,name);let start=ast_start(g.files,scope)
+                add_binding(mut g,mid,n,scope,written,type_text,"catch_parameter",start,.None)
+            }
+        }else if kind=="lambda_expression"{
+            if ast_field(g.files,n,"parameters") is .Some(p)&&ast_field(g.files,n,"body") is .Some(scope){
+                let parameters:Vec<Ref>=if ast_kind(g.files,p)=="identifier"{[p]}else{ast_named(g.files,p)}
+                let start=ast_start(g.files,scope)
+                for x in parameters{
+                    if ast_kind(g.files,x)=="identifier"{
+                        let written=ast_text(g.files,x)
+                        add_binding(mut g,mid,x,scope,written,"","lambda_inferred",start,.None)
+                    }else if parameter(g.files,x) is .Some(typed){
+                        add_binding(mut g,mid,x,scope,typed.name,typed.type_text,"lambda_parameter",start,.None)
+                    }
+                }
+            }
+        }else if kind=="type_pattern"||kind=="record_pattern"{
+            // Pattern flow scopes are not proved yet; a conservative local shadow is preferable to a false field proof.
+            if ast_field(g.files,n,"name") is .Some(name){
+                let written=ast_text(g.files,name);let start=ast_start(g.files,name)
+                add_binding(mut g,mid,n,body,written,"","unproved_pattern_scope",start,.None)
+            }
+        }
+        let children=ast_named(g.files,n)
+        for i in 0..children.len(){stack.push(children[children.len()-1-i])}
+    }
+}
+pub fn build(move batch:java_ast.AstProject)->Option<SemanticGraph>{
+    if validate(batch.files) is .Some(_){return .None}
+    let g=SemanticGraph{files:batch.files,file_infos:[],classes:[],fields:[],methods:[],bindings:[],diagnostics:[],complete_sources:true,
+        names:std.BTreeMap.new<str,Vec<u64>>(),class_nodes:[],class_bodies:[],method_nodes:[],method_bindings:[]}
+    for i in 0..g.files.len(){
+        let info=file_info(g.files,i)
+        if !info.parse_ok{g.complete_sources=false;g.diagnostics.push(Diagnostic{file:i,message:"source has parser errors; excluded from semantic declaration graph"})}
+        g.file_infos.push(info)
+        g.class_nodes.push(std.BTreeMap.new<u64,u64>());g.class_bodies.push(std.BTreeMap.new<u64,u64>());g.method_nodes.push(std.BTreeMap.new<u64,u64>())
+    }
+    for i in 0..g.files.len(){
+        if !g.file_infos[i].parse_ok{continue}
+        let stack:Vec<(Ref,Option<u64>)>=[]
+        let children=ast_named(g.files,Ref{file:i,node:g.files[i].root})
+        for k in 0..children.len(){stack.push((children[children.len()-1-k],.None))}
+        while stack.try_pop() is .Some((n,parent)){
+            if g.classes.len()>=4096||g.fields.len()>50000||g.methods.len()>50000{return .None}
+            if add_class(mut g,n,parent) is .Some(id){
+                let nested=ast_named(g.files,g.classes[id].body)
+                for k in 0..nested.len(){stack.push((nested[nested.len()-1-k],.Some(id)))}
+            }else if ast_kind(g.files,n)=="enum_body_declarations"{
+                let nested=ast_named(g.files,n)
+                for k in 0..nested.len(){stack.push((nested[nested.len()-1-k],parent))}
+            }
+        }
+    }
+    // Establish known supplied-source subclass edges before method dispatch decisions.
+    for id in 0..g.classes.len(){
+        let c=g.classes[id].clone()
+        if c.superclass!=""{
+            if resolve_class(g,c.at.file,c.parent,c.superclass) is .Some(base){g.classes[base].open=true}
+            else{
+                let name=simple(c.superclass)
+                for other in 0..g.classes.len(){if g.classes[other].name==name{g.classes[other].open=true}}
+            }
+        }
+        for name in c.interfaces{
+            if resolve_class(g,c.at.file,c.parent,name) is .Some(base){g.classes[base].open=true}
+        }
+    }
+    for file in 0..g.files.len(){
+        if !g.file_infos[file].parse_ok{continue}
+        for node in 0..g.files[file].nodes.len(){
+            let r=Ref{file,node}
+            if ast_kind(g.files,r)!="object_creation_expression"{continue}
+            let anonymous=false
+            for child in ast_named(g.files,r){if ast_kind(g.files,child)=="class_body"{anonymous=true}}
+            if anonymous{
+                if ast_field(g.files,r,"type") is .Some(t){
+                    let written=ast_text(g.files,t)
+                    if resolve_class(g,file,context(g,r).class_id,written) is .Some(base){g.classes[base].open=true}
+                    else{
+                        let name=simple(written)
+                        for candidate in 0..g.classes.len(){if g.classes[candidate].name==name{g.classes[candidate].open=true}}
+                    }
+                }
+            }
+        }
+    }
+    for id in 0..g.fields.len(){
+        let f=g.fields[id].clone()
+        let ty=resolve_type(g,f.at.file,.Some(f.owner),f.type_text)
+        g.fields[id].ty=ty
+    }
+    for id in 0..g.methods.len(){
+        let m=g.methods[id].clone()
+        let ret=resolve_type(g,m.at.file,.Some(m.owner),m.return_text)
+        g.methods[id].return_type=ret
+        for k in 0..m.params.len(){
+            let ty=resolve_type(g,m.at.file,.Some(m.owner),m.params[k].type_text)
+            g.methods[id].params[k].ty=ty
+        }
+    }
+    if g.fields.len()>50000||g.methods.len()>50000{return .None}
+    for id in 0..g.methods.len(){collect_bindings(mut g,id);if g.bindings.len()>=100000{return .None}}
+    .Some(g)
+}
+pub fn visible_binding(g:SemanticGraph,r:Ref,name:str)->Option<u64>{
+    let ctx=context(g,r)
+    let mid=ctx.method_id?
+    let offset=ast_start(g.files,r)
+    let best:Option<u64>=.None
+    for id in g.method_bindings[mid]{
+        let b=g.bindings[id]
+        if b.name!=name||offset<b.visible_start||offset>=b.visible_end{continue}
+        if best is .Some(old){
+            let previous=g.bindings[old]
+            let width=b.visible_end-ast_start(g.files,b.scope)
+            let old_width=previous.visible_end-ast_start(g.files,previous.scope)
+            if width<old_width||(width==old_width&&b.visible_start>previous.visible_start){best=.Some(id)}
+            else if width==old_width&&b.visible_start==previous.visible_start{return .None}
+        }else{best=.Some(id)}
+    }
+    best
+}

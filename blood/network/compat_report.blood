@@ -1,0 +1,84 @@
+namespace hopper.network
+
+// Compatible enclosure for the original public Checked/Report shape. Verification provenance
+// stays in a separate envelope; do not confuse report verdict with a tested generated port.
+@derive(std.Json)
+pub struct CompatLicense {
+    id:str,verdict:str,reason:str,
+    @std.Json(omit_empty:true) private:Option<bool>,
+}
+@derive(std.Json)
+pub struct CompatScan {
+    loader:str,mod_id:str,name:str,version:str,environment:str,classes:u64,mixins:u64,
+    @std.Json(omit_empty:true) only_files:Option<bool>,
+    @std.Json(omit_empty:true) other_files:Vec<str>,
+    bundled:Vec<str>,
+    @std.Json(omit_empty:true) bundled_read:Vec<str>,
+    @std.Json(omit_empty:true) bundled_maybe:Vec<str>,
+    obfuscated:bool,
+    mapped:Vec<hopper.checker.RowJson>,unknown:Vec<hopper.checker.Unknown>,unknown_mixins:Vec<str>,compat_mixins:Vec<str>,
+    r#requires:Vec<hopper.checker.RequiredMod>,
+    @std.Json(omit_empty:true) other_code:Vec<hopper.checker.OtherCode>,
+    @std.Json(omit_empty:true) optional_code:Vec<hopper.checker.OtherCode>,
+}
+@derive(std.Json)
+pub struct CompatReport {
+    license:CompatLicense,scan:Option<CompatScan>,verdict:str,summary:str,
+    @std.Json(omit_empty:true) private:Option<bool>,
+    @std.Json(omit_empty:true) sunrise:Option<hopper.checker.SunriseJson>,
+}
+@derive(std.Json)
+pub struct CompatChecked {
+    slug:str,title:str,icon_url:Option<str>,version:Option<str>,file:Option<str>,
+    @std.Json(omit_empty:true) games:Vec<str>,
+    report:CompatReport,
+}
+@derive(std.Json)
+pub struct RemoteEvidence {
+    basis:str,
+    sha512_verified:bool,
+    port_verified:bool,
+    download_mode:str,
+    successful_range_bytes:u64,
+    successful_range_requests:u64,
+    limitations:Vec<str>,
+    note:str,
+}
+@derive(std.Json)
+pub struct CompatEnvelope {checked:CompatChecked,evidence:RemoteEvidence}
+fn true_only(b:bool)->Option<bool> {if b {Option.Some(true)} else {.None}}
+pub fn compatibility(c:CheckJson,mode:str,range_bytes:u64,range_requests:u64)->CompatEnvelope {
+    let scan:Option<CompatScan>=.None
+    let sunrise:Option<hopper.checker.SunriseJson>=.None
+    let limitations:Vec<str>=[]
+    if c.scan is .Some(s) && c.classification is .Some(m) {
+        scan=.Some(CompatScan {
+            loader:s.loader.clone(),mod_id:s.mod_id.clone(),name:s.name.clone(),version:s.version.clone(),environment:s.environment.clone(),
+            classes:s.classes,mixins:s.mixins,only_files:true_only(s.only_files),other_files:s.other_files.clone(),
+            bundled:s.bundled.clone(),bundled_read:s.bundled_read.clone(),bundled_maybe:s.bundled_maybe.clone(),obfuscated:s.obfuscated,
+            mapped:m.mapped.clone(),unknown:m.unknown.clone(),unknown_mixins:m.unknown_mixins.clone(),compat_mixins:m.compat_mixins.clone(),
+            r#requires:s.r#requires.clone(),other_code:s.other_code.clone(),optional_code:s.optional_code.clone(),
+        })
+        sunrise=.Some(m.sunrise.clone())
+        limitations=s.limitations.clone()
+    }
+    let file:Option<str>=.None
+    let version:Option<str>=.None
+    let games:Vec<str>=[]
+    if c.version is .Some(v){file=.Some(v.file_name.clone());version=.Some(v.number.clone());games=v.games.clone()}
+    let checked=CompatChecked {slug:c.project.slug.clone(),title:c.project.title.clone(),icon_url:c.project.icon_url.clone(),version,file,games,
+        report:CompatReport {license:CompatLicense{id:c.license.id.clone(),verdict:c.license.verdict.clone(),reason:c.license.reason.clone(),private:true_only(c.license.private)},
+            scan,verdict:c.verdict.clone(),summary:c.summary.clone(),private:true_only(c.private_port),sunrise}}
+    let evidence=RemoteEvidence {basis:if c.sha512_verified {"native_full_file_static_check"}else{"license_gate"},
+        sha512_verified:c.sha512_verified,port_verified:false,download_mode:mode.clone(),
+        successful_range_bytes:range_bytes,successful_range_requests:range_requests,limitations,note:c.note.clone()}
+    CompatEnvelope {checked,evidence}
+}
+pub fn checked_ranged(library:hopper.checker.Library,p:RemotePlan)->CompatEnvelope
+    needs {Transport,ByteDigest} fails {NetworkError} {
+    fetch_range_plan(library,p,false)?.report
+}
+pub fn checked_compat(library:hopper.checker.Library,p:RemotePlan)->CompatEnvelope
+    needs {Transport} fails {NetworkError} {
+    fetch_whole_plan(library,p,false)?.report
+}

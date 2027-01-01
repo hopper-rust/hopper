@@ -1,0 +1,76 @@
+namespace hopper.network
+
+test "cached authenticated blocks retain exact old copies and refuse changed uncached inode blocks" {
+    provide {std.sys.Host}{
+        let d=std.test.TempDir.with_prefix("hopper-auth-cache-race")?
+        defer std.test.TempDir.close_quiet(move d)
+        let p=d.join("original.jar")?;let data=auth_fixture();let digest=std.enc.hex_str(std.crypto.sha512(data))
+        std.sys.Fs.write(p,data)?
+        let opened=AuthenticatedBlocks.open(p,data.len(),MAX_FILE,digest)
+        let .Some(file)=move opened else{assert false;return}
+        defer AuthenticatedBlocks.close(move file)
+        let c=AuthBlockCache{}
+        let original=auth_cached_range(file,mut c,0u64,8u64)?
+        let fd=std.sys.Fs.open(p,.ReadWriteNoFollow)?
+        let first=try std.sys.Fs.write_at(fd,0u64,b"changed")
+        let second=try std.sys.Fs.write_at(fd,AUTH_BLOCK_BYTES+1u64,b"changed")
+        std.sys.Fs.close_quiet(move fd)
+        assert first is .Ok(7u64)&&second is .Ok(7u64)
+        assert auth_cached_range(file,mut c,0u64,8u64)?==original
+        assert (try auth_cached_range(file,mut c,AUTH_BLOCK_BYTES+1u64,1u64)) is .Err(.Changed)
+    }
+}
+test "large classic random cached scan really certifies dynamic mixin configs bundle payloads and license" {
+    provide {std.sys.Host,NativeDigest}{
+        let d=std.test.TempDir.with_prefix("hopper-classic-random")?
+        defer std.test.TempDir.close_quiet(move d)
+        let policy=CachePolicy{directory:d.path(),capacity:128u64<<20}
+        let library=hopper.checker.Library.new([])
+        let nested=zip.Archive.new();nested.put("fabric.mod.json",r#"{"id":"part","name":"Part","version":"1","license":"MIT"}"#,.Stored)?
+        let a=zip.Archive.new()
+        a.put("fabric.mod.json",r#"{"id":"example","name":"Example","version":"1","license":"MIT","environment":"client","mixins":["unusual/config.data"],"jars":[{"file":"nested/part.jar"}]}"#,.Stored)?
+        a.put("unusual/config.data",r#"{"plugin":"example.Plugin","mixins":[]}"#,.Stored)?
+        a.put("nested/part.jar",nested.to_bytes(),.Stored)?
+        a.put("META-INF/services/example.Type",b"example.Service",.Stored)?
+        // Exact large ignored resource, not a special fixture name in policy.
+        let resource=Vec.zeroed_u8(CLASSIC_RANDOM_MIN)
+        a.put("assets/example/sounds/test.ogg",resource,.Stored)?
+        let bytes=a.to_bytes();assert bytes.len()>=CLASSIC_RANDOM_MIN
+        let digest=ByteDigest.sha512(bytes)?;let ready=cache_ready(bytes,digest,"MIT",false)
+        assert cache_put(policy,ready,bytes)?
+        let .Some(old)=checked_cache_hit_worker_report(library,ready,policy)? else{assert false;return}
+        // This entry has NO fallback, so .Some proves real bounded cert/scan.
+        let .Some(fast)=checked_cache_hit_worker_report_classic_only(library,ready,policy)? else{assert false;return}
+        assert std.json.encode(old)==std.json.encode(fast)
+        let .Some(new)=checked_cache_hit_worker_report_classic(library,ready,policy)? else{assert false;return}
+        assert std.json.encode(old)==std.json.encode(new)
+        a.put("LICENSE-ASSETS.md",b"All rights reserved",.Stored)?
+        let closed_bytes=a.to_bytes();let closed_digest=ByteDigest.sha512(closed_bytes)?;let closed=cache_ready(closed_bytes,closed_digest,"MIT",false)
+        assert cache_put(policy,closed,closed_bytes)?
+        let .Err(old)=try checked_cache_hit_worker_report(library,closed,policy) else{assert false;return}
+        let .Err(fast)=try checked_cache_hit_worker_report_classic_only(library,closed,policy) else{assert false;return}
+        assert old.kind is .License&&old.kind==fast.kind&&old.message==fast.message
+    }
+}
+test "large uncommon classic or malformed input uses exact full verified cache fallback" {
+    provide {std.sys.Host,NativeDigest}{
+        let d=std.test.TempDir.with_prefix("hopper-classic-random-fallback")?
+        defer std.test.TempDir.close_quiet(move d)
+        let p=CachePolicy{directory:d.path(),capacity:128u64<<20};let l=hopper.checker.Library.new([])
+        let a=zip.Archive.new();a.put("fabric.mod.json",r#"{"id":"fallback","version":"1","license":"MIT"}"#,.Stored)?
+        a.put("assets/fallback/sounds/test.ogg",Vec.zeroed_u8(CLASSIC_RANDOM_MIN),.Stored)?
+        let bytes=a.to_bytes();let comment=bytes.clone();comment.put_u16_le(comment.len()-2u64,3u16);comment.push_bytes(b"yes")
+        let digest=ByteDigest.sha512(comment)?;let ready=cache_ready(comment,digest,"MIT",false)
+        assert cache_put(p,ready,comment)?
+        assert checked_cache_hit_worker_report_classic_only(l,ready,p)? is .None
+        let .Some(old)=checked_cache_hit_worker_report(l,ready,p)? else{assert false;return}
+        let .Some(fallback)=checked_cache_hit_worker_report_classic(l,ready,p)? else{assert false;return}
+        assert std.json.encode(old)==std.json.encode(fallback)
+        bytes[0]=0u8;let malformed_digest=ByteDigest.sha512(bytes)?;let bad=cache_ready(bytes,malformed_digest,"MIT",false)
+        assert cache_put(p,bad,bytes)?
+        assert checked_cache_hit_worker_report_classic_only(l,bad,p)? is .None
+        let .Err(old)=try checked_cache_hit_worker_report(l,bad,p) else{assert false;return}
+        let .Err(fallback)=try checked_cache_hit_worker_report_classic(l,bad,p) else{assert false;return}
+        assert old.kind==fallback.kind&&old.message==fallback.message
+    }
+}

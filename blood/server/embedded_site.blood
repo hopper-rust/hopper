@@ -1,0 +1,76 @@
+namespace hopper.server
+
+// Fixed ordinal inventory, not names or paths accepted from an archive. The
+// trusted build step appends these public resources to the server ELF. Nothing
+// is extracted, and only mappings are still read from the operator's library.
+const SITE_FOOTER:str="HOPSITE1"
+const MAX_SITE:u64=192u64<<20
+fn site_files()->Vec<(str,u64)>{
+    [
+        ("server/static/index.html",2u64<<20),("server/static/docs.html",2u64<<20),
+        ("server/static/auto-porter.html",2u64<<20),("server/static/library.html",2u64<<20),
+        ("server/static/survey.html",2u64<<20),("server/static/roadmap.html",2u64<<20),
+        ("server/static/not-found.html",2u64<<20),("server/static/nav.html",2u64<<20),
+        ("server/static/footer.html",2u64<<20),("server/static/site.css",2u64<<20),
+        ("server/static/check-worker.js",2u64<<20),("server/static/security.txt",1u64<<20),
+        ("assets/logo.png",8u64<<20),("assets/og.png",8u64<<20),("ROADMAP.md",2u64<<20),
+        ("survey/all/survey.json",64u64<<20),("LICENSE",1u64<<20),("web/pkg/hopper_web.js",8u64<<20),
+        ("web/pkg/hopper_web_bg.wasm",64u64<<20)
+    ]
+}
+struct EmbeddedSite {files:Map<str,std.bytes.Bytes>,browser:Option<BrowserMode>}
+fn invalid_site()->InvalidWeb{InvalidWeb{message:"Incomplete or invalid embedded public site"}}
+fn read_part(fd:std.os.Fd,at:u64,len:u64)->std.bytes.Bytes needs {std.sys.Fs} fails {std.sys.IoError,InvalidWeb}{
+    let out=std.bytes.Bytes.with_capacity(len)
+    if len!=0u64 && std.sys.Fs.read_at(fd,at,len,mut out)?!=len{fail invalid_site()}
+    if out.len()!=len{fail invalid_site()}
+    move out
+}
+fn EmbeddedSite.load(exe:str)->EmbeddedSite needs {std.sys.Fs} fails {std.sys.IoError,InvalidWeb}{
+    let fd=std.sys.Fs.open(exe,.ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let st=std.sys.Fs.stat_fd(fd)?
+    if st.kind!=.File||st.len<16u64{fail invalid_site()}
+    let end=st.len-16u64
+    let trailer=read_part(fd,end,16u64)?
+    let tail=trailer.view_of()
+    if (std.bytes.to_str(tail[0u64..8u64])??"")!=SITE_FOOTER{fail invalid_site()}
+    let size=std.bytes.load_u64_le(tail,8u64)
+    if size<1u64||size>MAX_SITE||size>end{fail invalid_site()}
+    let at=end-size
+    let mode_byte=read_part(fd,at,1u64)?
+    let browser:Option<BrowserMode>=match mode_byte.view_of()[0u64]{
+        0u8=>.None,1u8=>.Some(.Stock),2u8=>.Some(.BloodCheck),3u8=>.Some(.BloodStarter),_=>fail invalid_site()
+    }
+    at+=1u64
+    let files=Map.new<str,std.bytes.Bytes>()
+    for (name,limit) in site_files(){
+        if at>end||end-at<72u64{fail invalid_site()}
+        let record=read_part(fd,at,72u64)?
+        let header=record.view_of()
+        let n=std.bytes.load_u64_le(header,0u64)
+        let path_hash=std.crypto.sha256(name)
+        for i in 0u64..32u64 {if path_hash[i]!=header[8u64+i]{fail invalid_site()}}
+        at+=72u64
+        if n>limit||n>end-at{fail invalid_site()}
+        if name.starts_with("web/pkg/") && ((browser is .None)!=(n==0u64)){fail invalid_site()}
+        let body=read_part(fd,at,n)?
+        let sha=std.crypto.sha256(body.view_of())
+        for i in 0u64..32u64 {if sha[i]!=header[40u64+i]{fail invalid_site()}}
+        files.insert(name.clone(),move body)
+        at+=n
+    }
+    if at!=end{fail invalid_site()}
+    EmbeddedSite{files:move files,browser}
+}
+
+// Existing loose-file startup stays unchanged when no pack is selected. A
+// missing packed entry is a startup error, never an implicit disk fallback.
+fn site_read(pack:Option<EmbeddedSite>,disk_path:str,name:str,limit:u64)->std.bytes.Bytes needs {std.sys.Fs} fails {std.sys.IoError}{
+    if pack is .Some(p){
+        let .Some(body)=p.files.get_cloned_str(name) else{fail std.sys.io(.NotFound,name)}
+        if body.len()>limit{fail std.sys.io(.Invalid,name)}
+        return move body
+    }
+    std.sys.Fs.read_regular_bounded_nofollow(disk_path,limit)?
+}

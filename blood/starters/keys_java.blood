@@ -1,0 +1,208 @@
+namespace hopper.starters
+
+// Exact original authored synthetic Java from core/examples/starters.rs (MIT).
+// Deliberately not a real Minecraft compile fixture.
+pub const KEYS_JAVA: str = r#"
+package demo;
+
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
+import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.minecraft.ChatFormatting;
+import me.shedaniel.autoconfig.ConfigData;
+import net.minecraft.client.DeltaTracker;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+import net.minecraft.util.ARGB;
+import org.lwjgl.glfw.GLFW;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+import java.util.ArrayList;
+import java.util.List;
+
+public class Main implements ClientModInitializer {
+    private static final Minecraft CLIENT = Minecraft.getInstance();
+    private static KeyMapping open;
+    // Java's numbers: a colour past an `int`, a `long` beside an `int`, and a product that wraps.
+    static final int WRAP = 100000 * 100000;
+    static final long FAR = 3000000000L;
+    static final long WIDE = 100000L * 100000;
+    static final int LOW = -2147483648;
+    static final int SIGN = -0x80000000;
+    static int low = -0x80000000;
+    static int color;
+    static int ticks;
+    static long last;
+    static long big;
+
+    @Override
+    public void onInitializeClient() {
+        open = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.demo.open", GLFW.GLFW_KEY_K, KeyMapping.Category.MISC));
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            while (open.consumeClick()) {
+                client.player.sendSystemMessage(Component.literal("Hello"));
+            }
+        });
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            ticks++;
+            color = 0xFF00FF00;
+            if (color == 0xFFFFFFFF) color = WRAP;
+            last = ticks;
+            if (last > ticks) ticks = 0;
+            if (ticks > 3000000000L || ticks > FAR) ticks = 0;
+            long seen = ticks;
+            if (seen > last) last = seen;
+            big = WIDE;
+            // The smallest `int`, which Rust won't take in parts.
+            color = LOW;
+            color = SIGN;
+            color = -0x80000000;
+            low = -2147483648;
+            big = -2147483648;
+            if (color == -LOW || low == -0x80000000) color = 0;
+            // What the two games ask their own way.
+            if (DemoConfig.get().shown && client.player.onGround()) client.player.sendSystemMessage(Component.literal("Down"));
+            if (client.player.isSwimming()) DemoConfig.get().shown = false;
+            Component said = Component.literal("Said");
+            if (said.getString().isEmpty()) return;
+        });
+        // A second listener on the same hook, and methods of the mod's own.
+        ClientTickEvents.END_CLIENT_TICK.register(Main::tick);
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, access) -> dispatcher.register(ClientCommands.literal("demo")
+            .requires(source -> source.getPlayer() != null)
+            .then(ClientCommands.argument("type", IntegerArgumentType.integer()).executes(context -> {
+                context.getSource().sendFeedback(Component.literal("Type " + IntegerArgumentType.getInteger(context, "type")));
+                return 1;
+            }))));
+        ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
+            if (!overlay) CLIENT.player.sendSystemMessage(message);
+        });
+        HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("demo", "panel"), (graphics, delta) -> {
+            int width = CLIENT.font.width("Panel");
+            Panel.draw(graphics, CLIENT.font, width + 4);
+            graphics.pose().pushMatrix();
+            graphics.pose().translate(4, 40);
+            graphics.pose().scale(2, 2);
+            graphics.centeredText(CLIENT.font, Component.literal("Big"), width, 0, 0xFFFFFFFF);
+            graphics.pose().popMatrix();
+        });
+        // An event that only the library knows.
+        ServerLifecycleEvents.SERVER_STARTED.register(server -> server.getPlayerList().reloadResources());
+    }
+
+    private static void tick(Minecraft client) {
+        if (CLIENT.level == null || client.isPaused()) return;
+        greet(client.player, "Hi", open.isDown());
+        Mark mark = new Mark(Side.LEFT.other(), "mark");
+        int at = mark.steps(3);
+        if (at > 2 && !client.isPaused()) Path.keep(mark.name, new BlockPos(at, 64, 0));
+        client.player.sendSystemMessage(Component.literal(Path.last()));
+        count(client.player, 7, 3);
+    }
+
+    // Whole numbers that become fractions, and text that is joined, changed and used again.
+    private static void count(LocalPlayer player, float width, int columns) {
+        double column = 5;
+        column += 1;
+        float half = columns / 2;
+        String line = "At ";
+        line = line + columns + ", " + open.isDown();
+        line += 1;
+        Component text = Component.literal(line);
+        while (width / columns > column - half && open.consumeClick()) player.sendSystemMessage(text);
+        player.sendSystemMessage(text);
+        player.sendSystemMessage(Component.literal(line).withStyle(ChatFormatting.GOLD));
+    }
+
+    private static void greet(LocalPlayer player, String text, boolean again) {
+        CLIENT.execute(() -> {
+            if (!again) return;
+            player.sendSystemMessage(Component.literal(text));
+        });
+        if (again) return;
+        player.sendSystemMessage(Component.literal("Bye"));
+    }
+
+    // Classes that need little of the game, and what the listener keeps in them.
+    enum Side {
+        LEFT(-1), RIGHT(1);
+        final int step;
+        Side(int step) { this.step = step; }
+        Side other() { return this == LEFT ? RIGHT : LEFT; }
+    }
+
+    record Mark(Side side, String name) {
+        int steps(int count) { return side.step * count; }
+    }
+
+    static class Panel {
+        private static final Identifier ICON = Identifier.fromNamespaceAndPath("demo", "textures/gui/icon.png");
+
+        static void draw(GuiGraphicsExtractor graphics, Font font, int width) {
+            graphics.enableScissor(0, 0, width, 32);
+            graphics.fill(0, 0, width, 32, ARGB.color(128, 0x202020));
+            graphics.fillGradient(0, 0, width, 8, 0xFF0000FF, 0x000000FF);
+            graphics.outline(0, 0, width, 32, 0xFFFF0000);
+            graphics.text(font, "Panel", 2, line(graphics, font, "Line", 2), ARGB.white(0.5f), false);
+            graphics.blit(RenderPipelines.GUI_TEXTURED, ICON, 2, 22, 0, 0, 8, 8, 8, 8);
+            graphics.disableScissor();
+        }
+
+        static int line(GuiGraphicsExtractor graphics, Font font, String text, int y) {
+            graphics.text(font, text, graphics.guiWidth() / 2 - font.width(text) / 2, y, -1);
+            return y + font.lineHeight + 1;
+        }
+    }
+
+    static class Path {
+        private static final List<String> KEPT = new ArrayList<>();
+        private static BlockPos end;
+        private int at;
+
+        static void keep(String name, BlockPos pos) {
+            if (end == null || !end.equals(pos)) KEPT.add(name);
+            end = pos.above();
+        }
+
+        static String last() { return KEPT.isEmpty() ? "" : KEPT.get(KEPT.size() - 1); }
+
+        int go(Side side, int steps) {
+            for (int i = 0; i < steps; i++) at += side.step;
+            return at;
+        }
+
+        String shown(String name) { return name.isEmpty() ? "none" : name + ": " + at * 2; }
+    }
+}
+
+class DemoConfig implements ConfigData {
+    static DemoConfig get() { return null; }
+    boolean shown = true;
+}
+
+// It leaves out the HUD and draws its own: `render_gui_pre` has nothing to draw with.
+@Mixin(net.minecraft.client.gui.Hud.class)
+class HudMixin {
+    @Inject(method = "extractRenderState", at = @At("HEAD"), cancellable = true)
+    private void demo$hud(GuiGraphicsExtractor graphics, DeltaTracker delta, CallbackInfo ci) {
+        if (!Minecraft.getInstance().isPaused()) ci.cancel();
+        graphics.fill(0, 0, 10, 10, 0xFF00FF00);
+    }
+}
+"#

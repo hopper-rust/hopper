@@ -1,0 +1,31 @@
+namespace hopper.checker
+
+priv fn event_fixture(class:str,member:str,hook:str,aliases:str="[]")->str{
+    let field=if member==""{""}else{"member = \"$member\"\n"}
+    "[from]\nloader = \"fabric\"\nclass = \"$class\"\n${field}aliases = $aliases\n[to]\nhook = \"$hook\"\n[info]\nstatus = \"partial\"\nnotes = \"valid mapping\"\nsince_api = \"0.2\"\n"
+}
+
+test "Event-only library loader preserves actual full parsed mapping and validates unrelated entries" {
+    provide {std.sys.MemFs,std.tasks.PoolTasks}{
+        std.sys.Fs.make_dir_all("/eventlib/other")?
+        std.sys.write_text("/eventlib/z.toml",event_fixture("net.fabricmc.demo.Callback","","client_tick_post"))?
+        let empty=event_fixture("net.fabricmc.demo.Callback","x","client_tick_post").replace("member = \"x\"","member = \"\"")
+        std.sys.write_text("/eventlib/a.toml",empty)?
+        std.sys.write_text("/eventlib/other/alias.toml",event_fixture("net.minecraft.Example","ignored","server_started","[\"net.neoforged.demo.Event#CALL\"]"))?
+        std.sys.write_text("/eventlib/other/registration.toml",event_fixture("net.fabricmc.demo.Registry","CALL","register"))?
+        for i in 0u64..130u64{
+            std.sys.write_text("/eventlib/other/unrelated$i.toml",event_fixture("net.minecraft.Example$i","","server_started"))?
+        }
+        let full=Library.load("/eventlib")?
+        let expected=project_event_hook_refs(full.entries)
+        let compact=load_event_hook_refs("/eventlib")?
+        assert compact==expected&&compact.len()==2u64
+        assert compact[0].class=="net.fabricmc.demo.Callback"&&compact[0].member==.Some("")
+        std.sys.write_text("/eventlib/other/invalid-unrelated.toml","[from]\nloader = 42")?
+        let old:Result<Library,LibraryError>=try Library.load("/eventlib")
+        let new:Result<Vec<EventHookRef>,LibraryError>=try load_event_hook_refs("/eventlib")
+        let .Err(a)=old else{assert false;return}
+        let .Err(b)=new else{assert false;return}
+        assert a.path==b.path&&a.message==b.message
+    }
+}

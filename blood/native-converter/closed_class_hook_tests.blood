@@ -1,0 +1,42 @@
+namespace hopper.native_converter
+
+priv fn closed_hook_source(body:str,extra:str="")->str{
+    "import net.fabricmc.api.ClientModInitializer; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; class Main implements ClientModInitializer { static class Numbers { static int twice(int x) { int y = x * 2; return y + 1; } static boolean positive(int x) { return x > 0; } $extra } public void onInitializeClient() { ClientTickEvents.END_CLIENT_TICK.register(client -> { $body }); } }"
+}
+test "Native typed closed class hook binds exact methods and translates complete statement spans"{
+    provide {java_ast.ParserC}{
+        let src=closed_hook_source("int n = Numbers.twice(3); if (Numbers.positive(n) && client.isPaused()) return;")
+        let files:Vec<converter.JavaFile>=[converter.JavaFile{path:"Main.java",text:src}]
+        let cache=NativeSourceCache{}
+        assert ensure_native_graph(mut cache,files)
+        let .Some(g)=cache.graph else{assert false;return}
+        let proofs=semantic.closed_class_hook_proofs(g)
+        assert proofs.len()==1u64
+        let c=convert_native_selected(converter.ParsedRequest{files})
+        assert c.converted==3u64&&c.statements==3u64
+        assert c.classes.files.len()==1u64&&c.classes.methods==2u64
+        assert c.classes.files[0].0=="main"&&c.classes.files[0].1.contains("pub fn twice(x: i32) -> i32")
+        assert (c.hooks.get_cloned("client_tick_post")??[])[0].lines==[
+            "let n = classes::main::Numbers::twice(3);",
+            "if classes::main::Numbers::positive(n) && host.is_paused() {",
+            "    return;",
+            "}"
+        ]
+    }
+}
+test "Native typed closed class proof rolls back on storage, missing receiver proof or unresolved statement"{
+    provide {java_ast.ParserC}{
+        let body="int n = Numbers.twice(3); if (Numbers.positive(n) && client.isPaused()) return;"
+        for src in [closed_hook_source(body,"static int state=1;"),
+                    closed_hook_source("int n = Numbers.twice(3); other.use(n);"),
+                    closed_hook_source("int n = Numbers.twice(3); var numbers = null; numbers.positive(n);"),
+                    closed_hook_source(body,"static { missing(); }")]{
+            let files:Vec<converter.JavaFile>=[converter.JavaFile{path:"Main.java",text:src.clone()}]
+            let request=converter.ParsedRequest{files:files.clone()}
+            let before=converter.convert(files)
+            let cache=NativeSourceCache{}
+            let actual=augment_closed_class_hooks_cached(before,request,mut cache)
+            assert std.json.encode(actual)==std.json.encode(before)
+        }
+    }
+}

@@ -1,0 +1,56 @@
+namespace converter
+
+test "Captured action-bar choices, fresh append and player state original c036" {
+let c=convert([JavaFile{path:"Test.java",text:r#"
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import org.slf4j.Logger;
+class Main implements ClientModInitializer {
+    static final KeyMapping KEY = new KeyMapping("key.a.go", GLFW.GLFW_KEY_N, "a");
+
+    public void onInitializeClient() {
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            client.player.displayClientMessage(Component.literal(client.isPaused() ? "a" : "b"), true);
+        client.player.sendOverlayMessage(Component.literal("a").append(Component.literal("b")).append("c"));
+        client.gui.hud.setOverlayMessage(Component.empty(), false);
+        client.gui.hud.setOverlayMessage(Component.empty(), true);
+        if (client.player.isFallFlying() && !client.player.onGround()) return;
+        assert client.player != null;
+        });
+    }
+}"#}])
+assert c.statements==7u64&&c.converted==6u64
+assert tick_lines(c)==["let _ = host.show_action_bar(Text::literal(if host.is_paused() { \"a\" } else { \"b\" }));","let _ = host.show_action_bar(Text::literal(\"a\").append(Text::literal(\"b\")).append(Text::literal(\"c\")));","let _ = host.show_action_bar(Text::literal(\"\"));","// TODO (Java): client.gui.hud.setOverlayMessage(Component.empty(), true);","if host.local_is_fall_flying() && !host.local_is_on_ground() {","    return;","}"]
+let sun=std.text.join((c.sunrise.get_cloned("client_tick_post")??[])[0].lines,"\n")
+assert !sun.contains("let _ = host.show_action_bar(")&&!sun.contains("if host.local_is_fall_flying()")
+}
+
+test "Explicit imported action bar and player-state route refuses effectful assert and foreign HUD" {
+let source=r#"package demo; import net.fabricmc.api.ClientModInitializer; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.network.chat.Component; public final class Main implements ClientModInitializer { public void onInitializeClient(){ClientTickEvents.END_CLIENT_TICK.register(client->{client.player.displayClientMessage(Component.literal(client.isPaused() ? "a" : "b"),true); client.player.sendOverlayMessage(Component.literal("a").append(Component.literal("b")).append("c")); client.gui.hud.setOverlayMessage(Component.empty(),false); client.gui.hud.setOverlayMessage(Component.empty(),true); if(client.player.isFallFlying()&&!client.player.onGround())return; assert client.player!=null;});}}"#
+let c=convert([JavaFile{path:"Main.java",text:source}])
+assert c.converted==6u64&&c.statements==7u64
+let lines=tick_lines(c)
+assert lines[0].contains("host.is_paused()")&&lines[1].contains(".append(")&&lines[2]=="let _ = host.show_action_bar(Text::literal(\"\"));"
+let bad=state_test("","assert unknown(client); client.gui.hud.setOverlayMessage(Component.empty(), true); other.gui.hud.setOverlayMessage(Component.empty(),false);")
+assert bad.converted==0u64&&tick_lines(bad).len()==3u64
+for l in tick_lines(bad){assert l.starts_with("// TODO (Java):")}
+}
+
+test "Explicit imported Window overload preserves key and close-screen action, no fabricated import" {
+    let old=r#"package demo; import net.fabricmc.api.ClientModInitializer; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import com.mojang.blaze3d.platform.InputConstants; import org.lwjgl.glfw.GLFW; public final class Main implements ClientModInitializer { public void onInitializeClient(){ClientTickEvents.END_CLIENT_TICK.register(client->{if(InputConstants.isKeyDown(client.getWindow(),GLFW.GLFW_KEY_LEFT_SHIFT)){client.setScreen(null);}});}}"#
+    let c=convert([JavaFile{path:"Main.java",text:old.clone()}])
+    let expected=["if host.is_key_down(\"key.keyboard.left.shift\") {","    host.close_screen();","}"]
+    assert c.statements==2u64&&c.converted==2u64&&tick_lines(c)==expected
+    let modern=old.replace("import org.lwjgl.glfw.GLFW; ","").replace("GLFW.GLFW_KEY_LEFT_SHIFT","InputConstants.KEY_LSHIFT")
+    let d=convert([JavaFile{path:"Main.java",text:modern}])
+    assert d.statements==2u64&&d.converted==2u64&&tick_lines(d)==expected
+    for bad in [
+        old.replace("client.getWindow()","sideEffect()"),
+        old.replace("GLFW.GLFW_KEY_LEFT_SHIFT","probe()"),
+        old.replace("com.mojang.blaze3d.platform.InputConstants","other.InputConstants"),
+        old.replace("import com.mojang.blaze3d.platform.InputConstants; ","").replace("import org.lwjgl.glfw.GLFW; ","")
+    ]{
+        let e=convert([JavaFile{path:"Main.java",text:bad.clone()}])
+        assert e.converted==0u64
+        for l in tick_lines(e){assert l.starts_with("// TODO (Java):")}
+    }
+}

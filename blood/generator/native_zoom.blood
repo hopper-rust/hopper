@@ -1,0 +1,42 @@
+namespace generator
+
+// Exact MIT Zoom v3.1.0 host adapter at horizon-mods f16d7ff966740aca0e9c285dc7c7efb6879be48d.
+// The source, icon, language file and license are integrity-pinned. Only three host-free
+// math functions are replaced by the typed compiler output. Keep actual SDK hooks as written.
+priv fn exact_sha(data:[u8],sha:str)->bool {std.enc.hex_str(std.crypto.sha256(data))==sha}
+pub fn native_zoom_hmod(source:str,adapter:[u8],license:[u8],lang:[u8],icon:[u8])->Vec<u8> fails {Invalid,std.Malformed} {
+    if !exact_sha(adapter,"85ce71e25954cc8c31160f52c567cbe3ed4e871ee2c06d03254bcb61222b43ab")
+        || !exact_sha(license,"b4b374ae9d0f2d8f7be35c6783e41327431da3b5662605da9ba31493630621df")
+        || !exact_sha(lang,"0ed192c5abb049b2e87bb060d6ba076555b76fbe2d6656e82de873895d2e810c")
+        || !exact_sha(icon,"466b2a902e43a5029bb000d2ae294c64ccf64ef4da917ce57248d3f9be0bfb9f") {
+        fail Invalid{message:"Zoom template does not match pinned MIT upstream source or resources"}
+    }
+    if !canonical_mit_notice(std.bytes.to_str(license)?) {fail Invalid{message:"Original Zoom MIT notice invalid"}}
+    let rust=match generator.typed_codegen.emit(source) {.Some(v)=>v.clone(),.None=>fail Invalid{message:"Unsupported typed Blood input; no native archive emitted"}}
+    let lines=rust.trim_end().split("\n")
+    if lines.len()!=4 || !lines[1].starts_with("pub fn starting_zoom(level: f32) -> f32 ")
+        || !lines[2].starts_with("pub fn wheel_zoom(factor: f32, steps: f32) -> f32 ")
+        || !lines[3].starts_with("pub fn turn(factor: f32, sensitivity: bool) -> f32 ") {
+        fail Invalid{message:"Zoom requires exactly its three typed kernel signatures in source order"}
+    }
+    let patched=std.bytes.to_str(adapter)?
+    patched=patched.replace("use std::sync::Mutex;","mod zoom_logic;\nuse std::sync::Mutex;")
+    patched=patched.replace("settings.level.clamp(MIN, MAX)","zoom_logic::starting_zoom(settings.level)")
+    patched=patched.replace("(*zoom * STEP.powf(steps)).clamp(MIN, MAX)","zoom_logic::wheel_zoom(*zoom, steps)")
+    patched=patched.replace("if settings.sensitivity { 1.0 / factor } else { 1.0 }","zoom_logic::turn(factor, settings.sensitivity)")
+    patched=patched.replace("/// The wheel's limits.\nconst MIN: f32 = 1.25;\nconst MAX: f32 = 10.0;\n","")
+    patched=patched.replace("const STEP: f32 = 1.25;","#[cfg(test)]\nconst STEP: f32 = 1.25;")
+    if !patched.contains("zoom_logic::starting_zoom") || !patched.contains("zoom_logic::wheel_zoom") || !patched.contains("zoom_logic::turn") {
+        fail Invalid{message:"Expected exact native Zoom template anchors not patched"}
+    }
+    let manifest="id = \"zoom\"\nname = \"Zoom (Blood logic)\"\nversion = \"3.1.0\"\ndescription = \"Native Zoom host adapter from pinned upstream; three scalar kernels translated from Blood.\"\nauthors = [\"Horizon\"]\nlicense = \"MIT\"\nhomepage = \"https://github.com/horizon-rust/horizon-mods/tree/f16d7ff966740aca0e9c285dc7c7efb6879be48d/native/zoom\"\napi = \"0.2\"\nside = \"client\"\ncapabilities = [\"registries\"]\n\n[native]\ngame = \"26.4.1\"\nhorizon = \"b7fad5b4222906033b3a3621924169e9256b1eee\"\nmixins = \"4b21053b491513f3991272cca1898e39889de06c\"\n"
+    let cargo="[package]\nname = \"mod-zoom\"\nversion = \"3.1.0\"\nedition = \"2024\"\nlicense = \"MIT\"\npublish = false\nbuild = false\n\n[dependencies]\nhorizon-mod-api = { path = \".horizon/sdk/api/crates/horizon-mod-api\" }\n"
+    let files:Vec<File>=[
+        text_file("horizon-mod.toml",manifest),text_file("Cargo.toml",cargo),
+        text_file("src/lib.rs",patched),text_file("src/zoom_logic.rs",rust),
+        File{path:"LICENSE",bytes:license.to_vec()},text_file("NOTICE-Hopper.txt",HOPPER_NOTICE),
+        File{path:"assets/zoom/lang/en_us.json",bytes:lang.to_vec()},
+        File{path:"icon.png",bytes:icon.to_vec()}
+    ]
+    zip_stored(files)?
+}

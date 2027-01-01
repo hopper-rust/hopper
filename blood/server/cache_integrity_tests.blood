@@ -1,0 +1,63 @@
+namespace hopper.server
+
+test "FIFO report flights preserve per key order and cancel waiting tickets" {
+    let q=FlightQueue.new()
+    let a=q.once("mod/v1")??0u64
+    let b=q.once("mod/v1")??0u64
+    let c=q.once("mod/v1")??0u64
+    let independent=q.once("other/v2")??0u64
+    assert a<b&&b<c&&q.ready("mod/v1",a)&&!q.ready("mod/v1",b)&&q.ready("other/v2",independent)
+    q.release("mod/v1",b)
+    q.release("mod/v1",a)
+    assert q.ready("mod/v1",c)&&!q.ready("mod/v1",b)
+    q.release("mod/v1",c);q.release("other/v2",independent)
+    assert q.waiting.len()==0u64
+}
+test "verified cache stamp refuses missing program and symlink input" {
+    provide {std.sys.MemFs}{
+        std.sys.Fs.make_dir_all("/library")?
+        std.sys.write_text("/library/a.toml","name = 'a'")?
+        std.sys.write_text("/program","binary")?
+        assert verified_stamp("/library","/program")==.Some(stamp("/library","/program"))
+        assert verified_stamp("/library","/absent") is .None
+        std.sys.Fs.symlink("/program","/library/link.toml")?
+        assert verified_stamp("/library","/program") is .None
+    }
+}
+test "owned cache prune only known reports and disk refusal keeps memory" {
+    provide {std.sys.MemFs}{
+        let root="/dedicated/cache"
+        let old="aaaaaaaaaaaaaaaa"
+        let current="bbbbbbbbbbbbbbbb"
+        let a=Cache.open(.Some(root.clone()),old,0i64)
+        assert a.disk_enabled()
+        a.put("mod/v1/check.json","{}")
+        std.sys.write_text("${root}/${old}/keep.txt","keep")?
+        std.sys.Fs.make_dir_all("${root}/${old}/foreign-empty")?
+        let b=Cache.open(.Some(root.clone()),current,0i64)
+        assert b.disk_enabled()
+        assert !(std.sys.Fs.exists("${root}/${old}/mod/v1/check.json")??true)
+        assert std.sys.Fs.read_text("${root}/${old}/keep.txt")?=="keep"
+        assert std.sys.Fs.exists("${root}/${old}/foreign-empty")??false
+        assert owns("${root}/${old}")
+        std.sys.Fs.make_dir_all("${root}/${current}/mod/v1")?
+        std.sys.write_text("/outside-file","unchanged")?
+        std.sys.Fs.symlink("/outside-file","${root}/${current}/mod/v1/check.json")?
+        b.put("mod/v1/check.json","[]")
+        assert b.get("mod/v1/check.json")==.Some("[]")
+        assert std.sys.Fs.read_text("/outside-file")?=="unchanged"
+        assert (std.sys.Fs.stat("${root}/${current}/mod/v1/check.json")?).kind is .Symlink
+    }
+}
+test "server argument parser validates effects only after arguments" {
+    let defaults=parse_server_args([])?
+    assert defaults.port==8080u64&&defaults.cache_root is .None&&defaults.root=="."
+    let a=parse_server_args(["--listen","127.0.0.1:0","--library","/public/library","--cache","/dedicated/cache","--ports","ignored","--no-cache"])?
+    assert a.port==0u64&&a.library_path==.Some("/public/library")&&a.cache_root is .None
+    let b=parse_server_args(["/checkout","8123","--original-pages"])?
+    assert b.root=="/checkout"&&b.port==8123u64&&b.original_pages
+    let bad:Vec<Vec<str>>=[["--listen","0.0.0.0:8080"],["--library"],["--original-pages","--live-modrinth"],["--original-pages","--fixtures","missing"],["--web-dir","a","--blood-web-dir","b"]]
+    for args in bad{
+        assert (try parse_server_args(args)) is .Err
+    }
+}

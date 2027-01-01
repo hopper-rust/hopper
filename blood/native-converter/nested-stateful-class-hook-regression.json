@@ -1,0 +1,900 @@
+{
+  "native_sha256": "82c1d2f11be265889431b1c543add3a2175c73a6ed55d70a602383127edd5f12",
+  "standalone_stateful": {
+    "scope": "Actual native/default and original Rust folder CLI, stock Kept runtime, real JVM repeated calls including integer overflow",
+    "native_sha256": "82c1d2f11be265889431b1c543add3a2175c73a6ed55d70a602383127edd5f12",
+    "prior_sha256": "b942f535847eb88c37f9108d6b558e589dcbbf2eff318db449e4adc23602d6b2",
+    "rust_sha256": "6722de96b24568c3d0709608435b9d4792c3a55eb05ed0711add8d0c0bec6cb4",
+    "kept_source_sha256": "fa6f92d022b5c885ba4a40697f6905361328c934ec6b8b1b8464690aff1ee8c7",
+    "rows": [
+      {
+        "case": "capture_row68_imported",
+        "positive": true,
+        "prior_class_count": 1,
+        "native_class_count": 1,
+        "original_class_count": 1,
+        "exact_original_report": false,
+        "unchanged_prior": true,
+        "native_class_files": [
+          [
+            "demo",
+            "//! Converted from demo/Demo.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Demo {}\n\nimpl Demo {\n    pub const SLOTS: &'static [i32] = &[1, 2];\n\n    pub fn ticks() -> &'static super::Kept<i32> {\n        static KEPT: super::Kept<i32> = super::Kept::new(|| 0);\n        &KEPT\n    }\n\n    pub fn last() -> &'static super::Kept<Option<String>> {\n        static KEPT: super::Kept<Option<String>> = super::Kept::new(|| None);\n        &KEPT\n    }\n\n    pub fn seen() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| Vec::new());\n        &KEPT\n    }\n\n    pub fn tick(n: i32) {\n        Self::ticks().set(Self::ticks().get().wrapping_add(1));\n        Self::ticks().set(Self::ticks().get().wrapping_add(n));\n        Self::seen().change(|all| all.push(n));\n        {\n            let a = Self::seen().read().len() as i32;\n            Self::seen().change(|all| all.push(a));\n        }\n        Self::last().set(Some(format!(\"a{}\", n)));\n    }\n\n    pub fn size() -> i32 {\n        i32::wrapping_add(Self::seen().read().len() as i32, Self::ticks().get()).wrapping_add(Self::SLOTS[1])\n    }\n\n    pub fn shown() -> Option<String> {\n        if Self::last().get().is_none() {\n            return Some(\"none\".to_string());\n        }\n        Self::last().get()\n    }\n}\n"
+          ]
+        ],
+        "original_class_files": [
+          [
+            "demo",
+            "//! Converted from demo/Demo.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Demo {}\n\nimpl Demo {\n    pub const SLOTS: &'static [i32] = &[1, 2];\n\n    pub fn ticks() -> &'static super::Kept<i32> {\n        static KEPT: super::Kept<i32> = super::Kept::new(|| 0);\n        &KEPT\n    }\n\n    pub fn last() -> &'static super::Kept<Option<String>> {\n        static KEPT: super::Kept<Option<String>> = super::Kept::new(|| None);\n        &KEPT\n    }\n\n    pub fn seen() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| Vec::new());\n        &KEPT\n    }\n\n    pub fn tick(n: i32) {\n        Self::ticks().set(Self::ticks().get() + 1);\n        Self::ticks().set(Self::ticks().get() + n);\n        Self::seen().change(|all| all.push(n));\n        {\n            let a = Self::seen().read().len() as i32;\n            Self::seen().change(|all| all.push(a));\n        }\n        Self::last().set(Some(format!(\"a{}\", n)));\n    }\n\n    pub fn size() -> i32 {\n        Self::seen().read().len() as i32 + Self::ticks().get() + Self::SLOTS[1]\n    }\n\n    pub fn shown() -> Option<String> {\n        if Self::last().get().is_none() {\n            return Some(\"none\".to_string());\n        }\n        Self::last().get()\n    }\n}\n"
+          ]
+        ],
+        "jvm": {
+          "ok": true,
+          "returncode": 0,
+          "lines": 5011,
+          "stdout_sha256": "b7a8d82a19bbfa585b12d316511b22619e25464f234dadc28c80fd16fd260b66",
+          "first": [
+            "2|none|0|empty",
+            "5|a0|2|1",
+            "9|a1|4|3"
+          ],
+          "last": [
+            "10047|a2498|10016|10015",
+            "12549|a2499|10018|10017",
+            "15052|a2500|10020|10019"
+          ],
+          "error": null
+        },
+        "native_debug": {
+          "ok": true,
+          "returncode": 0,
+          "lines": 5011,
+          "stdout_sha256": "b7a8d82a19bbfa585b12d316511b22619e25464f234dadc28c80fd16fd260b66",
+          "first": [
+            "2|none|0|empty",
+            "5|a0|2|1",
+            "9|a1|4|3"
+          ],
+          "last": [
+            "10047|a2498|10016|10015",
+            "12549|a2499|10018|10017",
+            "15052|a2500|10020|10019"
+          ],
+          "error": null
+        },
+        "original_debug": {
+          "ok": false,
+          "returncode": 101,
+          "lines": 6,
+          "stdout_sha256": "1c7b448127e6c60b7aa695e62e32ad901e5ad16ff0d5fef15da3f8a3e622e8f9",
+          "first": [
+            "2|none|0|empty",
+            "5|a0|2|1",
+            "9|a1|4|3"
+          ],
+          "last": [
+            "11|a-1|6|5",
+            "31|a17|8|7",
+            "31|a-3|10|9"
+          ],
+          "error": "\nthread 'main' (275) panicked at /tmp/tmp4rjsz0kp/classes/demo.rs:26:27:\nattempt to add with overflow\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n"
+        },
+        "original_release": {
+          "ok": true,
+          "returncode": 0,
+          "lines": 5011,
+          "stdout_sha256": "b7a8d82a19bbfa585b12d316511b22619e25464f234dadc28c80fd16fd260b66",
+          "first": [
+            "2|none|0|empty",
+            "5|a0|2|1",
+            "9|a1|4|3"
+          ],
+          "last": [
+            "10047|a2498|10016|10015",
+            "12549|a2499|10018|10017",
+            "15052|a2500|10020|10019"
+          ],
+          "error": null
+        },
+        "native_jvm_equal": true,
+        "original_release_jvm_equal": true
+      },
+      {
+        "case": "mutable_owned_array_and_list",
+        "positive": true,
+        "prior_class_count": 1,
+        "native_class_count": 1,
+        "original_class_count": 1,
+        "exact_original_report": false,
+        "unchanged_prior": true,
+        "native_class_files": [
+          [
+            "demo",
+            "//! Converted from demo/Demo.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Demo {}\n\nimpl Demo {\n    pub fn slots() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| vec![1, 2]);\n        &KEPT\n    }\n\n    pub fn seen() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| Vec::new());\n        &KEPT\n    }\n\n    pub fn last() -> &'static super::Kept<Option<String>> {\n        static KEPT: super::Kept<Option<String>> = super::Kept::new(|| None);\n        &KEPT\n    }\n\n    pub fn tick(n: i32) {\n        {\n            let value = n;\n            Self::slots().change(|all| all[0] = value);\n        }\n        {\n            let value = Self::slots().read()[1].wrapping_add(n);\n            Self::slots().change(|all| all[1] = value);\n        }\n        {\n            let a = Self::slots().read()[0];\n            Self::seen().change(|all| all.push(a));\n        }\n        Self::last().set(Some(format!(\"v{}\", Self::slots().read()[1])));\n    }\n\n    pub fn size() -> i32 {\n        Self::slots().read()[1].wrapping_add(Self::seen().read().len() as i32)\n    }\n\n    pub fn shown() -> Option<String> {\n        if Self::last().get().is_none() {\n            return Some(\"none\".to_string());\n        }\n        Self::last().get()\n    }\n}\n"
+          ]
+        ],
+        "original_class_files": [
+          [
+            "demo",
+            "//! Converted from demo/Demo.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Demo {}\n\nimpl Demo {\n    pub fn slots() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| vec![1, 2]);\n        &KEPT\n    }\n\n    pub fn seen() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| Vec::new());\n        &KEPT\n    }\n\n    pub fn last() -> &'static super::Kept<Option<String>> {\n        static KEPT: super::Kept<Option<String>> = super::Kept::new(|| None);\n        &KEPT\n    }\n\n    pub fn tick(n: i32) {\n        {\n            let (at, value) = (0, n);\n            Self::slots().change(|all| all[at] = value);\n        }\n        {\n            let (at, value) = (1, Self::slots().read()[1] + n);\n            Self::slots().change(|all| all[at] = value);\n        }\n        {\n            let a = Self::slots().read()[0];\n            Self::seen().change(|all| all.push(a));\n        }\n        Self::last().set(Some(format!(\"v{}\", Self::slots().read()[1])));\n    }\n\n    pub fn size() -> i32 {\n        Self::slots().read()[1] + Self::seen().read().len() as i32\n    }\n\n    pub fn shown() -> Option<String> {\n        if Self::last().get().is_none() {\n            return Some(\"none\".to_string());\n        }\n        Self::last().get()\n    }\n}\n"
+          ]
+        ],
+        "jvm": {
+          "ok": true,
+          "returncode": 0,
+          "lines": 5011,
+          "stdout_sha256": "e7760cc3acdef9f4efed577077fea9ddc84aefe210af623e54f8c05653ef70a3",
+          "first": [
+            "2|none|0|empty|1,2",
+            "3|v2|1|0|0,2",
+            "5|v3|2|1|1,3"
+          ],
+          "last": [
+            "31|v-4977|5008|2498|2498,-4977",
+            "2531|v-2478|5009|2499|2499,-2478",
+            "5032|v22|5010|2500|2500,22"
+          ],
+          "error": null
+        },
+        "native_debug": {
+          "ok": true,
+          "returncode": 0,
+          "lines": 5011,
+          "stdout_sha256": "e7760cc3acdef9f4efed577077fea9ddc84aefe210af623e54f8c05653ef70a3",
+          "first": [
+            "2|none|0|empty|1,2",
+            "3|v2|1|0|0,2",
+            "5|v3|2|1|1,3"
+          ],
+          "last": [
+            "31|v-4977|5008|2498|2498,-4977",
+            "2531|v-2478|5009|2499|2499,-2478",
+            "5032|v22|5010|2500|2500,22"
+          ],
+          "error": null
+        },
+        "original_debug": {
+          "ok": false,
+          "returncode": 101,
+          "lines": 6,
+          "stdout_sha256": "8135062ba80a30e92f93ce7f43abf75d79f313dd7ac7875ac5937110fdfc7beb",
+          "first": [
+            "2|none|0|empty|1,2",
+            "3|v2|1|0|0,2",
+            "5|v3|2|1|1,3"
+          ],
+          "last": [
+            "5|v2|3|-1|-1,2",
+            "23|v19|4|17|17,19",
+            "21|v16|5|-3|-3,16"
+          ],
+          "error": "\nthread 'main' (621) panicked at /tmp/tmp0jwtn5j5/classes/demo.rs:28:35:\nattempt to add with overflow\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n"
+        },
+        "original_release": {
+          "ok": true,
+          "returncode": 0,
+          "lines": 5011,
+          "stdout_sha256": "e7760cc3acdef9f4efed577077fea9ddc84aefe210af623e54f8c05653ef70a3",
+          "first": [
+            "2|none|0|empty|1,2",
+            "3|v2|1|0|0,2",
+            "5|v3|2|1|1,3"
+          ],
+          "last": [
+            "31|v-4977|5008|2498|2498,-4977",
+            "2531|v-2478|5009|2499|2499,-2478",
+            "5032|v22|5010|2500|2500,22"
+          ],
+          "error": null
+        },
+        "native_jvm_equal": true,
+        "original_release_jvm_equal": true
+      },
+      {
+        "case": "nullable_reset_and_boolean",
+        "positive": true,
+        "prior_class_count": 1,
+        "native_class_count": 1,
+        "original_class_count": 1,
+        "exact_original_report": false,
+        "unchanged_prior": true,
+        "native_class_files": [
+          [
+            "demo",
+            "//! Converted from demo/Demo.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Demo {}\n\nimpl Demo {\n    pub fn ticks() -> &'static super::Kept<i32> {\n        static KEPT: super::Kept<i32> = super::Kept::new(|| 0);\n        &KEPT\n    }\n\n    pub fn on() -> &'static super::Kept<bool> {\n        static KEPT: super::Kept<bool> = super::Kept::new(|| true);\n        &KEPT\n    }\n\n    pub fn last() -> &'static super::Kept<Option<String>> {\n        static KEPT: super::Kept<Option<String>> = super::Kept::new(|| None);\n        &KEPT\n    }\n\n    pub fn seen() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| Vec::new());\n        &KEPT\n    }\n\n    pub fn tick(n: i32) {\n        if n > 0 {\n            Self::on().set(!Self::on().get());\n            Self::last().set(Some(format!(\"yes{}\", n)));\n        } else {\n            Self::last().set(None);\n        }\n        Self::ticks().set(Self::ticks().get().wrapping_add(n));\n        Self::seen().change(|all| all.push(n));\n    }\n\n    pub fn size() -> i32 {\n        Self::ticks().get().wrapping_add(if Self::on().get() { 1 } else { 0 }).wrapping_add(Self::seen().read().len() as i32)\n    }\n\n    pub fn shown() -> Option<String> {\n        if Self::last().get().is_none() {\n            return Some(\"none\".to_string());\n        }\n        Self::last().get()\n    }\n}\n"
+          ]
+        ],
+        "original_class_files": [
+          [
+            "demo",
+            "//! Converted from demo/Demo.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Demo {}\n\nimpl Demo {\n    pub fn ticks() -> &'static super::Kept<i32> {\n        static KEPT: super::Kept<i32> = super::Kept::new(|| 0);\n        &KEPT\n    }\n\n    pub fn on() -> &'static super::Kept<bool> {\n        static KEPT: super::Kept<bool> = super::Kept::new(|| true);\n        &KEPT\n    }\n\n    pub fn last() -> &'static super::Kept<Option<String>> {\n        static KEPT: super::Kept<Option<String>> = super::Kept::new(|| None);\n        &KEPT\n    }\n\n    pub fn seen() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| Vec::new());\n        &KEPT\n    }\n\n    pub fn tick(n: i32) {\n        if n > 0 {\n            Self::on().set(!Self::on().get());\n            Self::last().set(Some(format!(\"yes{}\", n)));\n        } else {\n            Self::last().set(None);\n        }\n        Self::ticks().set(Self::ticks().get() + n);\n        Self::seen().change(|all| all.push(n));\n    }\n\n    pub fn size() -> i32 {\n        Self::ticks().get() + (if Self::on().get() { 1 } else { 0 }) + Self::seen().read().len() as i32\n    }\n\n    pub fn shown() -> Option<String> {\n        if Self::last().get().is_none() {\n            return Some(\"none\".to_string());\n        }\n        Self::last().get()\n    }\n}\n"
+          ]
+        ],
+        "jvm": {
+          "ok": true,
+          "returncode": 0,
+          "lines": 5011,
+          "stdout_sha256": "88e38d74a3a06dc7f9df8b6ab76f791e2166708c39a76c12a1339535c92fdcd6",
+          "first": [
+            "1|none|0|empty",
+            "2|none|1|0",
+            "3|yes1|2|1"
+          ],
+          "last": [
+            "30|yes2498|5008|2498",
+            "2529|yes2499|5009|2499",
+            "5031|yes2500|5010|2500"
+          ],
+          "error": null
+        },
+        "native_debug": {
+          "ok": true,
+          "returncode": 0,
+          "lines": 5011,
+          "stdout_sha256": "88e38d74a3a06dc7f9df8b6ab76f791e2166708c39a76c12a1339535c92fdcd6",
+          "first": [
+            "1|none|0|empty",
+            "2|none|1|0",
+            "3|yes1|2|1"
+          ],
+          "last": [
+            "30|yes2498|5008|2498",
+            "2529|yes2499|5009|2499",
+            "5031|yes2500|5010|2500"
+          ],
+          "error": null
+        },
+        "original_debug": {
+          "ok": false,
+          "returncode": 101,
+          "lines": 6,
+          "stdout_sha256": "c53c76ba2bac18846dc3418cc3c0e0b6c3bcb133803b98988a210a3b857622d8",
+          "first": [
+            "1|none|0|empty",
+            "2|none|1|0",
+            "3|yes1|2|1"
+          ],
+          "last": [
+            "3|none|3|-1",
+            "22|yes17|4|17",
+            "20|none|5|-3"
+          ],
+          "error": "\nthread 'main' (838) panicked at /tmp/tmp9pngizcr/classes/demo.rs:34:27:\nattempt to add with overflow\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n"
+        },
+        "original_release": {
+          "ok": true,
+          "returncode": 0,
+          "lines": 5011,
+          "stdout_sha256": "88e38d74a3a06dc7f9df8b6ab76f791e2166708c39a76c12a1339535c92fdcd6",
+          "first": [
+            "1|none|0|empty",
+            "2|none|1|0",
+            "3|yes1|2|1"
+          ],
+          "last": [
+            "30|yes2498|5008|2498",
+            "2529|yes2499|5009|2499",
+            "5031|yes2500|5010|2500"
+          ],
+          "error": null
+        },
+        "native_jvm_equal": true,
+        "original_release_jvm_equal": true
+      },
+      {
+        "case": "capture_row68_raw_missing_imports",
+        "positive": false,
+        "prior_class_count": 0,
+        "native_class_count": 0,
+        "original_class_count": 1,
+        "exact_original_report": false,
+        "unchanged_prior": true,
+        "native_class_files": [],
+        "original_class_files": [
+          [
+            "demo",
+            "//! Converted from demo/Demo.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Demo {}\n\nimpl Demo {\n    pub const SLOTS: &'static [i32] = &[1, 2];\n\n    pub fn ticks() -> &'static super::Kept<i32> {\n        static KEPT: super::Kept<i32> = super::Kept::new(|| 0);\n        &KEPT\n    }\n\n    pub fn last() -> &'static super::Kept<Option<String>> {\n        static KEPT: super::Kept<Option<String>> = super::Kept::new(|| None);\n        &KEPT\n    }\n\n    pub fn seen() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| Vec::new());\n        &KEPT\n    }\n\n    pub fn tick(n: i32) {\n        Self::ticks().set(Self::ticks().get() + 1);\n        Self::ticks().set(Self::ticks().get() + n);\n        Self::seen().change(|all| all.push(n));\n        {\n            let a = Self::seen().read().len() as i32;\n            Self::seen().change(|all| all.push(a));\n        }\n        Self::last().set(Some(format!(\"a{}\", n)));\n    }\n\n    pub fn size() -> i32 {\n        Self::seen().read().len() as i32 + Self::ticks().get() + Self::SLOTS[1]\n    }\n\n    pub fn shown() -> Option<String> {\n        if Self::last().get().is_none() {\n            return Some(\"none\".to_string());\n        }\n        Self::last().get()\n    }\n}\n"
+          ]
+        ]
+      },
+      {
+        "case": "list_alias",
+        "positive": false,
+        "prior_class_count": 0,
+        "native_class_count": 0,
+        "original_class_count": 0,
+        "exact_original_report": true,
+        "unchanged_prior": true,
+        "native_class_files": [],
+        "original_class_files": []
+      },
+      {
+        "case": "external_escape",
+        "positive": false,
+        "prior_class_count": 0,
+        "native_class_count": 0,
+        "original_class_count": 0,
+        "exact_original_report": true,
+        "unchanged_prior": true,
+        "native_class_files": [],
+        "original_class_files": []
+      },
+      {
+        "case": "static_initializer",
+        "positive": false,
+        "prior_class_count": 0,
+        "native_class_count": 0,
+        "original_class_count": 0,
+        "exact_original_report": true,
+        "unchanged_prior": true,
+        "native_class_files": [],
+        "original_class_files": []
+      },
+      {
+        "case": "unchecked_division",
+        "positive": false,
+        "prior_class_count": 0,
+        "native_class_count": 0,
+        "original_class_count": 1,
+        "exact_original_report": false,
+        "unchanged_prior": true,
+        "native_class_files": [],
+        "original_class_files": [
+          [
+            "demo",
+            "//! Converted from demo/Demo.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Demo {}\n\nimpl Demo {\n    pub fn seen() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| Vec::new());\n        &KEPT\n    }\n\n    pub fn ticks() -> &'static super::Kept<i32> {\n        static KEPT: super::Kept<i32> = super::Kept::new(|| 0);\n        &KEPT\n    }\n\n    pub fn tick(n: i32) {\n        Self::seen().change(|all| all.push(n));\n        Self::ticks().set(Self::ticks().get() / n);\n    }\n}\n"
+          ]
+        ]
+      },
+      {
+        "case": "unchecked_array_index",
+        "positive": false,
+        "prior_class_count": 1,
+        "native_class_count": 1,
+        "original_class_count": 1,
+        "exact_original_report": false,
+        "unchanged_prior": true,
+        "native_class_files": [
+          [
+            "demo",
+            "//! Converted from demo/Demo.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Demo {\n    // TODO (Java): last (unsupported field or initializer)\n    // TODO (Java): ticks (unsupported field or initializer)\n}\n\nimpl Demo {\n    pub fn seen() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| Vec::new());\n        &KEPT\n    }\n\n    pub fn slots() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| vec![1, 2]);\n        &KEPT\n    }\n\n    pub fn tick(n: i32) {\n        { let hopper_array_index = usize::try_from(n).expect(\"negative Java array index\"); let hopper_array_value = n; Self::slots().change(|all| all[hopper_array_index] = hopper_array_value); }\n        { let hopper_value = n; Self::seen().change(|all| all.push(hopper_value)); }\n    }\n}\n"
+          ]
+        ],
+        "original_class_files": [
+          [
+            "demo",
+            "//! Converted from demo/Demo.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Demo {}\n\nimpl Demo {\n    pub fn seen() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| Vec::new());\n        &KEPT\n    }\n\n    pub fn slots() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| vec![1, 2]);\n        &KEPT\n    }\n\n    pub fn tick(n: i32) {\n        {\n            let (at, value) = (n as usize, n);\n            Self::slots().change(|all| all[at] = value);\n        }\n        Self::seen().change(|all| all.push(n));\n    }\n}\n"
+          ]
+        ]
+      },
+      {
+        "case": "public_mutable_array",
+        "positive": false,
+        "prior_class_count": 0,
+        "native_class_count": 0,
+        "original_class_count": 1,
+        "exact_original_report": false,
+        "unchanged_prior": true,
+        "native_class_files": [],
+        "original_class_files": [
+          [
+            "demo",
+            "//! Converted from demo/Demo.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Demo {}\n\nimpl Demo {\n    pub fn seen() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| Vec::new());\n        &KEPT\n    }\n\n    pub fn slots() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| vec![1, 2]);\n        &KEPT\n    }\n\n    pub fn tick(n: i32) {\n        {\n            let (at, value) = (1, n);\n            Self::slots().change(|all| all[at] = value);\n        }\n        Self::seen().change(|all| all.push(n));\n    }\n}\n"
+          ]
+        ]
+      },
+      {
+        "case": "out_of_bounds_array",
+        "positive": false,
+        "prior_class_count": 1,
+        "native_class_count": 1,
+        "original_class_count": 1,
+        "exact_original_report": false,
+        "unchanged_prior": true,
+        "native_class_files": [
+          [
+            "demo",
+            "//! Converted from demo/Demo.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Demo {\n    // TODO (Java): last (unsupported field or initializer)\n    // TODO (Java): ticks (unsupported field or initializer)\n}\n\nimpl Demo {\n    pub fn seen() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| Vec::new());\n        &KEPT\n    }\n\n    pub fn slots() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| vec![1, 2]);\n        &KEPT\n    }\n\n    pub fn tick(n: i32) {\n        { let hopper_array_index = usize::try_from(4).expect(\"negative Java array index\"); let hopper_array_value = n; Self::slots().change(|all| all[hopper_array_index] = hopper_array_value); }\n        { let hopper_value = n; Self::seen().change(|all| all.push(hopper_value)); }\n    }\n}\n"
+          ]
+        ],
+        "original_class_files": [
+          [
+            "demo",
+            "//! Converted from demo/Demo.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Demo {}\n\nimpl Demo {\n    pub fn seen() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| Vec::new());\n        &KEPT\n    }\n\n    pub fn slots() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| vec![1, 2]);\n        &KEPT\n    }\n\n    pub fn tick(n: i32) {\n        {\n            let (at, value) = (4, n);\n            Self::slots().change(|all| all[at] = value);\n        }\n        Self::seen().change(|all| all.push(n));\n    }\n}\n"
+          ]
+        ]
+      },
+      {
+        "case": "null_identity",
+        "positive": false,
+        "prior_class_count": 0,
+        "native_class_count": 0,
+        "original_class_count": 0,
+        "exact_original_report": true,
+        "unchanged_prior": true,
+        "native_class_files": [],
+        "original_class_files": []
+      },
+      {
+        "case": "unproved_local_array",
+        "positive": false,
+        "prior_class_count": 1,
+        "native_class_count": 1,
+        "original_class_count": 1,
+        "exact_original_report": false,
+        "unchanged_prior": true,
+        "native_class_files": [
+          [
+            "demo",
+            "//! Converted from demo/Demo.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Demo {\n    // TODO (Java): last (unsupported field or initializer)\n    // TODO (Java): ticks (unsupported field or initializer)\n}\n\nimpl Demo {\n    pub fn seen() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| Vec::new());\n        &KEPT\n    }\n\n    pub fn tick(n: i32) {\n        let mut local: Vec<i32> = vec![1, 2];\n        { let hopper_array_index = usize::try_from(n).expect(\"negative Java array index\"); let hopper_array_value = n; local[hopper_array_index] = hopper_array_value; }\n        { let hopper_value = { let hopper_array_source = &local; let hopper_array_index = usize::try_from(n).expect(\"negative Java array index\"); hopper_array_source[hopper_array_index] }; Self::seen().change(|all| all.push(hopper_value)); }\n    }\n}\n"
+          ]
+        ],
+        "original_class_files": [
+          [
+            "demo",
+            "//! Converted from demo/Demo.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Demo {}\n\nimpl Demo {\n    pub fn seen() -> &'static super::Kept<Vec<i32>> {\n        static KEPT: super::Kept<Vec<i32>> = super::Kept::new(|| Vec::new());\n        &KEPT\n    }\n\n    pub fn tick(n: i32) {\n        let mut local = vec![1, 2];\n        local[n as usize] = n;\n        Self::seen().change(|all| all.push(local[n as usize]));\n    }\n}\n"
+          ]
+        ]
+      }
+    ]
+  },
+  "linked_stateless": {
+    "scope": "Fresh native default folder CLI and unchanged Rust folder CLI conversion, real compiled class/hook runtime on deterministic Rust host stub",
+    "native_sha256": "82c1d2f11be265889431b1c543add3a2175c73a6ed55d70a602383127edd5f12",
+    "original_sha256": "6722de96b24568c3d0709608435b9d4792c3a55eb05ed0711add8d0c0bec6cb4",
+    "prior_native_cli_sha256": "0082308cd37ab90f2252c3b6307f71fd16d726f840071fcdc4628620e19e52fc",
+    "quoted_end_original": {
+      "samples": [
+        "",
+        "abc",
+        "\"tail",
+        "abc\"tail",
+        "a\\\"b\"tail",
+        "a\\\\\"tail",
+        "\u00e9\u2600\"tail",
+        "a\\\""
+      ],
+      "rust_utf8_offsets": [
+        -1,
+        -1,
+        0,
+        3,
+        4,
+        3,
+        5,
+        -1
+      ],
+      "blood_native_test_expected": [
+        -1,
+        -1,
+        0,
+        3,
+        4,
+        3,
+        5,
+        -1
+      ],
+      "not_found": -1,
+      "upstream_source_sha256": "16351e9a20533fe1c48dc72dbcbe52e040976959b6bb76d998d56e3a1e28270d"
+    },
+    "escaped_literal_actual_route": {
+      "exact_full_report": true,
+      "runtime_equal_rows": 5001,
+      "source": {
+        "Quote.java": "class Quote { static String render(int n) { return \"say \\\"\" + n + \"\\\"; \u00e9=\" + (n + 1); } }"
+      },
+      "actual_module": "//! Converted from Quote.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Quote {}\n\nimpl Quote {\n    pub fn render(n: i32) -> String {\n        format!(\"say \\\"{}\\\"; \u00e9={}\", n, n + 1)\n    }\n}\n"
+    },
+    "rows": [
+      {
+        "case": "same_module",
+        "positive": true,
+        "native_converted": 3,
+        "prior_converted": 0,
+        "rust_converted": 3,
+        "exact": true,
+        "full_report_equal": true,
+        "unchanged": false,
+        "runtime_equal": true,
+        "error": null,
+        "native_lines": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let n = classes::main::Numbers::twice(3);",
+                "if classes::main::Numbers::positive(n) && host.is_paused() {",
+                "    return;",
+                "}"
+              ]
+            }
+          ]
+        },
+        "rust_lines": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let n = classes::main::Numbers::twice(3);",
+                "if classes::main::Numbers::positive(n) && host.is_paused() {",
+                "    return;",
+                "}"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "case": "mixed_prefix",
+        "positive": true,
+        "native_converted": 5,
+        "prior_converted": 2,
+        "rust_converted": 5,
+        "exact": true,
+        "full_report_equal": true,
+        "unchanged": false,
+        "runtime_equal": true,
+        "error": null,
+        "native_lines": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "if host.is_paused() {",
+                "    return;",
+                "}",
+                "let n = classes::main::Numbers::twice(3);",
+                "if classes::main::Numbers::positive(n) && host.is_paused() {",
+                "    return;",
+                "}"
+              ]
+            }
+          ]
+        },
+        "rust_lines": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "if host.is_paused() {",
+                "    return;",
+                "}",
+                "let n = classes::main::Numbers::twice(3);",
+                "if classes::main::Numbers::positive(n) && host.is_paused() {",
+                "    return;",
+                "}"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "case": "negative_short_circuit",
+        "positive": true,
+        "native_converted": 3,
+        "prior_converted": 0,
+        "rust_converted": 3,
+        "exact": true,
+        "full_report_equal": true,
+        "unchanged": false,
+        "runtime_equal": true,
+        "error": null,
+        "native_lines": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let n = classes::main::Numbers::twice(-100);",
+                "if classes::main::Numbers::positive(n) && host.is_paused() {",
+                "    return;",
+                "}"
+              ]
+            }
+          ]
+        },
+        "rust_lines": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let n = classes::main::Numbers::twice(-100);",
+                "if classes::main::Numbers::positive(n) && host.is_paused() {",
+                "    return;",
+                "}"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "case": "transitive_three_classes",
+        "positive": true,
+        "native_converted": 3,
+        "prior_converted": 0,
+        "rust_converted": 3,
+        "exact": true,
+        "full_report_equal": true,
+        "unchanged": false,
+        "runtime_equal": true,
+        "error": null,
+        "native_lines": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let n = classes::main::Numbers::twice(3);",
+                "if classes::main::Numbers::positive(n) && host.is_paused() {",
+                "    return;",
+                "}"
+              ]
+            }
+          ]
+        },
+        "rust_lines": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let n = classes::main::Numbers::twice(3);",
+                "if classes::main::Numbers::positive(n) && host.is_paused() {",
+                "    return;",
+                "}"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "case": "same_class_and_foreign",
+        "positive": true,
+        "native_converted": 3,
+        "prior_converted": 0,
+        "rust_converted": 3,
+        "exact": true,
+        "full_report_equal": true,
+        "unchanged": false,
+        "runtime_equal": true,
+        "error": null,
+        "native_lines": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let n = classes::main::Numbers::twice(3);",
+                "if classes::main::Numbers::positive(n) && host.is_paused() {",
+                "    return;",
+                "}"
+              ]
+            }
+          ]
+        },
+        "rust_lines": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let n = classes::main::Numbers::twice(3);",
+                "if classes::main::Numbers::positive(n) && host.is_paused() {",
+                "    return;",
+                "}"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "case": "foreign_file_nested",
+        "positive": true,
+        "native_converted": 3,
+        "prior_converted": 0,
+        "rust_converted": 3,
+        "exact": true,
+        "full_report_equal": true,
+        "unchanged": false,
+        "runtime_equal": true,
+        "error": null,
+        "native_lines": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let n = classes::main::Numbers::twice(3);",
+                "if classes::main::Numbers::positive(n) && host.is_paused() {",
+                "    return;",
+                "}"
+              ]
+            }
+          ]
+        },
+        "rust_lines": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let n = classes::main::Numbers::twice(3);",
+                "if classes::main::Numbers::positive(n) && host.is_paused() {",
+                "    return;",
+                "}"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "case": "retained_field",
+        "positive": false,
+        "native_converted": 0,
+        "prior_converted": 0,
+        "rust_converted": 3,
+        "exact": false,
+        "full_report_equal": false,
+        "unchanged": true,
+        "runtime_equal": null,
+        "error": null,
+        "native_lines": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "// TODO (Java): int n = Numbers.twice(3);",
+                "// TODO (Java): if (Numbers.positive(n) && client.isPaused()) return;"
+              ]
+            }
+          ]
+        },
+        "rust_lines": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let n = classes::main::Numbers::twice(3);",
+                "if classes::main::Numbers::positive(n) && host.is_paused() {",
+                "    return;",
+                "}"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "case": "unresolved_method",
+        "positive": false,
+        "native_converted": 0,
+        "prior_converted": 0,
+        "rust_converted": 0,
+        "exact": false,
+        "full_report_equal": false,
+        "unchanged": true,
+        "runtime_equal": null,
+        "error": null,
+        "native_lines": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "// TODO (Java): int n = Numbers.twice(3);",
+                "// TODO (Java): if (Numbers.positive(n) && client.isPaused()) return;"
+              ]
+            }
+          ]
+        },
+        "rust_lines": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "// TODO (Java): int n = Numbers.twice(3);",
+                "// TODO (Java): if (Numbers.positive(n) && client.isPaused()) return;"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "case": "wrong_receiver",
+        "positive": false,
+        "native_converted": 0,
+        "prior_converted": 0,
+        "rust_converted": 0,
+        "exact": false,
+        "full_report_equal": false,
+        "unchanged": true,
+        "runtime_equal": null,
+        "error": null,
+        "native_lines": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "// TODO (Java): int n=Numbers.twice(3);",
+                "// TODO (Java): other.use(n);"
+              ]
+            }
+          ]
+        },
+        "rust_lines": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "// TODO (Java): int n=Numbers.twice(3);",
+                "// TODO (Java): other.use(n);"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "case": "name_collision",
+        "positive": false,
+        "native_converted": 0,
+        "prior_converted": 0,
+        "rust_converted": 3,
+        "exact": false,
+        "full_report_equal": false,
+        "unchanged": true,
+        "runtime_equal": null,
+        "error": null,
+        "native_lines": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "// TODO (Java): int n = Numbers.twice(3);",
+                "// TODO (Java): if (Numbers.positive(n) && client.isPaused()) return;"
+              ]
+            }
+          ]
+        },
+        "rust_lines": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let n = classes::main::Numbers::twice(3);",
+                "if classes::main::Numbers::positive(n) && host.is_paused() {",
+                "    return;",
+                "}"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "case": "prior_class_module",
+        "positive": false,
+        "native_converted": 0,
+        "prior_converted": 0,
+        "rust_converted": 3,
+        "exact": false,
+        "full_report_equal": false,
+        "unchanged": true,
+        "runtime_equal": null,
+        "error": null,
+        "native_lines": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "// TODO (Java): int n = Numbers.twice(3);",
+                "// TODO (Java): if (Numbers.positive(n) && client.isPaused()) return;"
+              ]
+            }
+          ]
+        },
+        "rust_lines": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let n = classes::main::Numbers::twice(3);",
+                "if classes::main::Numbers::positive(n) && host.is_paused() {",
+                "    return;",
+                "}"
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

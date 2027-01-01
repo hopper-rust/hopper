@@ -1,0 +1,42 @@
+namespace hopper.cli
+
+priv fn request_test_job(target:str)->str{
+    let digest="a".repeat(128u64);let stock="b".repeat(64u64)
+    "{\"target\":\"$target\",\"jar\":\"input/original.jar\",\"jar_sha512\":\"$digest\",\"source\":\"input/source.zip\",\"source_sha512\":\"$digest\",\"capture\":\"input/capture.json\",\"capture_sha512\":\"$digest\",\"output_base\":\"out/$target\",\"stock_tool\":\"tools/cargo-$target-mod\",\"stock_tool_sha256\":\"$stock\"}"
+}
+priv fn request_ok(s:str)->bool {try{let _=parse_port_request(s)?;true}catch{FrontError{..}=>false,std.json.Bad{..}=>false}}
+priv fn capture_ok(p:str,v:str,repo:str,kind:str,ref:str)->bool {try{let _=prepare_capture_text(p,v,repo,kind,ref)?;true}catch{FrontError{..}=>false,std.json.Bad{..}=>false}}
+test "autoport request: exact schema, explicit digest and distinct targets" {
+    let h=request_test_job("horizon");let s=request_test_job("sunrise")
+    let text="{\"schema\":1,\"library\":\"library\",\"jobs\":[$h,$s]}"
+    let req=parse_port_request(text)?
+    assert req.jobs.len()==2u64
+    assert req.jobs[1].target=="sunrise"
+    assert !request_ok(text.replace("\"schema\":1","\"schema\":2"))
+    assert !request_ok(text.replace("\"schema\":1","\"schema\":1,\"schema\":1"))
+    assert !request_ok(text.replace("\"schema\":1","\"schema\":1,\"extra\":true"))
+    assert !request_ok(text.replace("sunrise","horizon"))
+    assert request_ok(text.replace("source.zip",""))
+    assert !request_ok(text.replace("\"input/source.zip\"","\"\""))
+    assert !request_ok(text.replace("a".repeat(128u64),"A".repeat(128u64)))
+    assert !request_ok("$text null")
+    assert parse(["autoport-request","req.json"])?.verb==.AutoportRequest
+    assert parse(["autoport-doctor","req.json"])?.verb==.AutoportDoctor
+    assert (try parse(["autoport-request"])) is .Err
+}
+
+test "autoport request: capture preparation preserves raw source identity without granting trust" {
+    let p=r#"{ "project_type":"mod","id":"abcdefgh","slug":"demo","source_url":"https://github.com/owner/repo","license":{"id":"MIT"} }"#
+    let v=r#"{ "id":"abcdefgh","project_id":"abcdefgh","extra":[1,2] }"#
+    let result=prepare_capture_text(p,v,"https://github.com/owner/repo","tag","v1.0")?
+    let doc=request_json_doc(result)?
+    assert doc.root().get("schema") is .Some(n)&&n.as_u64()==.Some(1u64)
+    assert result.contains("\"modrinth_url\":\"https://modrinth.com/mod/demo\"")
+    assert result.contains("\"extra\":[1,2]")
+    assert result.contains("\"tag\":true")
+    assert !capture_ok(p,v,"https://github.com/other/repo","tag","v1.0")
+    assert !capture_ok(p,v,"https://github.com/owner/repo","tag","../bad")
+    assert !capture_ok(p,v.replace("abcdefgh","wrong"),"https://github.com/owner/repo","tag","v1.0")
+    assert !capture_ok(p.replace("\"MIT\"","\"ARR\""),v,"https://github.com/owner/repo","tag","v1.0")
+    assert !capture_ok(p,v,"https://github.com/owner/repo","guess","v1.0")
+}

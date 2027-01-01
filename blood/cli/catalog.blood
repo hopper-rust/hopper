@@ -1,0 +1,86 @@
+namespace hopper.cli
+
+@derive(Copy, Eq)
+pub enum Game { Horizon, Sunrise }
+
+pub fn parse_game(s: str) -> Option<Game> {
+    match std.text.ascii_lower_str(s.trim()) {
+        "" | "horizon" => .Some(.Horizon),
+        "sunrise" => .Some(.Sunrise),
+        _ => .None
+    }
+}
+
+pub fn game_name(g: Game) -> str { if g == .Horizon { "Horizon" } else { "Sunrise" } }
+pub fn game_id(g: Game) -> str { if g == .Horizon { "horizon" } else { "sunrise" } }
+
+pub struct Build {
+    pub commit: str
+    pub date: str
+    pub game: str
+}
+
+pub fn Build.short(b: Build) -> str {
+    b.commit[0..std.num.min<u64>(b.commit.len(), 7u64)].clone()
+}
+
+pub fn Build.label(b: Build) -> str {
+    let date = b.date
+    if date.len() != 10u64 { return b.short() }
+    let months: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    let month = std.num.parse_u64(date[5..7]) ?? 0u64
+    let day = std.num.parse_u64(date[8..10]) ?? 0u64
+    if month == 0u64 || month > 12u64 { return b.short() }
+    "${months[month - 1u64]} ${day} (${b.short()})"
+}
+
+pub fn find_build(g: Game, name: str) -> Option<Build> {
+    let needle = std.text.ascii_lower_str(name.trim())
+    let list = catalog(g)
+    if needle == "" || needle == "newest" { return list.get_cloned(list.len() - 1u64) }
+    if needle.len() < 7u64 { return .None }
+    for b in list {
+        if b.commit.starts_with(needle) { return .Some(b.clone()) }
+    }
+    .None
+}
+
+pub fn builds_text() -> str {
+    let out = std.bytes.Bytes.new()
+    let targets: [Game; 2] = [.Horizon, .Sunrise]
+    for g in targets {
+        out.push_str("${game_name(g)} (--target ${game_id(g)}):\n")
+        let list = catalog(g)
+        let i = list.len()
+        while i > 0u64 {
+            let b = list[i - 1u64]
+            let newest = if i == list.len() { "  (newest)" } else { "" }
+            out.push_str("  ${b.short()}  ${b.label()}  Minecraft ${b.game}${newest}\n")
+            i -= 1u64
+        }
+    }
+    out.to_str() ?? ""
+}
+
+// Snapshot fields are controlled ASCII metadata (commits, dates, Minecraft versions).
+// The generator rejects characters that would require JSON escaping.
+pub fn builds_json() -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{")
+    for g in [Game.Horizon, Game.Sunrise] {
+        if g == .Sunrise { out.push_str(",") }
+        out.push_str("\"${game_id(g)}\":[")
+        let list = catalog(g)
+        let i = list.len()
+        while i > 0u64 {
+            let b = list[i - 1u64]
+            if i != list.len() { out.push_str(",") }
+            let newest = if i == list.len() { "true" } else { "false" }
+            out.push_str("{\"commit\":\"${b.commit}\",\"short\":\"${b.short()}\",\"label\":\"${b.label()}\",\"date\":\"${b.date}\",\"game\":\"${b.game}\",\"newest\":${newest}}")
+            i -= 1u64
+        }
+        out.push_str("]")
+    }
+    out.push_str("}")
+    out.to_str() ?? ""
+}

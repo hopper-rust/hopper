@@ -1,0 +1,133 @@
+namespace hopper.starters
+
+// Port of the synthetic class and mod fixture emitter in core/examples/starters.rs.
+// These are intentionally minimal parser fixtures, not executable Java classes.
+pub struct FixtureFile { path: str, bytes: Vec<u8> }
+pub struct ModFixture { id: str, jar: Vec<FixtureFile>, java: Option<str>, hooks: Vec<str> }
+pub struct FixtureError { message: str }
+struct ClassPool { count: u16, pool: Vec<u8> }
+
+fn be16(n: u16) -> [u8;2] { [(n>>8u16).to_u8(),n.to_u8()] }
+fn be32(n: u32) -> [u8;4] { [(n>>24u32).to_u8(),(n>>16u32).to_u8(),(n>>8u32).to_u8(),n.to_u8()] }
+fn bytes(s: str) -> Vec<u8> { std.bytes.of_str(s) }
+fn file(path: str,data: Vec<u8>) -> FixtureFile { FixtureFile{path:path.clone(),bytes:data.clone()} }
+fn text_file(path: str,data: str) -> FixtureFile { file(path,bytes(data)) }
+
+fn ClassPool.add(mut c: ClassPool,tag: u8,parts: [u8]) -> u16 fails {FixtureError} {
+    if c.count==65534u16 {fail FixtureError{message:"Constant pool overflow"}}
+    c.pool.push(tag)
+    c.pool.push_bytes(parts)
+    c.count+=1u16
+    c.count
+}
+fn ClassPool.text(mut c: ClassPool,s: str)->u16 fails {FixtureError} {
+    if s.len()>65535u64 {fail FixtureError{message:"Constant pool text too long"}}
+    let data:Vec<u8>=[]
+    data.push_bytes(be16(s.len().to_u16()))
+    data.push_bytes(std.bytes.of_str(s))
+    c.add(1u8,data)?
+}
+fn ClassPool.class(mut c: ClassPool,name: str)->u16 fails {FixtureError} {
+    let idx=c.text(name.replace(".","/"))?
+    c.add(7u8,be16(idx))?
+}
+fn ClassPool.annotation(mut c: ClassPool,ty: str,key: str,value: str)->Vec<u8> fails {FixtureError} {
+    let attr=c.text("RuntimeInvisibleAnnotations")?
+    let t=c.text(ty)?
+    let k=c.text(key)?
+    let v=c.text(value)?
+    let body:Vec<u8>=[0u8,1u8]
+    body.push_bytes(be16(t));body.push_bytes(b"\x00\x01")
+    body.push_bytes(be16(k));body.push_bytes(b"[\x00\x01s");body.push_bytes(be16(v))
+    let out:Vec<u8>=[0u8,1u8]
+    out.push_bytes(be16(attr));out.push_bytes(be32(body.len().to_u32()));out.push_bytes(body)
+    out
+}
+
+pub fn class_file(name: str,names: [hopper.checker.Ref],mixin: Option<(str,str)>)->Vec<u8> fails {FixtureError} {
+    let c=ClassPool{count:0u16,pool:[]}
+    let own=c.class(name)?
+    for r in names {
+        let cls=c.class(r.class)?
+        if r.member is .Some(m) {
+            let nm=c.text(m)?
+            let ty=c.text("()V")?
+            let pair:Vec<u8>=[];pair.push_bytes(be16(nm));pair.push_bytes(be16(ty))
+            let mem=c.add(12u8,pair)?
+            let reference:Vec<u8>=[];reference.push_bytes(be16(cls));reference.push_bytes(be16(mem))
+            let _=c.add(10u8,reference)?
+        }
+    }
+    let members:Vec<u8>=[0u8,0u8,0u8,0u8]
+    let attrs:Vec<u8>=[0u8,0u8]
+    if mixin is .Some(m) {
+        let nm=c.text("hopper$$demo")?;let ty=c.text("()V")?
+        let inject=c.annotation("Lorg/spongepowered/asm/mixin/injection/Inject;","method",m.1)?
+        members=[0u8,0u8,0u8,1u8,0u8,2u8];members.push_bytes(be16(nm));members.push_bytes(be16(ty));members.push_bytes(inject)
+        attrs=c.annotation("Lorg/spongepowered/asm/mixin/Mixin;","targets",m.0)?
+    }
+    let out:Vec<u8>=[0xcau8,0xfeu8,0xbau8,0xbeu8,0u8,0u8,0u8,65u8]
+    out.push_bytes(be16(c.count+1u16));out.push_bytes(c.pool)
+    out.push_bytes(b"\x00\x21");out.push_bytes(be16(own));out.push_bytes(b"\x00\x00\x00\x00")
+    out.push_bytes(members);out.push_bytes(attrs);out
+}
+
+pub fn uses(names: [(str,str)]) -> Vec<hopper.checker.Ref> {
+    let rows: Vec<hopper.checker.Ref>=[]
+    for pair in names {rows.push(hopper.checker.Ref{class:pair.0.clone(),member:.Some(pair.1.clone())})}
+    rows
+}
+pub fn fabric(id: str)->FixtureFile {
+    // Exactly the original JSON, including the escaped title and description.
+    text_file("fabric.mod.json",r#"{"schemaVersion":1,"id":"__ID__","version":"1.0","name":"Demo \"__ID__\"","description":"A made-up mod.\nIt does nothing.","environment":"client","license":"MIT"}"#.replace("__ID__",id))
+}
+fn simple(id:str,names:[hopper.checker.Ref],mixin:Option<(str,str)>)->Vec<FixtureFile> fails {FixtureError} {
+    [fabric(id),file("demo/Main.class",class_file("demo.Main",names,mixin)?)]
+}
+fn lang(id:str)->FixtureFile {
+    text_file("assets/$id/lang/en_us.json",r#"{"key.demo.open":"Open","key.demo.close":"Close"}"#)
+}
+fn made_up(path:str)->FixtureFile {text_file(path,"made up")}
+
+pub fn mods(library:hopper.checker.Library)->Vec<ModFixture> fails {FixtureError} {
+    let keys=uses([
+        ("net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper","registerKeyMapping"),
+        ("net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents","END_CLIENT_TICK"),
+        ("net.minecraft.client.KeyMapping","consumeClick")])
+    let names:Vec<hopper.checker.Ref>=[]
+    for e in library.entries {for n in e.keys(){names.push(n.clone())}}
+    let everything:Vec<FixtureFile>=[fabric("everything")]
+    let start:u64=0u64;let i:u64=0u64
+    while start<names.len(){
+        let end=std.num.min<u64>(start+500u64,names.len())
+        everything.push(file("demo/Names$i.class",class_file("demo.Names",names[start..end],.None)?))
+        start=end;i+=1u64
+    }
+    let a=simple("keys",keys,.None)?;a.push(lang("keys"))
+    let b=simple("converted",keys,.None)?;b.push(lang("converted"))
+    let c=simple("hud",uses([("net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry","addLast")]),.None)?
+    let d=simple("mixin",[],.Some(("net.minecraft.client.gui.Gui","extractRenderState")))?
+    let e:Vec<FixtureFile>=[text_file("META-INF/neoforge.mods.toml","modLoader=\"javafml\"\nlicense=\"MIT\"\n[[mods]]\nmodId=\"neoforge_demo\"\nversion=\"1.0\"\ndisplayName=\"NeoForge demo\"\n"),file("demo/Main.class",class_file("demo.Main",uses([("net.neoforged.neoforge.client.event.ClientTickEvent$$Post","<init>")]),.None)?)]
+    let f=simple("nothing",[],.None)?
+    let g=simple("files",[],.None)?
+    g.push(made_up("assets/files/textures/item/gem.png"));g.push(made_up("assets/minecraft/textures/item/apple.png"));g.push(made_up("data/files/recipe/gem.json"))
+    let h:Vec<FixtureFile>=[fabric("only_files"),made_up("data/only_files/recipe/gem.json")]
+    [
+        ModFixture{id:"keys",jar:a,java:.None,hooks:["client_tick_post"]},
+        ModFixture{id:"converted",jar:b,java:.Some(KEYS_JAVA),hooks:["client_tick_post","client_chat_received","register_client_commands","render_gui_pre","render_gui_post","server_started"]},
+        ModFixture{id:"hud",jar:c,java:.None,hooks:["render_gui_post"]},
+        ModFixture{id:"mixin",jar:d,java:.None,hooks:["render_gui_post"]},
+        ModFixture{id:"neoforge",jar:e,java:.None,hooks:["client_tick_post"]},
+        ModFixture{id:"nothing",jar:f,java:.None,hooks:[]},
+        ModFixture{id:"files",jar:g,java:.None,hooks:[]},
+        ModFixture{id:"only_files",jar:h,java:.None,hooks:[]},
+        ModFixture{id:"everything",jar:everything,java:.None,hooks:["client_tick_post","render_gui_post"]},
+    ]
+}
+
+pub fn fixture_zip(files:[FixtureFile])->Vec<u8> fails {zip.Error} {
+    // Use the original ZIP default Deflate method. Encoder bytes may differ.
+    let ar=zip.Archive.new()
+    for f in files {ar.put(f.path,f.bytes,.Deflated)?}
+    ar.to_bytes()
+}

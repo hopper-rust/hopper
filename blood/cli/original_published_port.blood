@@ -1,0 +1,147 @@
+namespace hopper.cli
+
+// Native original published-port starter: selected Modrinth JAR is fully
+// hash-verified, source-less/private profiles follow original project output.
+// A linked public source is an explicit separate boundary until it can be
+// safely selected and converted under independently established licensing.
+@derive(std.Json)
+priv struct PublishedProjectRequest {
+    target:str,build:str,title:str,url:str,license:str,unconverted:Option<str>,private:bool,
+    source_code:Option<str>,sha512:Option<str>,
+}
+priv struct PublishedPortInput {
+    project:hopper.modrinth.Project,data:Vec<u8>,games:Vec<str>,file:str,sha512:str,
+    report:hopper.checker.UpstreamReport,from_local:bool,
+}
+priv fn publication_describes_bytes(v:std.json.Value,digest:str,size:u64)->bool{
+    let entries=hopper.modrinth.list(v.get("files")??.Null)
+    for f in entries{
+        let hashes=f.get("hashes")??.Null
+        let sha=(hashes.get("sha512")??.Null).as_str()??""
+        if !std.text.eq_ignore_ascii_case(sha,digest){continue}
+        let n=(f.get("size")??.Null)
+        if n.as_u64()==.Some(size){return true}
+    }
+    false
+}
+priv fn published_port_input(a:Args,lib:hopper.checker.Library)->PublishedPortInput needs {std.sys.Fs,hopper.network.Transport}
+    fails {FrontError,hopper.modrinth.Error,hopper.network.NetworkError,hopper.checker.ScanError,hopper.limits.LimitError,zip.Error}{
+    if local_file(a.target)? is .Some(path){
+        let bytes=std.sys.Fs.read_regular_bounded(path,200u64<<20) catch {_=>fail front_error("Could not read this local JAR within the 200 MB limit")}
+        let .Some(identity)=local_publication(bytes)? else{fail front_error("Modrinth doesn't know this file; use the native local port route or explicit Rust compatibility command")}
+        let digest=std.enc.hex_str(std.crypto.sha512(bytes))
+        if !publication_describes_bytes(identity.version,digest,bytes.len()){fail front_error("Modrinth file identity did not describe the exact local JAR digest and size")}
+        let name=std.path.file_name(path) catch {_=>fail front_error("Missing local JAR file name")}
+        let report=authoritative_report(lib,bytes,identity.project,a.private_port)?
+        if report.verdict=="cant_port"{fail front_error(report.summary)}
+        return PublishedPortInput{project:identity.project.clone(),data:std.bytes.Bytes.into_vec(move bytes),games:identity.games.clone(),file:name.clone(),sha512:digest,report,from_local:true}
+    }
+    let plan=hopper.network.resolve(a.target,a.game,hopper.network.MAX_FILE,a.private_port)?
+    let ready=match plan{
+        .Stopped{project,..}=>{
+            let .Some(stopped)=hopper.checker.checked_stopped(project,a.private_port) else{fail front_error("Inconsistent Modrinth license gate")}
+            fail front_error(stopped.report.summary)
+        },
+        .Ready(v)=>v.clone(),
+    }
+    let bytes=hopper.network.download(ready)?
+    let digest=std.enc.hex_str(std.crypto.sha512(bytes))
+    if ready.version.sha512 is .None||!std.text.eq_ignore_ascii_case(ready.version.sha512??"",digest){fail front_error("Selected Modrinth JAR digest differs from actual bytes")}
+    let report=authoritative_report(lib,bytes,ready.project,a.private_port)?
+    if report.verdict=="cant_port"{fail front_error(report.summary)}
+    PublishedPortInput{project:ready.project.clone(),data:bytes,games:ready.version.games.clone(),file:ready.version.file_name.clone(),sha512:digest,report,from_local:false}
+}
+// Original port calls the renderer on a slim representation. The native
+// renderer's raw API intentionally preserves the raw zip.file_names behavior.
+// For this CLI route only, omit raw empty directory entries, keeping the
+// compressed bytes of every actual file unchanged. Never change the verified
+// original SHA-512 reported to the external-resource manifest.
+priv fn published_generator_view(data:[u8])->Vec<u8> fails {hopper.limits.LimitError,zip.Error}{
+    let limits=hopper.limits.Limits.default();let ar=hopper.limits.open(data,mut limits)?
+    let has_dirs=for e in ar.entries(){if e.path.ends_with("/"){break true}}else{false}
+    if !has_dirs{return data.to_vec()}
+    let copy=zip.Archive.new()
+    for e in ar.entries(){if !e.path.ends_with("/"){copy.put_entry(e.clone())?}}
+    copy.to_bytes()
+}
+priv fn published_external_manifest(input:PublishedPortInput,pin:hopper.checker.CatalogBuild,meta:hopper_metadata.meta.Meta,private:bool)->Option<str>
+    fails {FrontError,hopper.limits.LimitError,zip.Error,hopper.source.archive.SourceError}{
+    if private{return .None}
+    let limits=hopper.limits.Limits.default();let ar=hopper.limits.open(input.data,mut limits)?
+    let names:Vec<str>=[];for e in ar.entries(){if !e.path.ends_with("/"){names.push(e.path.clone())}}
+    let .Some(scan)=input.report.scan else{fail front_error("No original code/resource scan for published starter")}
+    let own=!(scan.only_files??false)&&!hopper.source.archive.classes(input.data,input.project.license,false)?.is_empty()
+    let target:hopper.source.original.Target=if pin.target=="horizon"{.Horizon}else{.Sunrise}
+    if hopper.source.original.original(names,own,target,pin.date) is .Some(selection){selection.manifest(meta.id,meta.version,input.sha512)}else{.None}
+}
+priv fn published_pin(a:Args,catalog:hopper.checker.BuildCatalog,games:Vec<str>)->hopper.checker.CatalogBuild fails {FrontError}{
+    let index=if a.build is .Some(named){let .Some(i)=catalog.find(named) else{fail front_error("--build: not a ${game_name(a.for_game)} build Hopper knows (run `hopper builds`)")};i}else{catalog.newest_for(games)}
+    let pin=catalog.builds[index]
+    let .Some(b)=find_build(a.for_game,pin.commit) else{fail front_error("Selected generator build is absent from pinned CLI catalogue")}
+    if pin.commit!=b.commit||pin.date!=b.date||pin.game!=b.game||pin.target!=game_id(a.for_game){fail front_error("Pinned generator and CLI build catalogues differ")}
+    pin.clone()
+}
+priv fn run_native_published_port(a:Args)->u8 needs {std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Stdio,hopper.network.Transport,java_ast.ParserC}
+    fails {FrontError,hopper.modrinth.Error,hopper.network.NetworkError,hopper.checker.ScanError,hopper.checker.LibraryError,hopper.limits.LimitError,zip.Error,hopper.source.archive.SourceError,std.sys.IoError,std.Malformed}{
+    let library=cli_library_dir(a.library)
+    let lib=hopper.checker.Library.load(library)?
+    let .Some(out)=a.out else{fail front_error("port needs --out <folder>")}
+    if local_port_output_exists(out){fail front_error("$out already exists")}
+    if a.build is .Some(name)&&find_build(a.for_game,name) is .None{fail front_error("--build: not a ${game_name(a.for_game)} build Hopper knows (run `hopper builds`)")}
+    if unused_game(a.target,a.game) is .Some(msg){std.sys.Stdio.write_out("$msg\n\n")?}
+    let input=published_port_input(a,lib)?
+    let private=input.report.private??false
+    let root=port_core_dir()?
+    let catalog=port_catalog(root,a.for_game)?
+    let pin=published_pin(a,catalog,input.games)?
+    let url="https://modrinth.com/mod/${input.project.slug}"
+    if a.source_archive is .Some{
+        if private||input.project.source_url is .None{fail front_error("A source-backed published port requires a public linked source project")}
+        let meta=hopper.checker.generation_metadata(input.data)?
+        let external=published_external_manifest(input,pin,meta,false)?
+        let project=generated_source_starter(a,lib,catalog,pin,published_generator_view(input.data)?,input.project.title,url,input.project.license,input.sha512,input.project.source_url,input.games,external)?
+        if input.from_local{
+            std.sys.Stdio.write_out("Modrinth has this exact file, so Hopper ports it as from $url\n\n")?
+            if a.license is .Some{std.sys.Stdio.write_out("--license isn't used for it: the license on Modrinth counts.\n\n")?}
+        }
+        write_original_project(out,project)?
+        let target:hopper.checker.Target=if a.for_game is .Horizon{.Horizon}else{.Sunrise}
+        let report=hopper.checker.UpstreamReport.for_game(input.report.clone(),target)
+        let rendered=print_report(input.project.title,.Some(input.file.clone()),report,a.for_game,false)
+        let mismatch=if pin.fits(input.games){""}else{"The mod's file is for Minecraft ${std.text.join(input.games,", ")}: some of its code may not match that build.\n"}
+        std.sys.Stdio.write_out("$rendered\nSource-backed native Rust-source starter, not a complete verified port. No source repository request or SDK compile performed.\nThe project is for ${game_name(a.for_game)} ${pin.label()}, which plays Minecraft ${pin.game}.\n${mismatch}Wrote ${project.id} (${project.files.len()} files) to $out. Start with its README.md.\n")?
+        return 0u8
+    }
+    if !private&&input.project.source_url is .Some{fail front_error("This published project links source code. Supply an independently verified source ZIP with --source-archive, --source-sha512, --source-license MIT and --source-url; no automatic source acquisition or Rust fallback.")}
+    let note=if private{"A private port: Hopper didn't read the mod's source code."}else{"The mod links no source code on Modrinth, so nothing was converted."}
+    let request=projectgen.UpstreamSource{target:pin.target.clone(),build:pin.commit.clone(),title:input.project.title.clone(),url:url.clone(),license:input.project.license.clone(),unconverted:.Some(note.clone()),private,source_code:input.project.source_url.clone(),sha512:.Some(input.sha512.clone())}
+    let meta=hopper.checker.generation_metadata(input.data)?
+    let external=published_external_manifest(input,pin,meta,private)?
+    let .Some(index)=catalog.find(pin.commit) else{fail front_error("Pinned generator build missing")}
+    let zip=render_verified_starter(lib,catalog,index,request,published_generator_view(input.data)?)?
+    let project=parse_local_project(zip,pin,input.report.license.id,private,original_project_id(meta.id),if meta.name==""{input.project.title.clone()}else{meta.name.clone()},input.project.title,url,external)?
+    // The original published route uses the registry license and no unverified
+    // local consent. This acknowledgement appears only after generation.
+    if input.from_local{
+        std.sys.Stdio.write_out("Modrinth has this exact file, so Hopper ports it as from $url\n\n")?
+        if a.license is .Some{std.sys.Stdio.write_out("--license isn't used for it: the license on Modrinth counts.\n\n")?}
+    }
+    write_original_project(out,project)?
+    let target:hopper.checker.Target=if a.for_game is .Horizon{.Horizon}else{.Sunrise}
+    let report=hopper.checker.UpstreamReport.for_game(input.report.clone(),target)
+    let rendered=print_report(input.project.title,.Some(input.file.clone()),report,a.for_game,false)
+    let mismatch=if pin.fits(input.games){""}else{"The mod's file is for Minecraft ${std.text.join(input.games,", ")}: some of its code may not match that build.\n"}
+    std.sys.Stdio.write_out("$rendered\n$note\nThe project is for ${game_name(a.for_game)} ${pin.label()}, which plays Minecraft ${pin.game}.\n${mismatch}Wrote ${project.id} (${project.files.len()} files) to $out. Start with its README.md.\n")?
+    0u8
+}
+fn native_published_port(a:Args)->u8 needs {std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Stdio,java_ast.ParserC}{
+    try{provide {hopper.network.SystemCurl}{run_native_published_port(a)?}}catch{
+        FrontError{message}=>{std.sys.Stdio.eprintln(message);1u8},
+        hopper.modrinth.Error{message}=>{std.sys.Stdio.eprintln(message);1u8},
+        hopper.network.NetworkError{message,..}=>{std.sys.Stdio.eprintln(message);1u8},
+        hopper.checker.ScanError{message}=>{std.sys.Stdio.eprintln(message);1u8},
+        hopper.checker.LibraryError{path,message}=>{std.sys.Stdio.eprintln("$path: $message");1u8},
+        hopper.limits.LimitError{message}=>{std.sys.Stdio.eprintln(message);1u8},
+        _=>{std.sys.Stdio.eprintln("Could not read or write native original published project; no complete port is claimed");1u8},
+    }
+}

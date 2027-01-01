@@ -1,0 +1,49 @@
+namespace hopper.native_converter
+
+// A narrow production bridge for fully proven direct Java hook graphs. It
+// replaces only an entirely inert legacy TODO callback. Existing runnable
+// statements, classes, state, settings, key IDs and resource bindings are
+// never changed or omitted by this fallback.
+pub fn direct_inert_block(block:converter.Block)->bool{
+    let todo=false
+    for line in block.lines{
+        let t=line.trim()
+        if t==""{continue}
+        if !t.starts_with("//"){return false}
+        if t.starts_with("// TODO (Java):"){todo=true}
+    }
+    todo
+}
+priv fn direct_replaceable(before:Vec<converter.Block>,after:Vec<semantic.HookBlock>)->bool{
+    if before.len()!=after.len(){return false}
+    for i in 0u64..before.len(){
+        if before[i].file!=after[i].file||after[i].lines.len()==0{return false}
+        if before[i].lines==after[i].lines{continue}
+        if !direct_inert_block(before[i]){return false}
+    }
+    true
+}
+pub fn augment_direct_java_graph(legacy:converter.Converted,graph:semantic.SemanticEmit)->converter.Converted{
+    if graph.emitted==0||graph.emitted!=graph.recognized||graph.callback_bindings.len()!=graph.emitted||graph.gaps.len()!=0||graph.kept!=0{return legacy.clone()}
+    if legacy.complete||legacy.kept!=0||legacy.warnings.len()!=0||legacy.settings.len()!=0||legacy.resource_fragments.len()!=0||legacy.variables.len()!=0{return legacy.clone()}
+    if graph.state_variables.len()!=0||graph.variables.len()!=0||graph.keys.len()!=0||legacy.keys.len()!=0||legacy.key_defaults.keys_cloned().len()!=0||legacy.key_ids.keys_cloned().len()!=0{return legacy.clone()}
+    if graph.hooks.keys_cloned()!=legacy.hooks.keys_cloned()||graph.sunrise.keys_cloned()!=legacy.sunrise.keys_cloned(){return legacy.clone()}
+    for cb in graph.typed_callbacks{if cb.helpers.len()!=0{return legacy.clone()}}
+    let changed=false
+    for hook in graph.hooks.keys_cloned(){
+        let before=legacy.hooks.get_cloned(hook)??[];let after=graph.hooks.get_cloned(hook)??[]
+        if !direct_replaceable(before,after){return legacy.clone()}
+        for i in 0u64..before.len(){if before[i].lines!=after[i].lines{changed=true}}
+    }
+    for hook in graph.sunrise.keys_cloned(){
+        let before=legacy.sunrise.get_cloned(hook)??[];let after=graph.sunrise.get_cloned(hook)??[]
+        if !direct_replaceable(before,after){return legacy.clone()}
+    }
+    if !changed{return legacy.clone()}
+    let out=legacy.clone()
+    for hook in graph.hooks.keys_cloned(){out.hooks.insert(hook.clone(),project_blocks(graph.hooks.get_cloned(hook)??[]))}
+    for hook in graph.sunrise.keys_cloned(){out.sunrise.insert(hook.clone(),project_blocks(graph.sunrise.get_cloned(hook)??[]))}
+    out.statements=graph.statements
+    out.converted=graph.converted
+    out
+}

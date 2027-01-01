@@ -1,0 +1,31 @@
+namespace hopper.apps.mapping_pack_export
+
+// Only the exact Blood-validated immutable mapping source may be exported.
+// The layout generator sees actual typed parser values, never parses TOML.
+@derive(std.Json)
+struct ExportRow {
+    id:str,shown:str,notes:str,status:str,minor:bool,seen_in:Vec<str>,
+    keys:Vec<hopper.checker.Ref>,sunrise_shown:str,sunrise_notes:str,sunrise_status:str,sunrise_minor:bool,
+}
+@derive(std.Json)
+struct Export {source_sha256:str,rows:Vec<ExportRow>,known:Vec<str>}
+fn run(dir:str,expected:str)->u8 needs{std.sys.Fs,std.sys.Stdio} fails{hopper.checker.LibraryError,std.sys.IoError}{
+    let lib=hopper.checker.Library.load_immutable_snapshot(dir,expected)?
+    let rows:Vec<ExportRow>=Vec.with_capacity(lib.entries.len())
+    for e in lib.entries{
+        let s=e.on(.Sunrise)
+        rows.push(ExportRow{id:e.id.clone(),shown:e.target(),notes:e.info.notes.clone(),status:hopper.checker.status_text(e.info.status),minor:e.info.minor,
+            seen_in:e.info.seen_in.clone(),keys:e.keys(),sunrise_shown:hopper.checker.target_words(.Sunrise,s.shown),sunrise_notes:hopper.checker.target_words(.Sunrise,s.notes),sunrise_status:hopper.checker.status_text(s.status),sunrise_minor:e.info.minor&&s.status is .Missing})
+    }
+    std.sys.Stdio.write_out(std.json.encode(Export{source_sha256:expected.clone(),rows,known:lib.known_classes()}))?
+    0u8
+}
+pub fn main()->u8 needs{std.sys.Fs,std.sys.Stdio,std.sys.Env}{
+    let .Some(dir)=std.sys.Env.arg(0u64) else{return 2u8}
+    let .Some(expected)=std.sys.Env.arg(1u64) else{return 2u8}
+    if std.sys.Env.arg(2u64) is .Some{return 2u8}
+    try { run(dir,expected)? } catch{
+        hopper.checker.LibraryError{path,message}=>{std.sys.Stdio.eprintln("$path: $message");1u8},
+        _=>{std.sys.Stdio.eprintln("Cannot export validated mappings");1u8},
+    }
+}

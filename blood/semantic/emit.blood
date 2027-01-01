@@ -1,0 +1,577 @@
+namespace semantic
+
+// The first semantic emitter lowers a deliberately bounded, complete Fabric callback route.
+// It consumes immutable AST fields and exact semantic graph method/binding IDs. It never
+// reparses the callback as a token string or substitutes an unresolved method body.
+@derive(std.Json, std.Eq)
+pub struct HookBlock {pub file:str,pub lines:Vec<str>}
+@derive(std.Json)
+pub struct EmitGap {pub file:str,pub start:u64,pub end:u64,pub text:str,pub reason:str}
+@derive(std.Json, std.Eq)
+pub struct CallbackBinding {
+    pub registration:Ref,pub installer_method:u64,pub installer_owner:str,pub installer_name:str,
+    pub callback_file:str,pub callback_method:Option<u64>,pub callback_owner:str="",pub callback_name:str="",
+    pub hook:str,pub roles:Vec<str>
+}
+@derive(std.Json, std.Eq)
+pub struct HudBinding {
+    pub registration:Ref,pub installer_method:u64,pub callback_file:str,pub callback_method:Option<u64>,
+    pub callback_owner:str="",pub callback_name:str="",
+    pub anchor:str,pub placement:str,pub namespace_:str,pub path:str
+}
+@derive(std.Json)
+pub struct SemanticEmit {
+    pub hooks:std.BTreeMap<str,Vec<HookBlock>>,pub sunrise:std.BTreeMap<str,Vec<HookBlock>>,
+    pub statements:u64=0,pub converted:u64=0,pub kept:u64=0,
+    pub keys:Vec<str>=[],pub key_defaults:std.BTreeMap<str,str>=std.BTreeMap.new<str,str>(),pub key_ids:std.BTreeMap<str,str>=std.BTreeMap.new<str,str>(),pub key_bindings:Vec<KeyBinding>=[],pub hud_bindings:Vec<HudBinding>=[],pub callback_bindings:Vec<CallbackBinding>=[],
+    pub typed_callbacks:Vec<TypedCallback>=[],pub original_state:Option<OriginalStateEvidence>=.None,pub owned_budget_left:u64=1048576,pub state_variables:Vec<StateVariable>=[],pub variables:Vec<(str,str)>=[],
+    pub tick_dispatch:std.BTreeMap<str,Vec<str>>=std.BTreeMap.new<str,Vec<str>>(),pub sunrise_tick_dispatch:std.BTreeMap<str,Vec<str>>=std.BTreeMap.new<str,Vec<str>>(),
+    @std.Json(omit_empty: true) pub client_prefixes:Vec<ClientPrefixProof>=[],
+    pub recognized:u64=0,pub emitted:u64=0,pub gaps:Vec<EmitGap>=[],pub source_game:str="",pub complete:bool=false
+}
+priv struct RegistryId {namespace_:str,path:str}
+priv struct HudIntent {anchor:str,placement:str,id:RegistryId}
+priv struct Route {node:Ref,listener:Ref,hook:str,roles:Vec<str>,horizon_layer:str="",sunrise_layer:str="",registry:bool=false,hud:Option<HudIntent>=.None}
+priv struct Value {kind:str,code:str=""}
+priv struct Slot {binding:u64,value:Value}
+priv struct EmitEnv {slots:Vec<Slot>,stack:Vec<u64>=[],label:str="",hook:str,keys:Vec<KeyBinding>=[],active_labels:Vec<str>=[],client_fields:Vec<u64>=[]}
+priv struct Body {lines:Vec<str>=[],count:u64=0,leaves:bool=false}
+priv struct Listener {file:u64,body:Ref,env:EmitEnv,method_id:Option<u64>=.None,roles:Vec<str>}
+priv fn one_of(xs:[str],v:str)->bool{for x in xs{if x==v{return true}};false}
+priv fn args_of(g:SemanticGraph,r:Ref)->Vec<Ref>{
+    if ast_field(g.files,r,"arguments") is .Some(a){return ast_named(g.files,a)}
+    []
+}
+priv fn named(g:SemanticGraph,r:Ref,name:str)->str{
+    if ast_field(g.files,r,name) is .Some(n){return ast_text(g.files,n)};""
+}
+priv fn object_of(g:SemanticGraph,r:Ref)->Option<Ref>{ast_field(g.files,r,"object")}
+priv fn canonical_qualifier(g:SemanticGraph,r:Ref,expected:str)->bool{
+    let kind=ast_kind(g.files,r)
+    if kind!="identifier"&&kind!="field_access"&&kind!="scoped_identifier"&&kind!="scoped_type_identifier"{return false}
+    let written=ast_text(g.files,r)
+    let first=written.split(".")[0].trim().clone()
+    let ctx=context(g,r)
+    if ctx.opaque_owner||visible_binding(g,r,first) is .Some(_)||resolved_field(g,r) is .Some(_){return false}
+    let ty=resolve_type(g,r.file,ctx.class_id,written)
+    ty.class_id is .None&&ty.canonical==expected
+}
+priv fn field_of_type(g:SemanticGraph,r:Ref,expected:str,name:str)->bool{
+    if ast_kind(g.files,r)!="field_access"||named(g,r,"field")!=name{return false}
+    if object_of(g,r) is .Some(o){return canonical_qualifier(g,o,expected)}
+    false
+}
+priv fn exact_literal(g:SemanticGraph,r:Ref)->Option<str>{
+    if ast_kind(g.files,r)!="string_literal"{return .None}
+    let s=ast_text(g.files,r)
+    if s.len()<2||!s.starts_with("\"")||!s.ends_with("\"")||!java_ast.java_is_same_literal(s){return .None}
+    for i in 0..s.len(){let b=s.byte(i);if b<32u8||b==127u8{return .None}}
+    .Some(s)
+}
+priv fn id_literal(s:str,path:bool)->bool{
+    if s.len()<=2{return false}
+    for i in 1..s.len()-1{
+        let b=s.byte(i)
+        if (b>='a'&&b<='z')||(b>='0'&&b<='9')||b=='_'||b=='-'||b=='.'||(path&&b=='/'){continue}
+        return false
+    }
+    true
+}
+priv fn registry_identifier(g:SemanticGraph,r:Ref)->Option<RegistryId>{
+    if ast_kind(g.files,r)!="method_invocation"{return .None}
+    let object=object_of(g,r)?
+    if !canonical_qualifier(g,object,"net.minecraft.resources.Identifier")&&!canonical_qualifier(g,object,"net.minecraft.resources.ResourceLocation"){return .None}
+    let name=named(g,r,"name");let args=args_of(g,r)
+    if name=="fromNamespaceAndPath"&&args.len()==2{
+        let a=exact_literal(g,args[0])?;let b=exact_literal(g,args[1])?
+        if id_literal(a,false)&&id_literal(b,true){return .Some(RegistryId{namespace_:a[1..a.len()-1].clone(),path:b[1..b.len()-1].clone()})}
+    }
+    if name=="parse"&&args.len()==1{
+        if exact_literal(g,args[0]) is .Some(a){
+            let content=a[1..a.len()-1].clone()
+            let parts=content.split(":")
+            if parts.len()==2&&id_literal("\"${parts[0]}\"",false)&&id_literal("\"${parts[1]}\"",true){
+                return .Some(RegistryId{namespace_:parts[0].clone(),path:parts[1].clone()})
+            }
+        }
+    }
+    .None
+}
+priv fn layer(name:str,sunrise:bool)->Option<str>{
+    match name{
+        "CROSSHAIR"=>.Some("crosshair"),"HOTBAR"=>.Some("hotbar"),
+        "ARMOR_BAR"=>.Some(if sunrise{"armor_level"}else{"player_health"}),
+        "FOOD_BAR"=>.Some(if sunrise{"food_level"}else{"player_health"}),
+        "AIR_BAR"=>.Some(if sunrise{"air_level"}else{"player_health"}),
+        "HEALTH_BAR"=>.Some("player_health"),"MOUNT_HEALTH"=>.Some("vehicle_health"),
+        "INFO_BAR"|"EXPERIENCE_LEVEL"|"INFO_BAR_FOREGROUND"=>.Some("contextual_info_bar"),
+        "HELD_ITEM_TOOLTIP"=>.Some("selected_item_name"),"MOB_EFFECTS"=>.Some("effects"),"BOSS_BAR"=>.Some("boss_overlay"),
+        "SLEEP"=>.Some("sleep_overlay"),"SCOREBOARD"=>.Some("scoreboard_sidebar"),"OVERLAY_MESSAGE"=>.Some("overlay_message"),
+        "TITLE_AND_SUBTITLE"=>.Some("title"),"CHAT"=>.Some("chat"),"PLAYER_LIST"=>.Some("tab_list"),"SUBTITLES"=>.Some("subtitle_overlay"),
+        _=>.None
+    }
+}
+priv fn registry_kind(g:SemanticGraph,r:Ref)->str{
+    if ast_kind(g.files,r)!="method_invocation"{return ""}
+    let o=object_of(g,r)
+    if o is .None{return ""}
+    let object=o??r
+    let name=named(g,r,"name")
+    if name=="register"&&ast_kind(g.files,object)=="field_access"{
+        let qualifier=object_of(g,object)
+        if qualifier is .None{return ""}
+        if canonical_qualifier(g,qualifier??object,"net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents"){return "tick"}
+        if canonical_qualifier(g,qualifier??object,"net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback"){return "hud"}
+    }
+    if canonical_qualifier(g,object,"net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry"){return "layer"}
+    ""
+}
+priv fn unconditional(g:SemanticGraph,r:Ref)->bool{
+    // Only a direct expression statement in a declared method's own block.
+    let stmt=ast_parent(g.files,r)
+    if stmt is .None{return false}
+    let s=stmt??r
+    if ast_kind(g.files,s)!="expression_statement"{return false}
+    let p=ast_parent(g.files,s)
+    if p is .None{return false}
+    let ctx=context(g,r)
+    if ctx.opaque_owner{return false}
+    if ctx.method_id is .Some(id){return g.methods[id].body==p}
+    false
+}
+priv fn route_of(g:SemanticGraph,r:Ref,kind:str)->Option<Route>{
+    if !unconditional(g,r){return .None}
+    let object=object_of(g,r)?;let args=args_of(g,r);let method=named(g,r,"name")
+    if kind=="tick"{
+        if args.len()!=1||method!="register"{return .None}
+        let event=named(g,object,"field")
+        let qualifier=object_of(g,object)?
+        if !canonical_qualifier(g,qualifier,"net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents"){return .None}
+        let hook=match event{"END_CLIENT_TICK"=>"client_tick_post","START_CLIENT_TICK"=>"client_tick_pre",_=>""}
+        if hook==""{return .None}
+        return .Some(Route{node:r,listener:args[0],hook,roles:["client"]})
+    }
+    if kind=="hud"{
+        if args.len()!=1||!field_of_type(g,object,"net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback","EVENT"){return .None}
+        return .Some(Route{node:r,listener:args[0],hook:"render_gui_post",roles:["draw","other"]})
+    }
+    if kind=="layer"{
+        if !canonical_qualifier(g,object,"net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry"){return .None}
+        if method=="addLast"||method=="addFirst"{
+            if args.len()!=2{return .None}
+            let id=registry_identifier(g,args[0])?
+            if method=="addLast"{return .Some(Route{node:r,listener:args[1],hook:"render_gui_post",roles:["draw","other"],registry:true,hud:.Some(HudIntent{anchor:"",placement:"last",id})})}
+            return .Some(Route{node:r,listener:args[1],hook:"gui_layer_pre",roles:["draw","other"],horizon_layer:"crosshair",sunrise_layer:"crosshair",registry:true,hud:.Some(HudIntent{anchor:"",placement:"first",id})})
+        }
+        if method=="attachElementBefore"||method=="attachElementAfter"{
+            if args.len()!=3{return .None}
+            let id=registry_identifier(g,args[1])?
+            let a=args[0]
+            if ast_kind(g.files,a)!="field_access"||!canonical_qualifier(g,object_of(g,a)?,"net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements"){return .None}
+            let n=named(g,a,"field")
+            let h=layer(n,false)?;let s=layer(n,true)?
+            return .Some(Route{node:r,listener:args[2],hook:if method=="attachElementAfter"{"gui_layer_post"}else{"gui_layer_pre"},roles:["draw","other"],horizon_layer:h,sunrise_layer:s,registry:true,hud:.Some(HudIntent{anchor:n.clone(),placement:if method=="attachElementAfter"{"after"}else{"before"},id})})
+        }
+    }
+    .None
+}
+priv fn role_type(ty:TypeInfo,role:str)->bool{
+    if ty.dimensions!=0||ty.class_id is .Some(_){return false}
+    if role=="client"{return one_of(["net.minecraft.client.Minecraft","net.minecraft.client.MinecraftClient"],ty.canonical)}
+    if role=="draw"{return one_of(["net.minecraft.client.gui.GuiGraphicsExtractor","net.minecraft.client.gui.GuiGraphics","net.minecraft.client.gui.DrawContext"],ty.canonical)}
+    if role=="other"{return one_of(["net.minecraft.client.DeltaTracker","net.minecraft.client.render.RenderTickCounter"],ty.canonical)}
+    if role=="string"{return ty.canonical=="java.lang.String"}
+    if role=="int"{return ty.primitive&&one_of(["int","short","byte"],ty.canonical)}
+    if role=="text"{return one_of(["net.minecraft.network.chat.Component","net.minecraft.text.Text"],ty.canonical)}
+    if role=="bool"{return ty.canonical=="boolean"&&ty.primitive}
+    false
+}
+priv fn bind_method(g:SemanticGraph,m:MethodInfo,values:Vec<Value>,hook:str,stack:Vec<u64>,label:str)->Option<EmitEnv>{
+    let body=m.body?
+    if !m.signature_ok||m.params.len()!=values.len(){return .None}
+    let slots:Vec<Slot>=[]
+    for i in 0..m.params.len(){
+        let p=m.params[i];let v=values[i]
+        if !role_type(p.ty,v.kind){return .None}
+        let binding=visible_binding(g,body,p.name)?
+        slots.push(Slot{binding,value:v.clone()})
+    }
+    .Some(EmitEnv{slots,stack:stack.clone(),label:label.clone(),hook:hook.clone()})
+}
+priv fn lambda_listener(g:SemanticGraph,route:Route)->Option<Listener>{
+    let p=ast_field(g.files,route.listener,"parameters")?
+    let body=ast_field(g.files,route.listener,"body")?
+    let parameters:Vec<Ref>=if ast_kind(g.files,p)=="identifier"{[p]}else{ast_named(g.files,p)}
+    if parameters.len()!=route.roles.len(){return .None}
+    let slots:Vec<Slot>=[]
+    for i in 0..parameters.len(){
+        let n=parameters[i]
+        let pname=if ast_kind(g.files,n)=="identifier"{ast_text(g.files,n)}else{named(g,n,"name")}
+        if pname==""{return .None}
+        let binding=visible_binding(g,body,pname)?
+        let b=g.bindings[binding]
+        if b.type_text!=""&&!role_type(b.ty,route.roles[i]){return .None}
+        slots.push(Slot{binding,value:Value{kind:route.roles[i].clone()}})
+    }
+    .Some(Listener{file:route.listener.file,body,env:EmitEnv{slots,hook:route.hook.clone()},roles:route.roles.clone()})
+}
+priv fn helper_safe(g:SemanticGraph,m:MethodInfo,proof:str,receiver_kind:str)->bool{
+    // Do not erase arbitrary receiver evaluation, construction, null checks, or virtual dispatch.
+    if proof=="static method"{
+        if !one_of(["class","static context","implicit this","this"],receiver_kind){return false}
+        let owner=g.classes[m.owner]
+        if owner.superclass!=""||owner.interfaces.len()!=0{return false}
+        for node in ast_named(g.files,owner.body){
+            if ast_kind(g.files,node)=="static_initializer"{return false}
+        }
+        for id in owner.fields{
+            let f=g.fields[id]
+            if one_of(f.modifiers,"static")&&f.initializer is .Some(_){return false}
+        }
+        return true
+    }
+    one_of(["private method","final method","final value receiver"],proof)&&one_of(["implicit this","this"],receiver_kind)
+}
+priv fn listener_variant(g:SemanticGraph,route:Route)->Option<Listener>{
+    let kind=ast_kind(g.files,route.listener)
+    if kind=="lambda_expression"{return lambda_listener(g,route)}
+    if kind!="method_reference"{return .None}
+    let target=resolve_reference(g,route.listener,.Some(route.roles.len()))
+    let method=g.methods[target.method?]
+    if method.return_text!="void"||!helper_safe(g,method,target.proof,target.receiver_kind){return .None}
+    let body=method.body?
+    let values:Vec<Value>=[]
+    for role in route.roles{values.push(Value{kind:role.clone()})}
+    let env=bind_method(g,method,values,route.hook,[method.id],"")?
+    .Some(Listener{file:method.at.file,body,env,method_id:.Some(method.id),roles:route.roles.clone()})
+}
+priv fn listener(g:SemanticGraph,route:Route,source_game:str)->Option<Listener>{
+    if !route.registry{return listener_variant(g,route)}
+    let unary=route.clone();unary.roles=["draw"]
+    // The official 26.4.1 HudElement SAM has only GuiGraphicsExtractor; 26.3
+    // has GuiGraphicsExtractor and DeltaTracker. Unknown source versions do
+    // not get guessed when both method-reference overloads are viable.
+    if source_game=="26.4.1"{return listener_variant(g,unary)}
+    if source_game=="26.3"{return listener_variant(g,route)}
+    if source_game!=""{return .None}
+    let a=listener_variant(g,route);let b=listener_variant(g,unary)
+    if a is .Some(_)&&b is .Some(_){return .None}
+    if a is .Some(v){return .Some(v.clone())}
+    b
+}
+priv fn value_of(g:SemanticGraph,r:Ref,env:EmitEnv,depth:u64)->Option<Value>{
+    if depth>=24{return .None}
+    let kind=ast_kind(g.files,r)
+    if kind=="identifier"{
+        if visible_binding(g,r,ast_text(g.files,r)) is .Some(binding){
+            for slot in env.slots{if slot.binding==binding{return .Some(slot.value.clone())}}
+            return .None
+        }
+        return client_field_value(g,r,env)
+    }
+    if kind=="field_access"{
+        if client_field_value(g,r,env) is .Some(v){return .Some(v)}
+    }
+    if kind=="string_literal"{return .Some(Value{kind:"string",code:exact_literal(g,r)?})}
+    if kind=="true"||kind=="false"{return .Some(Value{kind:"bool",code:kind})}
+    if kind=="null_literal"{return .Some(Value{kind:"null",code:"null"})}
+    if kind=="decimal_integer_literal"{
+        let code=ast_text(g.files,r)
+        if code.len()==0||code.len()>10||(code.len()>1&&code.starts_with("0")){return .None}
+        for i in 0..code.len(){let c=code.byte(i);if c<'0'||c>'9'{return .None}}
+        let n:Option<i64>=try std.num.parse_i64(code)
+        if n?>2147483647{return .None}
+        return .Some(Value{kind:"int",code})
+    }
+    if kind=="hex_integer_literal"{
+        let code=ast_text(g.files,r)
+        if !code.starts_with("0x")||code.len()<3||code.len()>10{return .None}
+        for i in 2..code.len(){
+            let c=code.byte(i)
+            if !(c>='0'&&c<='9'||c>='a'&&c<='f'||c>='A'&&c<='F'){return .None}
+        }
+        return .Some(Value{kind:"color",code})
+    }
+    if kind=="parenthesized_expression"{
+        let c=ast_named(g.files,r);if c.len()!=1{return .None};return value_of(g,c[0],env,depth+1)
+    }
+    if kind=="binary_expression"&&named(g,r,"operator")=="+"{
+        if original_hook_concat(g,r,env,depth+1u64) is .Some(code){return .Some(Value{kind:"string",code})}
+        return .None
+    }
+    if kind=="unary_expression"&&named(g,r,"operator")=="-"{
+        let v=value_of(g,ast_field(g.files,r,"operand")?,env,depth+1)?
+        if v.kind!="int"||v.code.starts_with("-"){return .None}
+        return .Some(Value{kind:"int",code:"-${v.code}"})
+    }
+    if kind=="method_invocation"{
+        if original_hook_own_value(g,r,env,depth+1u64) is .Some(value){return .Some(value)}
+        let o=object_of(g,r)?;let name=named(g,r,"name");let args=args_of(g,r)
+        if name=="getInstance"&&args.len()==0&&(canonical_qualifier(g,o,"net.minecraft.client.Minecraft")||canonical_qualifier(g,o,"net.minecraft.client.MinecraftClient")){return .Some(Value{kind:"client"})}
+        if original_hook_text_value(g,r,o,name,args,env,depth+1u64) is .Some(v){return .Some(v)}
+        if name=="literal"&&args.len()==1&&canonical_qualifier(g,o,"net.minecraft.network.chat.Component"){
+            let v=value_of(g,args[0],env,depth+1)?
+            if v.kind!="string"{return .None}
+            return .Some(Value{kind:"text",code:"Text::literal(${v.code})"})
+        }
+    }
+    .None
+}
+priv fn indent_lines(lines:Vec<str>)->Vec<str>{
+    let out:Vec<str>=[]
+    for l in lines{out.push("    $l")};out
+}
+priv fn player(g:SemanticGraph,r:Ref,env:EmitEnv)->bool{
+    if ast_kind(g.files,r)!="field_access"||named(g,r,"field")!="player"{return false}
+    if object_of(g,r) is .Some(o)&&value_of(g,o,env,0) is .Some(v){return v.kind=="client"}
+    false
+}
+priv fn gui(g:SemanticGraph,r:Ref,env:EmitEnv)->bool{
+    if ast_kind(g.files,r)!="field_access"||named(g,r,"field")!="gui"{return false}
+    if object_of(g,r) is .Some(o)&&value_of(g,o,env,0) is .Some(v){return v.kind=="client"}
+    false
+}
+priv fn condition(g:SemanticGraph,r:Ref,env:EmitEnv)->Option<str>{
+    if ast_kind(g.files,r)=="parenthesized_expression"{let c=ast_named(g.files,r);if c.len()!=1{return .None};return condition(g,c[0],env)}
+    if ast_kind(g.files,r)=="binary_expression"{
+        let a=ast_field(g.files,r,"left")?;let b=ast_field(g.files,r,"right")?
+        let op=named(g,r,"operator")
+        if (op=="=="||op=="!=")&&((player(g,a,env)&&ast_kind(g.files,b)=="null_literal")||(player(g,b,env)&&ast_kind(g.files,a)=="null_literal")){
+            return .Some(if op=="=="{"host.local_player().is_none()"}else{"host.local_player().is_some()"})
+        }
+    }
+    if client_presence_condition(g,r,env,0) is .Some(value){return .Some(value)}
+    if value_of(g,r,env,0u64) is .Some(value)&&value.kind=="bool"{return .Some(value.code)}
+    .None
+}
+priv fn game_statement(g:SemanticGraph,r:Ref,env:EmitEnv)->Option<str>{
+    let o=object_of(g,r)?;let name=named(g,r,"name");let args=args_of(g,r)
+    if env.hook=="client_tick_post"||env.hook=="client_tick_pre"{
+        if player(g,o,env)&&(name=="sendSystemMessage"||name=="sendOverlayMessage")&&args.len()==1{
+            let v=value_of(g,args[0],env,0)?
+            if v.kind!="text"{return .None}
+            return .Some(if name=="sendSystemMessage"{"let _ = host.chat_line(${v.code});"}else{"let _ = host.show_action_bar(${v.code});"})
+        }
+        if gui(g,o,env)&&name=="setOverlayMessage"&&args.len()==2{
+            let v=value_of(g,args[0],env,0)?;let flag=value_of(g,args[1],env,0)?
+            if v.kind=="text"&&flag.kind=="bool"&&flag.code=="false"{return .Some("let _ = host.show_action_bar(${v.code});")}
+        }
+        if name=="setScreen"&&args.len()==1&&ast_kind(g.files,args[0])=="null_literal"{
+            if original_hook_screen_close(g,r,o,env) is .Some(line){return .Some(line)}
+        }
+        if ast_kind(g.files,o)=="method_invocation"&&named(g,o,"name")=="getConnection"&&args_of(g,o).len()==0&&name=="sendChat"&&args.len()==1{
+            if object_of(g,o) is .Some(client)&&value_of(g,client,env,0) is .Some(v)&&v.kind=="client"{
+                let msg=value_of(g,args[0],env,0)?
+                if msg.kind=="string"{return .Some("let _ = host.send_chat(&${msg.code});")}
+            }
+        }
+    }
+    if one_of(["render_gui_post","gui_layer_post","gui_layer_pre"],env.hook){
+        if original_hook_draw(g,r,o,name,args,env) is .Some(line){return .Some(line)}
+    }
+    .None
+}
+priv fn has_return(g:SemanticGraph,r:Ref)->bool{
+    let start=ast_start(g.files,r);let end=ast_end(g.files,r)
+    // This query is only a label-selection aid for the already bounded accepted method body.
+    for id in r.node..g.files[r.file].nodes.len(){
+        let n=g.files[r.file].nodes[id]
+        if n.start>=end&&id!=r.node{break}
+        if n.start>=start&&n.end<=end&&n.kind=="return_statement"{return true}
+    }
+    false
+}
+priv fn label_name(s:str)->Option<str>{
+    if s.len()==0{return .None}
+    for i in 0..s.len(){let b=s.byte(i);if !(b>='a'&&b<='z'||b=='_'||(i>0&&b>='0'&&b<='9')){return .None}}
+    .Some("in_$s")
+}
+priv fn owned_statement(g:SemanticGraph,r:Ref,env:EmitEnv,depth:u64)->Option<Body>{
+    if depth>=12{return .None}
+    let resolved=resolve_call(g,r)
+    let id=resolved.method?
+    if env.stack.contains(id){return .None}
+    let method=g.methods[id];let body=method.body?
+    if method.return_text!="void"||!helper_safe(g,method,resolved.proof,resolved.receiver_kind){return .None}
+    let values:Vec<Value>=[]
+    for arg in args_of(g,r){values.push(value_of(g,arg,env,0)?)}
+    let stack=env.stack.clone();stack.push(id)
+    let label=if has_return(g,body){java_ast.java_hook_enter(label_name(method.name)?,env.active_labels)}else{""}
+    let nested=bind_method(g,method,values,env.hook,stack,label)?
+    nested.keys=env.keys.clone();nested.active_labels=env.active_labels.clone();nested.client_fields=env.client_fields.clone()
+    if label!=""{nested.active_labels.push(label.clone())}
+    let inner=emit_body(g,body,nested,depth+1)?
+    let path=if method.at.file==r.file{""}else{", from ${g.files[method.at.file].path}"}
+    let text=ast_text(g.files,r)
+    if text.contains("\n")||text.contains("\r")||path.contains("\n")||path.contains("\r"){return .None}
+    let opening=if label==""{"{"}else{"'$label: {"}
+    let lines:Vec<str>=["// $text$path:",opening]
+    for l in indent_lines(inner.lines){lines.push(l.clone())}
+    lines.push("}")
+    .Some(Body{lines,count:inner.count+1})
+}
+priv fn statement(g:SemanticGraph,r:Ref,env:EmitEnv,depth:u64)->Option<Body>{
+    if depth>=32{return .None}
+    let kind=ast_kind(g.files,r)
+    if kind=="block"{return emit_body(g,r,env,depth+1)}
+    if kind=="return_statement"{
+        if ast_named(g.files,r).len()!=0{return .None}
+        if env.label!=""{return .Some(Body{lines:["break '${env.label};"],count:1,leaves:true})}
+        if env.hook=="client_tick_post"||env.hook=="client_tick_pre"||env.hook=="render_gui_post"||env.hook=="gui_layer_post"{return .Some(Body{lines:["return;"],count:1,leaves:true})}
+        return .Some(Body{lines:["return Flow::Continue;"],count:1,leaves:true})
+    }
+    if kind=="while_statement"{
+        if env.hook!="client_tick_post"&&env.hook!="client_tick_pre"{return .None}
+        let key=click_key(g,ast_field(g.files,r,"condition")?,env)?
+        let body=statement(g,ast_field(g.files,r,"body")?,env,depth+1)?
+        if body.lines.len()==0||body.leaves{return .None}
+        let lines:Vec<str>=["while host.consume_click(ID, \"${key.id}\") {"]
+        for line in indent_lines(body.lines){lines.push(line.clone())}
+        lines.push("}")
+        if !java_ast.java_hook_click_loop(g.files[r.file],r.node,key.id,lines){return .None}
+        return .Some(Body{lines,count:body.count+1})
+    }
+    if kind=="if_statement"{
+        let cond=condition(g,ast_field(g.files,r,"condition")?,env)?
+        let yes=statement(g,ast_field(g.files,r,"consequence")?,env,depth+1)?
+        let lines:Vec<str>=["if $cond {"]
+        for l in indent_lines(yes.lines){lines.push(l.clone())}
+        let count=1+yes.count;let leaves=false
+        if ast_field(g.files,r,"alternative") is .Some(a){
+            let no=statement(g,a,env,depth+1)?
+            lines.push("} else {")
+            for l in indent_lines(no.lines){lines.push(l.clone())}
+            count+=no.count;leaves=yes.leaves&&no.leaves
+        }
+        lines.push("}")
+        return .Some(Body{lines,count,leaves})
+    }
+    let expression=if kind=="expression_statement"{
+        let c=ast_named(g.files,r)
+        if c.len()!=1{return .None}
+        c[0]
+    }else{r}
+    if ast_kind(g.files,expression)!="method_invocation"{return .None}
+    if game_statement(g,expression,env) is .Some(line){return .Some(Body{lines:[line],count:1})}
+    owned_statement(g,expression,env,depth+1)
+}
+priv fn emit_body(g:SemanticGraph,r:Ref,env:EmitEnv,depth:u64)->Option<Body>{
+    if depth>=32{return .None}
+    if ast_kind(g.files,r)!="block"{return statement(g,r,env,depth+1)}
+    let out=Body{}
+    for child in ast_named(g.files,r){
+        if out.leaves||out.count>=10000||out.lines.len()>=20000{return .None}
+        let rendered=statement(g,child,env,depth+1)?
+        out.count+=rendered.count;out.leaves=rendered.leaves
+        for line in rendered.lines{out.lines.push(line.clone())}
+    }
+    .Some(out)
+}
+priv fn guarded(lines:Vec<str>,layer:str)->Vec<str>{
+    if layer==""{return lines.clone()}
+    let out:Vec<str>=["if event.layer.ends_with(\"$layer\") {"]
+    for line in indent_lines(lines){out.push(line.clone())}
+    out.push("}");out
+}
+priv fn push_block(mut hooks:std.BTreeMap<str,Vec<HookBlock>>,hook:str,block:HookBlock){
+    let existing=hooks.get_cloned(hook)??[]
+    existing.push(block.clone())
+    hooks.insert(hook.clone(),existing)
+}
+priv fn gap(g:SemanticGraph,r:Ref,reason:str)->EmitGap{
+    EmitGap{file:g.files[r.file].path.clone(),start:ast_start(g.files,r),end:ast_end(g.files,r),text:ast_text(g.files,r),reason:reason.clone()}
+}
+pub fn emit_graph_for_game(g:SemanticGraph,source_game:str)->SemanticEmit{
+    let result=SemanticEmit{hooks:std.BTreeMap.new<str,Vec<HookBlock>>(),sunrise:std.BTreeMap.new<str,Vec<HookBlock>>(),source_game:source_game.clone()}
+    let all_sunrise=std.BTreeMap.new<str,Vec<HookBlock>>()
+    let differs=Set.new<str>()
+    if !g.complete_sources{
+        for d in g.diagnostics{result.gaps.push(EmitGap{file:g.files[d.file].path.clone(),start:0,end:0,text:"",reason:d.message.clone()})}
+        return result
+    }
+    let client_fields=immutable_client_fields(g)
+    let typed=typed_preflight(g,source_game)
+    result.owned_budget_left=typed.budget.left
+    for i in 0..g.files.len(){
+        for n in 0..g.files[i].nodes.len(){
+            let r=Ref{file:i,node:n}
+            let kind=registry_kind(g,r)
+            if kind==""{continue}
+            result.recognized+=1
+            let route=match route_of(g,r,kind){.Some(v)=>v,.None=>{result.gaps.push(gap(g,r,"unsupported or conditional Fabric registration shape"));continue}}
+            let cb=match listener(g,route,source_game){.Some(v)=>v,.None=>{result.gaps.push(gap(g,r,"listener target or parameter roles not proved by semantic graph"));continue}}
+            cb.env.client_fields=client_fields.clone()
+            if client_prefix(g,route,cb) is .Some(proof){result.client_prefixes.push(proof)}
+            if route.hook=="client_tick_post"||route.hook=="client_tick_pre"{
+                cb.env.keys=match route_keys(g,r,source_game){.Some(v)=>v,.None=>{result.gaps.push(gap(g,r,"unsupported or ambiguous registered key identity/version"));continue}}
+            }
+            let selected=plan_for(typed,r)
+            let body=if selected is .Some(plan){plan.body.clone()}else{
+                if typed.candidates.contains(r)||((route.hook=="client_tick_post"||route.hook=="client_tick_pre")&&requires_typed(g,cb.body)){result.gaps.push(gap(g,r,"typed local/state operations or exclusive field ownership were not proved"));continue}
+                match emit_body(g,cb.body,cb.env,0){.Some(v)=>v,.None=>{result.gaps.push(gap(g,r,"whole callback body contains unsupported AST semantics"));continue}}
+            }
+            if body.lines.len()==0{result.gaps.push(gap(g,r,"empty callback not promoted as runnable output"));continue}
+            let file=g.files[cb.file].path.clone()
+            let collisions=false
+            for key in cb.env.keys{
+                for previous in result.key_bindings{
+                    if (key.field_id==previous.field_id&&key.registration!=previous.registration)||(key.field_id!=previous.field_id&&(key.lang_key==previous.lang_key||key.id==previous.id)){collisions=true}
+                }
+            }
+            if collisions{result.gaps.push(gap(g,r,"key language or action identity collision across callbacks"));continue}
+            for key in cb.env.keys{
+                if !result.key_bindings.contains(key){
+                    result.key_bindings.push(key.clone());result.keys.push(key.lang_key.clone())
+                    result.key_defaults.insert(key.lang_key.clone(),key.default_key.clone());result.key_ids.insert(key.lang_key.clone(),key.id.clone())
+                }
+            }
+            if selected is .Some(plan){
+                result.typed_callbacks.push(plan.ir.clone())
+                for state in plan.states{
+                    if !result.state_variables.contains(state){
+                        result.state_variables.push(state.clone())
+                    }
+                }
+            }
+            let horizon=guarded(body.lines,route.horizon_layer);let sunrise=sunrise_key_lines(guarded(body.lines,route.sunrise_layer),cb.env.keys)
+
+            if horizon!=sunrise{differs.insert(route.hook.clone())}
+            let ctx=context(g,r)
+            if ctx.method_id is .Some(installer){
+                let owner="";let name=""
+                if cb.method_id is .Some(mid){owner=g.classes[g.methods[mid].owner].qualified.clone();name=g.methods[mid].name.clone()}
+                let installer_owner=g.classes[g.methods[installer].owner].qualified.clone()
+                let installer_name=g.methods[installer].name.clone()
+                result.callback_bindings.push(CallbackBinding{registration:r,installer_method:installer,installer_owner,installer_name,callback_file:file.clone(),callback_method:cb.method_id,callback_owner:owner.clone(),callback_name:name.clone(),hook:route.hook.clone(),roles:cb.roles.clone()})
+                if route.hud is .Some(intent){
+                    result.hud_bindings.push(HudBinding{registration:r,installer_method:installer,callback_file:file.clone(),callback_method:cb.method_id,callback_owner:owner,callback_name:name,anchor:intent.anchor.clone(),placement:intent.placement.clone(),namespace_:intent.id.namespace_.clone(),path:intent.id.path.clone()})
+                }
+            }
+            push_block(mut result.hooks,route.hook,HookBlock{file:file.clone(),lines:horizon})
+            push_block(mut all_sunrise,route.hook,HookBlock{file,lines:sunrise})
+            result.statements+=body.count;result.converted+=body.count;result.emitted+=1
+        }
+    }
+    for hook in differs.items_view(){if all_sunrise.get_cloned(hook) is .Some(blocks){result.sunrise.insert(hook.clone(),blocks)}}
+    result.state_variables=ordered_states(g,result.state_variables)
+    for state in result.state_variables{result.variables.push((state.rust_name.clone(),state.rust_declaration.clone()))}
+    for hook in ["client_tick_pre","client_tick_post"]{
+        if result.hooks.get_cloned(hook) is .Some(blocks){
+            result.tick_dispatch.insert(hook.clone(),tick_dispatch_projection(blocks))
+            let alternate=result.sunrise.get_cloned(hook)??blocks
+            result.sunrise_tick_dispatch.insert(hook.clone(),tick_dispatch_projection(alternate))
+        }
+    }
+    if result.typed_callbacks.len()!=0{result.original_state=.Some(original_typed_written(g,result))}
+    result
+}
+pub fn emit_graph(g:SemanticGraph)->SemanticEmit{emit_graph_for_game(g,"")}
+pub fn emit_sources_for_game(files:[java_ast.SourceFile],source_game:str)->Result<SemanticEmit,str> needs {java_ast.ParserC}{
+    let parsed=java_ast.parse_project(files)
+    let batch=match parsed{.Ok(project)=>project.clone(),.Err(why)=>return .Err(why.clone())}
+    if build(move batch) is .Some(g){return .Ok(if source_game==""{emit_graph(g)}else{emit_graph_for_game(g,source_game)})}
+    .Err("semantic graph construction failed")
+}
+pub fn emit_sources(files:[java_ast.SourceFile])->Result<SemanticEmit,str> needs {java_ast.ParserC}{emit_sources_for_game(files,"")}
+@derive(std.Json)
+priv struct EmitRequest {mode:str,files:Vec<java_ast.SourceFile>,source_game:str=""}

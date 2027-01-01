@@ -1,0 +1,246 @@
+namespace hopper.server
+
+pub const LOOKUP_NS:u64 = 600000000000
+pub const UNUSED_NS:i64 = 2592000000000000
+pub const IN_MEMORY:u64 = 500
+pub const MAX_IN_MEMORY:u64 = 1048576
+const MAX_BODY:u64 = 67108864
+const OWNER:str = ".hopper-cache"
+const OWNER_CONTENTS:str = "Hopper Blood cache generation\n"
+
+pub fn fnv1a(mut hash:u64, bytes:[u8]) {
+    for b in bytes { hash = (hash ^ b.to_u64()).wrapping_mul(1099511628211u64) }
+}
+
+pub fn stamp(library:str, program:str) -> str needs { std.sys.Fs } {
+    let hash:u64=14695981039346656037u64
+    let todo:Vec<str>=[library.clone()]
+    let files:Vec<str>=[]
+    while todo.len()>0u64 {
+        let dir=todo.pop()??""
+        let listing=std.sys.Fs.list(dir)??[]
+        for e in listing {
+            let path=std.path.join(dir,e.name)
+            if e.kind==.Dir {todo.push(path)}
+            else if e.kind==.File && e.name.ends_with(".toml") {files.push(path)}
+        }
+    }
+    files.sort()
+    for f in files {
+        fnv1a(mut hash,std.path.relative(library,f))
+        let body=std.sys.Fs.read_regular_bounded_nofollow(f,MAX_BODY)??std.bytes.Bytes.new()
+        fnv1a(mut hash,body.view_of())
+    }
+    if program!="" {
+        let body=std.sys.Fs.read_regular_bounded_nofollow(program,134217728u64)??std.bytes.Bytes.new()
+        fnv1a(mut hash,body.view_of())
+    }
+    std.text.fmt_hex_u64(hash,16u64)
+}
+
+// Stable on-disk generation name. Never accept a path derived from request text.
+fn stamp_name(s:str)->bool {
+    if s.len()!=16u64{return false}
+    let b:[u8]=s
+    for c in b {if !std.text.is_ascii_hexdigit(c) || std.text.is_ascii_upper(c){return false}}
+    true
+}
+fn component(s:str)->bool {
+    if s.len()==0u64 || s.len()>128u64{return false}
+    let bytes:[u8]=s
+    for b in bytes {if !std.text.is_ascii_alnum(b) && b!=45u8 && b!=95u8 {return false}}
+    true
+}
+pub fn valid_cache_key(key:str)->bool {
+    let parts=std.text.split(key,"/")
+    if (parts.len()!=3u64 && parts.len()!=4u64)||parts[parts.len()-1u64]!="check.json" {return false}
+    for i in 0..parts.len()-1u64 {if !component(parts[i]){return false}}
+    true
+}
+
+fn directory(path:str)->bool needs { std.sys.Fs } {
+    match (try std.sys.Fs.stat(path)) { .Ok(s)=>s.kind==.Dir,.Err(_)=>false }
+}
+// Match create_dir_all for an operator-owned Linux path without following existing
+// symlink ancestors. Reject parent-traversal segments instead of normalizing them
+// away. This is not a sandbox against concurrent hostile local replacement.
+fn cache_root(path:str)->Option<str> needs {std.sys.Fs} {
+    if !std.path.is_abs(path){return .None}
+    let parts=std.text.split(path,"/")
+    // Validate the entire path before creating any directories.
+    for name in parts {if name==".."{return .None}}
+    let current="/"
+    if !directory(current){return .None}
+    for name in parts {
+        if name==""||name=="."{continue}
+        current=std.path.join(current,name)
+        match (try std.sys.Fs.stat(current)){
+            .Ok(st)=>{if st.kind!=.Dir{return .None}},
+            .Err(e)=>{
+                if e.kind!=.NotFound{return .None}
+                // Another creator may win. Always recheck the final directory no-follow.
+                std.sys.Fs.create_dir_mode(current,448u32)??()
+                if !directory(current){return .None}
+            }
+        }
+    }
+    if current=="/"{.None}else{.Some(move current)}
+}
+fn owns(path:str)->bool needs { std.sys.Fs } {
+    if !existing_directory_chain(path) {return false}
+    let marker=std.sys.Fs.read_regular_bounded_nofollow(std.path.join(path,OWNER),128u64) catch {std.sys.IoError{..}=>{return false}}
+    (marker.to_str()??"")==OWNER_CONTENTS
+}
+
+// refuse non-regular entries, especially symlinks, before old-generation pruning.
+// This is for operator-owned cache roots; concurrent hostile filesystem replacement
+// is not claimed safe.
+fn plain_tree(path:str)->bool needs { std.sys.Fs } {
+    let stack:Vec<str>=[path.clone()]
+    while stack.len()>0u64{
+        let d=stack.pop()??""
+        let items=std.sys.Fs.list(d) catch {std.sys.IoError{..}=>{return false}}
+        for item in items{
+            let p=std.path.join(d,item.name)
+            let st=std.sys.Fs.stat(p) catch {std.sys.IoError{..}=>{return false}}
+            if st.kind==.Dir{stack.push(p)}
+            else if st.kind!=.File{return false}
+        }
+    }
+    true
+}
+fn expired(now:i64,old:i64)->bool {
+    now>=old && now.saturating_sub(old)>UNUSED_NS
+}
+
+fn prune(root:str,current:str,now:i64) needs {std.sys.Fs} {
+    let entries=std.sys.Fs.list(root)??[]
+    for e in entries{
+        if !stamp_name(e.name)||e.name==current{continue}
+        let p=std.path.join(root,e.name)
+        if owns(p)&&plain_tree(p){prune_reports(p,now,true)}
+    }
+    let generation=std.path.join(root,current)
+    if !owns(generation){return}
+    prune_reports(generation,now,false)
+}
+
+pub struct MemoryRecord { serial:u64, body:str }
+pub struct MemoryCache { limit:u64, serial:u64, keep_large:bool, entries:Map<str,MemoryRecord> }
+pub fn MemoryCache.new(limit:u64,keep_large:bool)->MemoryCache{
+    MemoryCache{limit,serial:0u64,keep_large,entries:Map.new<str,MemoryRecord>()}
+}
+pub fn MemoryCache.get(m:MemoryCache,key:str)->Option<str>{
+    match m.entries.get_cloned_str(key){.Some(r)=>.Some(r.body.clone()),.None=>.None}
+}
+pub fn MemoryCache.remember(mut m:MemoryCache,key:str,body:str){
+    if m.limit==0u64 || (!m.keep_large && body.len()>MAX_IN_MEMORY){return}
+    if m.entries.len()>=m.limit && m.entries.get_view_str(key) is .None {
+        let oldest:Option<str>=.None
+        let at:u64=std.u64.MAX
+        for k in m.entries.keys_view(){
+            if m.entries.get_view_str(k) is .Some(r){if r.serial<=at{at=r.serial;oldest=.Some(k.clone())}}
+        }
+        if oldest is .Some(k){let _=m.entries.remove(k)}
+    }
+    m.serial+=1u64
+    m.entries.insert(key.clone(),MemoryRecord{serial:m.serial,body:body.clone()})
+}
+
+
+pub struct Cache {
+    disk:Option<str>,memory:MemoryCache
+}
+// Injected owner creation is the original cache's transaction seam. Its
+// production writer remains a native atomic file write. A failed marker
+// publication must never recursively delete a directory, even when this
+// startup created it; only its own regular marker and an empty directory
+// may be removed to permit a subsequent retry.
+service CacheOwnerWriter {fn write(path:str) fails {std.sys.IoError}}
+layer NativeCacheOwnerWriter:CacheOwnerWriter needs {std.sys.Fs}{
+    fn write(path:str) fails {std.sys.IoError}{std.sys.Fs.write_atomic(path,OWNER_CONTENTS)?}
+}
+pub fn Cache.open(root:Option<str>,generation:str,now:i64)->Cache needs {std.sys.Fs}{
+    provide {NativeCacheOwnerWriter}{Cache.open_with_owner(root,generation,now)}
+}
+fn Cache.open_with_owner(root:Option<str>,generation:str,now:i64)->Cache needs {std.sys.Fs,CacheOwnerWriter}{
+    let disk:Option<str>=.None
+    if root is .Some(r) {
+        // Absolute, explicit, trusted root. Preserve unrelated files and reject links.
+        if stamp_name(generation) {
+            if cache_root(r) is .Some(base){
+                let g=std.path.join(base,generation)
+                if (try std.sys.Fs.create_dir_mode(g,448u32)) is .Ok {
+                    let marker=std.path.join(g,OWNER)
+                    if (try CacheOwnerWriter.write(marker)) is .Err {
+                        if (try std.sys.Fs.stat(marker)) is .Ok(st){if st.kind==.File{std.sys.Fs.remove(marker)??()}}
+                        // POSIX remove is non-recursive: a foreign child is
+                        // preserved and the generation remains unwritable.
+                        std.sys.Fs.remove(g)??()
+                    }
+                }
+                // Prune only within the explicit cache root and after establishing ownership.
+                if owns(g){prune(base,generation,now);disk=.Some(g)}
+            }
+        }
+    }
+    let keep_large=disk is .None
+    Cache{disk:move disk,memory:MemoryCache.new(IN_MEMORY,keep_large)}
+}
+
+// Walk each cache path component without following symlink directories.
+fn disk_path(c:Cache,key:str,create:bool)->Option<str> needs {std.sys.Fs}{
+    if !valid_cache_key(key){return .None}
+    let .Some(gen)=c.disk else{return .None}
+    if !existing_directory_chain(gen)||!owns(gen){return .None}
+    let parts=std.text.split(key,"/")
+    let path=gen.clone()
+    for i in 0..parts.len()-1u64{
+        path=std.path.join(path,parts[i])
+        if !directory(path)&&create{std.sys.Fs.create_dir_mode(path,448u32)??()}
+        if !directory(path){return .None}
+    }
+    .Some(std.path.join(path,"check.json"))
+}
+pub fn Cache.get(mut c:Cache,key:str)->Option<str> needs {std.sys.Fs}{
+    if !valid_cache_key(key){return .None}
+    if c.memory.get(key) is .Some(body){return .Some(body)}
+    let .Some(path)=disk_path(c,key,false) else{return .None}
+    let bytes=std.sys.Fs.read_regular_bounded_nofollow(path,MAX_BODY) catch {std.sys.IoError{..}=>{return .None}}
+    let body=bytes.to_str() catch {std.Malformed{..}=>{return .None}}
+    std.sys.Fs.set_times_nofollow(path,.Omit,.Now)??()
+    c.memory.remember(key,body)
+    .Some(move body)
+}
+pub fn Cache.put(mut c:Cache,key:str,body:str) needs {std.sys.Fs}{
+    if !valid_cache_key(key)||body.len()>MAX_BODY{return}
+    if disk_path(c,key,true) is .Some(path){
+        // Atomic rename; do not follow a previous final symlink.
+        let writable=match try std.sys.Fs.stat(path){.Ok(st)=>st.kind==.File,.Err(e)=>e.kind==.NotFound}
+        if writable{std.sys.Fs.write_atomic(path,body)??()}
+    }
+    c.memory.remember(key,body)
+}
+
+pub fn Cache.disk_enabled(c:Cache)->bool{c.disk is .Some}
+
+@derive(Copy)
+pub struct ExpiringRecord { at:u64,row:u64 }
+pub struct LookupCache { entries:Map<str,ExpiringRecord> }
+pub fn LookupCache.new()->LookupCache{LookupCache{entries:Map.new<str,ExpiringRecord>()}}
+fn alive(now:u64,at:u64)->bool{now<at||now-at<LOOKUP_NS}
+pub fn LookupCache.get(mut c:LookupCache,key:str,now:u64)->Option<u64>{
+    c.entries.retain{_,r=>alive(now,r.at)}
+    match c.entries.get_view_str(key){.Some(r)=>.Some(r.row),.None=>.None}
+}
+pub fn LookupCache.put(mut c:LookupCache,key:str,row:u64,now:u64){
+    c.entries.insert(key.clone(),ExpiringRecord{at:now,row})
+}
+
+// Non-authentication hash only. Same serialized metadata tuple and SHA-256 as Rust's report_key.
+pub fn report_key(project:hopper.modrinth.Project,version:hopper.modrinth.Version)->Option<str>{
+    let tuple="[${std.json.encode(project.title)},${std.json.encode(project.icon_url)},${std.json.encode(project.license)},${std.json.encode(version.number)},${std.json.encode(version.file_name)},${std.json.encode(version.file_url)},${std.json.encode(version.size)},${std.json.encode(version.sha512)},${std.json.encode(version.games)}]"
+    let digest=std.crypto.sha256(tuple)
+    let key="${project.slug}/${version.id}/${std.enc.hex_str(digest)}/check.json"
+    if valid_cache_key(key){.Some(key)}else{.None}
+}

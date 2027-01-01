@@ -1,0 +1,190 @@
+namespace converter
+
+// A source-positioned proof for one fresh immutable nullable String binding.
+// Checks and non-null reads are distinct, and neither can leak to another
+// declaration or sibling scope by matching a Java spelling alone.
+priv struct NullableStringPlan { checks:Vec<Range>=[], reads:Vec<u64>=[] }
+@derive(Copy)
+priv struct NullableFact { yes:bool=false, no:bool=false }
+priv fn nullable_mentions(ts:Vec<Token>,r:Range,name:str)->bool{
+    for i in r.a..r.b{if t(ts,i)==name{return true}}
+    false
+}
+priv fn nullable_exact_check(ts:Vec<Token>,r:Range,name:str)->Option<bool>{
+    if r.b!=r.a+3u64{return .None}
+    let x=t(ts,r.a);let op=t(ts,r.a+1u64);let y=t(ts,r.a+2u64)
+    if (op=="=="||op=="!=")&&((x==name&&y=="null")||(x=="null"&&y==name)){return .Some(op=="!=")}
+    .None
+}
+priv fn nullable_ternary_parts(ts:Vec<Token>,r:Range)->Option<(Range,Range,Range)>{
+    let q=r.a;let colon=r.a;let nesting=0u64;let i=r.a
+    while i<r.b{
+        let x=t(ts,i)
+        if x=="("||x=="["||x=="{"{if ts[i].pair>=r.b{return .None};i=ts[i].pair+1u64;continue}
+        if x=="?"{
+            if i==r.a{return .None}
+            if q==r.a{q=i}else{nesting+=1u64}
+        }else if x==":"{
+            if q==r.a{return .None}
+            if nesting==0u64{colon=i;break}
+            nesting-=1u64
+        }
+        i+=1u64
+    }
+    if q==r.a||colon<=q+1u64||colon+1u64>=r.b{return .None}
+    .Some((Range{a:r.a,b:q},Range{a:q+1u64,b:colon},Range{a:colon+1u64,b:r.b}))
+}
+// yes/no mean the expression's result respectively proves this exact local
+// present. A generic call or operator exports no such fact. Within &&, ||
+// and ternary, only the actually evaluated right/selected branch may use the
+// additional fact. Facts do not flow between sibling arguments.
+priv fn nullable_expr_plan(ts:Vec<Token>,r:Range,name:str,known:bool,mut plan:NullableStringPlan,depth:u64)->Option<NullableFact>{
+    if r.a>=r.b||r.b>ts.len()||r.b-r.a>4096u64||depth>40u64{return .None}
+    if !nullable_mentions(ts,r,name){return .Some(NullableFact{})}
+    for i in r.a..r.b{if t(ts,i)=="->"||t(ts,i)=="::"{return .None}}
+    if t(ts,r.a)=="("&&ts[r.a].pair==r.b-1u64{return nullable_expr_plan(ts,Range{a:r.a+1u64,b:r.b-1u64},name,known,mut plan,depth+1u64)}
+    if nullable_exact_check(ts,r,name) is .Some(present){
+        plan.checks.push(r);return .Some(NullableFact{yes:present,no:!present})
+    }
+    if nullable_ternary_parts(ts,r) is .Some((cond,left,right)){
+        let fact=nullable_expr_plan(ts,cond,name,known,mut plan,depth+1u64)?
+        let _=nullable_expr_plan(ts,left,name,known||fact.yes,mut plan,depth+1u64)?
+        let _=nullable_expr_plan(ts,right,name,known||fact.no,mut plan,depth+1u64)?
+        return .Some(NullableFact{})
+    }
+    for level in [1u64,2u64]{
+        if hsplit(ts,r,level) is .Some((at,op,n))&&(op=="&&"||op=="||"){
+            let left=nullable_expr_plan(ts,Range{a:r.a,b:at},name,known,mut plan,depth+1u64)?
+            let right=nullable_expr_plan(ts,Range{a:at+n,b:r.b},name,known||if op=="&&"{left.yes}else{left.no},mut plan,depth+1u64)?
+            if op=="&&"{return .Some(NullableFact{yes:left.yes||right.yes,no:left.no&&(left.yes||right.no)})}
+            return .Some(NullableFact{yes:left.yes&&(left.no||right.yes),no:left.no||right.no})
+        }
+    }
+    if t(ts,r.a)=="!"&&t(ts,r.a+1u64)=="("&&ts[r.a+1u64].pair==r.b-1u64{
+        let fact=nullable_expr_plan(ts,Range{a:r.a+1u64,b:r.b},name,known,mut plan,depth+1u64)?
+        return .Some(NullableFact{yes:fact.no,no:fact.yes})
+    }
+    let i=r.a
+    while i<r.b{
+        let x=t(ts,i)
+        if x=="("||x=="["{
+            let close=ts[i].pair
+            if close>=r.b{return .None}
+            for arg in split_args(ts,i+1u64,close){let _=nullable_expr_plan(ts,arg,name,known,mut plan,depth+1u64)?}
+            i=close+1u64;continue
+        }
+        if x=="{"||x=="new"||x=="instanceof"||x=="?"||x==":"{return .None}
+        if x==name{
+            if !known||i==0u64||t(ts,i-1u64)=="."||ident(t(ts,i-1u64))||t(ts,i-1u64)=="=="||t(ts,i-1u64)=="!="||
+                t(ts,i+1u64)=="=="||t(ts,i+1u64)=="!="||flow_other_write(ts,i){return .None}
+            plan.reads.push(i)
+        }
+        i+=1u64
+    }
+    .Some(NullableFact{})
+}
+priv fn nullable_direct_return(ts:Vec<Token>,a:u64,b:u64)->bool{
+    let r=flow_body_range(ts,a,b)
+    r.b==r.a+2u64&&t(ts,r.a)=="return"&&t(ts,r.a+1u64)==";"
+}
+priv fn nullable_stmt_plan(ts:Vec<Token>,a:u64,b:u64,name:str,known:bool,mut plan:NullableStringPlan,depth:u64)->Option<bool>{
+    if a>=b||depth>24u64{return .None}
+    if !nullable_mentions(ts,Range{a,b},name){return .Some(known)}
+    for i in a..b{if t(ts,i)=="->"||t(ts,i)=="::"{return .None}}
+    let first=t(ts,a)
+    if first=="{"&&ts[a].pair==b-1u64{
+        let within=known;let at=a+1u64
+        while at<b-1u64{
+            let end=stmt_end(ts,at,b-1u64,0u64)
+            if end<=at{return .None}
+            within=nullable_stmt_plan(ts,at,end,name,within,mut plan,depth+1u64)?
+            at=end
+        }
+        // Do not export a new fact from an arbitrary lexical child.
+        return .Some(known)
+    }
+    if first=="if"&&t(ts,a+1u64)=="("{
+        let close=ts[a+1u64].pair
+        if close+1u64>=b{return .None}
+        let fact=nullable_expr_plan(ts,Range{a:a+2u64,b:close},name,known,mut plan,0u64)?
+        let end=stmt_end(ts,close+1u64,b,0u64)
+        if end<=close+1u64||end>b{return .None}
+        let _=nullable_stmt_plan(ts,close+1u64,end,name,known||fact.yes,mut plan,depth+1u64)?
+        if end<b{
+            if t(ts,end)!="else"||end+1u64>=b{return .None}
+            let _=nullable_stmt_plan(ts,end+1u64,b,name,known||fact.no,mut plan,depth+1u64)?
+            return .Some(known||nullable_direct_return(ts,close+1u64,end)&&fact.no||nullable_direct_return(ts,end+1u64,b)&&fact.yes)
+        }
+        return .Some(known||nullable_direct_return(ts,close+1u64,end)&&fact.no)
+    }
+    // No inferred loop, try/finally, switch, monitor or delayed callback
+    // dominance. A known immutable local still follows the original grammar.
+    if first=="for"||first=="while"||first=="do"||first=="switch"||first=="try"||first=="synchronized"||first=="return"||first=="throw"||first=="assert"{return .None}
+    if t(ts,b-1u64)!=";"{return .None}
+    let start=a
+    // A direct assignment to a distinct known-name scalar or declaration is
+    // allowed only for a nonnull expression result, never a nullable alias.
+    if t(ts,a+2u64)=="="&&ident(t(ts,a))&&ident(t(ts,a+1u64)){
+        if t(ts,a+1u64)==name{return .None};start=a+3u64
+    }else if t(ts,a+1u64)=="="&&ident(t(ts,a)){
+        if first==name{return .None};start=a+2u64
+    }
+    let rhs=Range{a:start,b:b-1u64}
+    while rhs.b>rhs.a+2u64&&t(ts,rhs.a)=="("&&ts[rhs.a].pair==rhs.b-1u64{rhs.a+=1u64;rhs.b-=1u64}
+    if rhs.b==rhs.a+1u64&&t(ts,rhs.a)==name{return .None}
+    let _=nullable_expr_plan(ts,Range{a:start,b:b-1u64},name,known,mut plan,0u64)?
+    .Some(known)
+}
+priv fn nullable_string_plan(ts:Vec<Token>,l:Listener,name:str,decl:u64,end:u64,ctx:Context)->Option<NullableStringPlan>{
+    if !(ctx.shape.hook=="client_tick_post"||ctx.shape.hook=="client_tick_pre")||ctx.shape.origin!=""||l.b-l.a>4096u64||t(ts,decl)!="String"||
+        (imports(ts).get_cloned("String")??"java.lang.String")!="java.lang.String"||!bounded_collection_standard_names(ts){return .None}
+    // One immutable declaration, no reuse or spelling collision with any
+    // other owner in the frame. The source token indexes are the identity.
+    if !flow_name_free(ctx,name,variable(name)){return .None}
+    for f in ctx.shape.state_fields{if f.rust==variable(name){return .None}}
+    for i in l.a..end{if t(ts,i)==name&&i!=decl+1u64{return .None}}
+    for i in end..l.b{
+        if t(ts,i)==name&&(i==0u64||ident(t(ts,i-1u64))||t(ts,i-1u64)=="."||flow_other_write(ts,i)){return .None}
+    }
+    let plan=NullableStringPlan{};let known=false;let at=end
+    while at<l.b{
+        let next=stmt_end(ts,at,l.b,0u64)
+        if next<=at{return .None}
+        known=nullable_stmt_plan(ts,at,next,name,known,mut plan,0u64)?
+        if plan.checks.len()+plan.reads.len()>128u64{return .None}
+        at=next
+    }
+    // Without an actual null check the old non-null path remains unchanged.
+    if plan.checks.len()==0u64{return .None}
+    .Some(plan)
+}
+priv fn nullable_literal_value(ts:Vec<Token>,r:Range)->Option<str>{
+    if r.b==r.a+1u64&&t(ts,r.a)=="null"{return .Some("None::<String>")}
+    let value=hstring_literal(ts,r)?
+    .Some("Some($value.to_string())")
+}
+priv fn nullable_string_initializer(ts:Vec<Token>,r:Range,ctx:Context)->Option<str>{
+    if r.b>r.a+2u64&&t(ts,r.a)=="("&&ts[r.a].pair==r.b-1u64{return nullable_string_initializer(ts,Range{a:r.a+1u64,b:r.b-1u64},ctx)}
+    if nullable_literal_value(ts,r) is .Some(value){return .Some(value)}
+    if nullable_ternary_parts(ts,r) is .Some((cond,left,right)){
+        let c=hook_expression(ts,cond,ctx)?
+        if c.kind!="boolean"{return .None}
+        let yes=nullable_literal_value(ts,left)?;let no=nullable_literal_value(ts,right)?
+        return .Some("if ${c.rust} { $yes } else { $no }")
+    }
+    if collection_nullable_string(ts,r,ctx) is .Some(value){return .Some(value)}
+    if collection_string(ts,r,ctx) is .Some(value){return .Some("Some($value)")}
+    .None
+}
+priv fn nullable_string_condition(ts:Vec<Token>,r:Range,ctx:Context)->Option<HookValue>{
+    for local in ctx.hook_locals{
+        if local.kind!="NullableString"||local.at>=r.a{continue}
+        for check in local.nullable_checks{
+            if check.a==r.a&&check.b==r.b{
+                let present=nullable_exact_check(ts,r,local.java)?
+                return .Some(hvalue(if present{"${local.rust}.is_some()"}else{"${local.rust}.is_none()"},"boolean"))
+            }
+        }
+    }
+    .None
+}

@@ -1,0 +1,68 @@
+namespace converter
+
+// Unlike the original Writer::draw (which explicitly declines blitSprite),
+// both pinned SDKs have a real GUI atlas sprite primitive. Admit only a
+// validated logical sprite key, not a raw textures/...png resource alias.
+// No attempt is made to infer file existence or atlas metadata.
+priv fn ht_sprite_factory(ts:Vec<Token>,r:Range,imp:std.BTreeMap<str,str>)->Option<str>{
+    let _=ht_factory(ts,r,imp)?
+    let args=split_args(ts,r.a+4u64,r.b-1u64)
+    let method=t(ts,r.a+2u64);let ns="minecraft";let path=""
+    if method=="fromNamespaceAndPath"{
+        ns=ht_plain(ts,args[0])?;path=ht_plain(ts,args[1])?
+    }else{
+        path=ht_plain(ts,args[0])?
+        if method=="parse"{
+            let parts=path.split(":")
+            if parts.len()==2{ns=parts[0].clone();path=parts[1].clone()}
+        }
+    }
+    if path.starts_with("textures/")||path.ends_with(".png"){return .None}
+    .Some("$ns:$path")
+}
+priv fn ht_sprite_id(ts:Vec<Token>,r:Range,env:HudBridgeEnv)->Option<str>{
+    if ht_sprite_factory(ts,r,env.expr.imp) is .Some(key){return .Some(key)}
+    if env.callback{return .None}
+    // An already-validated static final Identifier field. Same source/owner
+    // and shadow/write checks as ordinary texture access.
+    let _=ht_id(ts,r,env)?
+    let name=t(ts,r.b-1)
+    for m in env.prior{
+        if m.java==name&&m.ret=="Identifier"&&m.sprite_key!=""{return .Some(m.sprite_key.clone())}
+    }
+    .None
+}
+priv fn ht_sprite_offset(ts:Vec<Token>,r:Range)->Option<i64>{
+    let n=decimal_integer(ts,r)?
+    if n.kind!="int"||n.value<0||n.value>2147483647i64{return .None}
+    .Some(n.value)
+}
+priv fn hs_sprite_call(ts:Vec<Token>,args:Vec<Range>,env:HudBridgeEnv)->Option<str>{
+    if env.draw==""||!(args.len()==6||args.len()==7||args.len()==10||args.len()==11){return .None}
+    if env.expr.imp.get_cloned("RenderPipelines")!=.Some("net.minecraft.client.renderer.RenderPipelines")||!hud_bridge_import(ts,"RenderPipelines","net.minecraft.client.renderer.RenderPipelines")||!hud_bridge_import(ts,"Identifier","net.minecraft.resources.Identifier")||!hs_import_guard(ts,env.expr.imp){return .None}
+    if compact(ts,args[0].a,args[0].b)!="RenderPipelines.GUI_TEXTURED"||cv_find(env.expr,"RenderPipelines") is .Some(_){return .None}
+    let id=ht_sprite_id(ts,args[1],env)?
+    // GUI atlas full-size and partial overloads: source size/offset comes
+    // first on partial blits; destination extents also give source extents.
+    let partial=args.len()>=10u64;let tinted=args.len()==7u64||args.len()==11u64
+    let dest=if partial{6u64}else{2u64}
+    if !ht_extent(ts,args[dest+2])||!ht_extent(ts,args[dest+3]){return .None}
+    if partial{
+        if !ht_extent(ts,args[2])||!ht_extent(ts,args[3]){return .None}
+        let u=ht_sprite_offset(ts,args[4])?;let v=ht_sprite_offset(ts,args[5])?
+        let sw=ht_sprite_offset(ts,args[2])?;let sh=ht_sprite_offset(ts,args[3])?
+        let w=ht_sprite_offset(ts,args[8])?;let h=ht_sprite_offset(ts,args[9])?
+        if u+w>sw||v+h>sh{return .None}
+    }
+    let before:Vec<str>=[];let names:Vec<str>=["",""]
+    for i in 2u64..args.len(){
+        let v=hs_value(ts,args[i],env)?.value
+        if v.ty!=.Int{return .None}
+        let tmp="__hopper_sprite_arg_$i"
+        if !ht_free(tmp,env)||hud_proxy_collision(env,tmp){return .None}
+        before.push("let $tmp = ${v.code};");names.push(tmp)
+    }
+    let sprite_region=if partial{"Some([${names[2]}, ${names[3]}, ${names[4]}, ${names[5]}])"}else{"None"}
+    let tint=if tinted{names[args.len()-1u64].clone()}else{"-1"}
+    .Some("{ ${std.text.join(before," ")} ${env.draw_rust}.__hopper_blit_sprite(\"$id\", [${names[dest]}, ${names[dest+1]}, ${names[dest+2]}, ${names[dest+3]}], $sprite_region, $tint) };")
+}

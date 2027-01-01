@@ -1,0 +1,87 @@
+namespace generator
+
+priv fn mapped_ingredient(node:std.json.DocNode,ctx:ResourceContext)->bool {
+    if node.as_str() is .Some(value) {
+        if value.starts_with("#") {return valid_tag_ref(ctx,"item",value)}
+        return reg_id(ctx,"item",value)
+    }
+    false
+}
+priv fn mapped_result(node:std.json.DocNode,ctx:ResourceContext)->bool {
+    let id=node_str(node,"id")
+    if !fields_ok(node,["id","count"]) || !reg_id(ctx,"item",id) {return false}
+    let limit=std.num.min(64u64,ctx.item_limits.lookup_str(id)??64u64)
+    if node.get("count") is .Some(n) && !(n.as_u64() is .Some(v) && v>=1 && v<=limit) {return false}
+    true
+}
+priv fn recipe_group(root:std.json.DocNode)->bool {
+    if root.get("group") is .Some(g) && !g.is_str() {return false}
+    true
+}
+priv fn crafting_category(root:std.json.DocNode)->bool {
+    if root.get("category") is .Some(c) {
+        let cat=c.as_str()??""
+        if cat!="building" && cat!="equipment" && cat!="redstone" && cat!="misc" {return false}
+    }
+    true
+}
+priv fn cooking_category(root:std.json.DocNode)->bool {
+    if root.get("category") is .Some(c) {
+        let cat=c.as_str()??""
+        if cat!="food" && cat!="blocks" && cat!="misc" {return false}
+    }
+    true
+}
+priv fn ingredient_field(root:std.json.DocNode,key:str,ctx:ResourceContext)->bool {
+    root.get(key) is .Some(n) && mapped_ingredient(n,ctx)
+}
+// Exact 26.4.1 codec subset: simple item/tag ingredient string and id/count stack result.
+// No component-bearing outputs, arbitrary serializers, brewing data or dynamic code recipes.
+priv fn valid_mapped_recipe(data:[u8],ctx:ResourceContext)->bool {
+    if data.len()>65_536 {return false}
+    let .Some(doc)=strict_object(data) else {return false}
+    let root=doc.root()
+    let kind=node_str(root,"type")
+    let .Some(result)=root.get("result") else {return false}
+    if !mapped_result(result,ctx) || !recipe_group(root) {return false}
+    if kind=="minecraft:smelting" || kind=="minecraft:blasting" || kind=="minecraft:smoking" || kind=="minecraft:campfire_cooking" {
+        if !fields_ok(root,["type","ingredient","result","group","category","experience","cookingtime"]) || !cooking_category(root) || !ingredient_field(root,"ingredient",ctx) {return false}
+        if root.get("experience") is .Some(e) && !bounded_number(e,0.0,10_000.0) {return false}
+        if root.get("cookingtime") is .Some(c) && !(c.as_u64() is .Some(v) && v>=1 && v<=1_000_000) {return false}
+        return true
+    }
+    if kind=="minecraft:stonecutting" {return fields_ok(root,["type","ingredient","result","group"]) && ingredient_field(root,"ingredient",ctx)}
+    if kind=="minecraft:smithing_transform" {return fields_ok(root,["type","template","base","addition","result"]) && ingredient_field(root,"template",ctx) && ingredient_field(root,"base",ctx) && ingredient_field(root,"addition",ctx)}
+    if kind=="minecraft:crafting_transmute" {return fields_ok(root,["type","input","material","result","group","category"]) && crafting_category(root) && ingredient_field(root,"input",ctx) && ingredient_field(root,"material",ctx)}
+    if !crafting_category(root) {return false}
+    if kind=="minecraft:crafting_shapeless" {
+        if !fields_ok(root,["type","ingredients","result","category","group"]) {return false}
+        let .Some(ingredients)=root.get("ingredients") else {return false}
+        if !ingredients.is_array() || ingredients.len()==0 || ingredients.len()>9 {return false}
+        for i in 0..ingredients.len() {if !(ingredients.at(i) is .Some(n) && mapped_ingredient(n,ctx)) {return false}}
+        return true
+    }
+    if kind!="minecraft:crafting_shaped" || !fields_ok(root,["type","pattern","key","result","category","group","show_notification"]) {return false}
+    if root.get("show_notification") is .Some(n) && !n.is_bool() {return false}
+    let .Some(p)=root.get("pattern") else {return false}
+    let .Some(m)=root.get("key") else {return false}
+    if !p.is_array() || p.len()==0 || p.len()>3 || !m.is_object() {return false}
+    let used=Set.new<str>();let width:u64=0
+    for i in 0..p.len() {
+        let .Some(v)=p.at(i) else {return false}
+        let .Some(row)=v.as_str() else {return false}
+        if row.len()==0 || row.len()>3 {return false}
+        if i==0 {width=row.len()}else if row.len()!=width {return false}
+        for j in 0..row.len() {
+            let b=row.byte(j)
+            if b==32 {continue}
+            if b<33 || b>126 {return false}
+            let symbol=std.text.from_scalar(b.to_u32())
+            if !(m.get(symbol) is .Some(n) && mapped_ingredient(n,ctx)) {return false}
+            used.insert(symbol)
+        }
+    }
+    let keys=Set.new<str>();let fields=m.fields()
+    while fields.next(m) is .Some(f) {let key=f.key_str();if !keys.insert(key.clone()) || !used.contains(key) {return false}}
+    used.len()>0 && used.len()==keys.len()
+}

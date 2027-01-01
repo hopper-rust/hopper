@@ -1,0 +1,91 @@
+namespace hopper.network
+
+layer PublicationFixture(jar:Vec<u8>,license:str,mode:str):Transport {
+    fn send(request:Request)->Response fails {NetworkError}{
+        let digest=std.enc.hex_str(std.crypto.sha512(jar))
+        if request.url==hopper.modrinth.file_url(digest){
+            if mode=="missing"{return Response{status:404u16}}
+            if mode=="rate"{return Response{status:429u16}}
+            if mode=="offline"{fail net_error(.Transport,"fixture offline")}
+            if mode=="bad_json"{return Response{status:200u16,body:body_text("{")}}
+            return Response{status:200u16,body:body_text(r#"{"project_id":"abc","game_versions":["26.3","26.4.1"]}"#)}
+        }
+        if request.url==hopper.modrinth.project_url("demo")||request.url==hopper.modrinth.project_url("abc"){
+            return Response{status:200u16,body:body_text(project_json(license))}
+        }
+        if license=="All-Rights-Reserved"{fail net_error(.Transport,"A stopped project must not request a version or JAR")}
+        if request.purpose is .ModrinthApi{
+            let versions=version_json(digest).replace("\"size\":3","\"size\":${jar.len()}")
+            return Response{status:200u16,body:body_text(versions)}
+        }
+        if request.purpose is .ModrinthFile{return Response{status:200u16,body:jar.clone(),sha512:.Some(digest)}}
+        fail net_error(.Transport,"Unexpected request in publication fixture")
+    }
+}
+layer PureDigest:ByteDigest{
+    fn sha512(bytes:[u8])->str fails {NetworkError}{std.enc.hex_str(std.crypto.sha512(bytes))}
+}
+test "original fetched retains only verified public slim analysis archive" {
+    let ar=zip.Archive.new()
+    ar.put("fabric.mod.json",r#"{"id":"demo","name":"Demo","version":"1.0","license":"MIT"}"#,.Stored)?
+    ar.put("assets/demo/textures/example.png",[1u8,2u8,3u8],.Stored)?
+    ar.put("assets/demo/lang/en_us.json",r#"{"key.demo.go":"Go"}"#,.Stored)?
+    let jar=ar.to_bytes()
+    let lib=hopper.checker.Library.new([])
+    provide {PublicationFixture(jar,"MIT","ok"),PureDigest}{
+        let f=modrinth_fetch(lib,"demo",.Some("26.3"),MAX_FILE,false)?
+        assert f.report.evidence.sha512_verified && !f.report.evidence.port_verified
+        assert f.license=="MIT" && f.source_url==.Some("https://github.com/a/b")
+        assert f.sha512==.Some(std.enc.hex_str(std.crypto.sha512(jar)))
+        let .Some(slim)=f.jar else{assert false;return}
+        let archive=zip.Archive.from_bytes(slim)?
+        assert archive.find("fabric.mod.json") is .Some
+        assert archive.find("assets/demo/lang/en_us.json") is .Some
+        assert archive.find("assets/demo/textures/example.png") is .None
+        assert FetchedIndex.of(f).retained_analysis_bytes==slim.len()
+        assert std.json.encode(f.report.checked)==std.json.encode(modrinth_check(lib,"demo",.Some("26.3"),MAX_FILE)?.checked)
+        let .Some(publication)=project_of_bytes(jar)? else{assert false;return}
+        assert publication.project.slug=="demo" && publication.games==["26.3","26.4.1"]
+    }
+    provide {PublicationFixture(jar,"All-Rights-Reserved","ok"),PureDigest}{
+        let f=modrinth_fetch(lib,"demo",.None,MAX_FILE,true)?
+        assert f.jar is .None && f.sha512 is .None && !f.report.evidence.sha512_verified
+        assert f.report.checked.report.verdict=="cant_port"
+    }
+    provide {PublicationFixture(jar,"LicenseRef-Custom","ok"),PureDigest}{
+        let f=modrinth_fetch(lib,"demo",.None,MAX_FILE,true)?
+        assert f.private_port && f.report.evidence.sha512_verified && f.jar is .None
+    }
+    provide {PublicationFixture(jar,"MIT","missing")}{assert project_of_bytes(jar)? is .None}
+    provide {PublicationFixture(jar,"MIT","rate")}{
+        let .Err(e)=try project_of_bytes(jar) else{assert false;return}
+        assert e.kind is .RateLimited && e.message.contains("can't check whether this file is on it")
+    }
+    provide {PublicationFixture(jar,"MIT","offline")}{assert (try project_of_bytes(jar)) is .Err}
+    provide {PublicationFixture(jar,"MIT","bad_json")}{assert (try project_of_bytes(jar)) is .Err}
+}
+test "native remote cursor performs short reads seeks and sticky failure" {
+    let size=(2u64<<20)+11u64
+    provide {RangeFixture("ok")}{
+        let r=RangeReader.new(ready_for_test(size))?
+        assert r.read(0u64)?.len()==0u64&&r.requests==0u64
+        let first=r.read(size)?
+        assert first.len()==(1u64<<20)&&r.position()==first.len()&&r.requests==1u64
+        assert r.seek(.Current(-2i64))?==first.len()-2u64
+        let two=r.read(5u64)?
+        assert two.len()==2u64&&r.requests==1u64
+        let next=r.read(3u64)?
+        assert next.len()==3u64&&r.requests==2u64
+        assert next[0]==(97u64+(first.len()%3u64)).to_u8()
+        assert r.seek(.End(2i64))?==size+2u64
+        assert r.read(4u64)?.len()==0u64&&r.requests==2u64
+        assert (try r.seek(.Start(0u64))) is .Ok
+        assert (try r.seek(.Current(-1i64))) is .Err
+    }
+    provide {RangeFixture("rate")}{
+        let r=RangeReader.new(ready_for_test(size))?
+        let .Err(e)=try r.read(1u64) else{assert false;return}
+        assert e.kind is .RateLimited
+        assert (try r.read(1u64)) is .Err&&r.requests==1u64
+    }
+}

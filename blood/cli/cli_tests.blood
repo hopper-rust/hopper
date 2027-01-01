@@ -1,0 +1,77 @@
+namespace hopper.cli
+
+test "upstream options and last positional win" {
+    let a = parse(["check", "old", "--target", " Sunrise ", "--json", "--all", "--private", "--yes", "--license", "MIT", "--game", "26.4", "--library", "a b", "new"])?
+    assert a.verb == .Check
+    assert a.target == "new"
+    assert a.for_game == .Sunrise
+    assert a.json && a.all && a.private_port && a.yes
+    assert a.library == .Some("a b")
+    assert a.license == .Some("MIT")
+    assert a.game == .Some("26.4")
+}
+
+test "parsing failure cases" {
+    assert (try parse([])) is .Err
+    assert (try parse(["bogus"])) is .Err
+    assert (try parse(["check"])) is .Err
+    assert (try parse(["check", "foo", "--license"])) is .Err
+    assert (try parse(["port", "foo"])) is .Err
+    assert (try parse(["check", "foo", "--target", "bad"])) is .Err
+    assert (try parse(["check", "foo", "--unknown"])) is .Err
+    assert (try parse(["worker"])) is .Err
+}
+
+test "file vs modrinth intent" {
+    assert local_intent("file.JAR")
+    assert local_intent("some/path")
+    assert local_intent("some\\path")
+    assert !local_intent("sodium")
+    assert !local_intent("https://modrinth.com/mod/sodium")
+}
+
+test "fallback mapping and status propagation" {
+    assert delegation_key(.Port) == .Some("HOPPER_RUST_BIN")
+    assert delegation_key(.Server) == .Some("HOPPER_BLOOD_SERVER_BIN")
+    assert delegation_key(.Builds) == .None
+    assert exit_code(.Code { code: 17u8 }) == 17u8
+    assert exit_code(.Signal { number: 15u8 }) == 143u8
+}
+
+test "catalog target isolation and formatting" {
+    assert catalog(.Horizon).len() == 16u64
+    assert catalog(.Sunrise).len() == 1u64
+    let .Some(b) = find_build(.Horizon, "newest") else { assert false; return }
+    assert b.short() == "b7fad5b"
+    assert b.label() == "Dec 31 (b7fad5b)"
+    assert find_build(.Horizon, "814d486") is .None
+    assert find_build(.Sunrise, "814D486") is .Some
+    assert find_build(.Sunrise, "814d") is .None
+    assert builds_text().contains("Minecraft 26.4.1  (newest)")
+    assert builds_json().contains("\"newest\":true")
+}
+
+test "route map" {
+    assert route("GET", "/api/builds") == .ApiBuilds
+    assert route("HEAD", "/api/check") == .OptIn
+    assert route("GET", "/api/check-native") == .OptIn
+    assert route("GET", "/api/library/full") == .NativePreview
+    assert route("GET", "/api/survey/find") == .NativePreview
+    assert route("GET", "/web/check-worker.js") == .OptIn
+    assert route("GET", "/ports/old") == .Redirect
+    assert route("POST", "/api/builds") == .MethodNotAllowed
+    assert route("GET", "/no-such") == .NotFound
+}
+
+test "experimental phase-two backend commands are explicit" {
+    assert parse(["modrinth-policy","cases.json"])?.verb == .ModrinthPolicy
+    assert parse(["source-tools","analysis-list","demo.jar","MIT","false"])?.verb == .SourceTools
+    assert parse(["server-data","survey-find","survey.json","some query"])?.verb == .ServerData
+    assert (try parse(["modrinth-policy"])) is .Err
+    assert (try parse(["modrinth-policy","cases.json","extra"])) is .Err
+    assert (try parse(["source-tools"])) is .Err
+    assert (try parse(["server-data"])) is .Err
+    assert delegation_key(.ModrinthPolicy) == .Some("HOPPER_BLOOD_MODRINTH_BIN")
+    assert delegation_key(.SourceTools) == .Some("HOPPER_BLOOD_SOURCE_BIN")
+    assert delegation_key(.ServerData) == .Some("HOPPER_BLOOD_SERVER_DATA_BIN")
+}

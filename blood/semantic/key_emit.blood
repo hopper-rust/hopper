@@ -1,0 +1,111 @@
+namespace semantic
+
+// Graph-proved registration identity, independent of the strict source-coverage
+// profile. A separate production certificate establishes whole-program coverage.
+@derive(std.Json, std.Eq)
+pub struct KeyBinding {
+    pub owner:str,pub field_name:str,pub field_id:u64,pub declaration:Ref,pub registration:Ref,
+    pub lang_key:str,pub id:str,pub default_key:str,pub sdl_scancode:u64,pub category:str
+}
+priv fn safe_key_part(s:str)->bool{
+    if s.len()==0||s.len()>64||s.byte(0)<'a'||s.byte(0)>'z'{return false}
+    for i in 0..s.len(){let b=s.byte(i);if !(b>='a'&&b<='z'||b>='0'&&b<='9'||b=='_'){return false}}
+    true
+}
+priv fn exact_key_field(g:SemanticGraph,r:Ref)->Option<u64>{
+    // Arbitrary receiver evaluation can have side effects. Only a direct
+    // identifier, class qualifier, or this is admitted.
+    let kind=ast_kind(g.files,r)
+    if kind=="field_access"{
+        let o=object_of(g,r)?
+        if ast_kind(g.files,o)!="this"&&receiver_class_name(g,o) is .None{return .None}
+    }else if kind!="identifier"{return .None}
+    resolved_field(g,r)
+}
+priv fn key_field_decl(g:SemanticGraph,id:u64,registration:Ref)->Option<KeyBinding>{
+    let f=g.fields[id]
+    if f.ty.canonical!="net.minecraft.client.KeyMapping"||f.ty.class_id is .Some(_)||f.ty.dimensions!=0||!one_of(f.modifiers,"static")||!one_of(f.modifiers,"final"){return .None}
+    let owner=g.classes[f.owner]
+    // No external subclass/initialization or cross-owner static side effects are
+    // erased by the current certified route.
+    if context(g,registration).class_id!=.Some(f.owner)||owner.superclass!=""||owner.parent is .Some(_){return .None}
+    let ctor=f.initializer?
+    if ast_kind(g.files,ctor)!="object_creation_expression"{return .None}
+    let ty=resolve_type(g,ctor.file,.Some(f.owner),ast_text(g.files,ast_field(g.files,ctor,"type")?))
+    if ty.canonical!="net.minecraft.client.KeyMapping"||ty.class_id is .Some(_){return .None}
+    for child in ast_named(g.files,ctor){if ast_kind(g.files,child)=="class_body"{return .None}}
+    let args=args_of(g,ctor)
+    if args.len()!=4{return .None}
+    let raw=exact_literal(g,args[0])?
+    if raw.len()<3{return .None}
+    let lang_key=raw[1..raw.len()-1].clone()
+    let parts=lang_key.split(".")
+    if parts.len()!=3||parts[0]!="key"||!safe_key_part(parts[1])||!safe_key_part(parts[2]){return .None}
+    if !field_of_type(g,args[1],"com.mojang.blaze3d.platform.InputConstants.Type","KEYBOARD"){return .None}
+    let letter=named(g,args[2],"field")
+    if letter.len()!=5||!letter.starts_with("KEY_")||letter.byte(4)<'A'||letter.byte(4)>'Z'||!field_of_type(g,args[2],"com.mojang.blaze3d.platform.InputConstants",letter){return .None}
+    if !field_of_type(g,args[3],"net.minecraft.client.KeyMapping.Category","MISC"){return .None}
+    let char=letter.byte(4);let lower:Vec<u8>=[char+32u8]
+    let low=std.text.from_utf8_slice(lower)??""
+    if low.len()!=1{return .None}
+    .Some(KeyBinding{owner:owner.qualified.clone(),field_name:f.name.clone(),field_id:id,declaration:f.at,registration,lang_key,id:parts[2].clone(),default_key:"key.keyboard.$low",sdl_scancode:char.to_u64()-65u64+4u64,category:"MISC"})
+}
+priv fn registration_candidate(g:SemanticGraph,r:Ref)->bool{
+    if ast_kind(g.files,r)!="method_invocation"{return false}
+    let o=object_of(g,r)
+    o is .Some(obj)&&canonical_qualifier(g,obj,"net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper")
+}
+priv fn route_keys(g:SemanticGraph,r:Ref,game:str)->Option<Vec<KeyBinding>>{
+    let ctx=context(g,r);let mid=ctx.method_id?
+    let method=g.methods[mid]
+    let block=method.body?
+    let keys:Vec<KeyBinding>=[]
+    // Registration must be one exact, direct call in the same initializer,
+    // preceding callback installation. No lexical field names are substituted.
+    for st in ast_named(g.files,block){
+        if ast_kind(g.files,st)!="expression_statement"{continue}
+        let expr=ast_named(g.files,st)
+        if expr.len()!=1||!registration_candidate(g,expr[0]){continue}
+        let call=expr[0]
+        if game!="26.3"&&game!="26.4.1"{return .None}
+        if named(g,call,"name")!="registerKeyMapping"||ast_start(g.files,call)>=ast_start(g.files,r){return .None}
+        let args=args_of(g,call)
+        if args.len()!=1{return .None}
+        let key=key_field_decl(g,exact_key_field(g,args[0])?,call)?
+        for previous in keys{if previous.field_id==key.field_id||previous.lang_key==key.lang_key||previous.id==key.id{return .None}}
+        if keys.len()>=64{return .None}
+        keys.push(key)
+    }
+    .Some(keys)
+}
+priv fn click_key_at(g:SemanticGraph,r:Ref,env:EmitEnv,depth:u64)->Option<KeyBinding>{
+    if depth>=32{return .None}
+    if ast_kind(g.files,r)=="parenthesized_expression"{
+        let children=ast_named(g.files,r)
+        if children.len()!=1{return .None}
+        return click_key_at(g,children[0],env,depth+1)
+    }
+    if ast_kind(g.files,r)!="method_invocation"||named(g,r,"name")!="consumeClick"||args_of(g,r).len()!=0{return .None}
+    let id=exact_key_field(g,object_of(g,r)?)?
+    for key in env.keys{if key.field_id==id{return .Some(key.clone())}}
+    .None
+}
+priv fn click_key(g:SemanticGraph,r:Ref,env:EmitEnv)->Option<KeyBinding>{click_key_at(g,r,env,0)}
+priv fn sunrise_key_lines(lines:Vec<str>,keys:Vec<KeyBinding>)->Vec<str>{
+    // Exact typed generated while-line projection. Never search/replace arbitrary
+    // Rust source, string literals, comments or unsupported conditionals.
+    let out:Vec<str>=[]
+    for line in lines{
+        let adapted=line.clone()
+        for key in keys{
+            let horizon="while host.consume_click(ID, \"${key.id}\") {"
+            if line.trim()==horizon{
+                let prefix=line[..line.len()-horizon.len()].clone()
+                adapted="${prefix}while host.mod_key_mapping(ID, \"${key.id}\").and_then(|k| k.consume_click(host)).unwrap_or(false) {"
+                break
+            }
+        }
+        out.push(adapted)
+    }
+    out
+}

@@ -1,0 +1,35 @@
+namespace hopper.native_converter
+
+// This cache belongs to exactly one augment_native_selected invocation.
+// All consumers use the same immutable request file array. It is not exposed
+// outside the native converter and never survives a request; parse/build
+// failure is cached too, since retries cannot change the supplied bytes.
+// Earlier class-only consumers read the parsed arena, then the graph takes
+// ownership of that same arena for all later semantic consumers.
+priv struct NativeSourceCache {
+    parse_attempts:u64=0,
+    graph_attempts:u64=0,
+    project:Option<java_ast.AstProject>=.None,
+    graph:Option<semantic.SemanticGraph>=.None,
+}
+priv fn ensure_native_project(mut cache:NativeSourceCache,files:Vec<converter.JavaFile>)->bool needs {java_ast.ParserC}{
+    if cache.parse_attempts!=0u64{return cache.project is .Some(_)}
+    cache.parse_attempts+=1u64
+    let source:Vec<java_ast.SourceFile>=[]
+    for file in files{source.push(java_ast.SourceFile{path:file.path.clone(),text:file.text.clone()})}
+    let parsed=java_ast.parse_project(source)
+    match move parsed{
+        .Ok(project)=>{cache.project=.Some(move project);true},
+        .Err(_)=>false
+    }
+}
+priv fn ensure_native_graph(mut cache:NativeSourceCache,files:Vec<converter.JavaFile>)->bool needs {java_ast.ParserC}{
+    if cache.graph_attempts!=0u64{return cache.graph is .Some(_)}
+    cache.graph_attempts+=1u64
+    if !ensure_native_project(mut cache,files){return false}
+    let project=move cache.project
+    cache.project=.None
+    let .Some(parsed)=project else{return false}
+    cache.graph=semantic.build(move parsed)
+    cache.graph is .Some(_)
+}

@@ -1,0 +1,85 @@
+namespace converter
+
+// Reuse the real typed class body lowering for a closed private scalar helper
+// called from a tick callback. No receiver state, Java objects, unresolved
+// calls, inherited methods, argument side effects or guessed types can enter
+// this path. A helper return exits only its labelled body, not the callback.
+priv fn numeric_helper_scalar(ty:CT)->bool{ct_numeric(ty)||ty==.Bool}
+priv fn numeric_helper_body_safe(ts:Vec<Token>,body:Range)->bool{
+    if body.b<=body.a||body.b-body.a>2048u64{return false}
+    // Scalar control flow and local arithmetic only. Actual typed emission
+    // below still validates each expression, type, declaration and write.
+    for i in body.a..body.b{
+        let tok=t(ts,i)
+        if tok=="this"||tok=="super"||tok=="new"||tok=="::"||tok=="->"||tok=="@"||tok=="synchronized"||tok=="throw"||tok=="try"||tok=="catch"||tok=="finally"{return false}
+        if tok=="."{
+            let left=i>body.a&&all_digits(t(ts,i-1u64))&&ts[i-1u64].end==ts[i].start
+            let next=t(ts,i+1u64)
+            let right=i+1u64<body.b&&next.len()>0u64&&digit(next.byte(0u64))&&ts[i].end==ts[i+1u64].start
+            if !left&&!right{return false}
+        }
+        if ident(tok)&&i+1u64<body.b&&t(ts,i+1u64)=="("&&tok!="if"&&tok!="while"&&tok!="for"&&tok!="switch"{return false}
+    }
+    true
+}
+priv fn numeric_helper_effect(source:str,ts:Vec<Token>,a:u64,b:u64,ctx:Context)->Option<Output>{
+    if ts.len()>20000u64||ctx.shape.hook!="client_tick_post"&&ctx.shape.hook!="client_tick_pre"{return .None}
+    if a+2u64>=b||!ident(t(ts,a))||t(ts,a+1u64)!="("{return .None}
+    let end=if t(ts,b-1u64)==";"{b-1u64}else{b}
+    if end<=a+2u64||ts[a+1u64].pair!=end-1u64{return .None}
+    let name=t(ts,a)
+    let args=split_args(ts,a+2u64,end-1u64)
+    if args.len()>8u64{return .None}
+    let site=enclosing_class(ts,a)?
+    let chosen=method_at(ts,site,name,.Some(args.len()))?
+    if !chosen.private_method||!numeric_helper_body_safe(ts,Range{a:chosen.listener.a,b:chosen.listener.b}){return .None}
+    let seed=ct_seed(ts,"Hook.java",0u64)?
+    if seed.name!=site.name{return .None}
+    let class=class_parse(JavaFile{path:"Hook.java",text:source.clone()},ts.clone(),0u64,[seed])?
+    let selected:Option<CM>=.None
+    for candidate in class.methods{
+        if candidate.java!=name||candidate.body.a!=chosen.listener.a||candidate.body.b!=chosen.listener.b{continue}
+        if selected is .Some(_){return .None}
+        selected=.Some(candidate.clone())
+    }
+    let method=selected?
+    if method.constructor||method.ty!=.Void||!method.private_||method.params.len()!=args.len(){return .None}
+    let env=CEnv{class_name:class.name.clone(),class_pkg:class.pkg.clone(),class_slot:class.slot,imp:class.imp.clone(),vars:[],methods:[],ready:[],static_:true}
+    let lines:Vec<str>=[]
+    for i in 0..args.len(){
+        let p=method.params[i]
+        if !numeric_helper_scalar(p.ty){return .None}
+        let r=args[i]
+        if r.b-r.a!=1u64&&!(r.b-r.a==2u64&&(t(ts,r.a)=="-"||t(ts,r.a)=="+")){return .None}
+        let arg=ct_expr(ts,r.a,r.b,env,0u64)?
+        if !numeric_helper_scalar(arg.ty)||!arg.lit&&arg.ty!=.Bool{return .None}
+        if ct_numeric(arg.ty)&&ct_numeric(p.ty)&&ct_rank(arg.ty)>ct_rank(p.ty){return .None}
+        let value=ce_owned(arg,p.ty)?
+        // All arguments are literals: evaluate every one exactly once into a
+        // local with the Java parameter type, preserving f32 rounding and
+        // integral-before-fraction division without unsafe text substitution.
+        let mutable=if ct_writes(ts,method.body.a,method.body.b,p.java,true){"mut "}else{""}
+        lines.push("let $mutable${p.rust}: ${ct_rust(p.ty)} = $value;")
+    }
+    let e=env.clone()
+    e.vars=method.params.clone()
+    let typed=ct_body(ts,method.body.a,method.body.b,e,.Void,method.body,0u64,false)?
+    if typed.mut_self||typed.statements==0u64||typed.statements>256u64{return .None}
+    let label="in_${ct_snake(name)}"
+    if !ident(label)||label.contains("$"){return .None}
+    let out=Output{seen:typed.statements+1u64,done:typed.statements+1u64}
+    let call=raw(source,ts,a,end)
+    out.lines.push("// $call:")
+    out.lines.push("'$label: {")
+    for line in lines{out.lines.push("    $line")}
+    for block in typed.lines{
+        for line in block.lines(){
+            if line.trim()=="return;"{
+                let indentation=line.len()-line.trim_start().len()
+                out.lines.push("    ${line[..indentation]}break '$label;")
+            }else{out.lines.push("    $line")}
+        }
+    }
+    out.lines.push("}")
+    .Some(out)
+}

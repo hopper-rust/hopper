@@ -1,0 +1,56 @@
+namespace converter
+
+priv fn class_text_imports()->str{"import net.minecraft.network.chat.Component;import net.minecraft.network.chat.MutableComponent;import net.minecraft.ChatFormatting;"}
+priv fn class_text_body(body:str,imports:str=class_text_imports())->Classes{
+    convert_classes([JavaFile{path:"Demo.java",text:"$imports class Demo{static Component f(int n){$body} static int zz(int a){return a+1;}}"}])
+}
+test "Class owned Text exact original fresh MutableComponent append retains mutation"{
+    let imports="import net.minecraft.core.*; import net.minecraft.core.BlockPos; import net.minecraft.core.Direction; import net.minecraft.world.phys.Vec3; import net.minecraft.world.level.ChunkPos; import net.minecraft.resources.Identifier; import net.minecraft.network.chat.Component; import net.minecraft.network.chat.MutableComponent;"
+    let c=class_text_body("MutableComponent t=Component.literal(\"a\");if(n>1)t.append(\"b\");return t;",imports)
+    assert c.methods==2&&c.left==0&&c.files.len()==1
+    let rust=c.files[0].1
+    assert rust.contains("let mut t: mod_api::Text = mod_api::Text::literal(\"a\");")
+    assert rust.contains("t = t.append(mod_api::Text::literal(\"b\"));")&&rust.contains("if n > 1")
+    assert rust.contains("\n        t\n")&&!rust.contains("t.clone()")
+    assert rust.contains("pub fn zz(")
+}
+test "Class owned Text instance constructor and field with branch-local chained append and style"{
+    let src="${class_text_imports()} class Demo{private final int bias;Demo(int bias){this.bias=bias;}int get(){return bias+1;}Component render(int n){MutableComponent t=Component.literal(\"a\");if(n>bias){t.withStyle(ChatFormatting.RED).append(\"b\").append(Component.literal(\"c\"));}else{t.append(\"d\");}return t;}}"
+    let c=convert_classes([JavaFile{path:"Demo.java",text:src}])
+    assert c.files.len()==1&&c.left==0
+    let rust=c.files[0].1
+    assert rust.contains("pub fn new(")&&rust.contains("pub fn get(")&&rust.contains("pub fn render(&self, n: i32)")
+    assert rust.contains("self.bias")&&rust.contains("t.style.color = Some(\"red\".into())")
+    assert rust.contains(".append(mod_api::Text::literal(\"b\"))")&&rust.contains(".append(mod_api::Text::literal(\"c\"))")&&rust.contains(".append(mod_api::Text::literal(\"d\"))")
+}
+test "Class owned Text refuses aliases escapes parameter reassignment unproved calls and source shadows"{
+    for body in [
+        "MutableComponent t=Component.literal(\"a\");MutableComponent u=t;t.append(\"b\");return t;",
+        "MutableComponent t=Component.literal(\"a\");t.append(t);return t;",
+        "MutableComponent t=Component.literal(\"a\");t=Component.literal(\"x\");t.append(\"b\");return t;",
+        "MutableComponent t=Component.literal(\"a\");MutableComponent u=Component.literal(\"u\");t.append(u);return t;",
+        "MutableComponent t=Component.literal(\"a\");t.copy();t.append(\"b\");return t;",
+        "MutableComponent t=Component.literal(\"a\");unknown(t);t.append(\"b\");return t;",
+        "MutableComponent t=Component.literal(\"a\");t.append(\"b\");return t.append(\"c\");",
+        "Component t=Component.literal(\"a\");t.append(\"b\");return t;",
+        "MutableComponent t=Component.literal(\"a\");t.withStyle(unknown);return t;",
+    ]{
+        let c=class_text_body(body.clone())
+        assert c.methods==1&&c.left==1&&!c.files[0].1.contains("pub fn f(")
+    }
+    let no_mutable=class_text_body("MutableComponent t=Component.literal(\"a\");t.append(\"b\");return t;","import net.minecraft.network.chat.Component;import other.MutableComponent;")
+    assert !no_mutable.files[0].1.contains("pub fn f(")
+    let duplicate=class_text_body("MutableComponent t=Component.literal(\"a\");t.append(\"b\");return t;","${class_text_imports()}import net.minecraft.network.chat.MutableComponent;")
+    assert !duplicate.files[0].1.contains("pub fn f(")
+    let files:Vec<JavaFile>=[JavaFile{path:"Demo.java",text:"${class_text_imports()} class Demo{static Component f(int n){MutableComponent t=Component.literal(\"a\");t.append(\"b\");return t;}static int zz(int a){return a+1;}}"},JavaFile{path:"Other.java",text:"class Other{static class Component{}}"}]
+    let shadow=convert_classes(files)
+    for (_,code) in shadow.files{assert !code.contains("pub fn f(")}
+    let borrowed=convert_classes([JavaFile{path:"Demo.java",text:"${class_text_imports()} class Demo{static Component f(MutableComponent t){t.append(\"b\");return t;} static int zz(int a){return a+1;}}"}])
+    assert !borrowed.files[0].1.contains("pub fn f(")
+}
+test "Class owned Text original instance construction field and sequential append"{
+    let src="${class_text_imports()} class Demo{private final int bias;Demo(int bias){this.bias=bias;}int get(){return bias+1;}Component render(int n){MutableComponent t=Component.literal(\"a\");if(n>bias){t.append(\"b\");t.append(Component.literal(\"c\"));}else{t.append(\"d\");}return t;}}"
+    let c=convert_classes([JavaFile{path:"Demo.java",text:src}])
+    assert c.methods==3&&c.left==0
+    assert c.files[0].1.contains("pub fn render(&self, n: i32)")&&c.files[0].1.contains("self.bias")
+}

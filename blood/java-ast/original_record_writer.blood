@@ -1,0 +1,298 @@
+namespace java_ast
+
+// AST-native immutable record writer. Its enum dependencies must already be
+// fully proved by the original enum writer in the same Java file. No borrowed
+// mutable field, cross-file class link or unproved method is fabricated.
+priv struct RecordField{java:str,rust:str,ty:OriginalTy}
+priv struct RecordParameter{java:str,rust:str,ty:OriginalTy}
+priv struct RecordMethod{java:str,rust:str,body:u64,static_:bool,params:Vec<RecordParameter>,gives:OriginalTy}
+priv struct RecordEnum{class_id:u64,rust:str,values:Vec<EnumValue>,fields:Vec<EnumField>}
+priv struct RecordContext{owner:u64,fields:Vec<RecordField>,params:Vec<RecordParameter>,enums:Vec<RecordEnum>,static_:bool}
+priv struct RecordValue{code:str,ty:OriginalTy,tight:u64=20,literal:bool=false,form:str="New",constant:bool=false}
+priv fn record_usable(ty:OriginalTy,enums:Vec<RecordEnum>)->bool{
+    if ty.number||ty.tag=="Bool"||ty.tag=="Str"{return true}
+    if ty.tag=="Enum"{for en in enums{if ty.class_id==.Some(en.class_id){return true}}}
+    false
+}
+priv fn record_rust_ty(ty:OriginalTy,enums:Vec<RecordEnum>)->Option<str>{
+    if ty.tag=="Enum"{for en in enums{if ty.class_id==.Some(en.class_id){return .Some(en.rust.clone())}};return .None}
+    if record_usable(ty,enums){return .Some(ty.rust.clone())}
+    .None
+}
+priv fn record_parameter_ty(ty:OriginalTy,enums:Vec<RecordEnum>)->Option<str>{
+    if ty.tag=="Str"{return .Some("&str")}
+    record_rust_ty(ty,enums)
+}
+priv fn record_ty_equal(a:OriginalTy,b:OriginalTy)->bool{a.tag==b.tag&&a.class_id==b.class_id}
+priv fn record_at(v:RecordValue,tight:u64)->str{if v.tight<tight{"(${v.code})"}else{v.code.clone()}}
+priv fn record_basic_ty(tag:str)->Option<OriginalTy>{
+    if tag=="Str"{return .Some(string_ty())}
+    let name=match tag{"Byte"=>"byte","Short"=>"short","Int"=>"int","Long"=>"long","Float"=>"float","Double"=>"double","Bool"=>"boolean",_=>return .None}
+    primitive_ty(name)
+}
+priv fn record_to_enum(v:RecordValue)->EnumExpr{EnumExpr{code:v.code.clone(),tag:v.ty.tag.clone(),tight:v.tight,literal:v.literal,lent:v.form=="Lent"}}
+priv fn record_from_enum(v:EnumExpr)->Option<RecordValue>{
+    .Some(RecordValue{code:v.code.clone(),ty:record_basic_ty(v.tag)?,tight:v.tight,literal:v.literal,form:if v.lent{"Lent"}else{"New"},constant:true})
+}
+priv fn record_typed(v:RecordValue)->RecordValue{
+    if v.literal{
+        let out=v.clone()
+        out.code=enum_typed(record_to_enum(v));out.literal=false
+        return out
+    }
+    v.clone()
+}
+priv fn record_give(v:RecordValue,ty:OriginalTy)->Option<RecordValue>{
+    if record_ty_equal(v.ty,ty){
+        if ty.tag=="Str"&&v.form!="New"{
+            let method=if v.form=="Lent"{"to_string"}else{"clone"}
+            return .Some(RecordValue{code:"${record_at(v,20)}.$method()",ty:ty.clone()})
+        }
+        return .Some(v.clone())
+    }
+    if !v.ty.number||!ty.number{return .None}
+    let e=enum_give(record_to_enum(v),ty.tag,false)?
+    let value=record_from_enum(e)?
+    value.constant=v.constant
+    .Some(value)
+}
+priv fn record_promoted(a:OriginalTy,b:OriginalTy)->Option<OriginalTy>{
+    if !a.number||!b.number{return .None}
+    let rank=std.num.max<u64>(3,std.num.max<u64>(enum_rank(a.tag),enum_rank(b.tag)))
+    record_basic_ty(match rank{3=>"Int",4=>"Long",5=>"Float",_=>"Double"})
+}
+priv fn record_field(ctx:RecordContext,java:str)->Option<RecordValue>{
+    if ctx.static_{return .None}
+    for f in ctx.fields{
+        if f.java==java{return .Some(RecordValue{code:"self.${f.rust}",ty:f.ty.clone(),form:"Kept"})}
+    }
+    .None
+}
+priv fn record_named(ctx:RecordContext,name:str)->Option<RecordValue>{
+    for p in ctx.params{if p.java==name{return .Some(RecordValue{code:p.rust.clone(),ty:p.ty.clone(),form:if p.ty.copy{"Kept"}else{"Lent"}})}}
+    record_field(ctx,name)
+}
+priv fn record_enum_field(ctx:RecordContext,e:RecordValue,name:str)->Option<RecordValue>{
+    if e.ty.tag!="Enum"{return .None}
+    for en in ctx.enums{
+        if e.ty.class_id==.Some(en.class_id){
+            for f in en.fields{if f.java==name{return .Some(RecordValue{code:"${record_at(e,20)}.${f.rust}()",ty:f.ty.clone(),form:"Lent"})}}
+        }
+    }
+    .None
+}
+priv fn record_enum_reference(f:AstFile,ob:u64,name:str,ctx:RecordContext,resolution:TypeContext)->Option<RecordValue>{
+    if f.nodes[ob].kind!="identifier"&&f.nodes[ob].kind!="field_access"{return .None}
+    let written=source_text(f,ob)
+    let first=written.split(".")[0].trim()
+    for p in ctx.params{if p.java==first{return .None}}
+    for field in ctx.fields{if field.java==first{return .None}}
+    let class=type_class(resolution,ctx.owner,written)?
+    for en in ctx.enums{
+        if en.class_id!=class{continue}
+        for value in en.values{
+            if value.java==name{return .Some(RecordValue{code:"${en.rust}::${value.rust}",ty:own_ty("Enum",class),constant:true})}
+        }
+    }
+    .None
+}
+priv fn record_expression(f:AstFile,node:u64,ctx:RecordContext,resolution:TypeContext,depth:u64)->Option<RecordValue>{
+    if depth>64{return .None}
+    let n=class_inner(f,node)
+    if enum_literal(f,n) is .Some(lit){return record_from_enum(lit)}
+    let kind=f.nodes[n].kind
+    if kind=="identifier"{return record_named(ctx,source_text(f,n))}
+    if kind=="field_access"{
+        let ob=child_by_field(f,n,"object")?
+        let name=field_text(f,n,"field")
+        if f.nodes[ob].kind=="this"{return record_field(ctx,name)}
+        if record_enum_reference(f,ob,name,ctx,resolution) is .Some(value){return .Some(value)}
+        let value=record_expression(f,ob,ctx,resolution,depth+1)?
+        return record_enum_field(ctx,value,name)
+    }
+    if kind=="binary_expression"{
+        let op=field_text(f,n,"operator")
+        let a=record_expression(f,child_by_field(f,n,"left")?,ctx,resolution,depth+1)?
+        let b=record_expression(f,child_by_field(f,n,"right")?,ctx,resolution,depth+1)?
+        let equality=op=="=="||op=="!="
+        let compare=equality||op=="<"||op==">"||op=="<="||op==">="
+        if equality&&record_ty_equal(a.ty,b.ty)&&(a.ty.tag=="Enum"||a.ty.tag=="Bool"){return .Some(RecordValue{code:"${record_at(a,8)} $op ${record_at(b,8)}",ty:record_basic_ty("Bool")?,tight:7,constant:a.constant&&b.constant})}
+        if (compare||op=="+"||op=="-"||op=="*"||op=="&"||op=="|"||op=="^")&&a.ty.number&&b.ty.number{
+            let ty=record_promoted(a.ty,b.ty)?
+            if (op=="&"||op=="|"||op=="^")&&!ty.whole{return .None}
+            let x=record_give(a,ty)?
+            let y=record_give(b,ty)?
+            // A constant-only overflowing Java expression is legal (wraps),
+            // while Rust can reject it at compile time even in release.
+            // Preserve the original emitted form for runtime arithmetic,
+            // but do not admit integer +,-,* subtrees with no runtime operand.
+            if x.constant&&y.constant&&ty.whole&&(op=="+"||op=="-"||op=="*"){return .None}
+            if x.literal&&y.literal{x=record_typed(x);y=record_typed(y)}
+            let tight=if compare{7u64}else{match op{"+"|"-"=>12u64,"*"=>13u64,"&"=>10u64,"^"=>9u64,"|"=>8u64,_=>0u64}}
+            let left=if compare{if op.starts_with("<")&&x.code.contains(" as "){20u64}else{8u64}}else{tight}
+            let result=if compare{record_basic_ty("Bool")?}else{ty.clone()}
+            return .Some(RecordValue{code:"${record_at(x,left)} $op ${record_at(y,tight+1)}",ty:result,tight,constant:x.constant&&y.constant})
+        }
+        if (op=="&&"||op=="||"||op=="&"||op=="|"||op=="^")&&a.ty.tag=="Bool"&&b.ty.tag=="Bool"{
+            let tight=match op{"&&"=>6u64,"||"=>5u64,"&"=>10u64,"^"=>9u64,_=>8u64}
+            return .Some(RecordValue{code:"${record_at(a,tight)} $op ${record_at(b,tight+1)}",ty:record_basic_ty("Bool")?,tight,constant:a.constant&&b.constant})
+        }
+        return .None
+    }
+    if kind=="unary_expression"{
+        let op=field_text(f,n,"operator")
+        let v=record_expression(f,child_by_field(f,n,"operand")?,ctx,resolution,depth+1)?
+        if op=="!"&&v.ty.tag=="Bool"{return .Some(RecordValue{code:"!${record_at(v,15)}",ty:v.ty.clone(),tight:15,constant:v.constant})}
+        // Avoid nonliteral negation overflow and shifts in this bounded slice.
+        return .None
+    }
+    if kind=="ternary_expression"{
+        let c=record_expression(f,child_by_field(f,n,"condition")?,ctx,resolution,depth+1)?
+        if c.ty.tag!="Bool"{return .None}
+        let a=record_expression(f,child_by_field(f,n,"consequence")?,ctx,resolution,depth+1)?
+        let b=record_expression(f,child_by_field(f,n,"alternative")?,ctx,resolution,depth+1)?
+        let condition=if c.code.contains(" { "){"(${c.code})"}else{c.code.clone()}
+        let ty=if record_ty_equal(a.ty,b.ty){a.ty.clone()}else{record_promoted(a.ty,b.ty)?}
+        let lent=ty.tag=="Str"&&a.form=="Lent"&&b.form=="Lent"
+        if !record_ty_equal(a.ty,b.ty)&&(a.ty.tag=="Byte"||a.ty.tag=="Short"||b.ty.tag=="Byte"||b.ty.tag=="Short"){return .None}
+        let x=if lent{a.clone()}else{record_typed(record_give(a,ty)?)}
+        let y=if lent{b.clone()}else{record_typed(record_give(b,ty)?)}
+        return .Some(RecordValue{code:"if $condition { ${x.code} } else { ${y.code} }",ty,tight:0,form:if lent{"Lent"}else{"New"},constant:c.constant&&x.constant&&y.constant})
+    }
+    .None
+}
+priv fn record_enum_inventory(files:[AstFile],resolution:TypeContext,shapes:Vec<str>,layouts:Vec<ClassLayout>,typed:Vec<TypedOriginalClass>,emitted:Vec<EnumClassEmission>,owner:u64)->Vec<RecordEnum>{
+    let out:Vec<RecordEnum>=[]
+    let file=layouts[owner].class.file
+    let f=files[file]
+    for id in 0..layouts.len(){
+        let class=layouts[id].class
+        if class.file!=file||shapes[id]!="Enum"{continue}
+        let found:Option<EnumClassEmission>=.None
+        for e in emitted{if e.file==file&&e.class_node==class.node{found=.Some(e.clone());break}}
+        let .Some(emission)=found else{continue}
+        let members:Vec<u64>=[]
+        for n in class_field_children(f,class.node,"body"){
+            if f.nodes[n].kind=="enum_body_declarations"{for m in class_children(f,n){members.push(m)}}
+        }
+        let .Some(methods)=enum_methods(files,resolution,shapes,id,members) else{continue}
+        let fields:Vec<EnumField>=[]
+        for i in 0..layouts[id].layout.fields.len(){
+            let field=layouts[id].layout.fields[i]
+            let .Some(ty)=typed[id].fields[i].ty else{continue}
+            let rust=enum_field_name(field.java,field.rust,methods)
+            if !emission.code.contains("pub fn $rust("){continue}
+            fields.push(EnumField{java:field.java.clone(),rust,ty:ty.clone(),value:field.value})
+        }
+        out.push(RecordEnum{class_id:id,rust:emission.class_name.clone(),values:layouts[id].layout.values.clone(),fields})
+    }
+    out
+}
+priv fn record_methods(files:[AstFile],resolution:TypeContext,shapes:Vec<str>,id:u64,enums:Vec<RecordEnum>)->Option<Vec<RecordMethod>>{
+    let f=files[resolution.classes[id].file]
+    let class=resolution.classes[id].node
+    let taken=Set.new<str>()
+    let out:Vec<RecordMethod>=[]
+    for node in class_field_children(f,class,"body"){
+        if f.nodes[node].kind!="method_declaration"||enum_annotation(f,node)||own_is(f,node,"synchronized")||own_is(f,node,"native")||child_by_field(f,node,"dimensions") is .Some(_){return .None}
+        for n in class_children(f,node){if f.nodes[n].kind=="type_parameters"||f.nodes[n].kind=="throws"{return .None}}
+        let body=child_by_field(f,node,"body")?
+        if java_height(f,body,CLASS_MAX_HEIGHT)>=CLASS_MAX_HEIGHT{return .None}
+        let java=field_text(f,node,"name")
+        let wanted=class_variable(java)
+        if !enum_ident(java)||!enum_ident(wanted){return .None}
+        let rust=wanted.clone()
+        let suffix=1u64
+        while taken.contains(rust){
+            suffix+=1
+            let stem=wanted.clone()
+            while stem.ends_with("_"){stem=stem[..stem.len()-1].clone()}
+            rust="${stem}_$suffix"
+        }
+        taken.insert(rust.clone())
+        let names=Set.new<str>()
+        names.insert("self")
+        let params:Vec<RecordParameter>=[]
+        for p in class_field_children(f,node,"parameters"){
+            if f.nodes[p].kind!="formal_parameter"||child_by_field(f,p,"dimensions") is .Some(_)||enum_annotation(f,p){return .None}
+            let name=field_text(f,p,"name")
+            let pname=class_variable(name)
+            if !enum_ident(name)||!enum_ident(pname)||names.contains(pname){return .None}
+            names.insert(pname.clone())
+            let .Ok(ty)=original_type(files,resolution,shapes,id,child_by_field(f,p,"type")?,0) else{return .None}
+            if !record_usable(ty,enums){return .None}
+            params.push(RecordParameter{java:name,rust:pname,ty})
+        }
+        if params.len()>16{return .None}
+        let .Ok(gives)=kept_type(files,resolution,shapes,id,child_by_field(f,node,"type")?,0) else{return .None}
+        if !record_usable(gives,enums){return .None}
+        out.push(RecordMethod{java,rust,body,static_:own_is(f,node,"static"),params,gives})
+    }
+    .Some(out)
+}
+priv fn record_write(files:[AstFile],resolution:TypeContext,shapes:Vec<str>,layouts:Vec<ClassLayout>,typed:Vec<TypedOriginalClass>,emitted:Vec<EnumClassEmission>,id:u64)->Option<EnumClassEmission>{
+    let c=layouts[id].class
+    let layout=layouts[id].layout
+    let f=files[c.file]
+    if !layout.record||!layout.whole||!layout.plain||shapes[id]!="Value"||c.mixin||c.main||c.open||enum_annotation(f,c.node)||f.nodes[f.root].has_error||child_by_field(f,c.node,"interfaces") is .Some(_){return .None}
+    let class_name=if c.written.len()>0&&c.written.byte(0)>=65u8&&c.written.byte(0)<=90u8&&!c.written.contains("_"){c.written.clone()}else{class_pascal(c.written)}
+    if !enum_ident(class_name)||enum_reserved(class_name){return .None}
+    let module=enum_module(f.path)?
+    let enums=record_enum_inventory(files,resolution,shapes,layouts,typed,emitted,id)
+    if c.declared.len()!=0||layout.fields.len()!=layout.components.len(){return .None}
+    for n in class_field_children(f,c.node,"parameters"){if enum_annotation(f,n)||f.nodes[n].kind!="formal_parameter"||child_by_field(f,n,"dimensions") is .Some(_){return .None}}
+    let fields:Vec<RecordField>=[]
+    let lines:Vec<str>=[]
+    let names=Set.new<str>()
+    for i in 0..layout.fields.len(){
+        let f=layout.fields[i]
+        if f.of_class||!f.fixed||!enum_ident(f.java)||!enum_ident(f.rust)||names.contains(f.rust){return .None}
+        names.insert(f.rust.clone())
+        let ty=typed[id].fields[i].ty?
+        let rust=record_rust_ty(ty,enums)?
+        fields.push(RecordField{java:f.java.clone(),rust:f.rust.clone(),ty:ty.clone()})
+        lines.push("    pub ${f.rust}: $rust,\n")
+    }
+    let methods=record_methods(files,resolution,shapes,id,enums)?
+    let parts:Vec<str>=[]
+    let works=false
+    let statements=0u64
+    for method in methods{
+        let block=class_children(f,method.body)
+        if block.len()!=1||f.nodes[block[0]].kind!="return_statement"{return .None}
+        let ret=class_children(f,block[0])
+        if ret.len()!=1{return .None}
+        let sig:Vec<str>=[]
+        if !method.static_{sig.push("&self")}
+        for p in method.params{sig.push("${p.rust}: ${record_parameter_ty(p.ty,enums)?}")}
+        let ctx=RecordContext{owner:id,fields:fields.clone(),params:method.params.clone(),enums:enums.clone(),static_:method.static_}
+        let value=record_expression(f,ret[0],ctx,resolution,0)?
+        let expr=record_give(value,method.gives)?
+        let gives=record_rust_ty(method.gives,enums)?
+        parts.push("    pub fn ${method.rust}(${std.text.join(sig,", ")}) -> $gives {\n        ${expr.code}\n    }")
+        for n in original_walk(f,method.body){
+            let k=f.nodes[n].kind
+            if k.ends_with("_statement")||k=="local_variable_declaration"{statements+=1}
+            if k=="binary_expression"||k=="ternary_expression"||k=="switch_expression"||k=="update_expression"||k=="method_invocation"{works=true}
+        }
+    }
+    if !works{return .None}
+    let structcode=if lines.len()==0{"#[derive(Debug, Clone)]\npub struct $class_name {}\n\n"}else{"#[derive(Debug, Clone)]\npub struct $class_name {\n${std.text.join(lines,"")}}\n\n"}
+    let code="${structcode}impl $class_name {\n${std.text.join(parts,"\n\n")}\n}\n"
+    if code.len()>ORIGINAL_MAX_CODE{return .None}
+    // EnumClassEmission is the existing shared module-fragment transport;
+    // its public fields describe the class identity and source file for both.
+    .Some(EnumClassEmission{file:c.file,class_node:c.node,class_name,module,code,methods:methods.len(),statements})
+}
+pub fn original_record_classes(files:[AstFile],enums:Vec<EnumClassEmission>)->Vec<EnumClassEmission>{
+    let layouts=original_layouts(files,false)
+    let typed=original_typed_classes(files,false)
+    if layouts.len()!=typed.len(){return []}
+    let classes:Vec<OriginalClass>=[]
+    let shapes:Vec<str>=[]
+    for i in 0..layouts.len(){classes.push(layouts[i].class.clone());shapes.push(typed[i].shape.clone())}
+    let ctx=create_type_context(files,classes)
+    let out:Vec<EnumClassEmission>=[]
+    for i in 0..layouts.len(){if record_write(files,ctx,shapes,layouts,typed,enums,i) is .Some(value){out.push(value)}}
+    out
+}

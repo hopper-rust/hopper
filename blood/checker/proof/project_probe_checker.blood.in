@@ -1,0 +1,19 @@
+namespace hopper.checker
+// Compiled only in the caller's disposable proof workspace. No production route reads test manifests.
+@derive(std.Json)
+pub struct PrivateQuery {op:str,hex:str="",file:str="",path:str="",classes:Vec<str>=[],games:Vec<str>=[],target:str="",build:str="",target_game:str=""}
+pub fn private_query(q:PrivateQuery,dir:str)->str needs {std.sys.Fs} {
+    try{
+        if q.op=="text"{return std.json.encode(license_text(std.enc.hex_decode_vec(q.hex)?))}
+        let data=std.sys.Fs.read_regular_bounded_nofollow(std.path.join(dir,q.file),200u64<<20)?
+        if q.op=="metadata"{return std.json.encode(project_meta_json(generation_metadata(data)?))}
+        if q.op=="notices"{
+            let rows:Vec<str>=[]
+            for x in generation_license_files(data)?{rows.push("[${std.json.encode(x.name)},${std.json.encode(std.enc.hex_str(std.crypto.sha512(x.bytes)))},${x.bytes.len()}]")}
+            return "[${std.text.join(rows,",")}]"
+        }
+        if q.op=="closed-in"{let l=hopper.limits.Limits.default();let ar=hopper.limits.open(data,mut l)?;return std.json.encode(closed_in(ar,mut l)?)}
+        if q.op=="closed-owned"{return std.json.encode(scan_jar(Library.new([]),data)?.info.closed_license_file)}
+        "null"
+    }catch{ScanError{message}=>"{\"error\":${std.json.encode(message)}}",hopper.limits.LimitError{message}=>"{\"error\":${std.json.encode(message)}}",_=>"{\"error\":\"unreadable\"}"}
+}

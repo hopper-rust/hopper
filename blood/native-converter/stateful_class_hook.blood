@@ -1,0 +1,17 @@
+namespace hopper.native_converter
+
+// Complete retained-state standalone class proof. Never replace a previously
+// emitted class variant or change hook/setting/resource output.
+priv fn augment_stateful_classes_cached(legacy:converter.Converted,request:converter.ParsedRequest,mut cache:NativeSourceCache)->converter.Converted needs {java_ast.ParserC}{
+    if request.files.len()!=1u64||request.event_hooks.len()!=0||request.selected_resources.len()!=0||legacy.complete||legacy.hooks.keys_cloned().len()!=0||
+        legacy.sunrise.keys_cloned().len()!=0||legacy.variables.len()!=0||legacy.settings.len()!=0||legacy.keys.len()!=0||legacy.key_ids.keys_cloned().len()!=0||legacy.key_defaults.keys_cloned().len()!=0||
+        legacy.resource_fragments.len()!=0||legacy.warnings.len()!=0||legacy.statements!=0||legacy.converted!=0||legacy.kept!=0||
+        legacy.classes.keeps||legacy.classes.draws||legacy.classes.files.len()!=0||legacy.classes.methods!=0||legacy.classes.statements!=0||legacy.classes.left!=0{return legacy.clone()}
+    if !request.files[0].text.contains("static")||!ensure_native_graph(mut cache,request.files){return legacy.clone()}
+    let .Some(g)=cache.graph else{return legacy.clone()}
+    let .Some(e)=semantic.standalone_stateful_class(g) else{return legacy.clone()}
+    let out=legacy.clone()
+    out.classes.files=[(e.module.clone(),e.code.clone())]
+    out.classes.keeps=e.keeps;out.classes.methods=e.methods;out.classes.statements=e.statements
+    out
+}

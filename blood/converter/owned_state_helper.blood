@@ -1,0 +1,101 @@
+namespace converter
+
+// Closed private void helper whose entire body must be proven state
+// writes. This is not a name-based replacement or general method interpreter.
+priv struct StateHelper {name:str,body:Range}
+priv fn state_helper_instance_context(ts:Vec<Token>,site:ClassSite,call:u64)->bool{
+    for i in site.a..call{
+        if ts[i].braces!=1u64||t(ts,i)!="{"||ts[i].pair<call||i==0u64||t(ts,i-1u64)!=")"{continue}
+        let open=ts[i-1u64].pair
+        if open<=site.a||!ident(t(ts,open-1u64)){return false}
+        let start=open-1u64
+        while start>site.a&&t(ts,start-1u64)!=";"&&t(ts,start-1u64)!="{"&&t(ts,start-1u64)!="}"{start-=1u64}
+        for j in start..open{if t(ts,j)=="static"{return false}}
+        return true
+    }
+    false
+}
+// A repeated call is safe only when every non-declaration occurrence is a
+// complete immediate statement of the same block. Counting tokens by brace
+// depth alone is not sufficient: the call may instead be an unbraced if body,
+// a method reference, a callback or a for-header expression. Walk complete
+// statements with the same boundaries the converter uses to replay the body.
+priv fn state_helper_closed_calls(ts:Vec<Token>,name:str,decl:u64,call:u64)->bool{
+    let uses=0u64
+    for k in 0..ts.len(){
+        if k!=decl&&t(ts,k)==name{uses+=1u64;if uses>16u64{return false}}
+    }
+    if uses==1u64{return true}
+    if uses==0u64{return false}
+    let block=call
+    while block>0u64{
+        block-=1u64
+        if t(ts,block)=="{"&&ts[block].pair>call{break}
+    }
+    if t(ts,block)!="{"||ts[block].pair<=call{return false}
+    let stop=ts[block].pair
+    if stop-block>4096u64{return false}
+    let at=block+1u64;let steps=0u64;let calls=0u64;let found=false
+    while at<stop&&steps<128u64{
+        let end=stmt_end(ts,at,stop,0u64)
+        if end<=at{return false}
+        if end==at+4u64&&t(ts,at)==name&&t(ts,at+1u64)=="("&&t(ts,at+2u64)==")"&&t(ts,at+3u64)==";"{
+            calls+=1u64;if at==call{found=true}
+        }
+        steps+=1u64;at=end
+    }
+    at==stop&&found&&calls==uses
+}
+priv fn state_helper_candidate(ts:Vec<Token>,a:u64,b:u64)->Option<StateHelper>{
+    if ts.len()>20000u64||b!=a+4u64||!ident(t(ts,a))||t(ts,a+1u64)!="("||t(ts,a+2u64)!=")"||t(ts,a+3u64)!=";"{return .None}
+    let name=t(ts,a)
+    let site=enclosing_class(ts,a)?
+    let m=method_at(ts,site,name,.Some(0u64))?
+    if !m.private_method||m.public_method||m.listener.a>=m.listener.b||m.listener.b-m.listener.a>512u64{return .None}
+    let close=m.listener.a-2u64;let open=ts[close].pair
+    if open<2u64||t(ts,open-2u64)!="void"||t(ts,open-1u64)!=name{return .None}
+    if !state_helper_closed_calls(ts,name,open-1u64,a){return .None}
+    let at=open-2u64
+    while at>site.a&&t(ts,at-1u64)!=";"&&t(ts,at-1u64)!="{"&&t(ts,at-1u64)!="}"{at-=1u64}
+    for j in at..open-2u64{if !(t(ts,j)=="private"||t(ts,j)=="static"||t(ts,j)=="final"){return .None}}
+    if !m.static_method&&!state_helper_instance_context(ts,site,a){return .None}
+    .Some(StateHelper{name,body:Range{a:m.listener.a,b:m.listener.b}})
+}
+// Discover each closed helper once per listener rather than rescanning the
+// whole source for every field reference in the ownership transaction.
+priv fn state_helper_ranges(ts:Vec<Token>,l:Listener)->Vec<Range>{
+    let out:Vec<Range>=[]
+    if l.b-l.a>4096u64{return out}
+    let at=l.a;let attempts:u64=0u64
+    while at<l.b&&attempts<128u64{
+        let end=stmt_end(ts,at,l.b,0u64)
+        if end<=at{break}
+        if state_helper_candidate(ts,at,end) is .Some(h){
+            let seen=for r in out{if r.a==h.body.a&&r.b==h.body.b{break true}}else{false}
+            if !seen{out.push(h.body)}
+        }
+        at=end;attempts+=1u64
+    }
+    out
+}
+priv fn state_helper_effect(ts:Vec<Token>,a:u64,b:u64,ctx:Context)->Option<Output>{
+    if read_only(ctx)||ctx.shape.state_fields.len()==0u64||!(ctx.shape.hook=="client_tick_pre"||ctx.shape.hook=="client_tick_post"){return .None}
+    let h=state_helper_candidate(ts,a,b)?
+    // A helper cannot read a caller-local merely because its Java spelling is
+    // equal. Only fields independently proven by own_uses survive this scope.
+    let scope=ctx.clone()
+    scope.ints=std.BTreeMap.new<str,str>();scope.bools=std.BTreeMap.new<str,str>()
+    scope.hook_locals=[];scope.collections=[];scope.mutable_ints=[]
+    scope.linear_int_updates=std.BTreeMap.new<u64,str>()
+    let out=Output{lines:["// ${h.name}():","{"],seen:1u64,done:1u64}
+    let at=h.body.a
+    while at<h.body.b{
+        if out.seen>64u64{return .None}
+        let end=stmt_end(ts,at,h.body.b,0u64)
+        if end<=at+1u64||t(ts,end-1u64)!=";"{return .None}
+        let effect=state_write(ts,at,end-1u64,scope)?
+        out.lines.push("    $effect");out.seen+=1u64;out.done+=1u64;at=end
+    }
+    out.lines.push("}")
+    .Some(out)
+}

@@ -1,0 +1,113 @@
+namespace hopper.cli
+
+// Offline source-backed original starter. The caller supplies independent
+// byte digests and repository identity; no source HTTP request is made.
+// This is deliberately not the independently certified autoport route.
+pub const PORT_SOURCE_USAGE:str="Usage: hopper port-source ORIGINAL.jar --license MIT --jar-sha512 SHA512 --source-archive SOURCE.zip --source-sha512 SHA512 --source-license MIT --source-url https://github.com/OWNER/REPO --out FOLDER [--target horizon|sunrise] [--build COMMIT] [--library DIR]\nFor a published mod, use port with the same source options (except --jar-sha512 and --license); the registry file must be independently verified."
+priv fn trusted_port_bytes(path:str,digest:str,max:u64)->Vec<u8> needs {std.sys.Fs} fails {FrontError,std.sys.IoError}{
+    if !hopper.network.valid_sha512(digest)||digest!=digest.ascii_lower_str(){fail front_error("Expected independently trusted lowercase SHA-512")}
+    let bytes=std.sys.Fs.read_regular_bounded_nofollow(path,max)?
+    if std.enc.hex_str(std.crypto.sha512(bytes))!=digest{fail front_error("Input SHA-512 differs from independently supplied digest: $path")}
+    std.bytes.Bytes.into_vec(move bytes)
+}
+priv fn starter_source_url(a:Args,expected:Option<str>)->str fails {FrontError}{
+    let .Some(url)=a.source_url else{fail front_error(PORT_SOURCE_USAGE)}
+    let .Some(repo)=hopper.modrinth.github_repo(url) else{fail front_error("Expected exact HTTPS GitHub repository URL")}
+    if url!="https://github.com/${repo.owner}/${repo.repo}"{fail front_error("Expected canonical HTTPS GitHub repository URL")}
+    if expected is .Some(link){
+        let .Some(published)=hopper.modrinth.github_repo(link) else{fail front_error("Published source link is not a supported GitHub repository")}
+        if published.owner.ascii_lower_str()!=repo.owner.ascii_lower_str()||published.repo.ascii_lower_str()!=repo.repo.ascii_lower_str(){
+            fail front_error("Supplied source repository differs from published source link")
+        }
+    }
+    url.clone()
+}
+priv struct SourcePortSelection {files:Vec<converter.JavaFile>,notices:Vec<LocalProjectFile>,digest:str,url:str,game:str,loader:str,class_count:u64}
+priv fn starter_notices(data:[u8],source:bool)->Vec<LocalProjectFile> fails {FrontError}{
+    let entries=hopper.network.strict_mit_notices(data,source) catch{
+        hopper.network.NetworkError{message,..}=>fail front_error(message)
+    }
+    let out:Vec<LocalProjectFile>=[]
+    for e in entries{out.push(LocalProjectFile{path:"source-notices/${e.path}",bytes:e.bytes.clone()})}
+    out
+}
+priv fn prepare_source_selection(a:Args,jar:[u8],jar_license:str,linked:Option<str>,target_game:str,games:Vec<str>)->SourcePortSelection needs {std.sys.Fs}
+    fails {FrontError,std.sys.IoError,hopper.limits.LimitError,zip.Error,hopper.source.archive.SourceError,hopper.checker.ScanError}{
+    if a.private_port||jar_license!="MIT"||a.source_license!=.Some("MIT"){fail front_error("This native source starter requires independently verified MIT source and JAR licenses; private ports read no source")}
+    let url=starter_source_url(a,linked)?
+    let path=a.source_archive??"";let digest=a.source_sha512??""
+    let body=trusted_port_bytes(path,digest,64u64<<20)?
+    // Check both license notices before source extraction and never infer
+    // source ownership from the registry license alone.
+    let _=starter_notices(jar,false)?
+    let notices=starter_notices(body,true)?
+    let meta=hopper.checker.generation_metadata(jar)?
+    let classes=hopper.source.archive.classes(jar,"MIT",false)?
+    if classes.is_empty(){fail front_error("The mod has no own Java classes to select")}
+    let game=hopper.network.source_game(games,target_game)
+    let source=hopper.source.archive.java_files(body,meta.loader,"MIT",false,64u64<<20)?
+    let selected=hopper.network.select_sources(source,classes,game,meta.loader)
+    let bytes=0u64
+    for f in selected{bytes+=f.text.len();if bytes>8u64<<20{fail front_error("Selected Java exceeds source conversion budget")}}
+    if selected.is_empty()||selected.len()>256u64{fail front_error("No matching Java files or too many selected sources")}
+    SourcePortSelection{files:selected,notices,digest:digest.clone(),url,game,loader:meta.loader.name(),class_count:classes.len()}
+}
+priv fn render_verified_starter(lib:hopper.checker.Library,catalog:hopper.checker.BuildCatalog,index:u64,move source:projectgen.UpstreamSource,jar:[u8])->Vec<u8> fails {FrontError}{
+    let project=projectgen.generate_upstream_project(lib,catalog,index,move source,jar) catch{projectgen.Invalid{message}=>fail front_error(message),_=>fail front_error("Could not generate native original source project")}
+    projectgen.upstream_project_zip(project) catch{_=>fail front_error("Native source project failed archive validation")}
+}
+@derive(std.Json)
+priv struct SourceStarterReceipt {schema:u64,original_jar_sha512:str,source_archive_sha512:str,source_url:str,source_license:str,source_game:str,target:str,sdk:str,selected_files:Vec<str>,jar_class_count:u64,source_bytecode_verified:bool,sdk_compilation_verified:bool,gameplay_verified:bool,complete:bool}
+priv fn render_source_selection(lib:hopper.checker.Library,catalog:hopper.checker.BuildCatalog,pin:hopper.checker.CatalogBuild,jar:[u8],title:str,url:str,jar_license:str,jar_digest:str,source_code:str,selection:SourcePortSelection,external:Option<str>)->LocalProject needs {java_ast.ParserC}
+    fails {FrontError,hopper.limits.LimitError,zip.Error,hopper.checker.ScanError,std.Malformed}{
+    let .Some(index)=catalog.find(pin.commit) else{fail front_error("Pinned project build not found")}
+    let converted=hopper.native_converter.convert_verified_port_sources(selection.files,projectgen.event_hooks(lib),selection.game,selection.loader)
+    let typed=projectgen.UpstreamSource{target:pin.target.clone(),build:pin.commit.clone(),title:title.clone(),url:url.clone(),license:jar_license.clone(),converted_from:.Some(selection.url.clone()),source_code:.Some(source_code.clone()),sha512:if url!=""{.Some(jar_digest.clone())}else{.None},converted:.Some(converted)}
+    let zip=render_verified_starter(lib,catalog,index,typed,jar)?
+    let meta=hopper.checker.generation_metadata(jar)?
+    let output=parse_local_project(zip,pin,jar_license,false,original_project_id(meta.id),if meta.name==""{title.clone()}else{meta.name.clone()},title,url,external,true)?
+    output
+}
+priv fn generated_source_starter(a:Args,lib:hopper.checker.Library,catalog:hopper.checker.BuildCatalog,pin:hopper.checker.CatalogBuild,jar:[u8],title:str,url:str,jar_license:str,jar_digest:str,linked:Option<str>,games:Vec<str>,external:Option<str>)->LocalProject needs {std.sys.Fs,java_ast.ParserC}
+    fails {FrontError,std.sys.IoError,hopper.limits.LimitError,zip.Error,hopper.source.archive.SourceError,hopper.checker.ScanError,std.Malformed}{
+    let selection=prepare_source_selection(a,jar,jar_license,linked,pin.game,games)?
+    let output=render_source_selection(lib,catalog,pin,jar,title,url,jar_license,jar_digest,selection.url,selection,external)?
+    let paths:Vec<str>=[];for file in selection.files{paths.push(file.path.clone())}
+    let receipt=SourceStarterReceipt{schema:1u64,original_jar_sha512:jar_digest.clone(),source_archive_sha512:selection.digest,source_url:selection.url,source_license:"MIT",source_game:selection.game,target:pin.target.clone(),sdk:pin.commit.clone(),selected_files:paths,jar_class_count:selection.class_count,source_bytecode_verified:false,sdk_compilation_verified:false,gameplay_verified:false,complete:false}
+    for notice in selection.notices{output.files.push(notice.clone())}
+    output.files.push(LocalProjectFile{path:"NOTICE-SOURCE-STARTER.json",bytes:std.bytes.of_str(std.json.encode(receipt))})
+    for file in mut output.files{
+        if file.path=="README.md"{
+            let original=std.text.from_utf8_slice(file.bytes)?
+            let note="\n## Native Blood source starter (incomplete)\n\nSource ZIP and original JAR matched independently supplied digests/registry identity; source license notices retained in source-notices/. Java paths selected against actual JAR outer classes. This does not prove equality to compiled Java bytecode or runtime behavior. Review generated Rust; stock cargo ${pin.target}-mod must build/check the source before any use. No .hmod/.smod binary was built or installed; the stock launcher still compiles native mods. See NOTICE-SOURCE-STARTER.json.\n"
+            file.bytes=std.bytes.of_str("$original$note")
+        }
+    }
+    output
+}
+priv fn run_offline_source_port(a:Args)->u8 needs {std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Stdio,java_ast.ParserC}
+    fails {FrontError,std.sys.IoError,hopper.limits.LimitError,zip.Error,hopper.source.archive.SourceError,hopper.checker.ScanError,hopper.checker.LibraryError,std.Malformed}{
+    let .Some(out)=a.out else{fail front_error(PORT_SOURCE_USAGE)}
+    if local_port_output_exists(out){fail front_error("$out already exists")}
+    if a.license!=.Some("MIT")||a.jar_sha512 is .None||a.private_port{fail front_error(PORT_SOURCE_USAGE)}
+    let .Some(jar_path)=local_file(a.target)? else{fail front_error("Offline source port requires local JAR")}
+    let digest=a.jar_sha512??""
+    let jar=trusted_port_bytes(jar_path,digest,200u64<<20)?
+    let lib=hopper.checker.Library.load(cli_library_dir(a.library))?
+    let root=port_core_dir()?;let cat=port_catalog(root,a.for_game)?;let pin=published_pin(a,cat,[])?
+    let scan=hopper.checker.scan_jar(lib,jar,false)?
+    if hopper.checker.local_license_conflict(scan.info,"MIT") is .Some((_,why)){fail front_error(why)}
+    let title=if scan.info.name!=""{scan.info.name.clone()}else{std.path.file_name(jar_path)??"Mod"}
+    let project=generated_source_starter(a,lib,cat,pin,jar,title,"","MIT",digest,.None,[],.None)?
+    write_original_project(out,project)?
+    std.sys.Stdio.write_out("Wrote ${project.id} (${project.files.len()} files) to $out as an incomplete ${pin.target} native Rust-source starter. No network access, SDK compile, package validation or gameplay test. Start with README.md; stock launcher compilation remains required.\n")?
+    0u8
+}
+fn native_offline_source_port(a:Args)->u8 needs {std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Stdio,java_ast.ParserC}{
+    try{run_offline_source_port(a)?}catch{
+        FrontError{message}=>{std.sys.Stdio.eprintln(message);1u8},
+        hopper.checker.ScanError{message}=>{std.sys.Stdio.eprintln(message);1u8},
+        hopper.checker.LibraryError{path,message}=>{std.sys.Stdio.eprintln("$path: $message");1u8},
+        _=>{std.sys.Stdio.eprintln("Could not verify native local source starter; no complete port is claimed");1u8}
+    }
+}

@@ -1,0 +1,98 @@
+namespace hopper.source.legacy_slim
+
+// Exact upstream FNV-1a trailer for *legacy slim cache corruption detection*.
+// It is not authentication or a SHA-512 attestation of the original full JAR.
+// Native remote verification keeps its separate full-file authenticated cache.
+pub fn checksum(jar:[u8])->Vec<u8> {
+    let sum=0xcbf29ce484222325u64
+    for byte in jar {sum=std.u64.wrapping_mul(sum^byte.to_u64(),0x0100000001b3u64)}
+    let bytes=std.bytes.Bytes.new();bytes.push_u64_le(sum);bytes.into_vec()
+}
+
+pub fn pack_trailer(slim:[u8])->Vec<u8> {
+    let result:Vec<u8>=[];result.push_bytes(slim);result.push_bytes(checksum(slim));result
+}
+pub fn verify_trailer(data:[u8])->bool {
+    if data.len()<8 {return false}
+    let end=data.len()-8
+    checksum(data[..end])==data[end..].to_vec()
+}
+
+/// A decoded legacy analysis blob is still unauthenticated. Never pass it
+/// to a native complete-port input or full SHA-512 verified cache as original.
+pub fn unpack_trailer(data:[u8])->Option<Vec<u8>> {
+    if !verify_trailer(data) {.None}else{.Some(data[..data.len()-8].to_vec())}
+}
+pub fn cache_leaf(sha512:str)->Option<str> {
+    if sha512.len()!=128 {return .None}
+    for b in std.bytes.of_str(sha512){if !(b>=48&&b<=57||b>=65&&b<=70||b>=97&&b<=102){return .None}}
+    .Some("${std.text.ascii_lower_str(sha512)}.jar")
+}
+
+// Dedicated private local disk cache compatible with the original slim+FNV
+// file layout. It never supplies the authenticated full-file cache or native
+// SDK/package generation; a license decision is rechecked on every use.
+@derive(Eq,Show)
+pub struct LegacyCacheError{message:str}
+pub struct LegacyJars{pub folder:str}
+pub const CANT_SAVE:str="this computer can't save"
+priv fn cache_game(game:str)->bool{
+    if game==""||game.len()>64{return false}
+    for b in std.bytes.of_str(game){
+        if !(std.text.is_ascii_alnum(b)||b==46u8||b==45u8||b==95u8){return false}
+    }
+    game!="."&&game!=".."
+}
+pub fn local_public_license(spdx:str)->bool{hopper_metadata.license.check(spdx).verdict!=.Stop}
+priv fn private_dir(path:str)->bool needs {std.sys.Fs}{
+    if (try std.sys.Fs.stat(path)) is .Ok(st){return st.kind==.Dir&&(st.mode&63u16)==0u16}
+    false
+}
+pub fn LegacyJars.open(root:str,horizon_game:str,sunrise_game:str)->LegacyJars needs {std.sys.Fs} fails {LegacyCacheError}{
+    if !cache_game(horizon_game)||!cache_game(sunrise_game){fail LegacyCacheError{message:"Invalid cache game versions"}}
+    if !private_dir(root){fail LegacyCacheError{message:"$CANT_SAVE $root: expected an existing private local cache directory"}}
+    let folder=std.path.join(root,"${hopper.source.archive.SLIM_VERSION}-$horizon_game-$sunrise_game")
+    if (try std.sys.Fs.stat(folder)) is .Err(e){
+        if e.kind!=.NotFound{fail LegacyCacheError{message:"$CANT_SAVE $folder: ${e.kind}"}}
+        // Another process may create the same private directory. Recheck.
+        let _=try std.sys.Fs.create_dir_mode(folder,448u32)
+    }
+    if !private_dir(folder){fail LegacyCacheError{message:"$CANT_SAVE $folder: expected private cache directory"}}
+    LegacyJars{folder}
+}
+pub fn LegacyJars.path(jars:LegacyJars,sha512:str)->Option<str>{
+    if cache_leaf(sha512) is .Some(leaf){return .Some(std.path.join(jars.folder,leaf))}
+    .None
+}
+pub fn legacy_write_whole(path:str,bytes:[u8]) needs {std.sys.Fs} fails {LegacyCacheError}{
+    let .Ok(parent)=try std.path.parent(path) else{fail LegacyCacheError{message:"$CANT_SAVE $path: no parent directory"}}
+    if !private_dir(parent){fail LegacyCacheError{message:"$CANT_SAVE $path: expected private parent directory"}}
+    if (try std.sys.Fs.stat(path)) is .Ok(st){if st.kind!=.File{fail LegacyCacheError{message:"$CANT_SAVE $path: not a regular cache file"}}}
+    std.sys.Fs.write_atomic(path,bytes) catch {e=>fail LegacyCacheError{message:"$CANT_SAVE $path: $e"}}
+}
+pub fn LegacyJars.get(jars:LegacyJars,sha512:str,license:str)->Option<Vec<u8>> needs {std.sys.Fs,std.os.Libc}{
+    if !local_public_license(license)||!private_dir(jars.folder){return .None}
+    let .Some(path)=jars.path(sha512) else{return .None}
+    let .Ok(fd)=try std.sys.Fs.open(path,.ReadNonBlockNoFollow) else{return .None}
+    let result=legacy_read_open(fd)
+    std.sys.Fs.close_quiet(move fd)
+    result
+}
+priv fn legacy_read_open(fd:std.os.Fd)->Option<Vec<u8>> needs {std.sys.Fs,std.os.Libc}{
+    try{
+        let stat=std.sys.Fs.stat_fd(fd)?
+        if stat.kind!=.File||stat.len<8||stat.len>hopper.source.archive.MAX_DOWNLOAD+8{return .None}
+        let raw=std.bytes.Bytes.new()
+        let got=std.sys.Fs.read_at(fd,0u64,stat.len,mut raw)?
+        if got!=stat.len{return .None}
+        let .Some(value)=unpack_trailer(raw.view_of()) else{return .None}
+        let _=try std.os.futimens(fd.borrow().raw_fd(),std.os.FileTimes{access:std.os.Timespec{sec:0,nsec:std.os.UTIME_OMIT},modified:std.os.Timespec{sec:0,nsec:std.os.UTIME_NOW}})
+        .Some(value)
+    }catch{_=>.None}
+}
+pub fn LegacyJars.put(jars:LegacyJars,sha512:str,slim:[u8],license:str) needs {std.sys.Fs} fails {LegacyCacheError}{
+    if !local_public_license(license){fail LegacyCacheError{message:"License does not allow this local slim cache"}}
+    let .Some(path)=jars.path(sha512) else{return}
+    if slim.len()>hopper.source.archive.MAX_DOWNLOAD{fail LegacyCacheError{message:"$CANT_SAVE $path: oversized analysis blob"}}
+    legacy_write_whole(path,pack_trailer(slim))?
+}

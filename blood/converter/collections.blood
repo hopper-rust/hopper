@@ -1,0 +1,168 @@
+namespace converter
+
+// Ownership is proved within one listener: fixed-size primitive int arrays, or explicitly
+// imported java.util.List<String>/ArrayList<String>. No argument passing, alias, capture,
+// rebinding, external field, dynamic index, nested write, or unknown method is admitted.
+priv struct CollectionLocal { java:str, rust:str, kind:str, length:u64=0, decl:Range, name_at:u64, mutable_value:bool=false, calls:Vec<CollectionCall>=[] }
+priv fn collection_exact_import(ts:Vec<Token>,name:str,expected:str)->bool{
+    let count=0u64
+    for i in 0u64..ts.len(){
+        if ts[i].braces!=0u64||t(ts,i)!="import"{continue}
+        let j=i+1u64
+        while j<ts.len()&&t(ts,j)!=";"{j+=1u64}
+        if j>=ts.len(){return false}
+        let path=compact(ts,i+1u64,j)
+        if last_part(path,".")==name{if path!=expected{return false};count+=1u64}
+    }
+    count==1u64
+}
+priv fn collection_decl(ts:Vec<Token>,a:u64,b:u64,imp:std.BTreeMap<str,str>)->Option<CollectionLocal>{
+    if b==a+10&&t(ts,a)=="int"&&t(ts,a+1)=="["&&t(ts,a+2)=="]"&&ident(t(ts,a+3))&&t(ts,a+4)=="="&&t(ts,a+5)=="new"&&t(ts,a+6)=="int"&&t(ts,a+7)=="["&&t(ts,a+9)=="]"{
+        let n=decimal_integer(ts,Range{a:a+8,b:a+9})?
+        if n.kind!="int"||n.value<0||n.value>4096{return .None}
+        let name=t(ts,a+3)
+        return .Some(CollectionLocal{java:name.clone(),rust:variable(name),kind:"int_array",length:n.value.to_u64(),decl:Range{a,b},name_at:a+3})
+    }
+    if b==a+12&&(compact(ts,a,a+4)=="List<String>"||compact(ts,a,a+4)=="ArrayList<String>")&&ident(t(ts,a+4))&&compact(ts,a+5,b)=="=newArrayList<>()"{
+        if (t(ts,a)=="List"&&!collection_exact_import(ts,"List","java.util.List"))||!collection_exact_import(ts,"ArrayList","java.util.ArrayList")||
+            (imp.get_cloned("String") is .Some(other)&&other!="java.lang.String"){return .None}
+        let name=t(ts,a+4)
+        return .Some(CollectionLocal{java:name.clone(),rust:variable(name),kind:"string_list",decl:Range{a,b},name_at:a+4})
+    }
+    bounded_collection_new_decl(ts,a,b,imp)
+}
+priv fn array_index(ts:Vec<Token>,a:u64,f:CollectionLocal)->Option<str>{
+    if f.kind!="int_array"||t(ts,a+1)!="["||t(ts,a+3)!="]"{return .None}
+    let n=decimal_integer(ts,Range{a:a+2,b:a+3})?
+    if n.kind!="int"||n.value<0||n.value.to_u64()>=f.length{return .None}
+    .Some(n.text.clone())
+}
+priv fn collection_candidates(ts:Vec<Token>,l:Listener,ctx:Context)->Vec<CollectionLocal>{
+    let result:Vec<CollectionLocal>=[]
+    let at=l.a
+    let imp=imports(ts)
+    for i in 0..ts.len(){
+        if (t(ts,i)=="class"||t(ts,i)=="interface"||t(ts,i)=="enum"||t(ts,i)=="record")&&(t(ts,i+1)=="List"||t(ts,i+1)=="ArrayList"||t(ts,i+1)=="String"){return []}
+    }
+    let level=if l.a<l.b{ts[l.a].braces}else{0u64}
+    while at<l.b{
+        let end=stmt_end(ts,at,l.b,0)
+        if end<=at{break}
+        if t(ts,end-1)==";"&&collection_decl(ts,at,end-1,imp) is .Some(f){
+            let safe=true;let used=false
+            if bounded_collection_plan(ts,l,f) is .Some(plan){
+                f=plan;used=true
+            }else if f.kind!="int_array"&&f.kind!="string_list"{
+                safe=false
+            }else{
+                let live=owned_live_ranges(ts,end,l.b,f)
+                if live.len()>0u64{f.mutable_value=true}
+                for i in l.a..l.b{
+                    if t(ts,i)!=f.java||i==f.name_at{continue}
+                    let proven_body=for span in live{if i>=span.body.a&&i<span.body.b{break true}}else{false}
+                    if proven_body{used=true;continue}
+                    if i<end||ts[i].braces!=level||t(ts,i-1)=="."||ident(t(ts,i-1)){safe=false;break}
+                    used=true
+                    if i>=5&&t(ts,i-5)=="for"&&t(ts,i-4)=="("&&
+                        ((f.kind=="int_array"&&t(ts,i-3)=="int")||(f.kind=="string_list"&&t(ts,i-3)=="String"))&&ident(t(ts,i-2))&&t(ts,i-1)==":"&&t(ts,i+1)==")"{continue}
+                    if f.kind=="int_array"&&array_index(ts,i,f) is .Some(_){
+                        if t(ts,i+4)=="="{
+                            if t(ts,i-1)!=";"&&t(ts,i-1)!="{"{safe=false;break}
+                            if decimal_integer(ts,Range{a:i+5,b:i+6}) is .None||t(ts,i+6)!=";"{safe=false;break}
+                            f.mutable_value=true
+                        }else if t(ts,i+4)=="++"||t(ts,i+4)=="--"||t(ts,i+5)=="="{safe=false;break}
+                    }else if f.kind=="int_array"&&t(ts,i+1)=="."&&t(ts,i+2)=="length"{
+                        if t(ts,i+3)=="="{safe=false;break}
+                    }else if f.kind=="string_list"&&compact(ts,i+1,i+4)==".add("&&t(ts,i+5)==")"&&t(ts,i+6)==";"{
+                        if (t(ts,i-1)!=";"&&t(ts,i-1)!="{"&&t(ts,i-1)!="}")||literal(ts,Range{a:i+4,b:i+5}) is .None{safe=false;break}
+                        f.mutable_value=true;f.length+=1u64
+                    }else if f.kind=="string_list"&&(compact(ts,i+1,i+5)==".size()"||compact(ts,i+1,i+5)==".isEmpty()"){
+                        // Both operations produce a value and cannot expose the collection.
+                    }else{safe=false;break}
+                }
+            }
+            let name_collision=ctx.ints.get_cloned(f.java) is .Some(_)||ctx.bools.get_cloned(f.java) is .Some(_)||ctx.client==f.java||ctx.draw==f.java||ctx.event==f.java||ctx.overlay==f.java||ctx.callback==f.java
+            for v in ctx.ints.keys_cloned(){if ctx.ints.get_cloned(v)==.Some(f.rust.clone()){safe=false}}
+            for v in ctx.bools.keys_cloned(){if ctx.bools.get_cloned(v)==.Some(f.rust.clone()){safe=false}}
+            for c in result{if c.rust==f.rust{safe=false}}
+            for j in l.a..l.b{
+                // A closed constructor/type spelling in this exact proven
+                // declaration is not a binding (e.g. Set<String> set).
+                if f.calls.len()>0u64&&j>=f.decl.a&&j<f.decl.b{continue}
+                let name=t(ts,j)
+                if ident(name)&&name!=f.java&&variable(name)==f.rust{safe=false}
+            }
+            if safe&&used&&!name_collision&&result.len()<32{result.push(f)}
+        }
+        at=end
+    }
+    result
+}
+priv fn collection_stmt(ts:Vec<Token>,a:u64,b:u64,ctx:Context)->Option<str>{
+    for f in ctx.collections{
+        if a==f.decl.a&&b==f.decl.b{
+            let mutable=if f.mutable_value{"mut "}else{""}
+            if f.kind=="int_array"{return .Some("let $mutable${f.rust} = vec![0; ${f.length}];")}
+            if f.kind=="int_list"{return .Some("let $mutable${f.rust}: Vec<i32> = Vec::new();")}
+            if f.kind=="int_map"{return .Some("let $mutable${f.rust}: std::collections::HashMap<String, i32> = std::collections::HashMap::new();")}
+            if f.kind=="string_map"{return .Some("let $mutable${f.rust}: std::collections::HashMap<String, String> = std::collections::HashMap::new();")}
+            if f.kind=="string_set"{return .Some("let $mutable${f.rust}: std::collections::HashSet<String> = std::collections::HashSet::new();")}
+            return .Some("let $mutable${f.rust}: Vec<String> = Vec::new();")
+        }
+        if t(ts,a)!=f.java||!f.mutable_value{continue}
+        if f.calls.len()>0u64{return bounded_collection_call(f,Range{a,b},"stmt")}
+        if f.kind=="int_array"&&b>=a+6&&t(ts,a+4)=="="{
+            let index=array_index(ts,a,f)?
+            let n=hook_expression(ts,Range{a:a+5,b},ctx)?
+            if n.kind!="int"{return .None}
+            return .Some("${f.rust}[$index] = ${n.rust};")
+        }
+        if f.kind=="string_list"&&compact(ts,a+1,a+4)==".set("{return live_list_set_stmt(ts,a,b,f,ctx)}
+        if f.kind=="string_list"&&b==a+6&&compact(ts,a+1,a+4)==".add("&&t(ts,a+5)==")"{
+            let value=literal(ts,Range{a:a+4,b:a+5})?
+            return .Some("${f.rust}.push($value.to_string());")
+        }
+    }
+    .None
+}
+priv fn collection_num(ts:Vec<Token>,r:Range,ctx:Context)->Option<NumberExpr>{
+    for f in ctx.collections{
+        if t(ts,r.a)!=f.java{continue}
+        if f.calls.len()>0u64{if bounded_collection_call(f,r,"int") is .Some(code){return .Some(NumberExpr{text:code,kind:"int"})};continue}
+        if f.kind=="int_array"&&r.b==r.a+4{
+            let n=array_index(ts,r.a,f)?
+            return .Some(NumberExpr{text:"${f.rust}[$n]",kind:"int"})
+        }
+        if f.kind=="int_array"&&compact(ts,r.a+1,r.b)==".length"{
+            return .Some(NumberExpr{text:"(${f.rust}.len() as i32)",kind:"int"})
+        }
+        if f.kind=="string_list"&&compact(ts,r.a+1,r.b)==".size()"{
+            return .Some(NumberExpr{text:"(${f.rust}.len() as i32)",kind:"int"})
+        }
+    }
+    .None
+}
+priv fn collection_bool(ts:Vec<Token>,r:Range,ctx:Context)->Option<str>{
+    let neg=t(ts,r.a)=="!"
+    let at=if neg{r.a+1}else{r.a}
+    for f in ctx.collections{
+        if f.calls.len()>0u64{
+            if bounded_collection_call(f,Range{a:at,b:r.b},"boolean") is .Some(code){return .Some(if neg{"!$code"}else{code})}
+            continue
+        }
+        if f.kind=="string_list"&&compact(ts,at,r.b)=="${f.java}.isEmpty()"{return .Some(if neg{"!${f.rust}.is_empty()"}else{"${f.rust}.is_empty()"})}
+    }
+    .None
+}
+
+priv fn collection_string(ts:Vec<Token>,r:Range,ctx:Context)->Option<str>{
+    for f in ctx.collections{if t(ts,r.a)==f.java{if bounded_collection_call(f,r,"String") is .Some(code){return .Some(code)}}}
+    .None
+}
+
+// Deliberately separate from collection_string: callers cannot use an absent
+// map key as an ordinary Java String without the nullable local source proof.
+priv fn collection_nullable_string(ts:Vec<Token>,r:Range,ctx:Context)->Option<str>{
+    for f in ctx.collections{if t(ts,r.a)==f.java{if bounded_collection_call(f,r,"NullableString") is .Some(code){return .Some(code)}}}
+    .None
+}

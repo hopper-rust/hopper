@@ -1,0 +1,40 @@
+// Appended only to a disposable copy of the pinned original module.
+// Every result delegates to the original private production function above it.
+#[cfg(test)]
+mod external_policy_proof {
+    use super::*;
+    use serde_json::{Value,json};
+    #[test]
+    fn actual_original_private_helpers() {
+        let input=std::env::var("HOPPER_POLICY_INPUT").unwrap();
+        let output=std::env::var("HOPPER_POLICY_OUTPUT").unwrap();
+        let cases:Vec<Value>=serde_json::from_slice(&std::fs::read(input).unwrap()).unwrap();
+        let mut out=Vec::new();
+        for q in &cases {
+            let get=|k:&str|q[k].as_str().unwrap_or("");
+            let strings=|k:&str|q[k].as_array().map(|a|a.iter().map(|v|v.as_str().unwrap()).collect::<Vec<_>>()).unwrap_or_default();
+            let t=Target::parse(q["target"].as_str().unwrap_or("horizon")).unwrap();
+            let b=if get("build").is_empty(){builds::newest(t)}else{builds::find(t,get("build")).unwrap()};
+            let text=get("text");
+            let v=match get("op"){
+                "leading-name"=>json!(leading_name(text)), "handle-method"=>json!(handle_method(text,get("other"))),
+                "calls"=>json!(calls(text).collect::<Vec<_>>()), "apis"=>json!(apis(text)),
+                "side-fits"=>json!(side_fits(get("environment"),t,get("name"),text)),
+                "params"=>json!(params(text)), "imports"=>json!(imports(&strings("strings"),&strings("extra"))),
+                "default"=>json!(does_nothing(text)), "owner"=>json!(owner(text)), "part-call"=>json!(part_call(text)),
+                "sunrise-keys"=>json!(sunrise_keys(text)), "key-read"=>json!(key_read(b,text)), "link"=>json!(link(get("name"),get("url"))),
+                "install"=>json!(install_tool(t)), "build-steps"=>json!(build_steps(q["id"].as_str().unwrap_or("demo"),t)),
+                "for-target"=>json!(for_target(text,b)), "note-for"=>json!(note_for(text,b)),
+                "too-new"=>json!(too_new(&Block{file:String::new(),lines:strings("strings").iter().map(|s|s.to_string()).collect()},b)),
+                "agent-notes"=>{
+                    let src=Source{title:get("name"),url:get("url"),license:get("license"),converted:None,
+                        unconverted:None,source_code:q["source_code"].as_str(),build:b,sha512:None,private:q["private"].as_bool().unwrap_or(false)};
+                    json!(agents_md(q["id"].as_str().unwrap_or("demo"),get("name"),&src,get("license")))
+                },
+                name=>panic!("unexpected operation {name}"),
+            };
+            out.push(v)
+        }
+        std::fs::write(output,serde_json::to_vec(&out).unwrap()).unwrap();
+    }
+}

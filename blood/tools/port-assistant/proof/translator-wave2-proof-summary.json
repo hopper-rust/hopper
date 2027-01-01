@@ -1,0 +1,1464 @@
+{
+  "status": "differential_equal",
+  "scope": "Development-only AST translator drafts; no Hopper production integration, game runtime, or package guarantee.",
+  "source_upstream_commit": "1b56e8e4c828aed9278654a4b96b7e7e9021c1de",
+  "toolchains": {
+    "blood": "0.0.29",
+    "rust": "1.101.0",
+    "clang": "19.1.7"
+  },
+  "actual_original_functions": 21,
+  "actual_cases_equal": 213,
+  "prior_wave_actual_cases": 86,
+  "additional_actual_functions": 5,
+  "additional_actual_cases": 127,
+  "new_case_counts": {
+    "core/src/convert/mod.rs::hud_layer": 48,
+    "core/src/convert/mod.rs::neoforge_layer": 40,
+    "core/src/convert/commands.rs::kind": 25,
+    "core/src/convert/java/kinds.rs::format": 7,
+    "core/src/convert/classes/game.rs::styled": 7
+  },
+  "new_drafts": [
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "source": "/// A `VanillaHudElements` constant's HUD layer (`event.layer` in `gui_layer_pre`/`_post`): Horizon\n/// draws health, armour, food and air as one layer, Sunrise each as its own.\nfn hud_layer(fabric: &str, sunrise: bool) -> Option<&'static str> {\n    Some(match fabric {\n        \"CROSSHAIR\" => \"crosshair\",\n        \"HOTBAR\" => \"hotbar\",\n        \"ARMOR_BAR\" if sunrise => \"armor_level\",\n        \"FOOD_BAR\" if sunrise => \"food_level\",\n        \"AIR_BAR\" if sunrise => \"air_level\",\n        \"HEALTH_BAR\" | \"ARMOR_BAR\" | \"FOOD_BAR\" | \"AIR_BAR\" => \"player_health\",\n        \"MOUNT_HEALTH\" => \"vehicle_health\",\n        \"INFO_BAR\" | \"EXPERIENCE_LEVEL\" | \"INFO_BAR_FOREGROUND\" => \"contextual_info_bar\",\n        \"HELD_ITEM_TOOLTIP\" => \"selected_item_name\",\n        \"MOB_EFFECTS\" => \"effects\",\n        \"BOSS_BAR\" => \"boss_overlay\",\n        \"SLEEP\" => \"sleep_overlay\",\n        \"SCOREBOARD\" => \"scoreboard_sidebar\",\n        \"OVERLAY_MESSAGE\" => \"overlay_message\",\n        \"TITLE_AND_SUBTITLE\" => \"title\",\n        \"CHAT\" => \"chat\",\n        \"PLAYER_LIST\" => \"tab_list\",\n        \"SUBTITLES\" => \"subtitle_overlay\",\n        _ => return None,\n    })\n}",
+      "blood": "namespace proof.f16\n\n// DRAFT only: hud_layer. Review ownership, effects and differential tests.\npub fn hud_layer(fabric: str, sunrise: bool) -> Option<str> {\n    .Some(match fabric { \"CROSSHAIR\" => \"crosshair\", \"HOTBAR\" => \"hotbar\", \"ARMOR_BAR\" if sunrise => \"armor_level\", \"FOOD_BAR\" if sunrise => \"food_level\", \"AIR_BAR\" if sunrise => \"air_level\", \"HEALTH_BAR\" | \"ARMOR_BAR\" | \"FOOD_BAR\" | \"AIR_BAR\" => \"player_health\", \"MOUNT_HEALTH\" => \"vehicle_health\", \"INFO_BAR\" | \"EXPERIENCE_LEVEL\" | \"INFO_BAR_FOREGROUND\" => \"contextual_info_bar\", \"HELD_ITEM_TOOLTIP\" => \"selected_item_name\", \"MOB_EFFECTS\" => \"effects\", \"BOSS_BAR\" => \"boss_overlay\", \"SLEEP\" => \"sleep_overlay\", \"SCOREBOARD\" => \"scoreboard_sidebar\", \"OVERLAY_MESSAGE\" => \"overlay_message\", \"TITLE_AND_SUBTITLE\" => \"title\", \"CHAT\" => \"chat\", \"PLAYER_LIST\" => \"tab_list\", \"SUBTITLES\" => \"subtitle_overlay\", _ => return .None })\n}\n"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "source": "/// A NeoForge `VanillaGuiLayers` constant's HUD layer, when it is one layer on both sides.\n/// Horizon draws health, armour, food and air as one layer: code about one of them stays Java\n/// there, since it would act on all of them; Sunrise has them apart, as NeoForge does. Both draw\n/// the experience bar's parts as one layer.\npub(super) fn neoforge_layer(name: &str, sunrise: bool) -> Option<&'static str> {\n    Some(match name {\n        \"PLAYER_HEALTH\" if sunrise => \"player_health\",\n        \"ARMOR_LEVEL\" if sunrise => \"armor_level\",\n        \"FOOD_LEVEL\" if sunrise => \"food_level\",\n        \"AIR_LEVEL\" if sunrise => \"air_level\",\n        \"CROSSHAIR\" => \"crosshair\",\n        \"HOTBAR\" => \"hotbar\",\n        \"VEHICLE_HEALTH\" => \"vehicle_health\",\n        \"SELECTED_ITEM_NAME\" => \"selected_item_name\",\n        \"EFFECTS\" => \"effects\",\n        \"BOSS_OVERLAY\" => \"boss_overlay\",\n        \"SLEEP_OVERLAY\" => \"sleep_overlay\",\n        \"SCOREBOARD_SIDEBAR\" => \"scoreboard_sidebar\",\n        \"OVERLAY_MESSAGE\" => \"overlay_message\",\n        \"TITLE\" => \"title\",\n        \"CHAT\" => \"chat\",\n        \"TAB_LIST\" => \"tab_list\",\n        \"SUBTITLE_OVERLAY\" => \"subtitle_overlay\",\n        _ => return None,\n    })\n}",
+      "blood": "namespace proof.f17\n\n// DRAFT only: neoforge_layer. Review ownership, effects and differential tests.\npub fn neoforge_layer(name: str, sunrise: bool) -> Option<str> {\n    .Some(match name { \"PLAYER_HEALTH\" if sunrise => \"player_health\", \"ARMOR_LEVEL\" if sunrise => \"armor_level\", \"FOOD_LEVEL\" if sunrise => \"food_level\", \"AIR_LEVEL\" if sunrise => \"air_level\", \"CROSSHAIR\" => \"crosshair\", \"HOTBAR\" => \"hotbar\", \"VEHICLE_HEALTH\" => \"vehicle_health\", \"SELECTED_ITEM_NAME\" => \"selected_item_name\", \"EFFECTS\" => \"effects\", \"BOSS_OVERLAY\" => \"boss_overlay\", \"SLEEP_OVERLAY\" => \"sleep_overlay\", \"SCOREBOARD_SIDEBAR\" => \"scoreboard_sidebar\", \"OVERLAY_MESSAGE\" => \"overlay_message\", \"TITLE\" => \"title\", \"CHAT\" => \"chat\", \"TAB_LIST\" => \"tab_list\", \"SUBTITLE_OVERLAY\" => \"subtitle_overlay\", _ => return .None })\n}\n"
+    },
+    {
+      "ledger_id": "core/src/convert/commands.rs::kind",
+      "source": "/// A Brigadier argument type (`IntegerArgumentType.integer()`) as a Horizon argument kind.\nfn kind(arg_type: &str) -> Option<&'static str> {\n    let call = arg_type.rsplit('.').next()?.split('(').next()?;\n    Some(match call {\n        \"integer\" | \"longArg\" => \"integer\",\n        \"word\" => \"word\",\n        // Brigadier's string() accepts quoted strings, unlike word(). There is no\n        // matching argument rule here, so this value is only used to keep it Java.\n        \"string\" => \"quoted\",\n        \"greedyString\" => \"text\",\n        \"bool\" => \"boolean\",\n        \"doubleArg\" | \"floatArg\" => \"number\",\n        _ => return None,\n    })\n}",
+      "blood": "namespace proof.f18\n\n// DRAFT only: kind. Review ownership, effects and differential tests.\npub fn kind(arg_type: str) -> Option<str> {\n    let call = ({ let hopper_split_source_0 = ({ let hopper_split_source_0 = arg_type; match try std.text.rsplit_once(hopper_split_source_0, \".\") { .Ok {value} => value.after, .Err {..} => hopper_split_source_0.clone() } }); match try std.text.split_once(hopper_split_source_0, \"(\") { .Ok {value} => value.before, .Err {..} => hopper_split_source_0.clone() } })\n    .Some(match call { \"integer\" | \"longArg\" => \"integer\", \"word\" => \"word\", \"string\" => \"quoted\", \"greedyString\" => \"text\", \"bool\" => \"boolean\", \"doubleArg\" | \"floatArg\" => \"number\", _ => return .None })\n}\n"
+    },
+    {
+      "ledger_id": "core/src/convert/java/kinds.rs::format",
+      "source": "/// Text made of `parts`.\nfn format(parts: &[String]) -> String {\n    format!(\"format!(\\\"{}\\\", {})\", \"{}\".repeat(parts.len()), parts.join(\", \"))\n}",
+      "blood": "namespace proof.f19\n\n// DRAFT only: format. Review ownership, effects and differential tests.\npub fn format(parts: [str]) -> str {\n    \"format!(\\\"${std.text.repeat(\"{}\", (parts).len())}\\\", ${std.text.join((parts).to_vec(), \", \")})\"\n}\n"
+    },
+    {
+      "ledger_id": "core/src/convert/classes/game.rs::styled",
+      "source": "/// `t` with a style more.\npub(in crate::convert) fn styled(text: &str, style: &str) -> String {\n    let more = text.strip_suffix(\"; t }\").filter(|t| t.starts_with(\"{ let mut t = \"));\n    let start = more.map_or(format!(\"{{ let mut t = {text}\"), str::to_string);\n    format!(\"{start}; {style}; t }}\")\n}",
+      "blood": "namespace proof.f20\n\n// DRAFT only: styled. Review ownership, effects and differential tests.\npub fn styled(text: str, style: str) -> str {\n    let more = (match (match try (text).strip_suffix(\"; t }\") { .Ok {value} => Option.Some<str>(value), .Err {..} => Option.None<str> }) { .Some(hopper_filter_value_0) => if hopper_filter_value_0.starts_with(\"{ let mut t = \") { Option.Some<str>(hopper_filter_value_0.clone()) } else { Option.None<str> }, .None => Option.None<str> })\n    let start = ({ let hopper_map_option_0 = more; let hopper_map_fallback_0 = \"{ let mut t = ${text}\"; match hopper_map_option_0 { .Some(hopper_map_value_0) => hopper_map_value_0.clone(), .None => hopper_map_fallback_0.clone() } })\n    \"${start}; ${style}; t }\"\n}\n"
+    }
+  ],
+  "new_actual_cases": [
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "CROSSHAIR",
+        false
+      ],
+      "rust": "crosshair",
+      "blood": "crosshair"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "CROSSHAIR",
+        true
+      ],
+      "rust": "crosshair",
+      "blood": "crosshair"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "HOTBAR",
+        false
+      ],
+      "rust": "hotbar",
+      "blood": "hotbar"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "HOTBAR",
+        true
+      ],
+      "rust": "hotbar",
+      "blood": "hotbar"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "ARMOR_BAR",
+        false
+      ],
+      "rust": "player_health",
+      "blood": "player_health"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "ARMOR_BAR",
+        true
+      ],
+      "rust": "armor_level",
+      "blood": "armor_level"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "FOOD_BAR",
+        false
+      ],
+      "rust": "player_health",
+      "blood": "player_health"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "FOOD_BAR",
+        true
+      ],
+      "rust": "food_level",
+      "blood": "food_level"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "AIR_BAR",
+        false
+      ],
+      "rust": "player_health",
+      "blood": "player_health"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "AIR_BAR",
+        true
+      ],
+      "rust": "air_level",
+      "blood": "air_level"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "HEALTH_BAR",
+        false
+      ],
+      "rust": "player_health",
+      "blood": "player_health"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "HEALTH_BAR",
+        true
+      ],
+      "rust": "player_health",
+      "blood": "player_health"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "MOUNT_HEALTH",
+        false
+      ],
+      "rust": "vehicle_health",
+      "blood": "vehicle_health"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "MOUNT_HEALTH",
+        true
+      ],
+      "rust": "vehicle_health",
+      "blood": "vehicle_health"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "INFO_BAR",
+        false
+      ],
+      "rust": "contextual_info_bar",
+      "blood": "contextual_info_bar"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "INFO_BAR",
+        true
+      ],
+      "rust": "contextual_info_bar",
+      "blood": "contextual_info_bar"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "EXPERIENCE_LEVEL",
+        false
+      ],
+      "rust": "contextual_info_bar",
+      "blood": "contextual_info_bar"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "EXPERIENCE_LEVEL",
+        true
+      ],
+      "rust": "contextual_info_bar",
+      "blood": "contextual_info_bar"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "INFO_BAR_FOREGROUND",
+        false
+      ],
+      "rust": "contextual_info_bar",
+      "blood": "contextual_info_bar"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "INFO_BAR_FOREGROUND",
+        true
+      ],
+      "rust": "contextual_info_bar",
+      "blood": "contextual_info_bar"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "HELD_ITEM_TOOLTIP",
+        false
+      ],
+      "rust": "selected_item_name",
+      "blood": "selected_item_name"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "HELD_ITEM_TOOLTIP",
+        true
+      ],
+      "rust": "selected_item_name",
+      "blood": "selected_item_name"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "MOB_EFFECTS",
+        false
+      ],
+      "rust": "effects",
+      "blood": "effects"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "MOB_EFFECTS",
+        true
+      ],
+      "rust": "effects",
+      "blood": "effects"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "BOSS_BAR",
+        false
+      ],
+      "rust": "boss_overlay",
+      "blood": "boss_overlay"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "BOSS_BAR",
+        true
+      ],
+      "rust": "boss_overlay",
+      "blood": "boss_overlay"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "SLEEP",
+        false
+      ],
+      "rust": "sleep_overlay",
+      "blood": "sleep_overlay"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "SLEEP",
+        true
+      ],
+      "rust": "sleep_overlay",
+      "blood": "sleep_overlay"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "SCOREBOARD",
+        false
+      ],
+      "rust": "scoreboard_sidebar",
+      "blood": "scoreboard_sidebar"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "SCOREBOARD",
+        true
+      ],
+      "rust": "scoreboard_sidebar",
+      "blood": "scoreboard_sidebar"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "OVERLAY_MESSAGE",
+        false
+      ],
+      "rust": "overlay_message",
+      "blood": "overlay_message"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "OVERLAY_MESSAGE",
+        true
+      ],
+      "rust": "overlay_message",
+      "blood": "overlay_message"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "TITLE_AND_SUBTITLE",
+        false
+      ],
+      "rust": "title",
+      "blood": "title"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "TITLE_AND_SUBTITLE",
+        true
+      ],
+      "rust": "title",
+      "blood": "title"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "CHAT",
+        false
+      ],
+      "rust": "chat",
+      "blood": "chat"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "CHAT",
+        true
+      ],
+      "rust": "chat",
+      "blood": "chat"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "PLAYER_LIST",
+        false
+      ],
+      "rust": "tab_list",
+      "blood": "tab_list"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "PLAYER_LIST",
+        true
+      ],
+      "rust": "tab_list",
+      "blood": "tab_list"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "SUBTITLES",
+        false
+      ],
+      "rust": "subtitle_overlay",
+      "blood": "subtitle_overlay"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "SUBTITLES",
+        true
+      ],
+      "rust": "subtitle_overlay",
+      "blood": "subtitle_overlay"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "UNKNOWN",
+        false
+      ],
+      "rust": null,
+      "blood": null
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "UNKNOWN",
+        true
+      ],
+      "rust": null,
+      "blood": null
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "armor_bar",
+        false
+      ],
+      "rust": null,
+      "blood": null
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "armor_bar",
+        true
+      ],
+      "rust": null,
+      "blood": null
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "",
+        false
+      ],
+      "rust": null,
+      "blood": null
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "",
+        true
+      ],
+      "rust": null,
+      "blood": null
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "λ",
+        false
+      ],
+      "rust": null,
+      "blood": null
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::hud_layer",
+      "inputs": [
+        "λ",
+        true
+      ],
+      "rust": null,
+      "blood": null
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "PLAYER_HEALTH",
+        false
+      ],
+      "rust": null,
+      "blood": null
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "PLAYER_HEALTH",
+        true
+      ],
+      "rust": "player_health",
+      "blood": "player_health"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "ARMOR_LEVEL",
+        false
+      ],
+      "rust": null,
+      "blood": null
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "ARMOR_LEVEL",
+        true
+      ],
+      "rust": "armor_level",
+      "blood": "armor_level"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "FOOD_LEVEL",
+        false
+      ],
+      "rust": null,
+      "blood": null
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "FOOD_LEVEL",
+        true
+      ],
+      "rust": "food_level",
+      "blood": "food_level"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "AIR_LEVEL",
+        false
+      ],
+      "rust": null,
+      "blood": null
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "AIR_LEVEL",
+        true
+      ],
+      "rust": "air_level",
+      "blood": "air_level"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "CROSSHAIR",
+        false
+      ],
+      "rust": "crosshair",
+      "blood": "crosshair"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "CROSSHAIR",
+        true
+      ],
+      "rust": "crosshair",
+      "blood": "crosshair"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "HOTBAR",
+        false
+      ],
+      "rust": "hotbar",
+      "blood": "hotbar"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "HOTBAR",
+        true
+      ],
+      "rust": "hotbar",
+      "blood": "hotbar"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "VEHICLE_HEALTH",
+        false
+      ],
+      "rust": "vehicle_health",
+      "blood": "vehicle_health"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "VEHICLE_HEALTH",
+        true
+      ],
+      "rust": "vehicle_health",
+      "blood": "vehicle_health"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "SELECTED_ITEM_NAME",
+        false
+      ],
+      "rust": "selected_item_name",
+      "blood": "selected_item_name"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "SELECTED_ITEM_NAME",
+        true
+      ],
+      "rust": "selected_item_name",
+      "blood": "selected_item_name"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "EFFECTS",
+        false
+      ],
+      "rust": "effects",
+      "blood": "effects"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "EFFECTS",
+        true
+      ],
+      "rust": "effects",
+      "blood": "effects"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "BOSS_OVERLAY",
+        false
+      ],
+      "rust": "boss_overlay",
+      "blood": "boss_overlay"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "BOSS_OVERLAY",
+        true
+      ],
+      "rust": "boss_overlay",
+      "blood": "boss_overlay"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "SLEEP_OVERLAY",
+        false
+      ],
+      "rust": "sleep_overlay",
+      "blood": "sleep_overlay"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "SLEEP_OVERLAY",
+        true
+      ],
+      "rust": "sleep_overlay",
+      "blood": "sleep_overlay"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "SCOREBOARD_SIDEBAR",
+        false
+      ],
+      "rust": "scoreboard_sidebar",
+      "blood": "scoreboard_sidebar"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "SCOREBOARD_SIDEBAR",
+        true
+      ],
+      "rust": "scoreboard_sidebar",
+      "blood": "scoreboard_sidebar"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "OVERLAY_MESSAGE",
+        false
+      ],
+      "rust": "overlay_message",
+      "blood": "overlay_message"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "OVERLAY_MESSAGE",
+        true
+      ],
+      "rust": "overlay_message",
+      "blood": "overlay_message"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "TITLE",
+        false
+      ],
+      "rust": "title",
+      "blood": "title"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "TITLE",
+        true
+      ],
+      "rust": "title",
+      "blood": "title"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "CHAT",
+        false
+      ],
+      "rust": "chat",
+      "blood": "chat"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "CHAT",
+        true
+      ],
+      "rust": "chat",
+      "blood": "chat"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "TAB_LIST",
+        false
+      ],
+      "rust": "tab_list",
+      "blood": "tab_list"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "TAB_LIST",
+        true
+      ],
+      "rust": "tab_list",
+      "blood": "tab_list"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "SUBTITLE_OVERLAY",
+        false
+      ],
+      "rust": "subtitle_overlay",
+      "blood": "subtitle_overlay"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "SUBTITLE_OVERLAY",
+        true
+      ],
+      "rust": "subtitle_overlay",
+      "blood": "subtitle_overlay"
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "unknown",
+        false
+      ],
+      "rust": null,
+      "blood": null
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "unknown",
+        true
+      ],
+      "rust": null,
+      "blood": null
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "",
+        false
+      ],
+      "rust": null,
+      "blood": null
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "",
+        true
+      ],
+      "rust": null,
+      "blood": null
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "λ",
+        false
+      ],
+      "rust": null,
+      "blood": null
+    },
+    {
+      "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+      "inputs": [
+        "λ",
+        true
+      ],
+      "rust": null,
+      "blood": null
+    },
+    {
+      "ledger_id": "core/src/convert/commands.rs::kind",
+      "inputs": [
+        "integer"
+      ],
+      "rust": "integer",
+      "blood": "integer"
+    },
+    {
+      "ledger_id": "core/src/convert/commands.rs::kind",
+      "inputs": [
+        "longArg"
+      ],
+      "rust": "integer",
+      "blood": "integer"
+    },
+    {
+      "ledger_id": "core/src/convert/commands.rs::kind",
+      "inputs": [
+        "word"
+      ],
+      "rust": "word",
+      "blood": "word"
+    },
+    {
+      "ledger_id": "core/src/convert/commands.rs::kind",
+      "inputs": [
+        "string"
+      ],
+      "rust": "quoted",
+      "blood": "quoted"
+    },
+    {
+      "ledger_id": "core/src/convert/commands.rs::kind",
+      "inputs": [
+        "greedyString"
+      ],
+      "rust": "text",
+      "blood": "text"
+    },
+    {
+      "ledger_id": "core/src/convert/commands.rs::kind",
+      "inputs": [
+        "bool"
+      ],
+      "rust": "boolean",
+      "blood": "boolean"
+    },
+    {
+      "ledger_id": "core/src/convert/commands.rs::kind",
+      "inputs": [
+        "doubleArg"
+      ],
+      "rust": "number",
+      "blood": "number"
+    },
+    {
+      "ledger_id": "core/src/convert/commands.rs::kind",
+      "inputs": [
+        "floatArg"
+      ],
+      "rust": "number",
+      "blood": "number"
+    },
+    {
+      "ledger_id": "core/src/convert/commands.rs::kind",
+      "inputs": [
+        "unknown"
+      ],
+      "rust": null,
+      "blood": null
+    },
+    {
+      "ledger_id": "core/src/convert/commands.rs::kind",
+      "inputs": [
+        ""
+      ],
+      "rust": null,
+      "blood": null
+    },
+    {
+      "ledger_id": "core/src/convert/commands.rs::kind",
+      "inputs": [
+        "."
+      ],
+      "rust": null,
+      "blood": null
+    },
+    {
+      "ledger_id": "core/src/convert/commands.rs::kind",
+      "inputs": [
+        "a."
+      ],
+      "rust": null,
+      "blood": null
+    },
+    {
+      "ledger_id": "core/src/convert/commands.rs::kind",
+      "inputs": [
+        "..word"
+      ],
+      "rust": "word",
+      "blood": "word"
+    },
+    {
+      "ledger_id": "core/src/convert/commands.rs::kind",
+      "inputs": [
+        ".bool()"
+      ],
+      "rust": "boolean",
+      "blood": "boolean"
+    },
+    {
+      "ledger_id": "core/src/convert/commands.rs::kind",
+      "inputs": [
+        "integer(2, 3)"
+      ],
+      "rust": "integer",
+      "blood": "integer"
+    },
+    {
+      "ledger_id": "core/src/convert/commands.rs::kind",
+      "inputs": [
+        "greedyString(λ)"
+      ],
+      "rust": "text",
+      "blood": "text"
+    },
+    {
+      "ledger_id": "core/src/convert/commands.rs::kind",
+      "inputs": [
+        "net.minecraft.Word.word()"
+      ],
+      "rust": "word",
+      "blood": "word"
+    },
+    {
+      "ledger_id": "core/src/convert/commands.rs::kind",
+      "inputs": [
+        "x.string(a.b)"
+      ],
+      "rust": null,
+      "blood": null
+    },
+    {
+      "ledger_id": "core/src/convert/commands.rs::kind",
+      "inputs": [
+        "net.minecraft."
+      ],
+      "rust": null,
+      "blood": null
+    },
+    {
+      "ledger_id": "core/src/convert/commands.rs::kind",
+      "inputs": [
+        "(word)"
+      ],
+      "rust": null,
+      "blood": null
+    },
+    {
+      "ledger_id": "core/src/convert/commands.rs::kind",
+      "inputs": [
+        "λ.word()"
+      ],
+      "rust": "word",
+      "blood": "word"
+    },
+    {
+      "ledger_id": "core/src/convert/commands.rs::kind",
+      "inputs": [
+        "漢.word"
+      ],
+      "rust": "word",
+      "blood": "word"
+    },
+    {
+      "ledger_id": "core/src/convert/commands.rs::kind",
+      "inputs": [
+        "word("
+      ],
+      "rust": "word",
+      "blood": "word"
+    },
+    {
+      "ledger_id": "core/src/convert/commands.rs::kind",
+      "inputs": [
+        "word(("
+      ],
+      "rust": "word",
+      "blood": "word"
+    },
+    {
+      "ledger_id": "core/src/convert/commands.rs::kind",
+      "inputs": [
+        "word.λ"
+      ],
+      "rust": null,
+      "blood": null
+    },
+    {
+      "ledger_id": "core/src/convert/java/kinds.rs::format",
+      "inputs": [
+        []
+      ],
+      "rust": "format!(\"\", )",
+      "blood": "format!(\"\", )"
+    },
+    {
+      "ledger_id": "core/src/convert/java/kinds.rs::format",
+      "inputs": [
+        [
+          "x"
+        ]
+      ],
+      "rust": "format!(\"{}\", x)",
+      "blood": "format!(\"{}\", x)"
+    },
+    {
+      "ledger_id": "core/src/convert/java/kinds.rs::format",
+      "inputs": [
+        [
+          "x",
+          "y"
+        ]
+      ],
+      "rust": "format!(\"{}{}\", x, y)",
+      "blood": "format!(\"{}{}\", x, y)"
+    },
+    {
+      "ledger_id": "core/src/convert/java/kinds.rs::format",
+      "inputs": [
+        [
+          "λ",
+          "a$b",
+          "{}"
+        ]
+      ],
+      "rust": "format!(\"{}{}{}\", λ, a$b, {})",
+      "blood": "format!(\"{}{}{}\", λ, a$b, {})"
+    },
+    {
+      "ledger_id": "core/src/convert/java/kinds.rs::format",
+      "inputs": [
+        [
+          ""
+        ]
+      ],
+      "rust": "format!(\"{}\", )",
+      "blood": "format!(\"{}\", )"
+    },
+    {
+      "ledger_id": "core/src/convert/java/kinds.rs::format",
+      "inputs": [
+        [
+          "a, b",
+          "\"q\"",
+          "\\n"
+        ]
+      ],
+      "rust": "format!(\"{}{}{}\", a, b, \"q\", \\n)",
+      "blood": "format!(\"{}{}{}\", a, b, \"q\", \\n)"
+    },
+    {
+      "ledger_id": "core/src/convert/java/kinds.rs::format",
+      "inputs": [
+        [
+          "漢字",
+          "漢字",
+          "漢字",
+          "漢字",
+          "漢字",
+          "漢字",
+          "漢字",
+          "漢字",
+          "漢字",
+          "漢字",
+          "漢字",
+          "漢字",
+          "漢字",
+          "漢字",
+          "漢字",
+          "漢字",
+          "漢字",
+          "漢字",
+          "漢字",
+          "漢字"
+        ]
+      ],
+      "rust": "format!(\"{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}\", 漢字, 漢字, 漢字, 漢字, 漢字, 漢字, 漢字, 漢字, 漢字, 漢字, 漢字, 漢字, 漢字, 漢字, 漢字, 漢字, 漢字, 漢字, 漢字, 漢字)",
+      "blood": "format!(\"{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}\", 漢字, 漢字, 漢字, 漢字, 漢字, 漢字, 漢字, 漢字, 漢字, 漢字, 漢字, 漢字, 漢字, 漢字, 漢字, 漢字, 漢字, 漢字, 漢字, 漢字)"
+    },
+    {
+      "ledger_id": "core/src/convert/classes/game.rs::styled",
+      "inputs": [
+        "",
+        "new_style"
+      ],
+      "rust": "{ let mut t = ; new_style; t }",
+      "blood": "{ let mut t = ; new_style; t }"
+    },
+    {
+      "ledger_id": "core/src/convert/classes/game.rs::styled",
+      "inputs": [
+        "source",
+        "t.style.color = Some(\"red\".into())"
+      ],
+      "rust": "{ let mut t = source; t.style.color = Some(\"red\".into()); t }",
+      "blood": "{ let mut t = source; t.style.color = Some(\"red\".into()); t }"
+    },
+    {
+      "ledger_id": "core/src/convert/classes/game.rs::styled",
+      "inputs": [
+        "{ let mut t = source; t.style.bold = Some(true); t }",
+        "t.style.italic = Some(true)"
+      ],
+      "rust": "{ let mut t = source; t.style.bold = Some(true); t.style.italic = Some(true); t }",
+      "blood": "{ let mut t = source; t.style.bold = Some(true); t.style.italic = Some(true); t }"
+    },
+    {
+      "ledger_id": "core/src/convert/classes/game.rs::styled",
+      "inputs": [
+        "{ let mut x = source; t }",
+        "s"
+      ],
+      "rust": "{ let mut t = { let mut x = source; t }; s; t }",
+      "blood": "{ let mut t = { let mut x = source; t }; s; t }"
+    },
+    {
+      "ledger_id": "core/src/convert/classes/game.rs::styled",
+      "inputs": [
+        "prefix; t }",
+        "x"
+      ],
+      "rust": "{ let mut t = prefix; t }; x; t }",
+      "blood": "{ let mut t = prefix; t }; x; t }"
+    },
+    {
+      "ledger_id": "core/src/convert/classes/game.rs::styled",
+      "inputs": [
+        "{ let mut t = λ$; t }",
+        "漢字 $"
+      ],
+      "rust": "{ let mut t = λ$; 漢字 $; t }",
+      "blood": "{ let mut t = λ$; 漢字 $; t }"
+    },
+    {
+      "ledger_id": "core/src/convert/classes/game.rs::styled",
+      "inputs": [
+        "{ let mut t = \"x\"; t } ",
+        "m"
+      ],
+      "rust": "{ let mut t = { let mut t = \"x\"; t } ; m; t }",
+      "blood": "{ let mut t = { let mut t = \"x\"; t } ; m; t }"
+    }
+  ],
+  "compiler_checks": [
+    {
+      "command": [
+        "--json",
+        "--frozen",
+        "check"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "--json",
+        "--frozen",
+        "test",
+        "--engine",
+        "vm"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "--json",
+        "--frozen",
+        "test",
+        "--engine",
+        "native"
+      ],
+      "exit": 0
+    }
+  ],
+  "blood_release_oracle_built": true,
+  "rust_unit_tests": {
+    "passed": 9,
+    "failed": 0
+  },
+  "synthetic_string_vectors": 27,
+  "synthetic_string_checks": [
+    {
+      "command": [
+        "check"
+      ],
+      "stdout": "ok: check\n"
+    },
+    {
+      "command": [
+        "test",
+        "--engine",
+        "vm"
+      ],
+      "stdout": "ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0\n"
+    },
+    {
+      "command": [
+        "test",
+        "--engine",
+        "native"
+      ],
+      "stdout": "ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0\n"
+    }
+  ],
+  "negative_ref_regressions_passed": 25,
+  "negative_regressions": [
+    {
+      "kind": "real_rust_refusal",
+      "ledger_id": "core/src/modrinth.rs::get",
+      "status": "refused"
+    },
+    {
+      "kind": "real_rust_refusal",
+      "ledger_id": "core/src/modrinth.rs::project_of",
+      "status": "refused"
+    },
+    {
+      "kind": "real_rust_refusal",
+      "ledger_id": "core/src/modrinth.rs::github_repo",
+      "status": "refused"
+    },
+    {
+      "kind": "real_rust_refusal",
+      "ledger_id": "core/src/jars.rs::checksum",
+      "status": "refused"
+    },
+    {
+      "kind": "real_rust_refusal",
+      "ledger_id": "core/src/convert/classes/writer.rs::root",
+      "status": "refused"
+    },
+    {
+      "kind": "real_rust_refusal",
+      "ledger_id": "core/src/builds.rs::Target::hooks",
+      "status": "refused"
+    },
+    {
+      "kind": "real_rust_refusal",
+      "ledger_id": "core/src/original.rs::can_name",
+      "status": "refused"
+    },
+    {
+      "kind": "real_rust_refusal",
+      "ledger_id": "core/src/limits.rs::entry_name",
+      "status": "refused"
+    },
+    {
+      "kind": "real_rust_refusal",
+      "ledger_id": "core/src/convert/mod.rs::input_key_name",
+      "status": "refused"
+    },
+    {
+      "kind": "real_rust_refusal",
+      "ledger_id": "core/src/mod_page.rs::license_file",
+      "status": "refused"
+    },
+    {
+      "kind": "unicode_exact_span"
+    },
+    {
+      "kind": "read_only_diff"
+    },
+    {
+      "kind": "synthetic_refusal",
+      "symbol": "unsafe_code"
+    },
+    {
+      "kind": "synthetic_refusal",
+      "symbol": "async_code"
+    },
+    {
+      "kind": "synthetic_refusal",
+      "symbol": "narrow"
+    },
+    {
+      "kind": "synthetic_refusal",
+      "symbol": "unresolved"
+    },
+    {
+      "kind": "synthetic_refusal",
+      "symbol": "generic"
+    },
+    {
+      "kind": "synthetic_refusal",
+      "symbol": "macro_unknown"
+    },
+    {
+      "kind": "synthetic_refusal",
+      "symbol": "conditional"
+    },
+    {
+      "kind": "structured_error",
+      "name": "outside_path",
+      "exit": 1
+    },
+    {
+      "kind": "structured_error",
+      "name": "missing_symbol",
+      "exit": 1
+    },
+    {
+      "kind": "structured_error",
+      "name": "invalid_ref",
+      "exit": 1
+    },
+    {
+      "kind": "structured_error",
+      "name": "invalid_namespace",
+      "exit": 1
+    },
+    {
+      "kind": "differential_mismatch",
+      "status": "differential_mismatch",
+      "exit": 2
+    },
+    {
+      "kind": "compiler_refusal",
+      "status": "compiler_refused",
+      "exit": 2
+    }
+  ],
+  "ledger_scan": {
+    "ledger_sha256": "ba83dd95bba659e589bceadb78b22be5ef122843aade9acea9707ce5b8174531",
+    "matched": 475,
+    "unmatched": [
+      {
+        "rust_file": "core/src/convert/java.rs",
+        "rust_symbol": "Translator as Hook::graphics",
+        "reason": "0 exact symbol matches"
+      },
+      {
+        "rust_file": "core/src/convert/java.rs",
+        "rust_symbol": "Translator as Hook::value",
+        "reason": "0 exact symbol matches"
+      },
+      {
+        "rust_file": "core/src/limits.rs",
+        "rust_symbol": "Counted as Read::read",
+        "reason": "0 exact symbol matches"
+      },
+      {
+        "rust_file": "core/src/modrinth.rs",
+        "rust_symbol": "TempFile as Drop::drop",
+        "reason": "0 exact symbol matches"
+      },
+      {
+        "rust_file": "core/src/remote.rs",
+        "rust_symbol": "Remote as Read::read",
+        "reason": "0 exact symbol matches"
+      },
+      {
+        "rust_file": "core/src/remote.rs",
+        "rust_symbol": "Remote as Seek::seek",
+        "reason": "0 exact symbol matches"
+      }
+    ],
+    "draftable": [
+      {
+        "ledger_id": "core/src/convert/classes/game.rs::styled",
+        "ledger_status": "partial",
+        "draft_status": "draft"
+      },
+      {
+        "ledger_id": "core/src/convert/classes/game.rs::each",
+        "ledger_status": "partial",
+        "draft_status": "draft"
+      },
+      {
+        "ledger_id": "core/src/convert/classes/writer.rs::in_condition",
+        "ledger_status": "partial",
+        "draft_status": "draft"
+      },
+      {
+        "ledger_id": "core/src/convert/classes/writer.rs::end_of_text",
+        "ledger_status": "not-ported",
+        "draft_status": "draft"
+      },
+      {
+        "ledger_id": "core/src/convert/commands.rs::kind",
+        "ledger_status": "partial",
+        "draft_status": "draft"
+      },
+      {
+        "ledger_id": "core/src/convert/commands.rs::parse",
+        "ledger_status": "partial",
+        "draft_status": "draft"
+      },
+      {
+        "ledger_id": "core/src/convert/java/kinds.rs::format",
+        "ledger_status": "partial",
+        "draft_status": "draft"
+      },
+      {
+        "ledger_id": "core/src/convert/java.rs::widened",
+        "ledger_status": "partial",
+        "draft_status": "draft"
+      },
+      {
+        "ledger_id": "core/src/convert/mod.rs::hud_layer",
+        "ledger_status": "partial",
+        "draft_status": "draft"
+      },
+      {
+        "ledger_id": "core/src/convert/mod.rs::neoforge_layer",
+        "ledger_status": "partial",
+        "draft_status": "draft"
+      }
+    ],
+    "classification": "Draftability only, no production status changes."
+  }
+}

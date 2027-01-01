@@ -1,0 +1,81 @@
+namespace converter
+
+test "closed boolean state shared by tick and direct HUD render" {
+    let c=event_test(r#"import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+class Main {private static boolean enabled=true; void init(){
+ ClientTickEvents.END_CLIENT_TICK.register(c->{enabled=!enabled;});
+ HudRenderCallback.EVENT.register((graphics,delta)->{if(enabled)graphics.fill(1,2,3,4,0xFFFFFFFF);});
+}}"#)
+    assert c.variables.len()==1 && c.variables[0].0=="ENABLED"
+    assert tick_lines(c)==["ENABLED.store(!ENABLED.load(Relaxed), Relaxed);"]
+    let hud=(c.hooks.get_cloned("render_gui_post")??[])[0].lines
+    assert hud[0]=="if ENABLED.load(Relaxed) {"&&hud[1].contains("event.draw.fill")
+}
+test "shared state across setup/tick and private Neo annotated event" {
+    let c=event_test(r#"import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
+class Main {private static int n; void init(){
+ ClientLifecycleEvents.CLIENT_STARTED.register(c->{n=4;});
+ ClientTickEvents.END_CLIENT_TICK.register(c->{n++;});
+}}"#)
+    assert c.variables.len()==1
+    assert (c.hooks.get_cloned("client_setup")??[])[0].lines==["N.store(4, Relaxed);"]
+    assert tick_lines(c)==["N.fetch_add(1, Relaxed);"]
+    let neo=event_test(r#"import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+class Main {private static int n; @SubscribeEvent private void tick(ClientTickEvent.Post event){n++;}}"#)
+    assert neo.variables.len()==1&&tick_lines(neo)==["N.fetch_add(1, Relaxed);"]
+}
+test "Neo typed render reads field shared with known event bus tick" {
+    let c=event_test(r#"import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RenderGuiEvent;
+class Main {private static boolean enabled; void init(){
+ NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post e)->{enabled=!enabled;});
+ NeoForge.EVENT_BUS.addListener((RenderGuiEvent.Post e)->{if(enabled)e.getGuiGraphics().fill(0,0,1,1,0xFFFFFFFF);});
+}}"#)
+    assert c.variables.len()==1
+    assert tick_lines(c)==["ENABLED.store(!ENABLED.load(Relaxed), Relaxed);"]
+    assert (c.hooks.get_cloned("render_gui_post")??[])[0].lines[0]=="if ENABLED.load(Relaxed) {"
+}
+test "HUD registry layer uses same ownership and target guard" {
+    let c=event_test(r#"import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
+class Main {private static boolean enabled; void init(){
+ ClientTickEvents.END_CLIENT_TICK.register(c->{enabled=!enabled;});
+ HudElementRegistry.attachElementAfter(VanillaHudElements.ARMOR_BAR,Identifier.fromNamespaceAndPath("x","y"),(graphics,delta)->{if(enabled)graphics.fill(0,0,1,1,0xFFFFFFFF);});
+}}"#)
+    assert c.variables.len()==1
+    assert (c.hooks.get_cloned("gui_layer_post")??[])[0].lines[0]=="if event.layer.ends_with(\"player_health\") {"
+    assert (c.sunrise.get_cloned("gui_layer_post")??[])[0].lines[0]=="if event.layer.ends_with(\"armor_level\") {"
+}
+test "event mutation inside read-only render rolls back shared state globally" {
+    let c=event_test(r#"import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+class Main {static int n; void init(){
+ ClientTickEvents.END_CLIENT_TICK.register(c->{n++;});
+ HudRenderCallback.EVENT.register((graphics,delta)->{n++;});
+}}"#)
+    assert c.variables.len()==0&&c.converted==0
+    assert tick_lines(c)[0].starts_with("// TODO")
+}
+test "shadowed known event receiver is not translated" {
+    let c=event_test(r#"import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+class Main {void init(){Other ClientTickEvents=getOther();ClientTickEvents.END_CLIENT_TICK.register(c->{return;});}}"#)
+    assert c.converted==0
+}
+test "Neo class argument and explicit listener type must agree" {
+    let c=event_test(r#"import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+class Main {void init(){NeoForge.EVENT_BUS.addListener(ClientTickEvent.Post.class,(ClientTickEvent.Pre e)->{return;});}}"#)
+    assert c.converted==0 && (c.hooks.get_cloned("client_tick_post")??[])[0].lines[0].starts_with("// TODO")
+}
+test "unknown library-only method reference may retain nonprimitive result" {
+    let src=JavaFile{path:"Main.java",text:r#"import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
+class Main {void init(){AttackEntityCallback.EVENT.register(this::attack);} private InteractionResult attack(Player player){return InteractionResult.PASS;}}"#}
+    let c=convert_with_hooks([src],[EventHook{class:"net.fabricmc.fabric.api.event.player.AttackEntityCallback",member:.Some("EVENT"),hook:"attack_entity"}])
+    assert c.converted==0&&c.kept==1
+    assert (c.hooks.get_cloned("attack_entity")??[])[0].lines==["// TODO (Java): return InteractionResult.PASS;"]
+}

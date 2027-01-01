@@ -1,0 +1,28 @@
+namespace hopper.abi_contracts
+
+fn fixture_surface()->str {r#"{"schema":3,"hash":"example","hooks":[{"id":"hook:tick","hash":"h","version":1,"side":"client","contract":"listen","arguments":[{"name":"event","type":"&Event"}]}],"traits":[{"id":"trait:Host","methods":[{"id":"method:Host::call","signature":"fn call(&self) -> bool","hash":"z"}]}],"handles":[],"functions":[],"macros":[],"types":[],"parts":[],"capabilities":[],"behaviours":[]}"#}
+test "exact SDK IDs only, missing ID explicit, digest mismatch refused" {
+    let raw=std.bytes.of_str(fixture_surface());let hash=std.enc.hex_str(std.crypto.sha256(raw))
+    let rr:Option<SurfaceReport>=try signed_surface(raw,hash,["hook:tick","method:Host::call","method:Host::missing"])
+    let .Some(r)=rr else {assert false;return}
+    assert r.observations[0].present
+    assert r.observations[0].version==.Some(1u64)
+    assert r.observations[0].args[0].ty=="&Event"
+    assert r.observations[1].signature==.Some("fn call(&self) -> bool")
+    assert !r.observations[2].present
+    let bad:Option<SurfaceReport>=try signed_surface(raw,"bad",["hook:tick"]);assert bad is .None
+    let duplicate:Option<SurfaceReport>=try signed_surface(raw,hash,["hook:tick","hook:tick"]);assert duplicate is .None
+}
+test "SDK signature equality differs from version drift" {
+    let raw=std.bytes.of_str(fixture_surface());let hash=std.enc.hex_str(std.crypto.sha256(raw))
+    let aa:Option<SurfaceReport>=try signed_surface(raw,hash,["hook:tick","method:Host::call"]);let .Some(a)=aa else {assert false;return}
+    let b=a.clone();b.observations[0].version=.Some(2u64)
+    let .Ok(d)=try surface_drift(a,b) else {assert false;return}
+    assert d.rows[0].state=="observed_contract_changed"
+    assert d.rows[1].state=="observed_contract_equal"
+}
+test "comparison refuses without same explicit query member selection" {
+    let a=JarReport{jar_sha256:"left",classes:[ClassRow{owner:"demo/A",requested_members:["value"],class_sha256:.None,declared:.None}]}
+    let b=JarReport{jar_sha256:"right",classes:[ClassRow{owner:"demo/A",requested_members:["other"],class_sha256:.None,declared:.None}]}
+    assert (try java_drift(a,b)) is .Err
+}

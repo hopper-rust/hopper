@@ -1,0 +1,200 @@
+namespace hopper.browser
+
+// Experimental caller-owned byte-buffer ABI. No networking, imports or filesystem.
+pub const MAX_INPUT:u64=16u64<<20
+pub const MAX_OUTPUT:u64=16u64<<20
+@derive(std.Json)
+pub struct Reply {
+    ok:bool, value:Option<std.json.Value>=.None, error:Option<str>=.None
+}
+
+fn success(v:std.json.Value)->str {std.json.encode(Reply{ok:true,value:.Some(v.clone())})}
+fn failure(msg:str)->str {std.json.encode(Reply{ok:false,error:.Some(msg.clone())})}
+fn handle(input:[u8])->str{
+    if input.len()>MAX_INPUT{return failure("Browser request exceeds limit")}
+    let text=std.text.from_utf8_slice(input) catch {std.Malformed{..}=>{return failure("Invalid UTF-8")}}
+    let value=std.json.Value.parse(text) catch {std.json.Bad{..}=>{return failure("Invalid JSON")}}
+    let op=value.get("op")??.Null
+    if op.as_str()==.Some("start"){return start_check(value)}
+    if op.as_str()==.Some("pick_file"){return pick_file(value)}
+    if op.as_str()==.Some("pick_original"){return pick_original(value)}
+    if op.as_str()==.Some("library_entries"){
+        let l=value.get("library")??.Null
+        let lib=hopper.checker.Library.from_json(l.encode()) catch {hopper.checker.LibraryError{message,..}=>{return failure(message)}}
+        let count=std.json.Value.parse(std.json.encode(lib.entries.len()))??.Null
+        return success(count)
+    }
+    match try hopper.modrinth.probe(value) {
+        .Ok(v)=>success(v),
+        .Err(e)=>failure(e.message)
+    }
+}
+
+@export("hopper_browser_request")
+pub fn request(input:[u8],mut output:[u8])->i32{
+    write_reply(handle(input),mut output)
+}
+fn write_reply(reply:str,mut output:[u8])->i32{
+    if reply.len()>MAX_OUTPUT{return -2147483647i32}
+    let size=reply.len().to_i32()
+    if output.len()<reply.len(){return -size}
+    let bytes:[u8]=reply
+    for i in 0..reply.len(){output[i]=bytes[i]}
+    size
+}
+
+
+fn get(v:std.json.Value,k:str)->std.json.Value{v.get(k)??.Null}
+fn text(v:std.json.Value,k:str)->str{get(v,k).as_str()??""}
+fn game(v:std.json.Value)->Option<str>{
+    let s=text(v,"game")
+    if s.trim()==""{.None}else{.Some(s)}
+}
+fn private_flag(v:std.json.Value)->bool{get(v,"private").as_bool()??false}
+struct BadPlan{message:str}
+// The original wasm-bindgen methods receive JSON as strings and deserialize
+// each Modrinth answer only when reached in the original validation order.
+// Developer object requests remain unchanged. Never silently substitute null
+// for a malformed raw answer, and do not expose engine-specific JS diagnostics.
+fn metadata_answer(v:std.json.Value,key:str)->std.json.Value fails {BadPlan}{
+    if (try v.get("${key}_json")) is .Ok(raw){
+        let .Some(s)=raw.as_str() else{fail BadPlan{message:"Modrinth's answer wasn't readable"}}
+        return std.json.Value.parse(s) catch{std.json.Bad{..}=>fail BadPlan{message:"Modrinth's answer wasn't readable"}}
+    }
+    get(v,key)
+}
+fn stopped_checked(project:hopper.modrinth.Project,why:str)->hopper.network.CompatEnvelope{
+    let wire=hopper.network.CheckJson{project:project.clone(),version:.None,license:hopper.checker.license_wire(hopper_metadata.license.check(project.license)),
+        scan:.None,classification:.None,verdict:"cant_port",summary:why.clone(),private_port:false,sha512_verified:false,port_verified:false,
+        note:"The project license stopped the check before any version or JAR request."}
+    hopper.network.compatibility(wire,"not_downloaded",0u64,0u64)
+}
+fn start_check(v:std.json.Value)->str{
+    let g=game(v)
+    if g is .Some(s) && !hopper.modrinth.game_ok(s){return failure("that isn't a Minecraft version")}
+    let raw=metadata_answer(v,"project") catch{BadPlan{message}=>{return failure(message)}}
+    let p=hopper.modrinth.read_project(raw,text(v,"slug")) catch {hopper.modrinth.Error{message}=>{return failure(message)}}
+    let decision=hopper.network.license_decision(p)
+    let plan=hopper.modrinth.resolve_project(p,g,decision,private_flag(v))
+    let result=match plan {
+        .Stopped(s)=>"{\"report\":${std.json.encode(stopped_checked(s.project,s.reason))}}",
+        .AwaitVersions{url,..}=>"{\"versions_url\":${std.json.encode(url)}}"
+    }
+    success(std.json.Value.parse(result)??.Null)
+}
+struct Selected {project:hopper.modrinth.Project,version:hopper.modrinth.Version,private_port:bool}
+fn select(v:std.json.Value)->Selected fails {BadPlan}{
+    let g=game(v)
+    if g is .Some(s)&&!hopper.modrinth.game_ok(s){fail BadPlan{message:"that isn't a Minecraft version"}}
+    let raw=metadata_answer(v,"project")?
+    let p=hopper.modrinth.read_project(raw,text(v,"slug")) catch {hopper.modrinth.Error{message}=>fail BadPlan{message}}
+    let policy=hopper.modrinth.resolve_project(p,g,hopper.network.license_decision(p),private_flag(v))
+    let .AwaitVersions{private,..}=policy else{fail BadPlan{message:"the license stops the check"}}
+    let versions=metadata_answer(v,"versions")?
+    let plan=hopper.modrinth.plan(raw,p,versions,g,hopper.network.MAX_FILE) catch {hopper.modrinth.Error{message}=>fail BadPlan{message}}
+    Selected{project:plan.project.clone(),version:plan.version.clone(),private_port:private}
+}
+fn pick_file(v:std.json.Value)->str{
+    let q=select(v) catch{BadPlan{message}=>{return failure(message)}}
+    let result="{\"file_url\":${std.json.encode(q.version.file_url)},\"file_name\":${std.json.encode(q.version.file_name)},\"version\":${std.json.encode(q.version.number)}}"
+    success(std.json.Value.parse(result)??.Null)
+}
+// The original web Checker.pick is a pure metadata selection. Its worker calls
+// start first, which enforces the license. Keep that flow stateless rather
+// than carrying a private choice across separate or concurrent requests.
+// The explicit developer pick_file still enforces the requested license.
+fn pick_original(v:std.json.Value)->str{
+    let raw=metadata_answer(v,"project") catch{BadPlan{message}=>{return failure(message)}}
+    let p=hopper.modrinth.read_project(raw,text(v,"slug")) catch {hopper.modrinth.Error{message}=>{return failure(message)}}
+    let versions=metadata_answer(v,"versions") catch{BadPlan{message}=>{return failure(message)}}
+    let plan=hopper.modrinth.plan(raw,p,versions,game(v),hopper.network.MAX_FILE) catch {hopper.modrinth.Error{message}=>{return failure(message)}}
+    let result="{\"file_url\":${std.json.encode(plan.version.file_url)},\"file_name\":${std.json.encode(plan.version.file_name)},\"version\":${std.json.encode(plan.version.number)}}"
+    success(std.json.Value.parse(result)??.Null)
+}
+struct CheckedInput {value:std.json.Value, plan:Selected}
+fn prepare_check(input:[u8],jar:[u8])->Result<CheckedInput,str>{
+    if input.len()>MAX_INPUT||jar.len()>hopper.network.MAX_FILE{return .Err("Browser request exceeds limit")}
+    let raw=std.text.from_utf8_slice(input) catch {std.Malformed{..}=>{return .Err("Invalid UTF-8")}}
+    let v=std.json.Value.parse(raw) catch {std.json.Bad{..}=>{return .Err("Invalid JSON")}}
+    let plan=select(v) catch{BadPlan{message}=>{return .Err(message)}}
+    let .Some(expected)=plan.version.sha512 else{return .Err("Modrinth supplied no SHA-512 digest for this file")}
+    if !hopper.network.valid_sha512(expected){return .Err("Modrinth supplied an invalid SHA-512 digest")}
+    if plan.version.size>0u64 && plan.version.size!=jar.len(){return .Err("The downloaded file size does not match Modrinth")}
+    if std.enc.hex_str(std.crypto.sha512(jar))!=std.text.ascii_lower_str(expected){return .Err("SHA-512 mismatch")}
+    .Ok(CheckedInput{value:move v,plan:move plan})
+}
+fn check_jar(input:[u8],jar:[u8])->str{
+    let q=match prepare_check(input,jar){.Ok(q)=>move q,.Err(message)=>{return failure(message)}}
+    let library=hopper.checker.Library.from_json(get(q.value,"library").encode()) catch {hopper.checker.LibraryError{message,..}=>{return failure(message)}}
+    check_prepared(q.value,q.plan,library,jar)
+}
+fn check_prepared(v:std.json.Value,plan:Selected,library:hopper.checker.Library,jar:[u8])->str{
+    if text(v,"op")=="port_original"{return original_starter(v,plan,library,jar)}
+    let scan=hopper.checker.scan_jar(library,jar,plan.private_port) catch{
+        hopper.checker.ScanError{message}=>{return failure(message)},
+        hopper.limits.LimitError{message}=>{return failure(message)},
+        zip.Error.Truncated | zip.Error.Malformed | zip.Error.InvalidName{..} | zip.Error.DuplicateEntry | zip.Error.Overlap | zip.Error.Unsupported{..} | zip.Error.TooManyEntries{..} | zip.Error.ArchiveTooLarge{..} | zip.Error.EntryTooLarge{..} | zip.Error.AggregateTooLarge{..} | zip.Error.InflatedTooLarge{..} | zip.Error.SizeMismatch | zip.Error.CrcMismatch | zip.Error.Missing | zip.Error.Unretained=>{return failure("The downloaded JAR cannot be parsed")}
+    }
+    if hopper.checker.local_license_conflict(scan.info,plan.project.license) is .Some((_,why)){return failure(why)}
+    if text(v,"op")=="port"{
+        let starter=content_starter(v,plan,scan,jar) catch {
+            StarterError{message}=>{return failure(message)},
+            hopper.limits.LimitError{message}=>{return failure(message)},
+            std.Malformed{..}=>{return failure("Invalid starter metadata encoding")},
+            zip.Error.Truncated | zip.Error.Malformed | zip.Error.InvalidName{..} | zip.Error.DuplicateEntry | zip.Error.Overlap | zip.Error.Unsupported{..} | zip.Error.TooManyEntries{..} | zip.Error.ArchiveTooLarge{..} | zip.Error.EntryTooLarge{..} | zip.Error.AggregateTooLarge{..} | zip.Error.InflatedTooLarge{..} | zip.Error.SizeMismatch | zip.Error.CrcMismatch | zip.Error.Missing | zip.Error.Unretained=>{return failure("Cannot create bounded starter ZIP")}
+        }
+        return success(std.json.Value.parse(std.json.encode(starter))??.Null)
+    }
+    let verdict=scan.classification.verdict
+    let report=hopper.network.CheckJson{project:plan.project.clone(),version:.Some(plan.version.clone()),
+        license:hopper.checker.license_wire(hopper_metadata.license.check(plan.project.license)),scan:.Some(scan.info.clone()),
+        classification:.Some(hopper.checker.classification_wire(scan.classification)),
+        verdict:hopper.checker.overall_text(verdict.overall),summary:verdict.summary.clone(),private_port:plan.private_port,
+        sha512_verified:true,port_verified:false,note:"The downloaded JAR digest was checked in Blood WASM; no generated port was tested in Minecraft."}
+    let envelope=hopper.network.compatibility(report,"browser_whole_verified",0u64,0u64)
+    success(std.json.Value.parse(std.json.encode(envelope))??.Null)
+}
+@export("hopper_browser_check")
+pub fn check(input:[u8],jar:[u8],mut output:[u8])->i32{
+    write_reply(check_jar(input,jar),mut output)
+}
+
+// Reuse the parsed/indexed mapping library over the lifetime of a browser
+// Checker, matching the original Rust WASM object. A generation-tagged Blood
+// handle is borrowed only for the duration of a synchronous check and never
+// exposes a Rust/Blood layout. Failed or undersized replies retain no handle.
+@export("hopper_browser_library_open")
+pub fn library_open(input:[u8],mut output:[u8])->i32{
+    if input.len()>MAX_INPUT{return write_reply(failure("Browser library exceeds limit"),mut output)}
+    let raw=std.text.from_utf8_slice(input) catch {std.Malformed{..}=>{return write_reply(failure("Invalid UTF-8"),mut output)}}
+    let library=hopper.checker.Library.from_json(raw) catch {hopper.checker.LibraryError{message,..}=>{return write_reply(failure(message),mut output)}}
+    let count=library.entries.len()
+    let handle=match std.hot.try_box_new(move library){.Ok(h)=>h,.Err(_)=>{return write_reply(failure("Cannot retain browser library"),mut output)}}
+    let result="{\"handle\":\"$handle\",\"entries\":$count}"
+    let reply=write_reply(success(std.json.Value.parse(result)??.Null),mut output)
+    if reply<0i32{let _=std.hot.try_box_drop<hopper.checker.Library>(handle)}
+    reply
+}
+@export("hopper_browser_library_close")
+pub fn library_close(handle:u64)->bool{std.hot.try_box_drop<hopper.checker.Library>(handle)}
+@export("hopper_browser_check_cached")
+pub fn check_cached(handle:u64,input:[u8],jar:[u8],mut output:[u8])->i32{
+    let q=match prepare_check(input,jar){.Ok(q)=>move q,.Err(message)=>{return write_reply(failure(message),mut output)}}
+    let response=std.hot.try_with_box<hopper.checker.Library,str>(handle, |library:hopper.checker.Library| -> str {check_prepared(q.value,q.plan,library,jar)})??failure("Invalid or closed browser library")
+    write_reply(response,mut output)
+}
+
+pub fn main()->u8{0u8}
+
+test "browser request JSON pure policy and malformed input" {
+    assert handle("{\"op\":\"slug\",\"text\":\"https://modrinth.com/mod/sodium\"}").contains("sodium")
+    assert handle("{\"op\":\"library_entries\",\"library\":[]}").contains("\"value\":0")
+    assert handle("{").contains("Invalid JSON")
+}
+
+test "original Modrinth answer strings preserve parsing order and diagnostics" {
+    assert handle("{\"op\":\"start\",\"game\":\"bad/version\",\"project_json\":\"{\"}").contains("that isn't a Minecraft version")
+    assert handle("{\"op\":\"start\",\"project_json\":\"{\"}").contains("Modrinth's answer wasn't readable")
+    assert handle("{\"op\":\"pick_original\",\"project_json\":\"{\\\"project_type\\\":\\\"modpack\\\"}\",\"versions_json\":\"{\"}").contains("not a mod")
+    assert handle("{\"op\":\"pick_original\",\"project_json\":\"{\",\"versions_json\":\"{\"}").contains("Modrinth's answer wasn't readable")
+}

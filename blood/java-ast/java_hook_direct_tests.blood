@@ -1,0 +1,34 @@
+namespace java_ast
+
+test "hybrid Java normalized frame and role candidate fixture" {
+    provide { ParserC } {
+        let .Ok(file)=parse_java("Main.java","class Main { void f(Minecraft client){ int count=1; String text=\"count: \"+count; while(count<3){count++; print(text);} if(client.player==null){return;} client.gui.screen(); client.getConnection(); client.execute(()->{print(text);}); } }")else{assert false;return}
+        let root:u64=0;let body:u64=0;let concat:u64=0;let loop_:u64=0;let ret:u64=0;let screen:u64=0;let conn:u64=0;let execute:u64=0
+        for id in 0..file.nodes.len(){
+            let k=file.nodes[id].kind;let text=source_text(file,id)
+            if k=="method_declaration"{root=id;body=child_by_field(file,id,"body")??0u64}
+            if k=="binary_expression"&&text.contains("\"count: \""){concat=id}
+            if k=="while_statement"{loop_=id};if k=="return_statement"{ret=id}
+            if k=="method_invocation"&&text=="client.gui.screen()"{screen=id}
+            if k=="method_invocation"&&text=="client.getConnection()"{conn=id}
+            if k=="method_invocation"&&text.starts_with("client.execute("){execute=id}
+        }
+        assert root>0&&body>0&&concat>0&&screen>0&&conn>0&&execute>0
+        let f=java_frame_new(file,0u64,.None,body,["client","count","text"],["client","count","text","maxFPS","max_f_p_s"],64u64)
+        assert f.reassigned.contains("count")&&f.read_again.contains("count")&&f.read_again.contains("text")
+        assert f.lost.contains("maxFPS")&&f.lost.contains("max_f_p_s")
+        f.roles.insert("client",.Client)
+        assert java_hook_is_screen(file,screen,f,JavaRoleFacts{})&&java_hook_is_connection(file,conn,f,JavaRoleFacts{})
+        assert java_hook_client_execute(file,execute,f,JavaRoleFacts{}) is .Some
+        assert java_can_leave(file,ret)&&!java_hook_at_end(file,ret,body)&&!java_can_leave(file,loop_)
+        let facts=JavaHookFacts{}
+        let .Some(l)=child_by_field(file,concat,"left")else{assert false;return};let .Some(r)=child_by_field(file,concat,"right")else{assert false;return}
+        facts.rendered.insert(l,"\"count: \"");facts.rendered.insert(r,"count")
+        assert java_hook_kind(file,concat,facts)==.Some(.String)
+        assert java_hook_kind_text_of(file,concat,facts)==.Some("format!(\"{}{}\", \"count: \", count)")
+        assert java_hook_kind_fraction(file,r,facts)==.Some("count as f64")
+        java_frame_declare(mut f,"text","text",.Some(.String),true)
+        assert f.locals.contains("text")&&f.moved.contains("text")
+        java_frame_forget(mut f,"text");assert !f.locals.contains("text")&&!f.moved.contains("text")&&!f.kinds.contains("text")
+    }
+}

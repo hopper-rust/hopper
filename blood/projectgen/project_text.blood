@@ -1,0 +1,98 @@
+namespace projectgen
+
+@derive(Eq,Show)
+pub struct Invalid {pub message:str}
+pub struct File {pub path:str,pub bytes:Vec<u8>}
+pub struct Project {pub id:str,pub files:Vec<File>}
+pub fn text_file(path:str,text:str)->File {File{path:path.clone(),bytes:std.bytes.of_str(text)}}
+// Fresh renderer output owns its UTF-8 storage. Transfer that buffer to the
+// project instead of allocating another full copy (inline/static text still
+// receives the usual owned bytes through the standard-library conversion).
+fn text_file_owned(path:str,move text:str)->File {
+    File{path:path.clone(),bytes:std.bytes.Bytes.into_vec(std.text.into_bytes(move text))}
+}
+priv fn plain_scalar(c: u32) -> bool {
+    c < 128 && std.text.is_ascii_alnum(c.to_u8())
+}
+
+pub fn horizon_id(original: str) -> str {
+    let out = ""
+    for c in original.chars() {
+        let v: u32 = c
+        if plain_scalar(v) {
+            out.push_scalar(std.text.ascii_lower(v.to_u8()).to_u32())
+        } else {
+            out.push("_")
+        }
+    }
+    let trimmed = out.trim_matches("_")
+    if trimmed == "" { return "ported_mod" }
+    if trimmed.len() > 64 { return std.bytes.to_str_ascii(std.bytes.of_str(trimmed)[..64]) catch { std.Malformed {..} => "ported_mod" } }
+    trimmed
+}
+
+pub fn key_id(lang_key: str) -> str {
+    let rest = if lang_key.starts_with("key.") { lang_key.strip_prefix("key.") catch { std.NotFound => lang_key.clone() } } else { lang_key.clone() }
+    let parts = rest.splitn(".", 2)
+    let base = if parts.len() == 2 { parts[1].clone() } else { rest }
+    let out = ""
+    for c in base.chars() {
+        let v: u32 = c
+        if plain_scalar(v) { out.push_scalar(std.text.ascii_lower(v.to_u8()).to_u32()) } else { out.push("_") }
+    }
+    out
+}
+
+pub fn assign_key_ids(keys: [str], mut assigned: Map<str,str>) {
+    let sorted: Vec<str> = []
+    for k in keys { sorted.push(k.clone()) }
+    sorted.sort()
+    let used = Set.new<str>()
+    for v in assigned.values_view() { used.insert(v.clone()) }
+    let conflicts: Vec<str> = []
+    for k in sorted {
+        if assigned.contains(k) { continue }
+        let base = key_id(k)
+        if used.contains(base) { conflicts.push(k.clone()) } else {
+            used.insert(base.clone())
+            assigned.insert(k.clone(), base)
+        }
+    }
+    for k in conflicts {
+        if assigned.contains(k) { continue }
+        let base = key_id(k)
+        let n: u64 = 2
+        while true {
+            let candidate = "${base}_${n}"
+            if !used.contains(candidate) {
+                used.insert(candidate.clone())
+                assigned.insert(k.clone(), candidate)
+                break
+            }
+            n += 1
+        }
+    }
+}
+
+pub fn toml_str(s: str) -> str {
+    let out = "\""
+    for c in s.chars() {
+        let n: u32 = c
+        if n == 34 { out.push("\\\"") }
+        else if n == 92 { out.push("\\\\") }
+        else if n == 10 { out.push("\\n") }
+        else if n >= 32 && !(n >= 127 && n <= 159) { out.push_scalar(n) }
+    }
+    out.push("\"")
+    out
+}
+
+pub fn comment_line(s: str) -> str {
+    let words = std.text.words_views(s)
+    let out = ""
+    for w in words {
+        if out != "" { out.push(" ") }
+        out.push(w)
+    }
+    out
+}

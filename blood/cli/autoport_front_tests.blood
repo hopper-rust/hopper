@@ -1,0 +1,35 @@
+namespace hopper.cli
+priv fn fixture_pin(target:str)->AutoportPin{autoport_pin(target)??AutoportPin{target:"",game:"",sdk:"",mixins:"",suffix:""}}
+priv fn fixture_cert(p:AutoportPin)->AutoportCertificate{
+    AutoportCertificate{schema:1u64,target:p.target.clone(),game:p.game.clone(),sdk:p.sdk.clone(),mixins:p.mixins.clone(),original_jar_sha512:"jar",source_archive_sha512:"source",modrinth_url:"mod-url",source_url:"repo-url",source_files:["src/client/java/demo/Demo.java"],source_class:"demo.Demo",certification:"strict_fabric_guarded_literal_chat_v1",source_bytecode_verified:true,converter_statements:2u64,converter_converted:2u64,converter_kept:0u64,converter_generic_complete:false,missing:[],complete:true,sdk_compilation_verified:false}
+}
+priv fn fixture_archive(p:AutoportPin,c:AutoportCertificate,bad:str)->Vec<u8> fails {zip.Error}{
+    let z=zip.Archive.new()
+    let manifest="id = \"demo\"\nlicense = \"MIT\"\n[native]\ngame = \"${p.game}\"\n${p.target} = \"${p.sdk}\"\nmixins = \"${p.mixins}\"\n"
+    if bad=="duplicate-pin"{manifest.push("game = \"${p.game}\"\n")}
+    z.put("${p.target}-mod.toml",manifest,.Stored)?
+    z.put("Cargo.toml","[package]\nname = \"demo\"\n",.Stored)?
+    z.put("LICENSE","Fixture MIT text",.Stored)?
+    z.put("src/lib.rs",if bad=="todo"{"fn f(){todo!()}"}else{"fn f(){}"},.Stored)?
+    if bad!="missing-certificate"{z.put("NOTICE-AUTOPORT.json",std.json.encode(c),.Stored)?}
+    if bad=="java"{z.put("src/Unconverted.java","class Unconverted {}",.Stored)?}
+    if bad=="wrong-target"{z.put(if p.target=="horizon"{"sunrise-mod.toml"}else{"horizon-mod.toml"},"wrong",.Stored)?}
+    z.to_bytes()
+}
+test "autoport certification: all exact provenance and no unknown code" {
+    let p=fixture_pin("horizon");let c=fixture_cert(p)
+    assert certificate_matches(c,p,"jar","mod-url","source","repo-url")
+    assert !certificate_matches(c,p,"different","mod-url","source","repo-url")
+    assert !certificate_matches(c,fixture_pin("sunrise"),"jar","mod-url","source","repo-url")
+    c.converter_kept=1u64;assert !certificate_matches(c,p,"jar","mod-url","source","repo-url")
+    c.converter_kept=0u64;c.missing=["missing_api"];assert !certificate_matches(c,p,"jar","mod-url","source","repo-url")
+}
+test "autoport certification: strict target package structure both games" {
+    for target in ["horizon","sunrise"]{
+        let p=fixture_pin(target);let c=fixture_cert(p)
+        assert autoport_artifact_verified(fixture_archive(p,c,"")?,p,"jar","mod-url","source","repo-url")?
+        for fault in ["duplicate-pin","todo","java","missing-certificate","wrong-target"]{
+            assert !autoport_artifact_verified(fixture_archive(p,c,fault)?,p,"jar","mod-url","source","repo-url")?
+        }
+    }
+}

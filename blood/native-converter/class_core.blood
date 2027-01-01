@@ -1,0 +1,31 @@
+namespace hopper.native_converter
+
+// Native closed-class augmentation. It consumes the established native
+// conversion result and replaces only an otherwise unresolved standalone
+// class. Unrelated output and unsupported cases retain exactly the existing
+// pure/native converter result; no Rust fallback exists.
+pub fn augment_closed_classes(legacy:converter.Converted,request:converter.ParsedRequest)->converter.Converted needs {java_ast.ParserC}{
+    let cache=NativeSourceCache{}
+    augment_closed_classes_cached(legacy,request,mut cache)
+}
+priv fn augment_closed_classes_cached(legacy:converter.Converted,request:converter.ParsedRequest,mut cache:NativeSourceCache)->converter.Converted needs {java_ast.ParserC}{
+    if request.files.len()!=1||request.event_hooks.len()!=0||request.selected_resources.len()!=0||legacy.complete||
+        legacy.hooks.keys_cloned().len()!=0||legacy.sunrise.keys_cloned().len()!=0||legacy.variables.len()!=0||
+        legacy.settings.len()!=0||legacy.keys.len()!=0||legacy.key_ids.keys_cloned().len()!=0||legacy.key_defaults.keys_cloned().len()!=0||
+        legacy.resource_fragments.len()!=0||legacy.warnings.len()!=0||legacy.statements!=0||legacy.converted!=0||legacy.kept!=0||
+        legacy.classes.keeps||legacy.classes.draws||legacy.classes.files.len()>1{return legacy.clone()}
+    if !ensure_native_project(mut cache,request.files){return legacy.clone()}
+    let .Some(project)=cache.project else{return legacy.clone()}
+    let candidates=java_ast.original_core_classes(project.files)
+    if candidates.len()!=1{return legacy.clone()}
+    let c=candidates[0]
+    // Keep already successful core modules unchanged. On a formerly unresolved
+    // singleton, retain the proven native AST's established bytes even when the
+    // expanded portable writer can now emit the same class too.
+    if legacy.classes.left==0&&legacy.classes.files.len()!=0&&!converter.class_needs_extended_values(request.files){return legacy.clone()}
+    if legacy.classes.files.len()==1&&legacy.classes.files[0].0!=c.module{return legacy.clone()}
+    let out=legacy.clone()
+    out.classes.files=[(c.module.clone(),"//! Converted from ${project.files[0].path} by Hopper's rules: check it.\n\n${c.code}")]
+    out.classes.methods=c.methods;out.classes.statements=c.statements;out.classes.left=0
+    out
+}

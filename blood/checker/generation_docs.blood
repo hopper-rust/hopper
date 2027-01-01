@@ -1,0 +1,37 @@
+namespace hopper.checker
+
+fn generation_agents(q:GenerationQuery,t:Target,build:CatalogBuild)->str{
+    let out=""
+    out.push("# Notes for AI coding agents\n\n")
+    out.push("This project is a port of ${generation_link(q.name,q.url)} (${q.license}) to ${target_name(t)}, started by [Hopper](https://usehopper.dev). Hopper wrote the manifest, the hooks and the TODOs; your job is to fill in the logic. Read `README.md` first: it lists what Hopper couldn't map.\n\n")
+    out.push("## Where things are\n\n")
+    out.push("- `src/lib.rs`: the `Hooks` impl. Each `TODO` says what the original did in that hook.\n")
+    out.push("- `PORTING.md`: what the original changes in the game, and how each name it uses maps to ${target_name(t)}.\n")
+    out.push("- `${target_name(t).ascii_lower_str()}-mod.toml`: the manifest, pinned to the ${target_name(t)} build ${build.label()}.\n")
+    out.push("- `.${target_name(t).ascii_lower_str()}/sdk/`: the pinned SDK, fetched the first time the mod tool runs. In `.${target_name(t).ascii_lower_str()}/sdk/api/crates/${target_name(t).ascii_lower_str()}-mod-vocab/`: `src/hooks/` has one file per hook, `src/host/` the host functions (`host.x(...)`), and `generated/` the methods on handles such as `PlayerRef` and `MenuRef`.\n")
+    out.push("- [usehopper.dev/library](https://usehopper.dev/library): what each Fabric or NeoForge name maps to, with notes on how it differs. The same as JSON, easier to search: <https://usehopper.dev/api/library/full>.\n\n")
+    out.push("## Rules\n\n")
+    if q.private {
+        out.push("1. **This is a private port.** The original's license (${q.license}) doesn't let Hopper make a port to publish; the person you work for read it and asked for one for their own use only. **Never publish, upload or share it**, and copy nothing from the original: no code, assets or text. Write the logic yourself from what the TODOs say. **Never decompile the jar.**\n")
+    }else if q.source_code is .Some(code) {
+        out.push("1. **Port from the original's public source code** at ${code}, which its ${q.license} license allows. **Never decompile the jar.**\n")
+    }else{
+        let why=if q.url==""{"Hopper had only the mod's jar"}else{"Its Modrinth page links none"}
+        out.push("1. **Port from the original's public source code**, which its ${q.license} license allows. ${why}: ask the person you work for where it is. **Never decompile the jar.**\n")
+    }
+    out.push("2. **Only use names that exist in the pinned SDK.** Look a hook or function up in `.${target_name(t).ascii_lower_str()}/sdk/` before you use it; don't guess. If ${target_name(t)} has no API for something, leave a `// TODO:` saying so instead of faking it. If the mod tool can't fetch the SDK, stop and tell the person you work for: don't pin another build or copy an SDK from somewhere else to get around it.\n")
+    if q.private{out.push("3. **Keep the credits.** Leave the `credits` line in `${target_name(t).ascii_lower_str()}-mod.toml` and the private port note in `README.md` as they are.\n")}else{out.push("3. **Keep the credits.** Leave the original's license (`LICENSE`, when there is one) and the `credits` line in `${target_name(t).ascii_lower_str()}-mod.toml` as they are, and keep the project's license the same as the original's.\n")}
+    out.push("4. **Change the manifest only where it says TODO** (your name in `authors`). Keep the pinned build unless the person you work for picks another one.\n")
+    out.push("5. **It isn't done until it was tested in game.** Say what you couldn't port or test.\n\n")
+    out.push("## Checking your work\n\n")
+    if t is .Horizon{out.push("Run `cargo horizon-mod check`, then `cargo horizon-mod build`, which writes `target/horizon-mod/${q.id}.hmod`. Fix every error and warning they give. Then the person you work for tests it in game.\n")}else{out.push("Run `cargo sunrise-mod check` after every edit, then `cargo sunrise-mod build`. Fix every error and warning they give. Sunrise's page for coding agents, <https://playsunrise.net/docs/modding/for-agents>, says how to install the tool and where to look things up. Then the person you work for tests it in game.\n")}
+    move out
+}
+
+fn generation_steps(id:str,t:Target)->str{
+    let short=if t is .Horizon{"horizon"}else{"sunrise"}
+    let file=if t is .Horizon{"hmod"}else{"smod"}
+    let docs=if t is .Horizon{"https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/start/first-mod.md"}else{"https://playsunrise.net/docs/modding/start/install-tool"}
+    let prebuilt=if t is .Horizon{""}else{" Sunrise also has a [signed, ready-made tool](${docs}), which skips this compile."}
+    "## Build it\n\n1. Install Rust 1.95 or newer from [rustup.rs](https://rustup.rs).\n2. Install the mod tool (once; it takes a few minutes):\n\n   ```sh\n   ${generation_install(t)}\n   ```\n\n  ${prebuilt} More in [${target_name(t)}'s modding docs](${docs}).\n3. In this folder, check the project, then build it:\n\n   ```sh\n   cargo ${short}-mod check\n   cargo ${short}-mod build\n   ```\n\n   The build writes `target/${short}-mod/${id}.${file}`. The first run fetches the pinned SDK.\n"
+}

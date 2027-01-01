@@ -1,0 +1,130 @@
+namespace converter
+
+priv fn typed_cmd_source(body:str)->str{
+    "import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback; import net.fabricmc.fabric.api.client.command.v2.ClientCommands; import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource; import com.mojang.brigadier.context.CommandContext; import com.mojang.brigadier.arguments.StringArgumentType; import com.mojang.brigadier.arguments.IntegerArgumentType; import com.mojang.brigadier.arguments.LongArgumentType; import com.mojang.brigadier.arguments.BoolArgumentType; import net.minecraft.network.chat.Component; class Demo {void init(){ClientCommandRegistrationCallback.EVENT.register((d,a)->{$body});}}"
+}
+priv fn typed_cmd(tree:str)->Converted{convert([JavaFile{path:"Demo.java",text:typed_cmd_source("d.register($tree);")}])}
+priv fn typed_cmd_hook(c:Converted,name:str,sun:bool=false)->str{
+    let map=if sun{c.sunrise}else{c.hooks}
+    let lines:Vec<str>=[]
+    for b in map.get_cloned(name)??[]{for line in b.lines{lines.push(line.clone())}}
+    std.text.join(lines,"\n")
+}
+priv fn typed_cmd_quoted()->str{
+    r#"ClientCommands.literal("phrase")
+        .then(ClientCommands.literal("help").executes(c->{c.getSource().sendFeedback(Component.literal("help"));return 1;}))
+        .then(ClientCommands.argument("message",StringArgumentType.string())
+            .then(ClientCommands.argument("count",IntegerArgumentType.integer(-2,9)).executes(c->{
+                final CommandContext<FabricClientCommandSource> ctx=c;
+                final FabricClientCommandSource src=ctx.getSource();
+                String message=StringArgumentType.getString(ctx,"message");
+                int count=IntegerArgumentType.getInteger(ctx,"count");
+                final String alias=message;
+                Component feedback=Component.literal(alias+":"+count);
+                src.sendFeedback(feedback);src.sendFeedback(feedback);return 1;
+            })))"#
+}
+priv fn typed_cmd_greedy()->str{
+    r#"ClientCommands.literal("compose").then(ClientCommands.argument("user",StringArgumentType.word())
+      .then(ClientCommands.literal("list").executes(c->{c.getSource().sendFeedback(Component.literal("list"));return 1;}))
+      .then(ClientCommands.argument("message",StringArgumentType.greedyString()).executes(c->{
+          var ctx=c;var src=ctx.getSource();
+          String user=StringArgumentType.getString(ctx,"user");
+          String message=StringArgumentType.getString(ctx,"message");
+          src.sendFeedback(Component.literal(user+":"+message));return 1;
+      })))"#
+}
+priv fn typed_cmd_wide()->str{
+    r#"ClientCommands.literal("wide").then(ClientCommands.argument("value",LongArgumentType.longArg(-9223372036854775808L,9223372036854775807L)).executes(c->{
+        long value=LongArgumentType.getLong(c,"value"); c.getSource().sendFeedback(Component.literal("n="+value)); return 1;
+    }))"#
+}
+priv fn typed_cmd_deep()->str{
+    r#"ClientCommands.literal("branch")
+      .then(ClientCommands.argument("flag",BoolArgumentType.bool()).then(ClientCommands.literal("yes").executes(c->{c.getSource().sendFeedback(Component.literal("flag="+BoolArgumentType.getBool(c,"flag")));return 1;})))
+      .then(ClientCommands.argument("count",IntegerArgumentType.integer(1,9)).then(ClientCommands.literal("num").executes(c->{c.getSource().sendFeedback(Component.literal("count="+IntegerArgumentType.getInteger(c,"count")));return 1;})))"#
+}
+test "typed command exact quoted nonterminal and aliases reuse actual SDK invocation"{
+    let c=typed_cmd(typed_cmd_quoted())
+    let h=typed_cmd_hook(c,"command");let reg=typed_cmd_hook(c,"register_client_commands");let s=typed_cmd_hook(c,"register_client_commands",true)
+    assert c.converted==c.statements&&c.converted>0
+    assert reg.contains("phrase <message:string> <count:integer(-2,9)>")&&reg.contains("phrase help")
+    assert h.contains("host.client_session().client_command_invocation(event.command)")&&h.contains("mod_api::CommandArgumentValue::String(message)")&&h.contains("mod_api::CommandArgumentValue::Integer(count)")
+    assert h.contains("let __hopper_command_text_0 = Text::literal(")&&h.split("__hopper_command_text_0.clone()").len()==3
+    assert s.contains("CommandArgumentValue::String(message)")&&s.contains("CommandArgumentValue::Integer(count)")&&!s.contains("TODO")
+    assert !h.contains("split_whitespace()")&&!h.contains("TODO")
+}
+test "typed command greedy terminal after word and literal sibling preserves parsed path"{
+    let c=typed_cmd(typed_cmd_greedy())
+    let h=typed_cmd_hook(c,"command");let reg=typed_cmd_hook(c,"register_client_commands");let sun=typed_cmd_hook(c,"register_client_commands",true)
+    assert c.converted==c.statements&&c.converted>0
+    assert reg.contains("compose <user:word> list")&&reg.contains("compose <user:word> <message:text>")
+    assert h.contains("eq([\"compose\", \"list\"])")&&h.contains("eq([\"user\", \"message\"])")
+    assert h.contains("host.client_session().client_command_invocation(event.command)")&&!h.contains("strip_prefix(")
+    assert !sun.contains("TODO")&&sun.contains("CommandArgumentValue::String(message)")
+}
+test "typed command full signed long and bounded integer descriptor actual variants"{
+    let c=typed_cmd(typed_cmd_wide())
+    let h=typed_cmd_hook(c,"command");let s=typed_cmd_hook(c,"register_client_commands",true)
+    assert c.converted==c.statements&&c.converted>0
+    assert s.contains("<value:long(-9223372036854775808,9223372036854775807)>")&&s.contains("CommandArgumentValue::Long(value)")
+    assert h.contains("mod_api::CommandArgumentValue::Long(value)")&&!h.contains("parse::<i32>")&&!s.contains("TODO")
+    let bounded=typed_cmd(r#"ClientCommands.literal("limit").then(ClientCommands.argument("n",IntegerArgumentType.integer(1)).executes(c->{return 1;}))"#)
+    assert typed_cmd_hook(bounded,"register_client_commands").contains("<n:integer(1,)>")
+    assert typed_cmd_hook(bounded,"command").contains("CommandArgumentValue::Integer(_)")
+}
+test "typed command disjoint deeper argument alternatives and independent source root"{
+    let c=typed_cmd(typed_cmd_deep())
+    let h=typed_cmd_hook(c,"command");let s=typed_cmd_hook(c,"register_client_commands",true)
+    assert c.converted==c.statements&&c.converted>0&&h.contains("eq([\"branch\", \"num\"])")&&h.contains("eq([\"branch\", \"yes\"])")
+    assert s.contains("<flag:boolean> yes")&&s.contains("<count:integer(1,9)> num")&&!s.contains("TODO")
+    let source=typed_cmd_source("d.register(${typed_cmd_wide()});d.register(ClientCommands.literal(\"unknown\").executes(c->{unknown(c);return 1;}));")
+    let mixed=convert([JavaFile{path:"Demo.java",text:source}])
+    assert mixed.converted>0&&mixed.statements>mixed.converted&&typed_cmd_hook(mixed,"command").contains("CommandArgumentValue::Long(value)")
+    assert typed_cmd_hook(mixed,"register_client_commands").contains("TODO")&&!typed_cmd_hook(mixed,"command").contains("/unknown")
+}
+test "typed command refuses merged names overlapping arguments reassignment and lookalikes"{
+    for tree in [
+        typed_cmd_quoted().replace("src.sendFeedback(feedback);src.sendFeedback(feedback);","src=other;src.sendFeedback(feedback);"),
+        typed_cmd_quoted().replace("src.sendFeedback(feedback);src.sendFeedback(feedback);","unknown(ctx);src.sendFeedback(feedback);"),
+        typed_cmd_quoted().replace("final FabricClientCommandSource src=ctx.getSource();","final OtherSource src=ctx.getSource();"),
+        r#"ClientCommands.literal("ambiguous").then(ClientCommands.argument("a",StringArgumentType.string()).executes(c->{return 1;})).then(ClientCommands.argument("b",StringArgumentType.word()).executes(c->{return 1;}))"#,
+        r#"ClientCommands.literal("merge").then(ClientCommands.argument("same",LongArgumentType.longArg()).executes(c->{return 1;})).then(ClientCommands.argument("same",IntegerArgumentType.integer()).executes(c->{return 1;}))"#,
+        r#"ClientCommands.literal("unsafe").requires(c->allowed()).then(ClientCommands.argument("value",LongArgumentType.longArg()).executes(c->{return 1;}))"#,
+    ]{
+        let c=typed_cmd(tree);let h=typed_cmd_hook(c,"command")
+        assert !h.contains("client_command_invocation(")&&!h.contains("CommandArgumentValue::")
+    }
+    let src=typed_cmd_source("d.register(${typed_cmd_wide()});").replace("com.mojang.brigadier.arguments.LongArgumentType","other.LongArgumentType")
+    assert convert([JavaFile{path:"Demo.java",text:src}]).converted==0
+}
+
+test "typed command uppercase literal keeps Horizon exact and Sunrise whole root inert"{
+    // Exact official SDK usage parser: Horizon allows ASCII upper/lowercase,
+    // Sunrise allows only lowercase. The lowercase root's uppercase child
+    // must also suppress its greedy fallback rather than expose that branch.
+    let source=typed_cmd_source(r#"d.register(ClientCommands.literal("Wide").then(ClientCommands.argument("value",LongArgumentType.longArg()).executes(c->{return 1;})));
+    d.register(ClientCommands.literal("root").then(ClientCommands.literal("List").executes(c->{return 1;})).then(ClientCommands.argument("msg",StringArgumentType.string()).executes(c->{return 1;})));
+    d.register(ClientCommands.literal("safe").then(ClientCommands.argument("Wide",LongArgumentType.longArg()).executes(c->{return 1;})));"#)
+    let c=convert([JavaFile{path:"Demo.java",text:source}])
+    let h=typed_cmd_hook(c,"command");let reg=typed_cmd_hook(c,"register_client_commands")
+    let sun=typed_cmd_hook(c,"register_client_commands",true)
+    assert c.converted==8&&c.statements==8
+    assert reg.contains("Command::new(\"Wide <value:long>\")")&&reg.contains("Command::new(\"root List\")")&&reg.contains("Command::new(\"root <msg:string>\")")
+    assert h.contains("eq([\"Wide\"])")&&h.contains("eq([\"root\", \"List\"])")&&h.contains("client_command_invocation(event.command)")
+    assert sun.contains("TODO: port /Wide <value:long> on Sunrise")&&sun.contains("TODO: port /root List on Sunrise")&&sun.contains("TODO: port /root <msg:string> on Sunrise")
+    assert !sun.contains("Command::new(\"Wide")&&!sun.contains("Command::new(\"root")
+    assert sun.contains("Command::new(\"safe <wide:long>\")")&&sun.contains("CommandArgumentValue::Long")
+}
+test "typed command Sunrise case guard also preserves entire legacy root"{
+    let source=typed_cmd_source(r#"d.register(ClientCommands.literal("Legacy").then(ClientCommands.literal("lower").executes(c->{return 1;})));
+    d.register(ClientCommands.literal("local").then(ClientCommands.literal("UP").executes(c->{return 1;})).then(ClientCommands.literal("down").executes(c->{return 1;})));
+    d.register(ClientCommands.literal("plain").executes(c->{return 1;}));"#)
+    let c=convert([JavaFile{path:"Demo.java",text:source}])
+    let h=typed_cmd_hook(c,"command");let reg=typed_cmd_hook(c,"register_client_commands");let sun=typed_cmd_hook(c,"register_client_commands",true)
+    assert c.converted==8&&c.statements==8
+    assert reg.contains("Command::new(\"Legacy lower\")")&&reg.contains("Command::new(\"local UP\")")&&reg.contains("Command::new(\"local down\")")
+    assert h.contains("split_whitespace()")&&!h.contains("client_command_invocation(")
+    assert sun.contains("TODO: port /Legacy lower on Sunrise")&&sun.contains("TODO: port /local UP on Sunrise")&&sun.contains("TODO: port /local down on Sunrise")
+    assert !sun.contains("Command::new(\"Legacy")&&!sun.contains("Command::new(\"local")&&sun.contains("Command::new(\"plain\")")
+}

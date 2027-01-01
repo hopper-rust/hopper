@@ -1,0 +1,494 @@
+{
+  "passed": 6,
+  "total": 6,
+  "cases": {
+    "known_client": {
+      "passed": true,
+      "exact": true,
+      "expected_exact": true,
+      "blood": {
+        "settings": [
+          {
+            "key": "is_enabled",
+            "label": "Is enabled",
+            "lang": [
+              "demo.enabled",
+              ".configuration.isEnabled"
+            ],
+            "kind": {
+              "Toggle": true
+            },
+            "java": "ClientConfig.isEnabled"
+          },
+          {
+            "key": "size",
+            "label": "Size",
+            "lang": [
+              ".configuration.size"
+            ],
+            "kind": {
+              "Range": {
+                "min": 0.0,
+                "max": 100.0,
+                "step": 1.0,
+                "default": 10.0
+              }
+            },
+            "java": "ClientConfig.size"
+          },
+          {
+            "key": "side",
+            "label": "Side",
+            "lang": [
+              ".configuration.side"
+            ],
+            "kind": {
+              "Choice": {
+                "options": [
+                  "Left",
+                  "Right"
+                ],
+                "default": 0
+              }
+            },
+            "java": "ClientConfig.side"
+          },
+          {
+            "key": "scale",
+            "label": "Scale",
+            "lang": [
+              ".configuration.range.scale"
+            ],
+            "kind": {
+              "Range": {
+                "min": 0.5,
+                "max": 2.0,
+                "step": 0.01,
+                "default": 1.0
+              }
+            },
+            "java": "ClientConfig.range.scale"
+          }
+        ],
+        "tick": [
+          "if host.setting_bool(\"is_enabled\").unwrap_or(true) && (host.setting_f64(\"size\").unwrap_or(10.0) as i32) > 3 && host.setting_f64(\"scale\").unwrap_or(1.0) > 1.0 && host.setting_choice(\"side\") == Some(1) {",
+          "    return;",
+          "}",
+          "host.set_setting(ID, \"is_enabled\", \"false\");"
+        ]
+      },
+      "rust": {
+        "settings": [
+          {
+            "java": "ClientConfig.isEnabled",
+            "key": "is_enabled",
+            "kind": {
+              "Toggle": true
+            },
+            "label": "Is enabled",
+            "lang": [
+              "demo.enabled",
+              ".configuration.isEnabled"
+            ]
+          },
+          {
+            "java": "ClientConfig.size",
+            "key": "size",
+            "kind": {
+              "Range": {
+                "default": 10.0,
+                "max": 100.0,
+                "min": 0.0,
+                "step": 1.0
+              }
+            },
+            "label": "Size",
+            "lang": [
+              ".configuration.size"
+            ]
+          },
+          {
+            "java": "ClientConfig.side",
+            "key": "side",
+            "kind": {
+              "Choice": {
+                "default": 0,
+                "options": [
+                  "Left",
+                  "Right"
+                ]
+              }
+            },
+            "label": "Side",
+            "lang": [
+              ".configuration.side"
+            ]
+          },
+          {
+            "java": "ClientConfig.range.scale",
+            "key": "scale",
+            "kind": {
+              "Range": {
+                "default": 1.0,
+                "max": 2.0,
+                "min": 0.5,
+                "step": 0.01
+              }
+            },
+            "label": "Scale",
+            "lang": [
+              ".configuration.range.scale"
+            ]
+          }
+        ],
+        "tick": [
+          "if host.setting_bool(\"is_enabled\").unwrap_or(true) && (host.setting_f64(\"size\").unwrap_or(10.0) as i32) > 3 && host.setting_f64(\"scale\").unwrap_or(1.0) > 1.0 && host.setting_choice(\"side\") == Some(1) {",
+          "    return;",
+          "}",
+          "host.set_setting(ID, \"is_enabled\", \"false\");"
+        ]
+      }
+    },
+    "server": {
+      "passed": true,
+      "exact": true,
+      "expected_exact": true,
+      "blood": {
+        "settings": [],
+        "tick": [
+          "// TODO (Java): if(ClientConfig.ENABLED.get()) return;"
+        ]
+      },
+      "rust": {
+        "settings": [],
+        "tick": [
+          "// TODO (Java): if(ClientConfig.ENABLED.get()) return;"
+        ]
+      }
+    },
+    "absent_registration": {
+      "passed": true,
+      "exact": false,
+      "expected_exact": false,
+      "blood": {
+        "settings": [],
+        "tick": [
+          "// TODO (Java): if(ClientConfig.ENABLED.get()) return;"
+        ]
+      },
+      "rust": {
+        "settings": [
+          {
+            "java": "ClientConfig.isEnabled",
+            "key": "is_enabled",
+            "kind": {
+              "Toggle": true
+            },
+            "label": "Is enabled",
+            "lang": [
+              "demo.enabled",
+              ".configuration.isEnabled"
+            ]
+          },
+          {
+            "java": "ClientConfig.size",
+            "key": "size",
+            "kind": {
+              "Range": {
+                "default": 10.0,
+                "max": 100.0,
+                "min": 0.0,
+                "step": 1.0
+              }
+            },
+            "label": "Size",
+            "lang": [
+              ".configuration.size"
+            ]
+          },
+          {
+            "java": "ClientConfig.side",
+            "key": "side",
+            "kind": {
+              "Choice": {
+                "default": 0,
+                "options": [
+                  "Left",
+                  "Right"
+                ]
+              }
+            },
+            "label": "Side",
+            "lang": [
+              ".configuration.side"
+            ]
+          },
+          {
+            "java": "ClientConfig.range.scale",
+            "key": "scale",
+            "kind": {
+              "Range": {
+                "default": 1.0,
+                "max": 2.0,
+                "min": 0.5,
+                "step": 0.01
+              }
+            },
+            "label": "Scale",
+            "lang": [
+              ".configuration.range.scale"
+            ]
+          }
+        ],
+        "tick": [
+          "if host.setting_bool(\"is_enabled\").unwrap_or(true) {",
+          "    return;",
+          "}"
+        ]
+      }
+    },
+    "common": {
+      "passed": true,
+      "exact": false,
+      "expected_exact": false,
+      "blood": {
+        "settings": [],
+        "tick": [
+          "// TODO (Java): if(ClientConfig.ENABLED.get()) return;"
+        ]
+      },
+      "rust": {
+        "settings": [
+          {
+            "java": "ClientConfig.isEnabled",
+            "key": "is_enabled",
+            "kind": {
+              "Toggle": true
+            },
+            "label": "Is enabled",
+            "lang": [
+              "demo.enabled",
+              ".configuration.isEnabled"
+            ]
+          },
+          {
+            "java": "ClientConfig.size",
+            "key": "size",
+            "kind": {
+              "Range": {
+                "default": 10.0,
+                "max": 100.0,
+                "min": 0.0,
+                "step": 1.0
+              }
+            },
+            "label": "Size",
+            "lang": [
+              ".configuration.size"
+            ]
+          },
+          {
+            "java": "ClientConfig.side",
+            "key": "side",
+            "kind": {
+              "Choice": {
+                "default": 0,
+                "options": [
+                  "Left",
+                  "Right"
+                ]
+              }
+            },
+            "label": "Side",
+            "lang": [
+              ".configuration.side"
+            ]
+          },
+          {
+            "java": "ClientConfig.range.scale",
+            "key": "scale",
+            "kind": {
+              "Range": {
+                "default": 1.0,
+                "max": 2.0,
+                "min": 0.5,
+                "step": 0.01
+              }
+            },
+            "label": "Scale",
+            "lang": [
+              ".configuration.range.scale"
+            ]
+          }
+        ],
+        "tick": [
+          "if host.setting_bool(\"is_enabled\").unwrap_or(true) {",
+          "    return;",
+          "}"
+        ]
+      }
+    },
+    "unknown_receiver": {
+      "passed": true,
+      "exact": false,
+      "expected_exact": false,
+      "blood": {
+        "settings": [],
+        "tick": [
+          "// TODO (Java): if(ClientConfig.ENABLED.get()) return;"
+        ]
+      },
+      "rust": {
+        "settings": [
+          {
+            "java": "ClientConfig.isEnabled",
+            "key": "is_enabled",
+            "kind": {
+              "Toggle": true
+            },
+            "label": "Is enabled",
+            "lang": [
+              "demo.enabled",
+              ".configuration.isEnabled"
+            ]
+          },
+          {
+            "java": "ClientConfig.size",
+            "key": "size",
+            "kind": {
+              "Range": {
+                "default": 10.0,
+                "max": 100.0,
+                "min": 0.0,
+                "step": 1.0
+              }
+            },
+            "label": "Size",
+            "lang": [
+              ".configuration.size"
+            ]
+          },
+          {
+            "java": "ClientConfig.side",
+            "key": "side",
+            "kind": {
+              "Choice": {
+                "default": 0,
+                "options": [
+                  "Left",
+                  "Right"
+                ]
+              }
+            },
+            "label": "Side",
+            "lang": [
+              ".configuration.side"
+            ]
+          },
+          {
+            "java": "ClientConfig.range.scale",
+            "key": "scale",
+            "kind": {
+              "Range": {
+                "default": 1.0,
+                "max": 2.0,
+                "min": 0.5,
+                "step": 0.01
+              }
+            },
+            "label": "Scale",
+            "lang": [
+              ".configuration.range.scale"
+            ]
+          }
+        ],
+        "tick": [
+          "if host.setting_bool(\"is_enabled\").unwrap_or(true) {",
+          "    return;",
+          "}"
+        ]
+      }
+    },
+    "category_mutation": {
+      "passed": true,
+      "exact": false,
+      "expected_exact": false,
+      "blood": {
+        "settings": [],
+        "tick": [
+          "// TODO (Java): if(ClientConfig.ENABLED.get()) return;"
+        ]
+      },
+      "rust": {
+        "settings": [
+          {
+            "java": "ClientConfig.isEnabled",
+            "key": "is_enabled",
+            "kind": {
+              "Toggle": true
+            },
+            "label": "Is enabled",
+            "lang": [
+              "demo.enabled",
+              ".configuration.isEnabled"
+            ]
+          },
+          {
+            "java": "ClientConfig.size",
+            "key": "size",
+            "kind": {
+              "Range": {
+                "default": 10.0,
+                "max": 100.0,
+                "min": 0.0,
+                "step": 1.0
+              }
+            },
+            "label": "Size",
+            "lang": [
+              ".configuration.size"
+            ]
+          },
+          {
+            "java": "ClientConfig.side",
+            "key": "side",
+            "kind": {
+              "Choice": {
+                "default": 0,
+                "options": [
+                  "Left",
+                  "Right"
+                ]
+              }
+            },
+            "label": "Side",
+            "lang": [
+              ".configuration.side"
+            ]
+          },
+          {
+            "java": "ClientConfig.range.scale",
+            "key": "scale",
+            "kind": {
+              "Range": {
+                "default": 1.0,
+                "max": 2.0,
+                "min": 0.5,
+                "step": 0.01
+              }
+            },
+            "label": "Scale",
+            "lang": [
+              ".configuration.range.scale"
+            ]
+          }
+        ],
+        "tick": [
+          "if host.setting_bool(\"is_enabled\").unwrap_or(true) {",
+          "    return;",
+          "}"
+        ]
+      }
+    }
+  }
+}

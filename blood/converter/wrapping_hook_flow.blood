@@ -1,0 +1,183 @@
+namespace converter
+
+// A deliberately small abstract interpreter for integer local loop control.
+// The emitted program still evaluates its original condition at run time.
+// Proof uses only known primitive local values and standalone literal writes;
+// no Java method, arbitrary branch, field, reference or game state executes.
+priv struct LoopIntWrite {name:str,op:str,rhs:i64,rhs_code:str,at:u64}
+priv struct LoopIntTest {left:str,right:str,right_code:str,right_value:i64,op:str}
+
+priv fn loop_write(ts:Vec<Token>,r:Range)->Option<LoopIntWrite>{
+    if r.a>=r.b{return .None}
+    if flow_steps(ts,r) is .Some((name,inc)){
+        return .Some(LoopIntWrite{name,op:if inc{"+"}else{"-"},rhs:1i64,rhs_code:"1",at:r.a})
+    }
+    let name=t(ts,r.a)
+    if !ident(name)||r.b<=r.a+2u64{return .None}
+    let op=t(ts,r.a+1u64)
+    let begin=if op=="="{r.a+2u64}else{
+        if !ct_in(["+","-","*","/","%","&","|","^"],op)||t(ts,r.a+2u64)!="="{return .None}
+        r.a+3u64
+    }
+    let v=decimal_integer(ts,Range{a:begin,b:r.b})?
+    if v.kind!="int"||((op=="/"||op=="%")&&v.value==0i64){return .None}
+    .Some(LoopIntWrite{name,op,rhs:v.value,rhs_code:v.text.clone(),at:r.a})
+}
+priv fn loop_write_value(v:i64,w:LoopIntWrite)->i64{
+    // Both initial inputs are signed i32; even their product fits i64.
+    let n=match w.op{
+        "+"=>v+w.rhs,"-"=>v-w.rhs,"*"=>v*w.rhs,"/"=>v/w.rhs,"%"=>v%w.rhs,
+        "&"=>v&w.rhs,"|"=>v|w.rhs,"^"=>v^w.rhs,
+        "="=>w.rhs,_=>v,
+    }
+    n.to_i32().to_i64()
+}
+priv fn loop_write_code(w:LoopIntWrite,rust:str)->str{
+    let method=match w.op{"+"=>"wrapping_add","-"=>"wrapping_sub","*"=>"wrapping_mul","/"=>"wrapping_div","%"=>"wrapping_rem",_=>""}
+    if method!=""{return "$rust = i32::$method($rust, ${w.rhs_code});"}
+    if w.op=="="{return "$rust = ${w.rhs_code};"}
+    "$rust ${w.op}= ${w.rhs_code};"
+}
+priv fn loop_compare(tst:LoopIntTest,left:i64,right:i64)->bool{
+    match tst.op{"<"=>left<right,"<="=>left<=right,">"=>left>right,">="=>left>=right,_=>false}
+}
+priv fn loop_local_rust(ctx:Context,name:str,mutable:bool=false)->Option<str>{
+    if ctx.ints.get_cloned(name) is .Some(rust){
+        if !mutable||ctx.mutable_ints.contains(name){return .Some(rust)}
+        return .None
+    }
+    for local in ctx.hook_locals{
+        if local.java==name&&local.kind=="int"&&(!mutable||local.mutable){return .Some(local.rust.clone())}
+    }
+    .None
+}
+priv fn loop_test(ts:Vec<Token>,r:Range,name:str,ctx:Context,before:u64)->Option<LoopIntTest>{
+    if r.b<=r.a+2u64||t(ts,r.a)!=name{return .None}
+    let op=t(ts,r.a+1u64)
+    if op!="<"&&op!=">"{return .None}
+    let equal=t(ts,r.a+2u64)=="="
+    let start=if equal{r.a+3u64}else{r.a+2u64}
+    let real_op=if equal{"$op="}else{op.clone()}
+    if decimal_integer(ts,Range{a:start,b:r.b}) is .Some(v){
+        if v.kind!="int"{return .None}
+        return .Some(LoopIntTest{left:name.clone(),right:"",right_code:v.text.clone(),right_value:v.value,op:real_op})
+    }
+    if r.b!=start+1u64{return .None}
+    let other=t(ts,start)
+    if other==name{return .None}
+    let rust=loop_local_rust(ctx,other)?
+    let value=flow_local_initial(ts,before,other)?
+    .Some(LoopIntTest{left:name.clone(),right:other.clone(),right_code:rust,right_value:value,op:real_op})
+}
+priv fn loop_control_writes(ts:Vec<Token>,r:Range,comparison:LoopIntTest)->Option<Vec<LoopIntWrite>>{
+    let steps:Vec<LoopIntWrite>=[]
+    // Deliberately no conditional mutation of the loop controls, nested
+    // loops, or branch exits on this proof path.
+    for j in r.a..r.b{
+        if ct_in(["for","while","do","switch","try","throw","continue","break","return","yield","synchronized"],t(ts,j)){return .None}
+    }
+    let at=r.a
+    while at<r.b{
+        let end=stmt_end(ts,at,r.b,0u64)
+        if end<=at{return .None}
+        let left=flow_name_changed(ts,at,end,comparison.left)
+        let right=comparison.right!=""&&flow_name_changed(ts,at,end,comparison.right)
+        if left||right{
+            if left&&right||t(ts,end-1u64)!=";"||steps.len()>=8u64{return .None}
+            let w=loop_write(ts,Range{a:at,b:end-1u64})?
+            if left&&w.name!=comparison.left||right&&w.name!=comparison.right{return .None}
+            steps.push(w)
+        }
+        at=end
+    }
+    .Some(steps)
+}
+priv fn loop_finite(comparison:LoopIntTest,initial:i64,steps:Vec<LoopIntWrite>,header:Option<LoopIntWrite>,post:bool)->bool{
+    let lhs=initial;let rhs=comparison.right_value
+    // Short deterministic proof, independent from the existing closed-form
+    // range budget. Large/nonterminating/wraparound cycles stay unadmitted.
+    for i in 0u64..4097u64{
+        if !(post&&i==0u64)&&!loop_compare(comparison,lhs,rhs){return true}
+        if i==4096u64{return false}
+        for w in steps{
+            if w.name==comparison.left{lhs=loop_write_value(lhs,w)}
+            else if w.name==comparison.right{rhs=loop_write_value(rhs,w)}
+            else{return false}
+        }
+        if header is .Some(w){lhs=loop_write_value(lhs,w)}
+    }
+    false
+}
+// Install wrapping Rust only for complete, standalone local writes. When a
+// write cannot be identified exactly, abandon this conservative alternative.
+priv fn flow_wrap_names(ts:Vec<Token>,r:Range,ctx:Context,names:Vec<str>)->Option<Context>{
+    let out=ctx.clone()
+    if r.b-r.a>4096u64{return .None}
+    for name in names{
+        let rust=ctx.ints.get_cloned(name)?
+        let sites:u64=0
+        for i in r.a..r.b{
+            if t(ts,i)!=name{continue}
+            let prefix=i>r.a&&(t(ts,i-1u64)=="++"||t(ts,i-1u64)=="--")
+            if !prefix&&t(ts,i+1u64)!="++"&&t(ts,i+1u64)!="--"&&!flow_other_write(ts,i){continue}
+            let start=if prefix{i-1u64}else{i}
+            if start>r.a&&!ct_in([";","{","}",")"],t(ts,start-1u64)){return .None}
+            let end=stmt_end(ts,start,r.b,0u64)
+            if end<=start||t(ts,end-1u64)!=";"{return .None}
+            let w=loop_write(ts,Range{a:start,b:end-1u64})?
+            if w.name!=name||sites>=256u64{return .None}
+            sites+=1u64
+            out.linear_int_updates.insert(start,loop_write_code(w,rust))
+        }
+    }
+    .Some(out)
+}
+priv fn flow_wrap_scope(ts:Vec<Token>,r:Range,ctx:Context)->Option<Context>{
+    for i in r.a..r.b{if ct_in(["for","while","do"],t(ts,i)){return .None}}
+    let names:Vec<str>=[]
+    for name in ctx.ints.keys_cloned(){if flow_name_changed(ts,r.a,r.b,name){names.push(name.clone())}}
+    flow_wrap_names(ts,r,ctx,names)
+}
+priv fn flow_mutating_for(s:str,ts:Vec<Token>,a:u64,b:u64,close:u64,r:Range,ctx:Context,depth:u64,tail:bool)->Option<Output>{
+    let header=flow_parts(ts,a+2u64,close,";")
+    if header.len()!=3u64{return .None}
+    let init=header[0]
+    if init.b<=init.a+3u64||t(ts,init.a)!="int"||!ident(t(ts,init.a+1u64))||t(ts,init.a+2u64)!="="{return .None}
+    let name=t(ts,init.a+1u64);let rust=variable(name)
+    if !flow_name_free(ctx,name,rust){return .None}
+    // The init source is independent from the loop control proof.
+    let from=flow_bound_value(ts,Range{a:init.a+3u64,b:init.b},ctx,a,r)?
+    let comparison=loop_test(ts,header[1],name,ctx,a)?
+    let step=loop_write(ts,header[2])?
+    if step.name!=name||step.rhs!=1i64||!(step.op=="+"||step.op=="-"){return .None}
+    let steps=loop_control_writes(ts,r,comparison)?
+    if steps.is_empty(){return .None}
+    if !loop_finite(comparison,from.value,steps,.Some(step.clone()),false){return .None}
+    let scope=loop_scope(ctx,name,rust)
+    scope.mutable_ints.push(name.clone())
+    let wrapped=flow_wrap_scope(ts,r,scope)?
+    let inside=statement(s,ts,close+1u64,b,wrapped,depth+1u64,tail)
+    if inside.seen!=inside.done||inside.unsafe_flow{return .None}
+    let out=Output{lines:["{","    let mut $rust: i32 = ${from.text};","    while $rust ${comparison.op} ${comparison.right_code} {"],seen:2u64,done:2u64}
+    append_lines(mut out,inside,"        ")
+    out.lines.push("        ${loop_write_code(step,rust)}")
+    out.lines.push("    }");out.lines.push("}")
+    .Some(out)
+}
+priv fn flow_mutating_condition(s:str,ts:Vec<Token>,a:u64,b:u64,test_range:Range,r:Range,start:u64,end:u64,ctx:Context,depth:u64,tail:bool,post:bool)->Option<Output>{
+    let name=t(ts,test_range.a)
+    let rust=loop_local_rust(ctx,name,true)?
+    let initial=flow_local_initial(ts,a,name)?
+    let comparison=loop_test(ts,test_range,name,ctx,a)?
+    let steps=loop_control_writes(ts,r,comparison)?
+    if steps.is_empty()||!loop_finite(comparison,initial,steps,.None,post){return .None}
+    let wrapped=flow_wrap_scope(ts,r,loop_scope(ctx,"",""))?
+    let inside=statement(s,ts,start,end,wrapped,depth+1u64,tail)
+    if inside.seen!=inside.done||inside.unsafe_flow{return .None}
+    let c="$rust ${comparison.op} ${comparison.right_code}"
+    let out=Output{lines:[if post{"loop {"}else{"while $c {"}],seen:1u64,done:1u64}
+    append_lines(mut out,inside,"    ")
+    if post{out.lines.push("    if !($c) {");out.lines.push("        break;");out.lines.push("    }")}
+    out.lines.push("}")
+    .Some(out)
+}

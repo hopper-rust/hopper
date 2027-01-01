@@ -1,0 +1,35 @@
+namespace hopper.java_apps.java_converter
+test "Native enum writer adds the original constructor-derived enum module to the actual converter"{
+    provide {java_ast.ParserC}{
+        let files:Vec<converter.JavaFile>=[converter.JavaFile{path:"src/Side.java",text:"enum Side{LEFT(-1),RIGHT(1);final int step;Side(int step){this.step=step;} Side other(){return this==LEFT?RIGHT:LEFT;}}"}]
+        let pure=converter.convert(files)
+        assert pure.classes.files.len()==0
+        let result=convert_native_request(std.bytes.of_str(std.json.encode(files)))
+        let .Some(out)=result else{assert false;return}
+        assert out.classes.files.len()==1&&out.classes.files[0].0=="side"
+        let code=out.classes.files[0].1
+        assert code.contains("pub enum Side")
+        assert code.contains("Self::Left => -1")
+        assert code.contains("if self == Self::Left { Self::Right } else { Self::Left }")
+        assert out.classes.methods==1&&out.classes.statements==1&&!out.complete
+        assert std.json.encode(out.hooks)==std.json.encode(pure.hooks)
+    }
+}
+test "Native enum writer refuses unused argument effects and incomplete methods"{
+    provide {java_ast.ParserC}{
+        for text in ["enum E{A(1,side());final int x;E(int x,int unused){this.x=x;} static int side(){return 2;} boolean test(){return x>0;}}","enum E{A,B;void extra(){System.out.println(this);} boolean test(){return this==A;}}","enum E{A(1);final int x;E(int x){this.x=x;} E(){this.x=0;} boolean test(){return x>0;}}","enum E{A,B; E test(){if(this==A)return B;return A;}}"]{
+            let files:Vec<converter.JavaFile>=[converter.JavaFile{path:"E.java",text:text.clone()}]
+            let expected=std.json.encode(converter.convert(files))
+            let .Some(actual)=convert_native_request(std.bytes.of_str(std.json.encode(files))) else{assert false;return}
+            assert std.json.encode(actual)==expected
+        }
+    }
+}
+test "Native enum writer preserves the established class module on collision"{
+    provide {java_ast.ParserC}{
+        let text="enum E{A,B; E other(){return this==A?B:A;}}"
+        let files:Vec<converter.JavaFile>=[converter.JavaFile{path:"Same.java",text}]
+        let legacy=converter.Converted{classes:converter.Classes{files:[("same","existing module")],methods:7,statements:9}}
+        assert std.json.encode(augment_native_classes(legacy,files))==std.json.encode(legacy)
+    }
+}

@@ -1,0 +1,566 @@
+namespace java_coverage
+
+@derive(std.Json, Eq, Copy)
+pub struct SourceNode {pub file:u64,pub node:u64}
+
+@derive(std.Json, Eq)
+pub struct TypedField {
+    pub id:u64
+    pub file:u64
+    pub node:u64
+    pub declarator:u64
+    pub initial_node:u64
+    pub owner:str
+    pub name:str
+    pub type_name:str
+    pub initial:i64
+    pub is_static:bool
+}
+// Source-level operation arena, not arbitrary Java interpretation. Node IDs
+// refer to pinned parser nodes; operation IDs index this separate arena.
+@derive(std.Json, Eq)
+pub struct TypedTickOp {
+    pub id:u64
+    pub file:u64
+    pub node:u64
+    pub start:u64
+    pub end:u64
+    pub kind:str
+    pub operator:str=""
+    pub expression_node:Option<u64>=.None
+    pub field_id:Option<u64>=.None
+    pub field_ref_node:Option<u64>=.None
+    pub value_node:Option<u64>=.None
+    pub value:Option<i64>=.None
+    pub message:Option<str>=.None
+    pub children:Vec<u64>=[]
+}
+@derive(std.Json, Eq)
+pub struct TypedTickCertificate {
+    pub source_game:str
+    pub callback_arity:u64
+    pub class_name:str
+    pub class_path:str
+    pub source_path:str
+    pub event:str
+    pub registration:SourceNode
+    pub body:SourceNode
+    pub fields:Vec<TypedField>
+    pub operations:Vec<TypedTickOp>
+    pub roots:Vec<u64>
+    pub coverage:CoverageCertificate
+    // Classification is a full source inventory with known operation kinds,
+    // not admission to a particular bytecode/target-SDK profile.
+    pub counter_admitted:bool=false
+}
+@derive(std.Json, Eq)
+pub struct CounterTickCertificate {
+    pub source_game:str
+    pub callback_arity:u64
+    pub class_name:str
+    pub class_path:str
+    pub source_path:str
+    pub event:str
+    pub field_name:str
+    pub field_id:u64
+    pub field_node:u64
+    pub initial:i64
+    pub threshold:i64
+    pub reset:i64
+    pub messages:Vec<str>
+    pub registration:SourceNode
+    pub body:SourceNode
+    pub fields:Vec<TypedField>
+    pub operations:Vec<TypedTickOp>
+    pub roots:Vec<u64>
+    pub coverage:CoverageCertificate
+}
+
+priv fn typed_api_name(s:str)->bool {
+    s=="ClientModInitializer"||s=="ClientTickEvents"||s=="Minecraft"||s=="Component"||s=="Override"
+}
+priv fn unsigned_decimal(f:java_ast.AstFile,mut slots:Vec<Slot>,id:u64,edge:Option<str>,limit:u64,r:str)->u64 fails {CoverageError} {
+    let s=leaf(f,mut slots,id,"decimal_integer_literal",edge,.None,"literal",r,true)?
+    if s.len()==0||s.len()>10||(s.len()>1&&s.starts_with("0")) {fail node_error(f,id,"Expected canonical base-10 Java int literal")}
+    let n=0u64
+    for b in std.bytes.of_str(s) {
+        if b<'0'||b>'9' {fail node_error(f,id,"Unsupported decimal Java int literal")}
+        n=n*10u64+(b-'0').to_u64()
+    }
+    if n>limit {fail node_error(f,id,"Java int literal outside signed int32 range")}
+    n
+}
+priv fn signed_int(f:java_ast.AstFile,mut slots:Vec<Slot>,id:u64,edge:Option<str>,r:str)->i64 fails {CoverageError} {
+    if f.nodes[id].kind=="unary_expression" {
+        let c=shape(f,mut slots,id,"unary_expression",edge,"literal",r)?
+        arity(f,id,c,2)?
+        token(f,mut slots,c[0],"-",.Some("operator"),r)?
+        let n=unsigned_decimal(f,mut slots,c[1],.Some("operand"),2147483648,r)?
+        return 0i64-n.to_i64()
+    }
+    unsigned_decimal(f,mut slots,id,edge,2147483647,r)?.to_i64()
+}
+priv fn typed_field(f:java_ast.AstFile,mut slots:Vec<Slot>,id:u64,field_id:u64,owner:str,simple:str)->TypedField fails {CoverageError} {
+    let r="java.static-i32-field.v1"
+    let c=shape(f,mut slots,id,"field_declaration",.None,"declaration",r)?
+    arity(f,id,c,4)?
+    let mods=shape(f,mut slots,c[0],"modifiers",.None,"declaration",r)?
+    arity(f,c[0],mods,2)?
+    token(f,mut slots,mods[0],"private",.None,r)?
+    token(f,mut slots,mods[1],"static",.None,r)?
+    let t=shape(f,mut slots,c[1],"integral_type",.Some("type"),"type",r)?
+    arity(f,c[1],t,1)?
+    token(f,mut slots,t[0],"int",.None,r)?
+    let d=shape(f,mut slots,c[2],"variable_declarator",.Some("declarator"),"declaration",r)?
+    arity(f,c[2],d,3)?
+    let name=ident(f,mut slots,d[0],"identifier",.Some("name"),.None,"binding",r)?
+    if name==simple||typed_api_name(name) {fail node_error(f,d[0],"Static int field shadows certified Java API or class name")}
+    token(f,mut slots,d[1],"=",.None,r)?
+    let initial=signed_int(f,mut slots,d[2],.Some("value"),r)?
+    token(f,mut slots,c[3],";",.None,r)?
+    TypedField{id:field_id,file:0,node:id,declarator:c[2],initial_node:d[2],owner:owner.clone(),name,type_name:"int",initial,is_static:true}
+}
+priv fn field_reference(f:java_ast.AstFile,mut slots:Vec<Slot>,id:u64,edge:Option<str>,fields:[TypedField],r:str)->u64 fails {CoverageError} {
+    // Unqualified identifiers only. No receiver expression, this capture,
+    // local alias or guessed foreign class field ownership.
+    let name=ident(f,mut slots,id,"identifier",edge,.None,"reference",r)?
+    for field in fields {
+        if field.name==name && field.type_name=="int" && field.is_static {return field.id}
+    }
+    fail node_error(f,id,"Unknown or non-int32 static field binding")
+}
+priv fn op_at(f:java_ast.AstFile,id:u64,node:u64,kind:str)->TypedTickOp {
+    TypedTickOp{id,file:0,node,start:f.nodes[node].start,end:f.nodes[node].end,kind:kind.clone()}
+}
+priv fn expression_operation(f:java_ast.AstFile,mut slots:Vec<Slot>,id:u64,op_id:u64,fields:[TypedField],client:str)->TypedTickOp fails {CoverageError} {
+    let visible=visible_children(f,id)
+    arity(f,id,visible,2)?
+    let expression=visible[0]
+    let kind=f.nodes[expression].kind
+    if kind=="method_invocation" {
+        let msg=chat(f,mut slots,id,client)?
+        // chat() proved the exact nested invocation/argument shape.
+        let call=visible_children(f,expression)
+        let args=visible_children(f,call[3])
+        let component=visible_children(f,args[1])
+        let literals=visible_children(f,component[3])
+        let op=op_at(f,op_id,id,"chat")
+        op.operator="literal-chat"
+        op.expression_node=.Some(expression)
+        op.value_node=.Some(literals[1])
+        op.message=.Some(msg)
+        return op
+    }
+    let r="java.i32-mutation.v1"
+    let c=shape(f,mut slots,id,"expression_statement",.None,"mutation",r)?
+    arity(f,id,c,2)?
+    token(f,mut slots,c[1],";",.None,r)?
+    if kind=="update_expression" {
+        let d=shape(f,mut slots,expression,"update_expression",.None,"mutation",r)?
+        arity(f,expression,d,2)?
+        let prefix=!f.nodes[d[0]].named
+        let operator=if prefix {d[0]}else{d[1]}
+        let field_node=if prefix {d[1]}else{d[0]}
+        let literal=f.nodes[operator].kind
+        if literal!="++"&&literal!="--" {fail node_error(f,operator,"Unsupported int32 update operator")}
+        token(f,mut slots,operator,literal,.None,r)?
+        let fi=field_reference(f,mut slots,field_node,.None,fields,r)?
+        let op=op_at(f,op_id,id,if literal=="++"{"field_add"}else{"field_sub"})
+        op.operator=if prefix{"${literal}pre"}else{"${literal}post"}
+        op.expression_node=.Some(expression)
+        op.field_id=.Some(fi)
+        op.field_ref_node=.Some(field_node)
+        op.value=.Some(1i64)
+        return op
+    }
+    if kind=="assignment_expression" {
+        let d=shape(f,mut slots,expression,"assignment_expression",.None,"mutation",r)?
+        arity(f,expression,d,3)?
+        let fi=field_reference(f,mut slots,d[0],.Some("left"),fields,r)?
+        let operator=f.nodes[d[1]].kind
+        if operator!="="&&operator!="+="&&operator!="-=" {fail node_error(f,d[1],"Unsupported int32 field assignment operator")}
+        token(f,mut slots,d[1],operator,.Some("operator"),r)?
+        let n=signed_int(f,mut slots,d[2],.Some("right"),r)?
+        let k=if operator=="="{"field_store"}else if operator=="+="{"field_add"}else{"field_sub"}
+        let op=op_at(f,op_id,id,k)
+        op.operator=operator.clone()
+        op.expression_node=.Some(expression)
+        op.field_id=.Some(fi)
+        op.field_ref_node=.Some(d[0])
+        op.value_node=.Some(d[2])
+        op.value=.Some(n)
+        return op
+    }
+    fail node_error(f,expression,"Unsupported typed tick expression")
+}
+priv fn typed_statement(f:java_ast.AstFile,mut slots:Vec<Slot>,mut ops:Vec<TypedTickOp>,id:u64,fields:[TypedField],client:str,depth:u64)->u64 fails {CoverageError} {
+    if depth>16||ops.len()>=128 {fail node_error(f,id,"Typed tick operation arena budget exceeded")}
+    let op_id=ops.len()
+    // Reserve an arena slot first so child IDs are deterministic preorder.
+    ops.push(op_at(f,op_id,id,"unclassified"))
+    if f.nodes[id].kind=="expression_statement" {
+        let op=expression_operation(f,mut slots,id,op_id,fields,client)?
+        ops[op_id]=move op
+        return op_id
+    }
+    if f.nodes[id].kind!="if_statement" {fail node_error(f,id,"Unsupported typed tick statement")}
+    let direct=visible_children(f,id)
+    arity(f,id,direct,3)?
+    // Existing exact null guard rule, with a separate typed return child.
+    if f.nodes[direct[2]].kind=="return_statement" {
+        null_guard(f,mut slots,id,client)?
+        let cond=visible_children(f,direct[1])
+        if ops.len()>=128 {fail node_error(f,id,"Typed tick return exceeds arena budget")}
+        let return_id=ops.len()
+        ops.push(op_at(f,return_id,direct[2],"return"))
+        let op=op_at(f,op_id,id,"if")
+        op.operator="player_absent"
+        op.expression_node=.Some(cond[1])
+        op.children=[return_id]
+        ops[op_id]=move op
+        return op_id
+    }
+    let r="java.i32-compare-if.v1"
+    let c=shape(f,mut slots,id,"if_statement",.None,"control",r)?
+    arity(f,id,c,3)?
+    token(f,mut slots,c[0],"if",.None,r)?
+    let p=shape(f,mut slots,c[1],"parenthesized_expression",.Some("condition"),"control",r)?
+    arity(f,c[1],p,3)?
+    token(f,mut slots,p[0],"(",.None,r)?
+    let b=shape(f,mut slots,p[1],"binary_expression",.None,"control",r)?
+    arity(f,p[1],b,3)?
+    let fi=field_reference(f,mut slots,b[0],.Some("left"),fields,r)?
+    let operator=f.nodes[b[1]].kind
+    if !(operator=="=="||operator=="!="||operator=="<"||operator=="<="||operator==">"||operator==">=") {
+        fail node_error(f,b[1],"Unsupported int32 comparison operator")
+    }
+    token(f,mut slots,b[1],operator,.Some("operator"),r)?
+    let value=signed_int(f,mut slots,b[2],.Some("right"),r)?
+    token(f,mut slots,p[2],")",.None,r)?
+    let body=shape(f,mut slots,c[2],"block",.Some("consequence"),"structure",r)?
+    if body.len()<3 {fail node_error(f,c[2],"Empty typed tick conditional body is outside classifier")}
+    token(f,mut slots,body[0],"{",.None,r)?
+    let children:Vec<u64>=[]
+    for j in 1..body.len()-1 {children.push(typed_statement(f,mut slots,mut ops,body[j],fields,client,depth+1)?)}
+    token(f,mut slots,body[body.len()-1],"}",.None,r)?
+    let op=op_at(f,op_id,id,"if")
+    op.operator=operator.clone()
+    op.expression_node=.Some(p[1])
+    op.field_id=.Some(fi)
+    op.field_ref_node=.Some(b[0])
+    op.value_node=.Some(b[2])
+    op.value=.Some(value)
+    op.children=move children
+    ops[op_id]=move op
+    op_id
+}
+struct TypedBody {registration:SourceNode,body:SourceNode,operations:Vec<TypedTickOp>,roots:Vec<u64>}
+priv fn typed_tick_registration(f:java_ast.AstFile,mut slots:Vec<Slot>,id:u64,fields:[TypedField])->TypedBody fails {CoverageError} {
+    let r="fabric.tick.typed-static-lambda.v1"
+    let c=shape(f,mut slots,id,"expression_statement",.None,"invocation",r)?
+    arity(f,id,c,2)?
+    token(f,mut slots,c[1],";",.None,r)?
+    let call=shape(f,mut slots,c[0],"method_invocation",.None,"invocation",r)?
+    arity(f,c[0],call,4)?
+    member(f,mut slots,call[0],.Some("object"),"ClientTickEvents","END_CLIENT_TICK",r)?
+    token(f,mut slots,call[1],".",.None,r)?
+    let _=ident(f,mut slots,call[2],"identifier",.Some("name"),.Some("register"),"reference",r)?
+    let args=shape(f,mut slots,call[3],"argument_list",.Some("arguments"),"invocation",r)?
+    arity(f,call[3],args,3)?
+    token(f,mut slots,args[0],"(",.None,r)?
+    let lam=shape(f,mut slots,args[1],"lambda_expression",.None,"declaration",r)?
+    arity(f,args[1],lam,3)?
+    let client=ident(f,mut slots,lam[0],"identifier",.Some("parameters"),.None,"binding",r)?
+    if typed_api_name(client) {fail node_error(f,lam[0],"Typed tick callback shadows a certified API type")}
+    for field in fields {if field.name==client {fail node_error(f,lam[0],"Typed tick callback shadows a static field")}}
+    token(f,mut slots,lam[1],"->",.None,r)?
+    let body=shape(f,mut slots,lam[2],"block",.Some("body"),"structure",r)?
+    if body.len()<3 {fail node_error(f,lam[2],"Typed tick body has no supported operations")}
+    token(f,mut slots,body[0],"{",.None,r)?
+    let ops:Vec<TypedTickOp>=[]
+    let roots:Vec<u64>=[]
+    for j in 1..body.len()-1 {roots.push(typed_statement(f,mut slots,mut ops,body[j],fields,client,0)?)}
+    token(f,mut slots,body[body.len()-1],"}",.None,r)?
+    token(f,mut slots,args[2],")",.None,r)?
+    TypedBody{registration:SourceNode{file:0,node:c[0]},body:SourceNode{file:0,node:lam[2]},operations:move ops,roots:move roots}
+}
+priv fn typed_initializer(f:java_ast.AstFile,mut slots:Vec<Slot>,id:u64,fields:[TypedField])->TypedBody fails {CoverageError} {
+    let r="fabric.tick.typed-client-initializer.v1"
+    let c=shape(f,mut slots,id,"method_declaration",.None,"declaration",r)?
+    arity(f,id,c,5)?
+    let m=shape(f,mut slots,c[0],"modifiers",.None,"declaration",r)?
+    arity(f,c[0],m,2)?
+    let ann=shape(f,mut slots,m[0],"marker_annotation",.None,"annotation","java.override.v1")?
+    arity(f,m[0],ann,2)?
+    token(f,mut slots,ann[0],"@",.None,"java.override.v1")?
+    let _=ident(f,mut slots,ann[1],"identifier",.Some("name"),.Some("Override"),"annotation","java.override.v1")?
+    token(f,mut slots,m[1],"public",.None,r)?
+    let _=leaf(f,mut slots,c[1],"void_type",.Some("type"),.Some("void"),"type",r,true)?
+    let _=ident(f,mut slots,c[2],"identifier",.Some("name"),.Some("onInitializeClient"),"binding",r)?
+    let p=shape(f,mut slots,c[3],"formal_parameters",.Some("parameters"),"declaration",r)?
+    arity(f,c[3],p,2)?
+    token(f,mut slots,p[0],"(",.None,r)?
+    token(f,mut slots,p[1],")",.None,r)?
+    let b=shape(f,mut slots,c[4],"block",.Some("body"),"structure",r)?
+    arity(f,c[4],b,3)?
+    token(f,mut slots,b[0],"{",.None,r)?
+    let body=typed_tick_registration(f,mut slots,b[1],fields)?
+    token(f,mut slots,b[2],"}",.None,r)?
+    body
+}
+struct TypedClass {simple:str,name:str,class_path:str,fields:Vec<TypedField>,body:TypedBody}
+priv fn typed_class(f:java_ast.AstFile,mut slots:Vec<Slot>,id:u64,package:str)->TypedClass fails {CoverageError} {
+    let r="fabric.tick.typed-final-client-class.v1"
+    let c=shape(f,mut slots,id,"class_declaration",.None,"declaration",r)?
+    arity(f,id,c,5)?
+    let m=shape(f,mut slots,c[0],"modifiers",.None,"declaration",r)?
+    arity(f,c[0],m,2)?
+    token(f,mut slots,m[0],"public",.None,r)?
+    token(f,mut slots,m[1],"final",.None,r)?
+    token(f,mut slots,c[1],"class",.None,r)?
+    let simple=ident(f,mut slots,c[2],"identifier",.Some("name"),.None,"binding",r)?
+    if typed_api_name(simple) {fail node_error(f,c[2],"Typed tick class shadows certified API type")}
+    let name="$package.$simple"
+    let class_path="${package.replace(".","/")}/$simple"
+    let sup=shape(f,mut slots,c[3],"super_interfaces",.Some("interfaces"),"type",r)?
+    arity(f,c[3],sup,2)?
+    token(f,mut slots,sup[0],"implements",.None,r)?
+    let ty=shape(f,mut slots,sup[1],"type_list",.None,"type",r)?
+    arity(f,sup[1],ty,1)?
+    let _=ident(f,mut slots,ty[0],"type_identifier",.None,.Some("ClientModInitializer"),"type",r)?
+    let b=shape(f,mut slots,c[4],"class_body",.Some("body"),"structure",r)?
+    if b.len()<4||b.len()>11 {fail node_error(f,c[4],"Typed class requires 1..8 private static int fields and one client initializer")}
+    token(f,mut slots,b[0],"{",.None,r)?
+    let fields:Vec<TypedField>=[]
+    let names=std.BTreeSet.new<str>()
+    for j in 1..b.len()-2 {
+        let field=typed_field(f,mut slots,b[j],fields.len(),name,simple)?
+        if names.contains(field.name) {fail node_error(f,b[j],"Duplicate typed static field")}
+        names.insert(field.name.clone())
+        fields.push(move field)
+    }
+    let body=typed_initializer(f,mut slots,b[b.len()-2],fields)?
+    token(f,mut slots,b[b.len()-1],"}",.None,r)?
+    TypedClass{simple,name,class_path,fields:move fields,body}
+}
+// Independent consistency checks of the typed arena against the same
+// complete AST. Every executable callback statement has exactly one
+// reachable typed operation, not just an aggregate count.
+priv fn verify_typed_arena(f:java_ast.AstFile,cls:TypedClass) fails {CoverageError} {
+    let body=cls.body.body.node
+    let registration=cls.body.registration.node
+    if body>=f.nodes.len()||registration>=f.nodes.len()||body<=registration||
+        cls.body.body.file!=0||cls.body.registration.file!=0||
+        f.nodes[body].kind!="block"||f.nodes[registration].kind!="method_invocation"||
+        f.nodes[body].start<f.nodes[registration].start||f.nodes[body].end>f.nodes[registration].end {
+        fail source_error(f.path,"Invalid typed callback registration or body identity")
+    }
+    let names=std.BTreeSet.new<str>()
+    for j in 0..cls.fields.len() {
+        let field=cls.fields[j]
+        if field.id!=j||field.file!=0||field.node>=f.nodes.len()||field.declarator>=f.nodes.len()||field.initial_node>=f.nodes.len()||
+            field.owner!=cls.name||field.type_name!="int"||!field.is_static||names.contains(field.name)||
+            java_ast.child_by_field(f,field.node,"declarator")!=.Some(field.declarator)||
+            java_ast.child_by_field(f,field.declarator,"value")!=.Some(field.initial_node) {
+            fail source_error(f.path,"Invalid typed static field identity")
+        }
+        let .Some(name)=java_ast.child_by_field(f,field.declarator,"name") else {fail node_error(f,field.node,"Typed field declaration lacks name")}
+        if java_ast.node_text(f,name)!=.Some(field.name.clone()) {fail node_error(f,field.node,"Typed static field name differs from source")}
+        names.insert(field.name.clone())
+    }
+    let ops=cls.body.operations
+    let reached:Vec<bool>=[]
+    for _ in 0..ops.len() {reached.push(false)}
+    let previous:Option<u64>=.None
+    for root in cls.body.roots {
+        if root>=ops.len()||reached[root] {fail source_error(f.path,"Invalid or duplicate typed operation root")}
+        if previous is .Some(k) {if root<=k {fail source_error(f.path,"Typed operation roots are out of order")}}
+        reached[root]=true
+        previous=.Some(root)
+    }
+    let nodes=std.BTreeSet.new<u64>()
+    for j in 0..ops.len() {
+        let op=ops[j]
+        if op.id!=j||op.file!=0||op.node>=f.nodes.len()||!reached[j]||nodes.contains(op.node) {
+            fail source_error(f.path,"Missing, duplicate or unreachable typed statement")
+        }
+        nodes.insert(op.node)
+        let n=f.nodes[op.node]
+        if op.start!=n.start||op.end!=n.end||op.start<f.nodes[body].start||op.end>f.nodes[body].end ||
+            !(n.kind=="if_statement"||n.kind=="return_statement"||n.kind=="expression_statement") {
+            fail node_error(f,op.node,"Typed statement span or kind differs from callback source")
+        }
+        if op.expression_node is .Some(e) {
+            if e>=f.nodes.len()||f.nodes[e].start<op.start||f.nodes[e].end>op.end {fail node_error(f,op.node,"Typed expression span is outside its statement")}
+        }
+        if op.value_node is .Some(v) {
+            if v>=f.nodes.len()||f.nodes[v].start<op.start||f.nodes[v].end>op.end {fail node_error(f,op.node,"Typed value span is outside its statement")}
+        }
+        if op.field_id is .Some(fi) {
+            let .Some(ref_node)=op.field_ref_node else {fail node_error(f,op.node,"Typed field operation lacks reference")}
+            if fi>=cls.fields.len()||ref_node>=f.nodes.len()||f.nodes[ref_node].kind!="identifier"||
+                f.nodes[ref_node].start<op.start||f.nodes[ref_node].end>op.end||
+                java_ast.node_text(f,ref_node)!=.Some(cls.fields[fi].name.clone()) {
+                fail node_error(f,op.node,"Typed field reference identity differs from source")
+            }
+        }else if op.field_ref_node is .Some(_) {fail node_error(f,op.node,"Unbound typed field reference")}
+        let prev=j
+        for child in op.children {
+            if child<=prev||child>=ops.len()||reached[child]||ops[child].start<op.start||ops[child].end>op.end {
+                fail node_error(f,op.node,"Invalid typed nested statement order or overlap")
+            }
+            reached[child]=true
+            prev=child
+        }
+    }
+    for ni in body+1..f.nodes.len() {
+        let n=f.nodes[ni]
+        if n.start>=f.nodes[body].end {break}
+        if n.end<=f.nodes[body].end && (n.kind=="if_statement"||n.kind=="return_statement"||n.kind=="expression_statement") && !nodes.contains(ni) {
+            fail node_error(f,ni,"Callback executable statement absent from typed operation arena")
+        }
+    }
+}
+
+priv fn classify_typed_ast(project:java_ast.AstProject,source_game:str)->TypedTickCertificate fails {CoverageError} {
+    if source_game!="26.3"&&source_game!="26.4.1" {fail source_error("","Typed tick source game must be exactly 26.3 or 26.4.1")}
+    if project.files.len()!=1 {fail source_error("","Typed static tick classifier requires exactly one Java source file")}
+    let f=project.files[0]
+    if f.text.len()>16384||f.nodes.len()>8192 {fail source_error(f.path,"Typed static tick source exceeds classifier budget")}
+    let slots=start_slots(f)?
+    let profile="fabric.typed-static-tick.classification.$source_game.v1"
+    let top=shape(f,mut slots,0,"program",.None,"structure",profile)?
+    arity(f,0,top,5)?
+    let package=package_name(f,mut slots,top[0])?
+    let seen=std.BTreeSet.new<str>()
+    for j in 1..4u64 {
+        let imp=import_name(f,mut slots,top[j])?
+        if seen.contains(imp)||!(imp=="net.fabricmc.api.ClientModInitializer"||imp=="net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents"||imp=="net.minecraft.network.chat.Component") {
+            fail node_error(f,top[j],"Unknown or duplicate typed static tick import")
+        }
+        seen.insert(imp.clone())
+    }
+    let cls=typed_class(f,mut slots,top[4],package)?
+    verify_typed_arena(f,cls)?
+    if f.path!="src/main/java/${cls.class_path}.java" {fail source_error(f.path,"Typed tick source path does not match declared class")}
+    let claims=output_claims(f,slots,0)?
+    let fp=SourceFingerprint{path:f.path.clone(),sha256:std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(f.text)))}
+    let checked=verify_claims(project,profile,claims,[fp])
+    let coverage=match move checked {.Ok(c)=>c,.Err(err)=>fail err}
+    TypedTickCertificate{source_game:source_game.clone(),callback_arity:1,
+        class_name:cls.name.clone(),class_path:cls.class_path.clone(),source_path:f.path.clone(),event:"END_CLIENT_TICK",
+        registration:cls.body.registration,body:cls.body.body,fields:cls.fields.clone(),
+        operations:cls.body.operations.clone(),roots:cls.body.roots.clone(),coverage}
+}
+
+/// Structural classification of bounded known typed statements. Successful
+/// classification is not a claim that broader operations are target-admitted.
+pub fn classify_fabric_typed_tick_ast(project:java_ast.AstProject,source_game:str)->Result<TypedTickCertificate,CoverageError> {
+    try classify_typed_ast(project,source_game)
+}
+pub fn classify_fabric_typed_tick(files:[java_ast.SourceFile],source_game:str)->Result<TypedTickCertificate,CoverageError> needs {java_ast.ParserC} {
+    match java_ast.parse_project(files) {
+        .Ok(project)=>classify_fabric_typed_tick_ast(project,source_game),
+        .Err(err)=>.Err(source_error("",err)),
+    }
+}
+priv fn canonical_zero(f:java_ast.AstFile,id:u64)->bool {
+    id<f.nodes.len()&&f.nodes[id].kind=="decimal_integer_literal"&&java_ast.node_text(f,id)==.Some("0")
+}
+priv fn counter_profile(project:java_ast.AstProject,source_game:str,stride:bool=false,ordered:bool=false)->CounterTickCertificate fails {CoverageError} {
+    let typed=classify_typed_ast(project,source_game)?
+    let f=project.files[0]
+    if typed.fields.len()!=1 {fail source_error(f.path,"Certified counter requires exactly one static int field")}
+    let field=typed.fields[0]
+    if field.initial!=0||!canonical_zero(f,field.initial_node) {fail node_error(f,field.node,"Counter field must be explicitly initialized to decimal zero")}
+    if typed.roots.len()!=3 {fail source_error(f.path,"Counter must perform guard, postfix increment, and one equality conditional only")}
+    let guard=typed.operations[typed.roots[0]]
+    if guard.kind!="if"||guard.operator!="player_absent"||guard.children.len()!=1||typed.operations[guard.children[0]].kind!="return" {
+        fail node_error(f,guard.node,"Counter must return before state mutation when player is absent")
+    }
+    let inc=typed.operations[typed.roots[1]]
+    if inc.kind!="field_add"||inc.field_id!=.Some(field.id)||inc.children.len()!=0 {
+        fail node_error(f,inc.node,"Counter requires exact mutation of its sole static int field")
+    }
+    if stride || (ordered && inc.operator=="+=") {
+        let .Some(step)=inc.value else {fail node_error(f,inc.node,"Missing stride literal")}
+        let .Some(node)=inc.value_node else {fail node_error(f,inc.node,"Missing stride literal node")}
+        if inc.operator!="+=" || step<2 || step>2147483647 || f.nodes[node].kind!="decimal_integer_literal" || java_ast.node_text(f,node)!=.Some("$step") {
+            fail node_error(f,inc.node,"Stride counter requires canonical positive int32 += literal (2..2147483647)")
+        }
+    }else if inc.operator!="++post" || inc.value!=.Some(1i64) {
+        fail node_error(f,inc.node,"Counter requires exact postfix increment of its sole static int field")
+    }
+    let cond=typed.operations[typed.roots[2]]
+    let .Some(threshold)=cond.value else {fail node_error(f,cond.node,"Missing exact counter comparison threshold")}
+    let comparison=if ordered {cond.operator==">="||cond.operator==">"}else{cond.operator=="=="}
+    if cond.kind!="if"||!comparison||cond.field_id!=.Some(field.id)||threshold<=0||threshold>2147483647i64||cond.children.len()<2||cond.children.len()>17 {
+        fail node_error(f,cond.node,"Counter requires the exact certified comparison to a positive int32 constant and 1..16 literal messages followed by reset")
+    }
+    let messages:Vec<str>=[]
+    for j in 0..cond.children.len()-1 {
+        let chat_op=typed.operations[cond.children[j]]
+        let .Some(message)=chat_op.message else {fail node_error(f,chat_op.node,"Counter equality body contains a non-chat operation")}
+        if chat_op.kind!="chat"||chat_op.children.len()!=0 {fail node_error(f,chat_op.node,"Counter equality body is not a literal chat operation")}
+        messages.push(message.clone())
+    }
+    let reset=typed.operations[cond.children[cond.children.len()-1]]
+    let .Some(reset_value_node)=reset.value_node else {fail node_error(f,reset.node,"Counter reset lacks explicit decimal zero")}
+    if reset.kind!="field_store"||reset.operator!="="||reset.field_id!=.Some(field.id)||reset.value!=.Some(0i64)||!canonical_zero(f,reset_value_node)||reset.children.len()!=0 {
+        fail node_error(f,reset.node,"Counter must reset its same static int field to explicit zero after all messages")
+    }
+    if typed.operations.len()!=messages.len()+5u64 {fail source_error(f.path,"Unexpected typed operation outside strict counter sequence")}
+    let coverage=typed.coverage.clone()
+    coverage.profile=if ordered {"fabric.stateful-static-ordered-counter-tick.$source_game.v1"}else if stride {"fabric.stateful-static-stride-counter-tick.$source_game.v1"}else{"fabric.stateful-static-counter-tick.$source_game.v1"}
+    CounterTickCertificate{source_game:source_game.clone(),callback_arity:1,class_name:typed.class_name.clone(),
+        class_path:typed.class_path.clone(),source_path:typed.source_path.clone(),event:typed.event.clone(),
+        field_name:field.name.clone(),field_id:field.id,field_node:field.node,initial:0,threshold,reset:0,messages,
+        registration:typed.registration,body:typed.body,fields:typed.fields.clone(),
+        operations:typed.operations.clone(),roots:typed.roots.clone(),coverage}
+}
+/// Exact source profile, narrower than the reusable typed classifier.
+pub fn certify_fabric_counter_tick_ast(project:java_ast.AstProject,source_game:str)->Result<CounterTickCertificate,CoverageError> {
+    try counter_profile(project,source_game)
+}
+pub fn certify_fabric_counter_tick(files:[java_ast.SourceFile],source_game:str)->Result<CounterTickCertificate,CoverageError> needs {java_ast.ParserC} {
+    match java_ast.parse_project(files) {
+        .Ok(project)=>certify_fabric_counter_tick_ast(project,source_game),
+        .Err(err)=>.Err(source_error("",err)),
+    }
+}
+/// Separate complete source profile: a sole static field with positive
+/// canonical literal compound addition, not arbitrary mutation.
+pub fn certify_fabric_stride_tick(files:[java_ast.SourceFile],source_game:str)->Result<CounterTickCertificate,CoverageError> needs {java_ast.ParserC} {
+    match java_ast.parse_project(files) {
+        .Ok(project)=>try counter_profile(project,source_game,true),
+        .Err(err)=>.Err(source_error("",err)),
+    }
+}
+/// Separate strict signed upper-threshold profile. Postfix unit increment
+/// and bounded positive compound stride are both admitted, but only a
+/// source-ordered >= or > field comparison may trigger the chat/reset.
+pub fn certify_fabric_ordered_counter_tick(files:[java_ast.SourceFile],source_game:str)->Result<CounterTickCertificate,CoverageError> needs {java_ast.ParserC} {
+    match java_ast.parse_project(files) {
+        .Ok(project)=>try counter_profile(project,source_game,false,true),
+        .Err(err)=>.Err(source_error("",err)),
+    }
+}
+@derive(std.Json)
+struct TypedTickRequest {files:Vec<java_ast.SourceFile>,source_game:str,mode:str="counter"}
+pub fn typed_tick_cli_main()->u8 needs {std.sys.Stdio,java_ast.ParserC} {
+    try {
+        let input=std.sys.Stdio.read_all_bytes(67108864)?
+        let request=std.json.decode<TypedTickRequest>(std.text.from_utf8_slice(input.view_of())?)?
+        if request.mode=="classify" {
+            match classify_fabric_typed_tick(request.files,request.source_game) {
+                .Ok(cert)=>{std.sys.Stdio.write_out(std.json.encode(cert))?;std.sys.Stdio.write_out("\n")?;0u8},
+                .Err(err)=>{std.sys.Stdio.eprintln(std.json.encode(err));1u8}
+            }
+        }else if request.mode=="counter" {
+            match certify_fabric_counter_tick(request.files,request.source_game) {
+                .Ok(cert)=>{std.sys.Stdio.write_out(std.json.encode(cert))?;std.sys.Stdio.write_out("\n")?;0u8},
+                .Err(err)=>{std.sys.Stdio.eprintln(std.json.encode(err));1u8}
+            }
+        }else{std.sys.Stdio.eprintln("java-typed-tick: unknown mode");1u8}
+    }catch {_=>{std.sys.Stdio.eprintln("java-typed-tick: invalid JSON or I/O");1u8}}
+}

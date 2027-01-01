@@ -1,0 +1,148 @@
+namespace hopper.cli
+
+// Local and remote original-CLI check, using an explicit runtime network permission.
+// Local files are hashed in place: only the digest (and, after an unknown-file
+// scan, a candidate mod ID) is sent. A failed lookup is never a license exception.
+struct FrontError {message:str}
+fn front_error(s:str)->FrontError{FrontError{message:s.clone()}}
+fn lookup_body(url:str)->hopper.modrinth.HttpAnswer needs {hopper.network.Transport}
+    fails {FrontError} {
+    let r=try {hopper.network.fetch(hopper.network.Request{purpose:.ModrinthApi,url:url.clone(),limit:hopper.network.MAX_JSON})?}catch{
+        hopper.network.NetworkError{kind,..} => {if kind is .Transport{return .Unreachable};fail front_error("Modrinth did not return a usable, bounded HTTPS response")},
+    }
+    if r.status!=200u16{return .Status(r.status)}
+    let text=std.text.from_utf8_slice(r.body) catch {_=>fail front_error("Modrinth returned invalid UTF-8")}
+    .Body(text)
+}
+struct LocalPublication {project:hopper.modrinth.Project,version:std.json.Value,games:Vec<str>}
+fn local_publication(data:[u8])->Option<LocalPublication> needs {hopper.network.Transport} fails {FrontError,hopper.modrinth.Error} {
+    let result=hopper.network.project_of_bytes(data) catch {hopper.network.NetworkError{message,..}=>fail front_error(message)}
+    let .Some(v)=result else{return .None}
+    .Some(LocalPublication{project:v.project.clone(),version:v.version.clone(),games:v.games.clone()})
+}
+fn project_of(data:[u8])->Option<hopper.modrinth.Project> needs {hopper.network.Transport} fails {FrontError,hopper.modrinth.Error}{
+    if local_publication(data)? is .Some(v){.Some(v.project.clone())}else{.None}
+}
+fn project_named(id:str)->Option<hopper.modrinth.Project> needs {hopper.network.Transport} fails {FrontError,hopper.modrinth.Error} {
+    for name in hopper.modrinth.named_candidates(id){
+        if hopper.modrinth.found(lookup_body(hopper.modrinth.project_url(name))?)? is .Some(value){
+            if hopper.modrinth.named_project(value,name) is .Some(p){return .Some(p.clone())}
+        }
+    }
+    .None
+}
+fn cli_directory(p:str)->bool needs {std.sys.Fs} {
+    let s:Option<std.sys.Stat>=try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(p))
+    s is .Some(v) && v.kind is .Dir
+}
+fn cli_library_dir(given:Option<str>)->str needs {std.sys.Fs,std.sys.Process} {
+    if given is .Some(v){return v.clone()}
+    if cli_directory("library"){return "library"}
+    let exe:Option<str>=try std.sys.Process.self_path()
+    let .Some(here)=exe else {return "library"};let path=here.clone()
+    loop{
+        let candidate=std.path.join(path,"library")
+        if cli_directory(candidate){return candidate}
+        let up:Option<str>=try std.path.parent(path);let .Some(next)=up else {break}
+        if next==path||next==""{break}
+        path=next.clone()
+    }
+    "library"
+}
+fn local_file(target:str)->Option<str> needs {std.sys.Fs} fails {FrontError} {
+    if !local_intent(target){return .None}
+    let no_file="${target}: there is no such file. Check its name and folder."
+    let st=std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(target)) catch {_=>fail front_error(no_file)}
+    if st.kind!=.File {fail front_error(no_file)}
+    if !std.text.eq_ignore_ascii_case(std.path.extension(target)??"","jar"){fail front_error("$target isn't a .jar file")}
+    if st.len>200u64<<20 {fail front_error("$target is larger than Hopper reads (200 MB)")}
+    .Some(target.clone())
+}
+fn front_scan_report(j:hopper.checker.JarScan,license:hopper_metadata.license.LicenseCheck,private_port:bool)->hopper.checker.UpstreamReport {
+    let v=j.classification.verdict
+    let wire=hopper.checker.JarJson{license:hopper.checker.license_wire(license),scan:.Some(j.info.clone()),
+        classification:.Some(hopper.checker.classification_wire(j.classification)),verdict:hopper.checker.overall_text(v.overall),summary:v.summary.clone(),
+        basis:"checked",port_verified:false,note:"",note_ru:"",private:if private_port{.Some(true)}else{.None}}
+    hopper.checker.as_upstream_report(wire)
+}
+fn authoritative_report(lib:hopper.checker.Library,data:[u8],p:hopper.modrinth.Project,wants:bool)->hopper.checker.UpstreamReport
+    fails {FrontError,hopper.checker.ScanError,hopper.limits.LimitError,zip.Error} {
+    if hopper.checker.checked_stopped(p,wants) is .Some(x){return x.report.clone()}
+    let license=hopper_metadata.license.check(p.license)
+    let private_port=license.verdict is .Stop && wants && license.private
+    let j=hopper.checker.scan_jar(lib,data,private_port)?
+    // Even where Rust checks a conflicting published file, keep the native
+    // scanner's stricter embedded-license refusal. Do not retry via Rust.
+    if hopper.checker.local_license_conflict(j.info,p.license) is .Some((_,why)){fail front_error(why)}
+    front_scan_report(j,license,private_port)
+}
+struct FrontCheck {title:str,file:Option<str>,report:hopper.checker.UpstreamReport,warning:Option<str>=.None,same_license:Option<str>=.None,from_known_local:Option<str>=.None,unverified:bool=false}
+fn check_local(lib:hopper.checker.Library,path:str,a:Args)->FrontCheck needs {std.sys.Fs,hopper.network.Transport}
+    fails {FrontError,hopper.modrinth.Error,hopper.checker.ScanError,hopper.limits.LimitError,zip.Error} {
+    let data=std.sys.Fs.read_regular_bounded(path,200u64<<20) catch {_=>fail front_error("Could not read this local JAR within the 200 MB limit")}
+    check_local_data(lib,path,a,data)?
+}
+fn check_local_data(lib:hopper.checker.Library,path:str,a:Args,data:[u8])->FrontCheck needs {hopper.network.Transport}
+    fails {FrontError,hopper.modrinth.Error,hopper.checker.ScanError,hopper.limits.LimitError,zip.Error}{
+    let parts=path.split("/");let name=parts[parts.len()-1u64]
+    let known=project_of(data)?
+    let p=if known is .Some(project){project.clone()}else{
+        let .Some(license)=a.license else {fail front_error("Modrinth doesn't know this file: give its license with --license <SPDX id>")}
+        hopper.modrinth.Project{slug:"",title:hopper_metadata.meta.one_line(name),icon_url:.None,license:license.clone(),source_url:.None}
+    }
+    if hopper.checker.checked_stopped(p,a.private_port) is .Some(stopped){return FrontCheck{title:stopped.title.clone(),file:.None,report:stopped.report.clone()}}
+    if known is .Some {return FrontCheck{title:p.title.clone(),file:.Some(name.clone()),from_known_local:.Some(p.slug.clone()),report:authoritative_report(lib,data,p,a.private_port)?}}
+    let l=hopper_metadata.license.check(p.license)
+    let private_port=l.verdict is .Stop && a.private_port && l.private
+    let j=hopper.checker.scan_jar(lib,data,private_port)?
+    let title=if j.info.name!=""{j.info.name.clone()}else{p.title.clone()}
+    if hopper.checker.local_license_conflict(j.info,p.license) is .Some((actual,reason)){
+        // Core's original report quotes the literal phrase in a license file.
+        let why=reason.replace(" says all rights reserved, so Hopper", " says \"all rights reserved\", so Hopper")
+        let r=hopper.checker.UpstreamReport{license:hopper.checker.ReportLicense{id:actual.clone(),verdict:"stop",reason:why.clone(),private:.None},
+            scan:.None,verdict:"cant_port",summary:why,private:.None,sunrise:.None}
+        return FrontCheck{title,file:.Some(name.clone()),report:r}
+    }
+    let report=front_scan_report(j,l,private_port)
+    report.without_original_files()
+    let warning:Option<str>=.None;let same_license:Option<str>=.None
+    if project_named(j.info.mod_id)? is .Some(other){warning=.Some(copy_warning(other));same_license=.Some(other.license.clone())}
+    FrontCheck{title,file:.Some(name.clone()),report,warning,same_license,unverified:true}
+}
+fn check_published(lib:hopper.checker.Library,a:Args)->FrontCheck needs {hopper.network.Transport}
+    fails {FrontError,hopper.network.NetworkError,hopper.checker.ScanError,hopper.limits.LimitError,zip.Error}{
+    let plan=hopper.network.resolve(a.target,a.game,hopper.network.MAX_FILE,a.private_port)?
+    match plan {
+        .Stopped{project,..}=>{
+            let .Some(stopped)=hopper.checker.checked_stopped(project,a.private_port) else {fail front_error("Inconsistent Modrinth license gate")}
+            FrontCheck{title:stopped.title.clone(),file:.None,report:stopped.report.clone()}
+        },
+        .Ready(ready)=>{
+            let bytes=hopper.network.download(ready)?
+            FrontCheck{title:ready.project.title.clone(),file:.Some(ready.version.file_name.clone()),report:authoritative_report(lib,bytes,ready.project,a.private_port)?}
+        },
+    }
+}
+fn run_check(a:Args)->u8 needs {std.sys.Fs,std.sys.Process,std.sys.Stdio,hopper.network.Transport}
+    fails {FrontError,hopper.modrinth.Error,hopper.network.NetworkError,hopper.checker.ScanError,hopper.checker.LibraryError,hopper.limits.LimitError,zip.Error,std.sys.IoError,std.json.Bad}{
+    let root=cli_library_dir(a.library)
+    let library=hopper.checker.Library.load(root)?
+    let c=if local_file(a.target)? is .Some(path){check_local(library,path,a)?}else{check_published(library,a)?}
+    if c.warning is .Some(msg){std.sys.Stdio.eprintln("$msg\n")}
+    let target:hopper.checker.Target=if a.for_game is .Sunrise{.Sunrise}else{.Horizon}
+    let report=hopper.checker.UpstreamReport.for_game(c.report.clone(),target)
+    let out=if a.json{"${std.json.format_pretty(std.json.encode(report))?}\n"}else{print_report(c.title,c.file,report,a.for_game,a.all)}
+    std.sys.Stdio.write_out(out)?
+    0u8
+}
+fn native_check(a:Args)->u8 needs {std.sys.Fs,std.sys.Env,std.sys.Stdio,std.sys.Process}{
+    try {provide {hopper.network.SystemCurl}{run_check(a)?}} catch {
+        FrontError{message} => {std.sys.Stdio.eprintln(message);1u8},
+        hopper.modrinth.Error{message} => {std.sys.Stdio.eprintln(message);1u8},
+        hopper.network.NetworkError{message,..} => {std.sys.Stdio.eprintln(message);1u8},
+        hopper.checker.ScanError{message} => {std.sys.Stdio.eprintln(message);1u8},
+        hopper.checker.LibraryError{path,message} => {std.sys.Stdio.eprintln("$path: $message");1u8},
+        hopper.limits.LimitError{message} => {std.sys.Stdio.eprintln(message);1u8},
+        _=>{std.sys.Stdio.eprintln("Could not read or write checker data");1u8},
+    }
+}

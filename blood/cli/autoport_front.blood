@@ -1,0 +1,185 @@
+namespace hopper.cli
+
+pub const AUTOPORT_USAGE:str="Usage: hopper autoport-source horizon|sunrise ANALYSIS.zip ORIGINAL.jar TRUSTED_JAR_SHA512 MODRINTH_URL SOURCE.zip TRUSTED_SOURCE_SHA512 TRUSTED_SOURCE_GITHUB_URL OUTPUT_BASE"
+@derive(std.Json)
+pub struct AutoportCertificate {
+    schema:u64,
+    target:str,
+    game:str,
+    sdk:str,
+    mixins:str,
+    original_jar_sha512:str,
+    source_archive_sha512:str,
+    modrinth_url:str,
+    source_url:str,
+    source_files:Vec<str>,
+    source_class:str,
+    certification:str,
+    source_bytecode_verified:bool,
+    converter_statements:u64,
+    converter_converted:u64,
+    converter_kept:u64,
+    converter_generic_complete:bool,
+    missing:Vec<str>,
+    complete:bool,
+    sdk_compilation_verified:bool,
+}
+pub struct AutoportPin {target:str,game:str,sdk:str,mixins:str,suffix:str}
+pub fn autoport_pin(target:str)->Option<AutoportPin>{
+    if target=="horizon"{return .Some(AutoportPin{target:"horizon",game:"26.4.1",sdk:"b7fad5b4222906033b3a3621924169e9256b1eee",mixins:"4b21053b491513f3991272cca1898e39889de06c",suffix:".hmod"})}
+    if target=="sunrise"{return .Some(AutoportPin{target:"sunrise",game:"26.3",sdk:"814d486a73389a36d02a4e5b1e04e43edd13a439",mixins:"e59da9094f0c2fdda6c627fe9eff22dec6a906f0",suffix:".smod"})}
+    .None
+}
+pub fn certificate_matches(c:AutoportCertificate,p:AutoportPin,jar_hash:str,mod_url:str,source_hash:str,source_url:str)->bool{
+    if c.schema!=1u64||c.target!=p.target||c.game!=p.game||c.sdk!=p.sdk||c.mixins!=p.mixins{return false}
+    if c.original_jar_sha512!=jar_hash||c.source_archive_sha512!=source_hash||c.modrinth_url!=mod_url||c.source_url!=source_url{return false}
+    let key=c.certification=="strict_fabric_guarded_key_literal_chat_v1"
+    let start=c.certification=="strict_fabric_start_guarded_literal_chat_v1"
+    let multi=c.certification=="strict_fabric_ordered_multi_end_guarded_literal_chat_v1"
+    let cross=c.certification=="strict_fabric_static_methodref_guarded_literal_chat_v1"
+    let state=c.certification=="strict_fabric_static_i32_counter_guarded_literal_chat_v1"||c.certification=="strict_fabric_static_i32_stride_counter_guarded_literal_chat_v1"||c.certification=="strict_fabric_static_i32_at_least_counter_guarded_literal_chat_v1"||c.certification=="strict_fabric_static_i32_greater_counter_guarded_literal_chat_v1"
+    let window=c.certification=="strict_fabric_static_i32_local_window_guarded_literal_chat_v1"
+    if (c.certification!="strict_fabric_guarded_literal_chat_v1"&&!key&&!cross&&!state&&!window&&!start&&!multi)||!c.source_bytecode_verified||!c.complete||c.sdk_compilation_verified{return false}
+    if key&&c.converter_statements<4u64{return false}
+    if start&&(c.source_files.len()!=1u64||c.converter_statements<3u64||c.converter_statements>18u64){return false}
+    if multi&&(c.source_files.len()!=1u64||c.converter_statements<6u64||c.converter_statements>72u64){return false}
+    if cross&&(c.source_files.len()!=2u64||c.converter_statements<3u64){return false}
+    if state&&(c.source_files.len()!=1u64||c.converter_statements<6u64||c.converter_statements>21u64){return false}
+    if window&&(c.source_files.len()!=1u64||c.converter_statements<8u64||c.converter_statements>23u64){return false}
+    if c.converter_kept!=0u64||c.converter_converted==0u64||c.converter_statements!=c.converter_converted||!c.missing.is_empty()||c.source_class==""||c.source_files.is_empty(){return false}
+    let paths=Set.new<str>()
+    for f in c.source_files{if !hopper.network.portable_export_path(f)||!f.ends_with(".java")||!paths.insert(f.lower()){return false}}
+    if cross||state||window||start||multi{
+        // The complete source certificate records entry (and, for cross-file, helper) source paths.
+        // Bind the first source path to the entry class owner.
+        // The cross-file source certificate records the two distinct files in
+        // entry, helper order. Bind the entry path to its certified full name.
+        let entry="${c.source_class.replace(".","/")}.java"
+        if c.source_class.contains("/")||c.source_class.contains("\\")||!(c.source_files[0]==entry||c.source_files[0].ends_with("/$entry")){return false}
+    }
+    true
+}
+priv fn no_autoport_artifacts(base:str) needs {std.sys.Fs} fails {FrontError}{
+    if base==""||base.lower().ends_with(".hmod")||base.lower().ends_with(".smod")||base.lower().ends_with(".zip"){fail front_error("OUTPUT_BASE must not include an artifact extension")}
+    for suffix in [".hmod",".smod",".starter.zip"]{
+        let p="$base$suffix"
+        let exists:Option<std.sys.Stat>=try std.sys.Fs.lstat(p)
+        if exists is .Some{fail front_error("$p already exists; refusing to replace it")}
+    }
+}
+priv fn match_input_sha(path:str,hash:str,max:u64)->bool needs {std.sys.Fs} fails {std.sys.IoError}{
+    let bytes=std.sys.Fs.read_regular_bounded_nofollow(path,max)?
+    std.enc.hex_str(std.crypto.sha512(bytes))==hash
+}
+priv fn checked_autoport_manifest(meta:str,p:AutoportPin)->bool{
+    let native=false;let native_count=0u64;let game=0u64;let sdk=0u64;let mixins=0u64;let license=0u64
+    for raw in meta.lines(){
+        let line=raw.trim()
+        if line.starts_with("["){
+            native=line=="[native]"
+            if native{native_count+=1u64}
+        }else if (try std.text.split_once(line,"=")) is .Ok(kv){
+            let k=kv.before.trim();let v=kv.after.trim()
+            if native{
+                if k=="game"{if v!="\"${p.game}\""{return false};game+=1u64}
+                if k==p.target{if v!="\"${p.sdk}\""{return false};sdk+=1u64}
+                if k=="mixins"{if v!="\"${p.mixins}\""{return false};mixins+=1u64}
+                if k=="horizon"&&p.target=="sunrise"||k=="sunrise"&&p.target=="horizon"{return false}
+            }else if k=="license"{if v!="\"MIT\""{return false};license+=1u64}
+        }
+    }
+    native_count==1u64&&game==1u64&&sdk==1u64&&mixins==1u64&&license==1u64&&!meta.contains("Incomplete native starter")
+}
+priv fn publish_autoport(path:str,data:[u8]) needs {std.sys.Fs} fails {std.sys.IoError}{
+    let stage="${path}.hopper-partial"
+    let fd=std.sys.Fs.open_mode_os(std.path.OsPath.from_str(stage),.CreateNew,384u32)?
+    let written=try std.sys.Fs.write_all(fd,data)
+    let synced=try std.sys.Fs.sync(fd,.Stable)
+    let closed=try std.sys.Fs.close(move fd)
+    if written is .Err{error}{let _=try std.sys.Fs.remove(stage);fail error}
+    if synced is .Err{error}{let _=try std.sys.Fs.remove(stage);fail error}
+    if closed is .Err{error}{let _=try std.sys.Fs.remove(stage);fail error}
+    let published=try std.sys.Fs.link_os(std.path.OsPath.from_str(stage),std.path.OsPath.from_str(path))
+    if published is .Err{error}{let _=try std.sys.Fs.remove(stage);fail error}
+    // Once the verified complete file has been linked, staging cleanup failure
+    // is not a failed user-visible port. Never remove the final artifact.
+    let _=try std.sys.Fs.remove(stage)
+}
+pub fn autoport_artifact_verified(data:[u8],p:AutoportPin,jar_hash:str,mod_url:str,source_hash:str,source_url:str)->bool
+    fails {hopper.limits.LimitError,zip.Error,std.Malformed,std.json.Bad}{
+    let limits=hopper.limits.Limits.default()
+    let ar=hopper.limits.open(data,mut limits)?
+    let names=Set.new<str>();let folded=Set.new<str>()
+    let manifest="${p.target}-mod.toml"
+    let opposite=if p.target=="horizon"{"sunrise-mod.toml"}else{"horizon-mod.toml"}
+    for entry in ar.entries(){
+        let n=entry.path
+        if !hopper.network.portable_export_path(n)||!names.insert(n.clone())||!folded.insert(n.lower())||n==opposite||n.ends_with(".java")||n.ends_with(".class"){return false}
+        if n.starts_with("src/")&&n.ends_with(".rs"){
+            let .Some(i)=ar.find(n) else {return false}
+            let text=hopper.limits.extract(ar,i,mut limits,4u64<<20)?.to_str()?
+            if text.contains("TODO (Java)")||text.contains("unimplemented!(")||text.contains("todo!("){return false}
+        }
+    }
+    for n in [manifest.clone(),"Cargo.toml","src/lib.rs","NOTICE-AUTOPORT.json"]{if !names.contains_str(n){return false}}
+    if !(names.contains_str("LICENSE")||names.contains_str("LICENSE.txt")||names.contains_str("LICENSE.md")){return false}
+    let .Some(mi)=ar.find(manifest) else {return false}
+    let meta=hopper.limits.extract(ar,mi,mut limits,64u64<<10)?.to_str()?
+    if !checked_autoport_manifest(meta,p){return false}
+    let .Some(i)=ar.find("NOTICE-AUTOPORT.json") else {return false}
+    let doc=hopper.limits.extract(ar,i,mut limits,1u64<<20)?.to_str()?
+    let c=std.json.decode<AutoportCertificate>(doc)?
+    certificate_matches(c,p,jar_hash,mod_url,source_hash,source_url)
+}
+fn run_autoport(args:Vec<str>,report_candidate:bool=true)->u8 needs {std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Stdio}
+    fails {FrontError,std.sys.IoError,hopper.limits.LimitError,zip.Error,std.Malformed,std.json.Bad}{
+    if args.len()!=10u64{fail front_error(AUTOPORT_USAGE)}
+    let .Some(p)=autoport_pin(args[1]) else {fail front_error(AUTOPORT_USAGE)}
+    let base=args[9]
+    no_autoport_artifacts(base)?
+    if !hopper.network.valid_sha512(args[4])||!hopper.network.valid_sha512(args[7]){fail front_error("Independently trusted 128-character SHA-512 digests for the JAR and selected source archive are required")}
+    let .Some(slug)=hopper.modrinth.slug(args[5]) else {fail front_error("Provide a canonical Modrinth project URL")}
+    if args[5]!="https://modrinth.com/mod/$slug"{fail front_error("Provide a canonical Modrinth project URL")}
+    let .Some(repo)=hopper.modrinth.github_repo(args[8]) else {fail front_error("Provide the trusted GitHub source repository URL")}
+    if args[8]!="https://github.com/${repo.owner}/${repo.repo}"{fail front_error("Provide the canonical trusted GitHub source repository URL")}
+    // Hash the actual regular input files independently before delegating;
+    // the generator also validates source provenance and content, before write.
+    if !match_input_sha(args[3],args[4],200u64<<20)?{fail front_error("Original JAR does not match its trusted SHA-512")}
+    if !match_input_sha(args[6],args[7],64u64<<20)?{fail front_error("Source archive does not match its trusted SHA-512")}
+    let report=std.sys.Fs.lstat(args[2])?
+    if report.kind!=.File||report.len>64u64<<20{fail front_error("Analysis export is not a bounded regular file")}
+    // Isolated staging: a faulty backend cannot leave its unverified result at
+    // the requested final path. The temporary directory is owned exclusively
+    // by this process, and all failure paths clean it up.
+    let temp=std.test.TempDir.with_prefix("hopper-verified-autoport")?
+    defer std.test.TempDir.close_quiet(move temp)
+    let staged=std.path.join(temp.path(),"port")
+    let av:Vec<std.bytes.Bytes>=[]
+    for i in 0u64..args.len(){let b=std.bytes.Bytes.new();if i==0u64{b.push_str("autoport-source")}else if i==9u64{b.push_str(staged)}else{b.push_str(args[i])};av.push(move b)}
+    let rc=launch("HOPPER_BLOOD_GENERATOR_BIN",av,false,false,true)
+    if rc!=0u8{return rc}
+    let artifact="$staged${p.suffix}"
+    let other=if p.target=="horizon"{"$staged.smod"}else{"$staged.hmod"}
+    let unexpected:Option<std.sys.Stat>=try std.sys.Fs.lstat(other)
+    let starter:Option<std.sys.Stat>=try std.sys.Fs.lstat("$staged.starter.zip")
+    if !new_artifact(artifact)||unexpected is .Some||starter is .Some{fail front_error("Generator did not produce exactly one target-specific source package")}
+    let bytes=std.sys.Fs.read_regular_bounded_nofollow(artifact,64u64<<20)?
+    if !autoport_artifact_verified(bytes,p,args[4],args[5],args[7],args[8])?{
+        fail front_error("Generator output failed target, provenance, source or completeness certificate verification; not reporting a successful port")
+    }
+    // The same exact executable-source/Cargo admission required before a
+    // stock build must pass before presenting even a raw source candidate.
+    let _=parse_stock_candidate(bytes,p)?
+    no_autoport_artifacts(base)?
+    let final="$base${p.suffix}"
+    publish_autoport(final,bytes)?
+    if report_candidate{std.sys.Stdio.write_out("Verified emitted ${p.target} Rust-source candidate: $final\nCandidate SHA-256: ${std.enc.hex_str(std.crypto.sha256(bytes))}\nTarget SDK: ${p.sdk} (Minecraft ${p.game}). Not stock-validated or installable yet. Run autoport-build with the trusted candidate digest and official stock tool. The official Rust launcher must still compile it. This command did not compile or run the game.\n")?}
+    0u8
+}
+fn native_autoport(args:Vec<str>)->u8 needs {std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Stdio}{
+    try {run_autoport(args)?}catch{
+        FrontError{message}=>{std.sys.Stdio.eprintln(message);1u8},
+        hopper.limits.LimitError{message}=>{std.sys.Stdio.eprintln(message);1u8},
+        _=>{std.sys.Stdio.eprintln("Could not verify bounded autoport input or output; no successful port is claimed");1u8},
+    }
+}

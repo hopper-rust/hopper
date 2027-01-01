@@ -1,0 +1,151 @@
+namespace hopper.network
+
+// Linux system clients. Never resolve a program from user-controlled PATH.
+const CURL: str = "/usr/bin/curl"
+const SHA512SUM: str = "/usr/bin/sha512sum"
+
+fn command(program: str, args: Vec<str>, cwd: str, timeout_ns: u64) -> std.sys.Command {
+    std.sys.Command { program:program.clone(),args:args.clone(),cwd:cwd.clone(),
+        env:.Some(["LANG=C","LC_ALL=C","PATH=/usr/bin:/bin"]),stdout:.Capture,stderr:.Null,timeout_ns }
+}
+fn checked_run(cmd: std.sys.Command) -> std.sys.Output
+    needs { std.sys.Process } fails { NetworkError } {
+    try { std.sys.Process.run_status(cmd)? } catch {
+        _ => fail net_error(.Transport,"Could not run the required system transport program"),
+    }
+}
+fn code(out: std.sys.Output) -> u8 fails { NetworkError } {
+    if out.timed_out { fail net_error(.Transport,"The system transport process timed out") }
+    if out.status is .Code {code:c} { c }
+    else { fail net_error(.Transport,"The system transport process terminated without an exit code") }
+}
+pub fn curl_version_supported(text: str) -> bool {
+    let fields = std.text.split_whitespace(text)
+    if fields.len() < 2u64 || fields[0] != "curl" { return false }
+    let parts = std.text.split(fields[1],".")
+    if parts.len() < 3u64 { return false }
+    let major: Option<u64> = try std.num.parse_u64(parts[0])
+    let minor: Option<u64> = try std.num.parse_u64(parts[1])
+    if major is .Some(a) && minor is .Some(b) { a > 8u64 || (a == 8u64 && b >= 4u64) } else { false }
+}
+fn require_curl(cwd: str) needs { std.sys.Process } fails { NetworkError } {
+    if std.os.target() is .Windows { fail net_error(.Transport,"The system HTTPS transport currently requires Linux /usr/bin/curl") }
+    let output = checked_run(command(CURL,["--disable","--version"],cwd,5u64*1000000000u64))?
+    if code(output)? != 0u8 || !curl_version_supported(output.stdout) {
+        fail net_error(.Transport,"curl 8.4.0 or newer is required for streaming response-size limits")
+    }
+    if !output.stdout.contains("https") { fail net_error(.Transport,"The installed curl does not advertise HTTPS support") }
+}
+pub fn curl_args(request: Request, body_path: str, payload_path: Option<str>) -> Vec<str> fails { NetworkError } {
+    validate(request)?
+    let args: Vec<str> = [
+        "--disable", "--silent", "--globoff", "--noproxy", "*",
+        "--proto", "=https", "--proto-redir", "=https", "--disallow-username-in-url",
+        "--tlsv1.2", "--connect-timeout", "10", "--max-time", "45",
+        "--max-filesize", "${request.limit}", "--output", body_path.clone(),
+        "--user-agent", "hopper-rust/hopper (native Blood transport)",
+        "--write-out", "%{http_code}\n%header{location}\n%header{content-range}\n"
+    ]
+    if request.purpose is .GitRefs {
+        let .Some(path) = payload_path else { fail net_error(.InvalidRequest,"The Git protocol request requires a body") }
+        args.push("--request");args.push("POST")
+        args.push("--header");args.push("Content-Type: application/x-git-upload-pack-request")
+        args.push("--header");args.push("Git-Protocol: version=2")
+        args.push("--data-binary");args.push("@$path")
+    } else {
+        args.push("--request");args.push("GET")
+    }
+    if request.span is .Some(span) {
+        let .Some(range) = hopper.modrinth.range_header(span.start,span.end,span.total) else {
+            fail net_error(.InvalidRequest,"Invalid byte range")
+        }
+        args.push("--header");args.push("Range: $range")
+    }
+    // No automatic -L/--location; every hop is checked before a new process is spawned.
+    args.push("--");args.push(request.url.clone())
+    args
+}
+
+pub fn parse_writeout(text: str) -> (u16,Option<str>,Option<str>) fails { NetworkError } {
+    let parts = std.text.split(text,"\n")
+    if parts.len() != 4u64 || parts[3] != "" || parts[0].len != 3u64 {
+        fail net_error(.BadResponse,"Unexpected curl status/header output")
+    }
+    let status: Option<u16> = try std.num.parse_u16(parts[0])
+    let .Some(status) = status else { fail net_error(.BadResponse,"No HTTP status was returned") }
+    if status < 100u16 || status > 599u16 { fail net_error(.BadResponse,"No HTTP status was returned") }
+    let location: Option<str> = if parts[1] == "" { .None } else { .Some(parts[1].clone()) }
+    let range: Option<str> = if parts[2] == "" { .None } else { .Some(parts[2].clone()) }
+    (status,location,range)
+}
+fn checked_path(t: std.test.TempDir, name: str) -> str fails { NetworkError } {
+    try { t.join(name)? } catch { _ => fail net_error(.Transport,"Could not prepare a private transport file") }
+}
+fn read_bounded(path: str, max: u64) -> Vec<u8> needs { std.sys.Fs } fails { NetworkError } {
+    let meta = try { std.sys.Fs.stat(path)? } catch { _ => fail net_error(.Transport,"No response body was written") }
+    if meta.len > max { fail net_error(.TooLarge,"Response exceeded the configured body limit") }
+    let bytes = try { std.sys.Fs.read_regular_bounded_nofollow(path,max)? } catch {
+        _ => fail net_error(.Transport,"Could not read the bounded response body")
+    }
+    std.bytes.Bytes.into_vec(move bytes)
+}
+fn checked_sha512(path: str, cwd: str) -> str needs { std.sys.Process } fails { NetworkError } {
+    let result = checked_run(command(SHA512SUM,["--",path.clone()],cwd,30u64*1000000000u64))?
+    if code(result)? != 0u8 { fail net_error(.Integrity,"System SHA-512 hashing failed") }
+    let fields = std.text.split_whitespace(result.stdout)
+    if fields.len() < 2u64 || !valid_sha512(fields[0]) { fail net_error(.Integrity,"The system SHA-512 digest was malformed") }
+    std.text.ascii_lower_str(fields[0])
+}
+
+fn perform(request: Request, dir: std.test.TempDir) -> Response
+    needs { std.sys.Process, std.sys.Fs } fails { NetworkError } {
+    let cwd = dir.path()
+    require_curl(cwd)?
+    let body=DownloadTemp.new(dir,"body")?
+    defer {let _=body.close()}
+    let body_path=body.path.clone()
+    let payload_path: Option<str> = .None
+    let payload_temp:Option<DownloadTemp>=.None
+    defer {if payload_temp is .Some(t){let _=t.close()}}
+    if request.purpose is .GitRefs {
+        let t=DownloadTemp.new(dir,"request")?
+        let path=t.path.clone();payload_temp=.Some(move t)
+        let payload: Vec<u8> = []
+        payload.push_bytes(hopper.modrinth.git_refs_request())
+        try { std.sys.Fs.write(path,payload)? } catch { _ => fail net_error(.Transport,"Could not create Git protocol request storage") }
+        payload_path = .Some(path)
+    }
+    let args = curl_args(request,body_path,payload_path)?
+    run_curl(request,args,body_path,cwd)?
+}
+// This lower-level execution helper receives only the argument vector assembled by curl_args in
+// production. A test-only local TLS harness exercises the same bounded read, status, and digest path.
+priv fn run_curl(request: Request, args: Vec<str>, body_path: str, cwd: str) -> Response
+    needs { std.sys.Process, std.sys.Fs } fails { NetworkError } {
+    let output = checked_run(command(CURL,args,cwd,60u64*1000000000u64))?
+    let exit = code(output)?
+    if exit == 63u8 {
+        // curl still emits its write-out status after an oversized response. Never retry a
+        // rate-limited endpoint just because the rate-limit response body also exceeded its cap.
+        let info: Option<(u16,Option<str>,Option<str>)> = try parse_writeout(output.stdout)
+        if info is .Some((status,_,_)) && status == 429u16 { fail net_error(.RateLimited,"Modrinth answered 429") }
+        fail net_error(.TooLarge,"Response exceeded the configured body limit")
+    }
+    if exit != 0u8 { fail net_error(.Transport,"HTTPS transport failed (curl exit $exit)") }
+    let (status,location,content_range) = parse_writeout(output.stdout)?
+    let digest: Option<str> = if request.purpose is .ModrinthFile && request.span is .None && status == 200u16 {
+        Option.Some(checked_sha512(body_path,cwd)?)
+    } else { .None }
+    let body = read_bounded(body_path,request.limit)?
+    Response { status,location,content_range,body,sha512:digest }
+}
+pub layer SystemCurl: Transport needs { std.sys.Fs, std.sys.Process } {
+    fn send(request: Request) -> Response fails { NetworkError } {
+        validate(request)?
+        let dir = try { std.test.TempDir.new_in("/tmp","hopper-net")? } catch {
+            _ => fail net_error(.Transport,"Could not create private HTTPS response storage")
+        }
+        defer std.test.TempDir.close_quiet(move dir)
+        perform(request,dir)?
+    }
+}

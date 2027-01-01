@@ -1,0 +1,110 @@
+namespace hopper.checker
+
+// Private marker: None exists only after independent exact source proof in
+// WorkerMapping.load_immutable_snapshot. All other identities use full Library.
+pub struct WorkerMapping {priv full:Option<Library>}
+pub fn WorkerMapping.is_packed(l:WorkerMapping)->bool{l.full is .None}
+pub fn packed_source_sha256()->str{PACK_SOURCE_SHA256.clone()}
+
+fn pack_owned_text(bytes:[u8])->str{
+    std.text.from_utf8_slice(bytes) catch{_=>{assert false;""}}
+}
+fn packed_class_index(class:str)->Option<u64>{
+    let q:[u8]=class
+    let lo=0u64;let hi=PACK_CLASS_COUNT
+    while lo<hi{
+        let mid=lo+(hi-lo)/2u64
+        match packed_text_cmp(pack_classes_word(16u64*mid),pack_classes_word(16u64*mid+4u64),q){
+            .Less=>lo=mid+1u64,.Greater=>hi=mid,.Equal=>return .Some(mid),
+        }
+    }
+    .None
+}
+fn packed_member_index(member:Option<str>)->Option<u64>{
+    let .Some(m)=member else{return .Some(0u64)}
+    let q:[u8]=m
+    let lo=0u64;let hi=PACK_MEMBER_COUNT
+    while lo<hi{
+        let mid=lo+(hi-lo)/2u64
+        match packed_text_cmp(pack_members_word(8u64*mid),pack_members_word(8u64*mid+4u64),q){
+            .Less=>lo=mid+1u64,.Greater=>hi=mid,.Equal=>return .Some(mid+1u64),
+        }
+    }
+    .None
+}
+fn packed_named(class:u64,member:u64)->Vec<u64>{
+    let start=pack_classes_word(16u64*class+8u64)
+    let end=start+pack_classes_word(16u64*class+12u64)
+    let lo=start;let hi=end
+    while lo<hi{
+        let mid=lo+(hi-lo)/2u64
+        if pack_postings_word(8u64*mid)<member{lo=mid+1u64}else{hi=mid}
+    }
+    let out:Vec<u64>=[]
+    let i=lo
+    while i<end&&pack_postings_word(8u64*i)==member{out.push(pack_postings_word(8u64*i+4u64));i+=1u64}
+    out
+}
+fn packed_status(at:u64)->Status{
+    let code=pack_rows_word(36u64*at+32u64)&3u64
+    assert code<=2u64
+    if code==0u64{.Direct}else if code==1u64{.Partial}else{.Missing}
+}
+fn packed_find(class:str,member:Option<str>,mixin:bool)->Vec<u64>{
+    let .Some(c)=packed_class_index(class) else{return []}
+    if member is .None{return packed_named(c,0u64)}
+    if packed_member_index(member) is .Some(m){
+        let exact=packed_named(c,m)
+        if exact.len()>0u64{return exact}
+    }
+    let fallback=packed_named(c,0u64)
+    if !mixin{return fallback}
+    let out:Vec<u64>=[]
+    for i in fallback{if packed_status(i) is .Missing{out.push(i)}}
+    out
+}
+fn packed_id(at:u64)->str{packed_text_string(pack_rows_word(36u64*at),pack_rows_word(36u64*at+4u64))}
+fn packed_row(at:u64,r:Ref,via:str)->Mapped{
+    let row=36u64*at
+    let start=pack_rows_word(row+24u64);let count=pack_rows_word(row+28u64)
+    let seen:Vec<str>=Vec.with_capacity(count)
+    for i in start..start+count{seen.push(packed_text_string(pack_seen_word(8u64*i),pack_seen_word(8u64*i+4u64)))}
+    Mapped{entry:packed_id(at),fabric:ref_name(r),horizon:packed_text_string(pack_rows_word(row+8u64),pack_rows_word(row+12u64)),status:packed_status(at),
+        minor:(pack_rows_word(row+32u64)&4u64)!=0u64,notes:packed_text_string(pack_rows_word(row+16u64),pack_rows_word(row+20u64)),via:via.clone(),seen_in:seen}
+}
+impl HorizonLookup for WorkerMapping{
+    fn horizon_known(l:Self,class:str)->bool{
+        if l.full is .Some(f){return HorizonLookup.horizon_known(f,class)}
+        packed_class_index(class) is .Some
+    }
+    fn horizon_find(l:Self,class:str,member:Option<str>)->Vec<u64>{
+        if l.full is .Some(f){return HorizonLookup.horizon_find(f,class,member)}
+        packed_find(class,member,false)
+    }
+    fn horizon_mixin(l:Self,class:str,member:Option<str>)->Vec<u64>{
+        if l.full is .Some(f){return HorizonLookup.horizon_mixin(f,class,member)}
+        packed_find(class,member,true)
+    }
+    fn horizon_id(l:Self,at:u64)->str{
+        if l.full is .Some(f){return HorizonLookup.horizon_id(f,at)}
+        packed_id(at)
+    }
+    fn horizon_row(l:Self,at:u64,r:Ref,via:str)->Mapped{
+        if l.full is .Some(f){return HorizonLookup.horizon_row(f,at,r,via)}
+        packed_row(at,r,via)
+    }
+}
+
+// Diagnostic witness requires the independently admitted typed marker. The
+// measured dictionary operations return scalar indices, not report rows.
+pub fn WorkerMapping.static_probe(l:WorkerMapping,class:str,member:Option<str>)->Option<(u64,u64,u64,u64,u64,u64)>{
+    if !l.is_packed(){return .None}
+    let warm=packed_class_index(class).is_some().black_box()
+    let before_alloc=std.perf.heap_allocs();let before_bytes=std.perf.heap_bytes();let before_copy=std.perf.buffer_copies()
+    let hits=0u64
+    for i in 0u64..8192u64{
+        if packed_class_index(class).is_some().black_box(){hits+=1u64}
+        if packed_member_index(member).is_some().black_box(){hits+=1u64}
+    }
+    .Some((PACK_ROWS_COUNT,PACK_CLASS_COUNT,hits,std.perf.heap_allocs()-before_alloc,std.perf.heap_bytes()-before_bytes,std.perf.buffer_copies()-before_copy))
+}

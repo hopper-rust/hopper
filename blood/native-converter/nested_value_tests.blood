@@ -1,0 +1,30 @@
+namespace hopper.native_converter
+
+priv fn nested_fixture(body:str,fields:str="final int x",constructor:str="this.x = x;")->str{
+    "import net.fabricmc.api.ClientModInitializer; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; class Main implements ClientModInitializer { static class Point { $fields; Point(int x) { $constructor } int twice() { return x * 2; } } public void onInitializeClient() { ClientTickEvents.END_CLIENT_TICK.register(client -> { $body }); } }"
+}
+test "Native nested owned class constructor method and field identities feed exact tick hook"{
+    provide {java_ast.ParserC}{
+        let src=nested_fixture("Point p = new Point(4); int n = p.twice(); if (n > p.x && client.isPaused()) { p = new Point(n); }")
+        let c=convert_native_selected(converter.ParsedRequest{files:[converter.JavaFile{path:"Test.java",text:src}]})
+        assert c.converted==4u64&&c.statements==4u64
+        assert c.classes.files.len()==1u64&&c.classes.files[0].0=="test"&&c.classes.methods==2u64
+        let code=c.classes.files[0].1
+        assert code.contains("pub struct Point")&&code.contains("Self { x }")&&code.contains("self.x * 2")
+        let lines=(c.hooks.get_cloned("client_tick_post")??[])[0].lines
+        assert lines==["let mut p = classes::test::Point::new(4);","let n = p.twice();","if n > p.x && host.is_paused() {","    p = classes::test::Point::new(n);","}"]
+    }
+}
+test "Native nested value route refuses aliases field mutability and unknown constructor effects"{
+    provide {java_ast.ParserC}{
+        let valid="Point p = new Point(4); int n = p.twice(); if (n > p.x && client.isPaused()) { p = new Point(n); }"
+        let cases=[nested_fixture("Point p = new Point(4); Point q = p; int n = q.twice();"),nested_fixture("Point p = new Point(4); other.run(p); int n = p.twice();"),nested_fixture(valid,"int x"),nested_fixture(valid,"final int x","this.x = other(x);")]
+        for source in cases{
+            let fs:Vec<converter.JavaFile>=[converter.JavaFile{path:"Test.java",text:source.clone()}]
+            let before=converter.convert(fs)
+            let c=convert_native_selected(converter.ParsedRequest{files:fs})
+            assert c.converted==0u64&&c.classes.files.len()==0u64
+            assert std.json.encode(c)==std.json.encode(before)
+        }
+    }
+}

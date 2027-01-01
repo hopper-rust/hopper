@@ -1,0 +1,170 @@
+namespace hopper.network
+
+test "only explicit HTTPS endpoint authorities and purpose-specific paths are permitted" {
+    assert allowed_url(.ModrinthApi,"https://api.modrinth.com/v2/project/x")
+    assert allowed_url(.ModrinthFile,"https://cdn.modrinth.com/data/a/versions/b/c.jar")
+    assert allowed_url(.GitRefs,"https://github.com/owner/repo.git/git-upload-pack")
+    assert allowed_url(.SourceArchive,"https://codeload.github.com/a/b/zip/refs/heads/dev%2Ba")
+    for s in [
+        "http://api.modrinth.com/v2/project/x",
+        "https://api.modrinth.com.evil.test/v2/project/x",
+        "https://api.modrinth.com@evil.test/v2/project/x",
+        "https://api.modrinth.com:443/v2/project/x",
+        "https://api.modrinth.com/v2/one\ntwo",
+        "https://api.modrinth.com/v2/one#fragment",
+        "https://api.modrinth.com/v2/one\\evil",
+        "https://api.modrinth.com/api",
+        "https://127.0.0.1/v2/project/x",
+        "file:///etc/passwd",
+    ] { assert !allowed_url(.ModrinthApi,s) }
+    assert !allowed_url(.GitRefs,"https://github.com/a/b")
+    assert !allowed_url(.GitRefs,"https://github.com/a/b.git/git-upload-pack?x")
+    assert !allowed_url(.SourceArchive,"https://codeload.github.com/a/b/tar/HEAD")
+}
+test "curl argument plan isolates trusted HTTPS and caps response bodies" {
+    let r = Request { purpose:.ModrinthApi,url:"https://api.modrinth.com/v2/project/x",limit:1024u64 }
+    let args = curl_args(r,"/tmp/body",.None)?
+    assert args[0] == "--disable"
+    assert args.contains("--tlsv1.2") && args.contains("--max-filesize") && args.contains("1024")
+    assert args.contains("--noproxy") && args.contains("*") && args.contains("=https")
+    assert !args.contains("--location") && !args.contains("--insecure")
+    assert args[args.len()-2u64] == "--" && args[args.len()-1u64] == r.url
+    let git = Request {purpose:.GitRefs,url:"https://github.com/a/b.git/git-upload-pack",limit:4096u64}
+    let post = curl_args(git,"out",.Some("payload"))?
+    assert post.contains("POST") && post.contains("@payload") && post.contains("Git-Protocol: version=2")
+    assert (try curl_args(git,"out",.None)) is .Err
+    let ranged = Request {purpose:.ModrinthFile,url:"https://cdn.modrinth.com/data/x",limit:10u64,span:.Some(ByteRange{start:0u64,end:10u64,total:20u64})}
+    assert curl_args(ranged,"out",.None)?.contains("Range: bytes=0-9")
+    let invalid = Request {purpose:.ModrinthApi,url:r.url.clone(),limit:MAX_JSON+1u64}
+    assert (try validate(invalid)) is .Err
+    assert curl_version_supported("curl 8.14.1 (x86_64) libcurl")
+    assert curl_version_supported("curl 8.4.0")
+    assert !curl_version_supported("curl 8.3.9") && !curl_version_supported("curl 7.88.0")
+}
+test "curl write-out parser rejects injected lines and missing status" {
+    let (status,location,range) = parse_writeout("206\n\nbytes 0-9/20\n")?
+    assert status == 206u16 && location is .None && range == .Some("bytes 0-9/20")
+    assert (try parse_writeout("000\n\n\n")) is .Err
+    assert (try parse_writeout("200\n\n\nextra\n")) is .Err
+    assert (try parse_writeout("200")) is .Err
+}
+test "redirect policy prevents downgrade, SSRF, and unsafe POST changes" {
+    let r = Request {purpose:.ModrinthApi,url:"https://api.modrinth.com/v2/project/a",limit:1024u64}
+    assert redirect_to(r,Response{status:302u16,location:.Some("/v2/project/b")})? == .Some("https://api.modrinth.com/v2/project/b")
+    assert redirect_to(r,Response{status:200u16})? is .None
+    for location in ["http://api.modrinth.com/v2/project/a","https://evil.test/v2/a","//evil.test/x","/other","https://api.modrinth.com@127.0.0.1/v2/a"] {
+        assert (try redirect_to(r,Response{status:302u16,location:.Some(location.clone())})) is .Err
+    }
+    let git=Request{purpose:.GitRefs,url:"https://github.com/a/b.git/git-upload-pack",limit:1024u64}
+    assert (try redirect_to(git,Response{status:303u16,location:.Some("/a/b.git/git-upload-pack")})) is .Err
+    assert redirect_to(git,Response{status:307u16,location:.Some("/a/b.git/git-upload-pack")})? is .Some
+}
+
+const DIGEST: str = "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
+fn body_text(text:str) -> Vec<u8> {
+    let bytes:Vec<u8>=[]
+    bytes.push_bytes(text)
+    bytes
+}
+fn project_json(license:str)->str {
+    "{\"project_type\":\"mod\",\"slug\":\"demo\",\"title\":\"Demo\",\"license\":{\"id\":\"$license\"},\"source_url\":\"https://github.com/a/b\",\"loaders\":[\"fabric\"],\"game_versions\":[\"26.3\"]}"
+}
+fn version_json(hash:str)->str {
+    "[{\"id\":\"abc\",\"version_number\":\"1\",\"loaders\":[\"fabric\"],\"game_versions\":[\"26.3\"],\"files\":[{\"filename\":\"demo.jar\",\"url\":\"https://cdn.modrinth.com/file\",\"size\":3,\"primary\":true,\"hashes\":{\"sha512\":\"$hash\"}}]}]"
+}
+layer Fixture(mode: str): Transport {
+    fn send(request:Request)->Response fails {NetworkError} {
+        if request.url == "https://api.modrinth.com/v2/project/demo" {
+            if mode == "notfound" { return Response{status:404u16} }
+            if mode == "redirect" { return Response{status:302u16,location:.Some("/v2/project/next")} }
+            if mode == "overflow" { return Response{status:200u16,body:body_text("oversized")} }
+            let license = if mode=="closed" {"All-Rights-Reserved"} else if mode=="private" {"LicenseRef-Custom"} else {"MIT"}
+            return Response{status:200u16,body:body_text(project_json(license))}
+        }
+        if request.url == "https://api.modrinth.com/v2/project/next" {
+            return Response{status:200u16,body:body_text(project_json("MIT"))}
+        }
+        if request.purpose is .ModrinthApi {
+            if mode == "closed" { fail net_error(.Transport,"License gate unexpectedly requested versions") }
+            if mode == "loop" { return Response {status:302u16,location:.Some("/v2/project/loop")} }
+            return Response{status:200u16,body:body_text(version_json(if mode=="missing_hash" {""} else {DIGEST}))}
+        }
+        if request.purpose is .ModrinthFile {
+            if mode == "closed" || mode == "missing_hash" { fail net_error(.Transport,"License or digest gate unexpectedly requested the file") }
+            if mode == "rate" { return Response{status:429u16} }
+            if request.span is .Some(span) {
+                if mode == "bad_range" { return Response{status:206u16,content_range:.Some("bytes 0-1/999"),body:[97u8,98u8]} }
+                return Response{status:206u16,content_range:hopper.modrinth.expected_content_range(span.start,span.end,span.total),body:[97u8,98u8]}
+            }
+            return Response{status:200u16,body:[97u8,98u8,99u8],sha512:.Some(if mode=="mismatch" { "0" } else {DIGEST})}
+        }
+        if request.purpose is .GitRefs { return Response{status:200u16,body:body_text("0018aa11 refs/heads/main\n0000")} }
+        if request.purpose is .SourceArchive { fail net_error(.Transport,"Source request must be refused before network I/O in this fixture") }
+        fail net_error(.Transport,"Unexpected fixture request")
+    }
+}
+
+test "license gate resolves project but does not request versions or JAR" {
+    provide { Fixture("closed") } {
+        let p=resolve("demo",.None,1024u64,false)?
+        assert p is .Stopped
+        assert !plan_json(p).private_port
+        assert checked_json(hopper.checker.Library.new([]),p)?.sha512_verified == false
+    }
+    provide { Fixture("private") } {
+        assert resolve("demo",.None,1024u64,false)? is .Stopped
+        let .Ready(r)=resolve("demo",.None,1024u64,true)? else {assert false;return}
+        assert r.private_port
+        let result = try github_refs(r,"MIT")
+        assert result is .Err
+    }
+}
+test "end-to-end mocked project-version-file succeeds only with matching size and digest" {
+    provide { Fixture("ok") } {
+        let .Ready(r)=resolve("demo",.Some("26.3"),1024u64,false)? else {assert false;return}
+        assert r.project.slug=="demo" && r.version.id=="abc"
+        assert r.version.size==3u64 && r.version.sha512==.Some(DIGEST)
+        assert download(r)? == [97u8,98u8,99u8]
+        assert read_range(r,0u64,2u64)? == [97u8,98u8]
+        assert github_refs(r,"MIT")?.all.len() == 1u64
+        assert (try github_refs(r,"All-Rights-Reserved")) is .Err
+    }
+    provide { Fixture("mismatch") } {
+        let .Ready(r)=resolve("demo",.None,1024u64,false)? else {assert false;return}
+        let .Err(e)=try download(r) else {assert false;return}
+        assert e.kind is .Integrity
+    }
+    provide { Fixture("missing_hash") } {
+        let .Ready(r)=resolve("demo",.None,1024u64,false)? else {assert false;return}
+        let .Err(e)=try download(r) else {assert false;return}
+        assert e.kind is .Integrity
+    }
+}
+test "429 and invalid content range fail without a whole-body fallback" {
+    provide { Fixture("rate") } {
+        let .Ready(r)=resolve("demo",.None,1024u64,false)? else {assert false;return}
+        let .Err(e)=try read_range(r,0u64,2u64) else {assert false;return}
+        assert e.kind is .RateLimited
+        let .Err(whole)=try download(r) else {assert false;return}
+        assert whole.kind is .RateLimited
+    }
+    provide { Fixture("bad_range") } {
+        let .Ready(r)=resolve("demo",.None,1024u64,false)? else {assert false;return}
+        let .Err(e)=try read_range(r,0u64,2u64) else {assert false;return}
+        assert e.kind is .BadResponse
+    }
+}
+test "fetch independently enforces redirects and response-body cap" {
+    provide { Fixture("redirect") } {
+        assert resolve("demo",.None,1024u64,false)? is .Ready
+    }
+    provide { Fixture("loop") } {
+        let q=Request{purpose:.ModrinthApi,url:"https://api.modrinth.com/v2/project/loop",limit:1024u64}
+        assert (try fetch(q)) is .Err
+    }
+    provide { Fixture("overflow") } {
+        let q=Request{purpose:.ModrinthApi,url:"https://api.modrinth.com/v2/project/demo",limit:3u64}
+        let .Err(e)=try fetch(q) else {assert false;return}
+        assert e.kind is .TooLarge
+    }
+}

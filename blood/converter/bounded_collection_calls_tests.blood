@@ -1,0 +1,56 @@
+namespace converter
+
+priv fn bounded_collection_fixture(code:str)->Converted{
+    event_test("import java.util.List; import java.util.ArrayList; import java.util.Map; import java.util.HashMap; import java.util.Set; import java.util.HashSet; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.network.chat.Component; class Main {void init(){ClientTickEvents.END_CLIENT_TICK.register(client->{${code}});}}")
+}
+test "bounded owned List last and direct positional operations preserve exact order"{
+    let c=bounded_collection_fixture(r#"List<String> all=new ArrayList<>(); all.add("a"); all.add("b"); String last=all.get(all.size()-1); all.set(1,"c"); all.add(0,"d"); all.remove(1); client.player.sendSystemMessage(Component.literal(last+all.get(0)+all.get(1)));"#)
+    assert c.converted==8u64&&c.statements==8u64
+    let lines=tick_lines(c)
+    assert lines.contains("let last = all[1].clone();")&&lines.contains(r#"all[1] = "c".to_string();"#)
+    assert lines.contains(r#"all.insert(0, "d".to_string());"#)&&lines.contains("all.remove(1);")
+}
+test "bounded owned Integer List unboxes known get and evaluates size before addition"{
+    let c=bounded_collection_fixture(r#"ArrayList<Integer> a=new ArrayList<>(); a.add(7);a.add(a.size());a.add(a.get(0)+1);int last=a.get(a.size()-1);client.player.sendSystemMessage(Component.literal(""+last));"#)
+    assert c.converted==6u64&&c.statements==6u64
+    let lines=tick_lines(c)
+    assert lines.contains("let mut a: Vec<i32> = Vec::new();")&&lines.contains("a.push((a.len() as i32));")
+    assert lines.contains("a.push(i32::wrapping_add(a[0], 1));")&&lines.contains("let last = a[2];")
+}
+test "bounded owned HashMap exact keys defaults overwrites and clearing"{
+    let c=bounded_collection_fixture(r#"Map<String,Integer> m=new HashMap<>();m.put("x",1);m.put("x",m.get("x")+1);int got=m.get("x");int missing=m.getOrDefault("y",9);if(m.containsKey("x"))client.player.sendSystemMessage(Component.literal(""+got+missing));m.remove("x");if(!m.containsKey("x"))client.player.sendSystemMessage(Component.literal("gone"));m.clear();"#)
+    assert c.converted==11u64&&c.statements==11u64
+    let lines=tick_lines(c)
+    assert lines.contains(r#"m.insert("x".to_string(), i32::wrapping_add(m["x"], 1));"#)
+    assert lines.contains(r#"let got = m["x"];"#)&&lines.contains(r#"let missing = m.get("y").copied().unwrap_or(9);"#)
+    assert lines.contains(r#"if !m.contains_key("x") {"#)
+}
+test "bounded owned String Map and String Set preserve contents without exposing iteration"{
+    let c=bounded_collection_fixture(r#"HashMap<String,String> map=new HashMap<>();map.put("x","a");String first=map.get("x");map.put("x","b");String d=map.getOrDefault("missing","none");Set<String> set=new HashSet<>();set.add("x");set.add("x");if(set.contains("x"))client.player.sendSystemMessage(Component.literal(first+d+map.get("x")+set.size()));set.remove("x");"#)
+    assert c.converted==11u64&&c.statements==11u64
+    let lines=tick_lines(c)
+    assert lines.contains(r#"let first = map["x"].clone();"#)&&lines.contains(r#"let d = map.get("missing").cloned().unwrap_or("none".to_string());"#)
+    assert lines.contains("let mut set: std::collections::HashSet<String> = std::collections::HashSet::new();")
+}
+test "bounded owned collection proof rejects missing keys late bounds null alias identity and deferred access"{
+    for code in [
+        r#"List<String> a=new ArrayList<>();String x=a.get(0);a.add("late");client.player.sendSystemMessage(Component.literal(x));"#,
+        r#"List<String> a=new ArrayList<>();a.add("x");a.clear();String x=a.get(a.size()-1);client.player.sendSystemMessage(Component.literal(x));"#,
+        r#"List<String> a=new ArrayList<>();a.add("x");a.set(1,"b");"#,
+        r#"List<String> a=new ArrayList<>();a.add("x");a.remove(1);"#,
+        r#"List<String> a=new ArrayList<>();a.add("x");int idx=0;String x=a.get(idx);client.player.sendSystemMessage(Component.literal(x));"#,
+        r#"Map<String,Integer> m=new HashMap<>();int got=m.get("x");m.put("x",1);client.player.sendSystemMessage(Component.literal(""+got));"#,
+        r#"Map<String,Integer> m=new HashMap<>();if(client.isPaused())m.put("x",1);int got=m.get("x");client.player.sendSystemMessage(Component.literal(""+got));"#,
+        r#"Map<String,Integer> m=new HashMap<>();m.put("x",1);m.remove("x");int got=m.get("x");client.player.sendSystemMessage(Component.literal(""+got));"#,
+        r#"Map<String,String> m=new HashMap<>();m.put("x",null);String x=m.get("x");client.player.sendSystemMessage(Component.literal(x));"#,
+        r#"Map<String,String> m=new HashMap<>();m.put("x","a");Map<String,String> alias=m;alias.put("x","b");"#,
+        r#"Map<String,Integer> m=new HashMap<>();m.put("x",1);m.put("y",1);if(m.get("x")==m.get("y"))client.setScreen(null);"#,
+        r#"Map<String,String> m=new HashMap<>();m.put("x","a");String x=m.getOrDefault("x",unknown());client.player.sendSystemMessage(Component.literal(x));"#,
+        r#"Map<String,String> m=new HashMap<>();m.put("x","a");other.run(()->m.get("x"));"#,
+        r#"Set<String> s=new HashSet<>();s.add("x");for(String item:s){client.player.sendSystemMessage(Component.literal(item));}"#,
+        r#"Set<String> s=new HashSet<>();s.add("x");for(String item:s){s.remove(item);}"#
+    ]{
+        let c=bounded_collection_fixture(code)
+        for line in tick_lines(c){assert !line.starts_with("let mut a:")&&!line.starts_with("let mut m:")&&!line.starts_with("let mut s:")&&!line.starts_with("let got = m[")&&!line.starts_with("let x = a[")}
+    }
+}

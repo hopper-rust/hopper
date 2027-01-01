@@ -1,0 +1,37 @@
+namespace converter
+
+// Recognize Java int loops whose tests and updates can be replayed exactly.
+// Range rendering is safe only when both the counter and bound are invariant
+// inside the body. All remaining admitted cases retest the bound each time.
+priv struct CTCountedLoop{java:str,rust:str,lo:CE,hi:CE,op:str,update:str,ranged:bool}
+priv fn ct_counted_loop(ts:Vec<Token>,j:u64,close:u64,part:Range,env:CEnv)->Option<CTCountedLoop>{
+    if t(ts,j)!="int"||!ident(t(ts,j+1))||t(ts,j+2)!="="{return .None}
+    let name=t(ts,j+1);let rust=ct_snake(name)
+    for v in env.vars{if v.java==name||(!v.field&&v.rust==rust){return .None}}
+    if env.in_ctor&&rust==env.receiver{return .None}
+    let semi1=ct_end_stmt(ts,j+3,close)?
+    if t(ts,semi1+1)!=name{return .None}
+    // The lexer retains comparison operator characters as separate tokens.
+    let sign=t(ts,semi1+2)
+    if sign!="<"&&sign!=">"{return .None}
+    let equal=t(ts,semi1+3)=="="
+    let bound=if equal{semi1+4}else{semi1+3}
+    let semi2=ct_end_stmt(ts,bound,close)?
+    if semi2+3!=close{return .None}
+    let step=if t(ts,semi2+1)==name{t(ts,semi2+2)}else if t(ts,semi2+2)==name{t(ts,semi2+1)}else{return .None}
+    if !(sign=="<"&&step=="++"||sign==">"&&step=="--"){return .None}
+    let lo=ct_expr(ts,j+3,semi1,env,0)?;let hi=ct_expr(ts,bound,semi2,env,0)?
+    if lo.ty!=.Int||hi.ty!=.Int||hi.busy{return .None}
+    let moving=false
+    if !hi.lit{
+        let bound_name=t(ts,bound)
+        let v=cv_find(env,bound_name)?
+        if v.field||semi2!=bound+1{return .None}
+        moving=ct_writes(ts,part.a,part.b,bound_name)
+    }
+    let ranged=sign=="<"&&!equal&&!moving&&!ct_writes(ts,part.a,part.b,name)
+    if !env.extended_values&&(!ranged||t(ts,semi2+1)!=name){return .None}
+    let update=ct_cat([rust.clone()," = i32::",if step=="++"{"wrapping_add"}else{"wrapping_sub"},"(",rust.clone(),", 1);"])
+    let op=if equal{ct_cat([sign,"="])}else{sign.clone()}
+    .Some(CTCountedLoop{java:name,rust,lo,hi,op,update,ranged})
+}

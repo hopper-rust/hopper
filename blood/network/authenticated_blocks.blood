@@ -1,0 +1,140 @@
+namespace hopper.network
+
+// Source-only bounded file backing candidate. Whole remote SHA512 is still
+// checked once over all actual bytes from one nofollow regular descriptor.
+// Per-block BLAKE3 records are created from those same bytes and held only in
+// this descriptor-owned instance; every future random read authenticates the
+// bytes it returns. Neither timestamp, path nor persisted secondary digest
+// is an authority. Actual integration with checked ZIP is a separate stage.
+pub const AUTH_BLOCK_BYTES:u64=8u64<<10
+priv const AUTH_VERIFY_CHUNK:u64=256u64<<10
+priv const AUTH_CACHE_BLOCKS:u64=32u64
+pub const AUTH_READ_MAX:u64=8u64<<20
+@derive(Eq,Show,Copy)
+pub enum AuthBlockError { Bounds, Changed, Unreadable }
+
+pub linear struct AuthenticatedBlocks {
+    priv fd:std.os.Fd,
+    priv length:u64,
+    priv hashes:Vec<[u8;32]>,
+}
+
+priv fn authenticated_verify_open(fd:std.os.Fd,length:u64,max:u64,digest:str)->Option<Vec<[u8;32]>> needs {std.sys.Fs}{
+    try {
+        if length==0u64||max==0u64||max>MAX_FILE||length>max||!valid_sha512(digest){return .None}
+        let st=std.sys.Fs.stat_fd(fd)?
+        if st.kind!=.File||st.len!=length{return .None}
+        let h=std.crypto.Sha512.new()
+        let hashes:Vec<[u8;32]>=Vec.with_capacity<[u8;32]>((length+AUTH_BLOCK_BYTES-1u64)/AUTH_BLOCK_BYTES)
+        let scratch=std.bytes.Bytes.with_capacity(AUTH_VERIFY_CHUNK)
+        let at=0u64
+        while at<length {
+            let n=std.num.min<u64>(AUTH_VERIFY_CHUNK,length-at)
+            scratch.clear()
+            let got=std.sys.Fs.read_at(fd,at,n,mut scratch)?
+            if got!=n||scratch.len()!=n{return .None}
+            let bytes=scratch.view_of()
+            std.crypto.Sha512.update(mut h,bytes)
+            let block_at=0u64
+            while block_at<n{
+                let stop=std.num.min<u64>(n,block_at+AUTH_BLOCK_BYTES)
+                hashes.push(std.hash.blake3(bytes[block_at..stop]))
+                block_at=stop
+            }
+            at+=n
+        }
+        // Probe EOF on the descriptor and recheck exact size. A mutation
+        // after this point can only cause a later verified-block refusal.
+        scratch.clear()
+        if std.sys.Fs.read_at(fd,length,1u64,mut scratch)?!=0u64{return .None}
+        let after=std.sys.Fs.stat_fd(fd)?
+        if after.kind!=.File||after.len!=length{return .None}
+        let actual=std.enc.hex_str(std.crypto.Sha512.finish(mut h))
+        if !std.text.eq_ignore_ascii_case(actual,digest){return .None}
+        .Some(move hashes)
+    } catch {_=>.None}
+}
+
+/// Open exactly once using the same regular/nonblocking/nofollow policy as
+/// the current cache. No reopening path for reads or trusting cache mtime.
+pub fn AuthenticatedBlocks.open(path:str,length:u64,max:u64,digest:str)->Option<AuthenticatedBlocks> needs {std.sys.Fs}{
+    if length==0u64||length>max||max>MAX_FILE||!valid_sha512(digest){return .None}
+    let .Ok(fd)=try std.sys.Fs.open(path,.ReadNonBlockNoFollow) else{return .None}
+    let proof=authenticated_verify_open(fd,length,max,digest)
+    if move proof is .Some(hashes){return .Some(AuthenticatedBlocks{fd:move fd,length,hashes:move hashes})}
+    std.sys.Fs.close_quiet(move fd)
+    .None
+}
+pub fn AuthenticatedBlocks.len(file:AuthenticatedBlocks)->u64 {file.length}
+pub fn AuthenticatedBlocks.close(move file:AuthenticatedBlocks) needs {std.sys.Fs}{
+    let AuthenticatedBlocks {fd,..}=move file
+    std.sys.Fs.close_quiet(move fd)
+}
+
+/// Copy an exact bounded range only after authenticating every intersecting
+/// block as read from the *original open descriptor*. Re-read mutation,
+/// including same-length same-inode changes, fails before returning bytes.
+/// A caller needing >8MiB processes multiple separately verified ranges.
+pub fn AuthenticatedBlocks.read(file:AuthenticatedBlocks,at:u64,len:u64)->Vec<u8> needs {std.sys.Fs} fails {AuthBlockError}{
+    if len>AUTH_READ_MAX||at>file.length||len>file.length-at{fail AuthBlockError.Bounds}
+    let out:Vec<u8>=Vec.with_capacity<u8>(len)
+    if len==0u64{return move out}
+    let scratch=std.bytes.Bytes.with_capacity(AUTH_BLOCK_BYTES)
+    let current=at
+    let end=at+len
+    while current<end {
+        let block=current/AUTH_BLOCK_BYTES
+        let base=block*AUTH_BLOCK_BYTES
+        let n=std.num.min<u64>(AUTH_BLOCK_BYTES,file.length-base)
+        if block>=file.hashes.len(){fail AuthBlockError.Bounds}
+        scratch.clear()
+        let got=std.sys.Fs.read_at(file.fd,base,n,mut scratch) catch {_=>fail AuthBlockError.Unreadable}
+        if got!=n||scratch.len()!=n||std.hash.blake3(scratch.view_of())!=file.hashes[block]{fail AuthBlockError.Changed}
+        let first=current-base
+        let take=std.num.min<u64>(n-first,end-current)
+        out.push_bytes(scratch.view_range(first,first+take))
+        current+=take
+    }
+    move out
+}
+
+
+// Only one new per-file state, never persisted/shared across identities.
+// Verified owned copies may continue supplying exact old bytes even if the
+// original inode mutates; uncached re-reads must authenticate before use.
+priv struct AuthBlockRow{block:u64,body:Vec<u8>}
+priv struct AuthBlockCache{rows:Vec<AuthBlockRow>=[],next:u64=0u64}
+priv fn auth_cached_range(file:AuthenticatedBlocks,mut cache:AuthBlockCache,at:u64,len:u64)->Vec<u8>
+    needs {std.sys.Fs} fails {AuthBlockError}{
+    if len>AUTH_READ_MAX||at>file.length||len>file.length-at{fail AuthBlockError.Bounds}
+    let out:Vec<u8>=Vec.with_capacity<u8>(len);let current=at;let end=at+len
+    while current<end{
+        let block=current/AUTH_BLOCK_BYTES;let base=block*AUTH_BLOCK_BYTES
+        let n=std.num.min<u64>(AUTH_BLOCK_BYTES,file.length-base)
+        if block>=file.hashes.len(){fail AuthBlockError.Bounds}
+        let found:Option<u64>=.None
+        for i in 0u64..cache.rows.len(){if cache.rows[i].block==block{found=.Some(i);break}}
+        let slot=if found is .Some(i){i}else{
+            let bytes=std.sys.Fs.read_exact_at(file.fd,base,n) catch {_=>fail AuthBlockError.Unreadable}
+            if bytes.len()!=n||std.hash.blake3(bytes)!=file.hashes[block]{fail AuthBlockError.Changed}
+            if cache.rows.len()<AUTH_CACHE_BLOCKS{
+                let next=cache.rows.len();cache.rows.push(AuthBlockRow{block,body:move bytes});next
+            }else{
+                let next=cache.next;cache.rows[next]=AuthBlockRow{block,body:move bytes}
+                cache.next=(next+1u64)%AUTH_CACHE_BLOCKS;next
+            }
+        }
+        let first=current-base;let take=std.num.min<u64>(n-first,end-current)
+        out.push_bytes(cache.rows[slot].body[first..first+take])
+        current+=take
+    }
+    move out
+}
+// Layer authority comes from the fully verified descriptor. A read error
+// cannot fabricate bytes; the original full verified fallback rechecks all.
+layer ClassicAuthenticatedSource(file: view AuthenticatedBlocks,move cache:std.sync.Mutex<AuthBlockCache>):zip.ArchiveSource needs {std.sys.Fs}{
+    fn read(at:u64,len:u64)->Vec<u8> fails {zip.Error}{
+        let result=cache.with{mut c=>try auth_cached_range(file,mut c,at,len)}
+        match move result{.Ok(bytes)=>move bytes,.Err(_)=>fail zip.Error.Truncated}
+    }
+}

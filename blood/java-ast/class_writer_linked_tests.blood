@@ -1,0 +1,22 @@
+namespace java_ast
+
+test "Native class writer quoted end scanner preserves UTF8 offsets and escape parity"{
+    // Directly exercise the original end_of_text contract: offsets are UTF-8
+    // bytes, and quote termination depends on parity of preceding slashes.
+    assert cw_end_of_text("") is .None
+    assert cw_end_of_text("abc") is .None
+    assert cw_end_of_text("\"tail")==.Some(0u64)
+    assert cw_end_of_text("abc\"tail")==.Some(3u64)
+    assert cw_end_of_text("a\\\"b\"tail")==.Some(4u64)
+    assert cw_end_of_text("a\\\\\"tail")==.Some(3u64)
+    assert cw_end_of_text("é☀\"tail")==.Some(5u64)
+    assert cw_end_of_text("a\\\"") is .None
+}
+test "Native class writer quoted scanner is actually used in argument and format assembly"{
+    let args="f(a, b), \"x, y\", \"q\\\"quote\", z"
+    assert cw_arguments_text(args)==["f(a, b)","\"x, y\"","\"q\\\"quote\"","z"]
+    let a=cw_ex_atom("format!(\"a \\\"{}\\\", \", n)",cw_str())
+    let b=cw_ex_number("7",cw_int())
+    let .Ok(value)=cw_join(cw_context(false),[a,b]) else{assert false;return}
+    assert value.code=="format!(\"a \\\"{}\\\", {}\", n, 7)"
+}

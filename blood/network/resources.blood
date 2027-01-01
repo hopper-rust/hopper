@@ -1,0 +1,124 @@
+namespace hopper.network
+
+pub const RESOURCE_TOTAL_CAP:u64=64u64<<20
+pub const RESOURCE_FILE_CAP:u64=8u64<<20
+@derive(Eq,Show)
+pub struct ResourcePolicy {
+    target:hopper.source.original.Target,build_date:str,
+    max_total:u64=RESOURCE_TOTAL_CAP,max_file:u64=RESOURCE_FILE_CAP,
+}
+@derive(Eq,Show)
+pub struct ResourceEntry {path:str,bytes:Vec<u8>}
+pub struct ResourceBundle {
+    selection:hopper.source.original.Original,
+    manifest:Option<str>,
+    entries:Vec<ResourceEntry>,
+    byte_count:u64,
+    readme:Option<str>,
+}
+fn valid_date(s:str)->bool {
+    if s.len!=10u64{return false}
+    let b:[u8]=s
+    for i in 0u64..10u64 {
+        if i==4u64 || i==7u64 {if b[i]!=45u8{return false}}
+        else if !std.text.is_ascii_digit(b[i]) {return false}
+    }
+    true
+}
+fn safe_resource_entry(e:zip.Entry)->bool {
+    let name=e.path
+    if name=="" || name.starts_with("/") || name.ends_with("/") || name.contains("\\") || name.contains(":"){return false}
+    for part in std.text.split(name,"/"){
+        if part=="" || part=="." || part==".."{return false}
+        for c in part.chars(){if c<=31u32 || (c>=127u32 && c<=159u32){return false}}
+    }
+    let host=e.version_made_by>>8u16
+    if host==3u16 || host==19u16 {
+        let kind=(e.external_attrs>>16u32)&0xf000u32
+        if kind!=0u32 && kind!=0x8000u32{return false}
+    }
+    true
+}
+fn selected(name:str,original:hopper.source.original.Original)->bool {
+    if name.ends_with("/") || hopper.source.original.folder(name) is .None{return false}
+    if original.take is .None {return true}
+    let .Some(take)=original.take else {return false}
+    for prefix in take {
+        if name.starts_with("$prefix/"){return true}
+    }
+    false
+}
+/// Internal bounded resource extraction from authenticated JAR bytes after public-license
+/// validation, using the upstream original-resource selection rules. Never writes archive
+/// entries to a filesystem; generated projects can still prefer the external JAR manifest.
+priv fn collect_original(bytes:Vec<u8>,scan:hopper.checker.JarScan,ready:ReadyRemote,policy:ResourcePolicy,classes:Vec<str>)->Option<ResourceBundle> fails {NetworkError} {
+    if ready.private_port || hopper_metadata.license.check(ready.project.license).verdict is .Stop {
+        fail net_error(.License,"A private or restricted mod cannot export original resource bytes")
+    }
+    if !valid_date(policy.build_date)||policy.max_total==0u64||policy.max_total>RESOURCE_TOTAL_CAP||
+        policy.max_file==0u64||policy.max_file>RESOURCE_FILE_CAP {
+        fail net_error(.InvalidRequest,"Invalid original resource extraction bounds or target build date")
+    }
+    let limits=hopper.limits.Limits.default()
+    let ar=try {hopper.limits.open(bytes,mut limits)?} catch {_=>fail net_error(.BadResponse,"Cannot read verified original JAR resources")}
+    let names:Vec<str>=[]
+    for item in ar.entries(){if !item.path.ends_with("/"){names.push(item.path.clone())}}
+    let .Some(original)=hopper.source.original.original(names,!scan.info.only_files && classes.len()>0u64,policy.target,policy.build_date) else {return .None}
+    let entries:Vec<ResourceEntry>=[]
+    let seen=std.Set.new<str>()
+    let used:u64=0
+    for i in 0u64..ar.entries().len(){
+        let item=ar.entries()[i]
+        if !selected(item.path,original){continue}
+        if !safe_resource_entry(item)||seen.contains(item.path){fail net_error(.BadResponse,"An original resource entry is unsafe or duplicated")}
+        let _=seen.insert(item.path.clone())
+        if item.uncompressed_size>policy.max_file||item.uncompressed_size>policy.max_total-used{
+            fail net_error(.TooLarge,"An original resource exceeds the configured extraction budget")
+        }
+        let data=try {hopper.limits.extract(ar,i,mut limits,policy.max_file)?} catch {
+            _=>fail net_error(.BadResponse,"Cannot extract a selected original resource"),
+        }
+        if data.len()>policy.max_total-used{fail net_error(.TooLarge,"Selected original resource bytes exceed the extraction budget")}
+        used+=data.len()
+        entries.push(ResourceEntry{path:item.path.clone(),bytes:data})
+    }
+    try {limits.check()?} catch {_=>fail net_error(.TooLarge,"Original resource extraction exceeded archive limits")}
+    let sha=std.text.ascii_lower_str(ready.version.sha512??"")
+    let manifest=original.manifest(scan.info.mod_id,scan.info.version,sha)
+    let readme:Option<str>=if manifest is .Some {original.readme(policy.target)}else{.None}
+    .Some(ResourceBundle{selection:original,manifest,entries,byte_count:used,readme})
+}
+pub fn original_bundle(library:hopper.checker.Library,ready:ReadyRemote,policy:ResourcePolicy)->Option<ResourceBundle>
+    needs {Transport,ByteDigest} fails {NetworkError} {
+    if ready.private_port || hopper_metadata.license.check(ready.project.license).verdict is .Stop {
+        fail net_error(.License,"A private or restricted mod cannot export original resource bytes")
+    }
+    let downloaded=download_prefer_ranges(ready)?
+    let parsed=scan_downloaded(library,ready,downloaded.body)?
+    let classes=if parsed.info.only_files {[]}else{jar_classes(downloaded.body,ready)?}
+    collect_original(downloaded.body,parsed,ready,policy,classes)?
+}
+
+/// Local resource extraction never claims that a computed digest identifies an official
+/// Modrinth file. A local file may be a changed copy, so no external-JAR manifest is emitted.
+pub fn local_original_bundle(library:hopper.checker.Library,path:str,spdx:str,policy:ResourcePolicy)->Option<ResourceBundle>
+    needs {std.sys.Fs,ByteDigest} fails {NetworkError} {
+    if hopper_metadata.license.check(spdx).verdict is .Stop {
+        fail net_error(.License,"A private or restricted mod cannot export original resource bytes")
+    }
+    let data=try {std.sys.Fs.read_regular_bounded_nofollow(path,MAX_FILE)?} catch {
+        _=>fail net_error(.Transport,"Cannot read the bounded local original JAR"),
+    }
+    let bytes=std.bytes.Bytes.into_vec(move data)
+    let hash=ByteDigest.sha512(bytes)?
+    let ready=ReadyRemote{project:hopper.modrinth.Project{slug:"",title:"Local JAR",icon_url:.None,license:spdx.clone(),source_url:.None},
+        version:hopper.modrinth.Version{id:"",number:"",file_name:path.clone(),file_url:"",size:bytes.len(),sha512:.Some(hash),games:[]},private_port:false,max_jar:MAX_FILE}
+    let scan=scan_downloaded(library,ready,bytes)?
+    let classes=if scan.info.only_files {[]}else{jar_classes(bytes,ready)?}
+    if collect_original(bytes,scan,ready,policy,classes)? is .Some(bundle){
+        let local=bundle.clone()
+        local.manifest=.None
+        local.readme=.None
+        .Some(local)
+    }else{.None}
+}

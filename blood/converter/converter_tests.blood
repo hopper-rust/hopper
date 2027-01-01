@@ -1,0 +1,535 @@
+namespace converter
+test "glfw_names upstream"{
+    assert glfw_key_name("GLFW.GLFW_KEY_LEFT_SHIFT")==.Some("key.keyboard.left.shift")
+    assert glfw_key_name("GLFW_KEY_KP_1")==.Some("key.keyboard.keypad.1")
+    assert glfw_key_name("GLFW_KEY_F3")==.Some("key.keyboard.f3")
+    assert glfw_key_name("InputConstants.KEY_GRAVE")==.Some("key.keyboard.grave.accent")
+    assert glfw_key_name("InputConstants.KEY_NUMPAD4")==.Some("key.keyboard.keypad.4")
+    assert glfw_key_name("InputConstants.KEY_FN")==.None
+    assert glfw_key_name("Mine.KEY_R")==.None
+}
+test "identifiers upstream"{
+    assert snake("maxFPS")=="max_f_p_s"
+    assert variable("host")=="host_"
+    assert variable("invocation")=="invocation_"
+    assert variable("hello$$World")=="hello__world"
+    assert key_id("key.showfps.open.config")=="open_config"
+}
+test "versions without dots upstream"{
+    let v1:Vec<u32>=[1u32,20u32,1u32];assert version("1201")==.Some(v1)
+    let v2:Vec<u32>=[1u32,21u32,11u32];assert version("12111")==.Some(v2)
+    let v3:Vec<u32>=[26u32,3u32];assert version("mc263")==.Some(v3)
+    let v4:Vec<u32>=[26u32,1u32,2u32];assert version("2612")==.Some(v4)
+    for v in ["100","2024","260","12","1300","26123","fabric"] {assert version(v)==.None}
+    let maybe=span("fabric-1.21.9-1.21.11")
+    assert maybe is .Some(_)
+    let r=match maybe{.Some(s)=>s,.None=>return}
+    assert r.name=="fabric"
+    assert holds(r.span,[1u32,21u32,10u32])
+    assert !holds(r.span,[1u32,21u32,8u32])
+}
+test "one copy per class upstream"{
+    let names:Vec<str>=["src/main/java/demo/Main.java","src/main/java/demo/Other.java","versions/1.21.9-1.21.11/src/main/java/demo/Main.java","versions/26.4/src/main/java/demo/Main.java","versions/shared/26.x/src/main/java/demo/Main.java"]
+    let files:Vec<JavaFile>=[]
+    for p in names{files.push(JavaFile{path:p.clone(),text:"package demo;\nclass A {}"})}
+    let selected=one_of_each(files,"26.4.1","fabric")
+    assert selected.len()==2
+    assert selected[0].path==names[1]
+    assert selected[1].path==names[3]
+}
+test "input outside Java lexer bounds has warning"{
+    let c=convert([JavaFile{path:"A.java",text:"class A { "}])
+    assert c.warnings.len()>0
+    assert c.converted==0
+}
+test "fake event in string or comment does not run"{
+    let c=convert([JavaFile{path:"A.java",text:r#"import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+class A{ void init(){ // ClientTickEvents.END_CLIENT_TICK.register(c -> {return;});
+String str="ClientTickEvents.END_CLIENT_TICK.register(c -> {return;});"; } }"#}])
+    assert c.hooks.len()==0
+}
+test "conditional registration is never runnable"{
+    let c=convert([JavaFile{path:"A.java",text:r#"import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+class A{ void init(boolean yes){if(yes){ClientTickEvents.END_CLIENT_TICK.register(client -> {return;});}} }"#}])
+    assert c.converted==0
+    let b=c.hooks.get_cloned("client_tick_post")??[]
+    assert b.len()==1
+    assert b[0].lines[0].starts_with("// TODO (Java):")
+}
+test "role reassignment never follows original host role"{
+    let c=convert([JavaFile{path:"A.java",text:r#"import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+class A{ void init(){ClientTickEvents.END_CLIENT_TICK.register(client -> {client=unknown();client.player.sendSystemMessage(Component.literal("hi"));});}} "#}])
+    assert c.converted==0
+}
+
+test "key_loop_in_a_tick upstream fixture" {
+    let c=convert([JavaFile{path:"Test.java",text:r#"
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.minecraft.client.KeyMapping;
+import org.lwjgl.glfw.GLFW;
+
+public class Keys {
+    public static final KeyMapping OPEN_CONFIG = new KeyMapping("key.showfps.open_config", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_N, KeyMapping.Category.MISC);
+
+    public static void register() {
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            while (OPEN_CONFIG.consumeClick()) {
+                client.gui.setScreen(new ConfigScreen(null));
+            }
+        });
+    }
+}"#}])
+    let b0=c.hooks.get_cloned("client_tick_post")??[]
+    assert b0.len()==1
+    let expected0:Vec<str>=["while host.consume_click(ID, \"open_config\") {", "    // TODO (Java): client.gui.setScreen(new ConfigScreen(null));", "}"]
+    assert b0[0].lines==expected0
+    assert c.statements==2 && c.converted==1
+    assert c.key_defaults.get_cloned("key.showfps.open_config")==.Some("key.keyboard.n")
+}
+
+test "hud_drawing_and_messages upstream fixture" {
+    let c=convert([JavaFile{path:"Test.java",text:r#"
+import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
+class B {
+    void init() {
+        HudRenderCallback.EVENT.register((context, tickCounter) -> {
+            context.fill(2, 2, 50, 12, 0x80000000);
+            context.drawString(font, "Hello", 4, 4, 0xFFFFFFFF, true);
+        });
+        ClientReceiveMessageEvents.ALLOW_GAME.register((message, overlay) -> {
+            if (overlay) return false;
+            return true;
+        });
+    }
+}"#}])
+    let b0=c.hooks.get_cloned("render_gui_post")??[]
+    assert b0.len()==1
+    let expected0:Vec<str>=["event.draw.fill([(2) as f32, (2) as f32, (50) as f32 - (2) as f32, (12) as f32 - (2) as f32], 0x80000000);", "event.draw.text(\"Hello\", [(4) as f32, (4) as f32], 0xFFFFFFFF, true);"]
+    assert b0[0].lines==expected0
+    let b1=c.hooks.get_cloned("client_chat_received")??[]
+    assert b1.len()==1
+    let expected1:Vec<str>=["if event.system {", "    if event.overlay {", "        return Flow::Cancel;", "    }", "    return Flow::Continue;", "}"]
+    assert b1[0].lines==expected1
+}
+
+test "join_and_leave upstream fixture" {
+    let c=convert([JavaFile{path:"Test.java",text:r#"
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+class F {
+    void init() {
+        ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> client.player.sendMessage(Text.literal("Welcome"), false));
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> { return; });
+    }
+}"#}])
+    let b0=c.hooks.get_cloned("client_player_logging_in")??[]
+    assert b0.len()==1
+    let expected0:Vec<str>=["let _ = host.chat_line(Text::literal(\"Welcome\"));"]
+    assert b0[0].lines==expected0
+    let b1=c.hooks.get_cloned("client_player_logging_out")??[]
+    assert b1.len()==1
+    let expected1:Vec<str>=["return;"]
+    assert b1[0].lines==expected1
+}
+
+test "neoforge_subscribed_tick upstream fixture" {
+    let c=convert([JavaFile{path:"Test.java",text:r#"
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.minecraft.client.KeyMapping;
+public class Events {
+    public static final KeyMapping OPEN = new KeyMapping("key.nf.open", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_O, KeyMapping.Category.MISC);
+    @SubscribeEvent
+    public static void onTick(ClientTickEvent.Post event) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null) return;
+        while (OPEN.consumeClick()) {
+            mc.player.sendSystemMessage(Component.literal("Open"));
+        }
+    }
+    public static void notAListener(ClientTickEvent.Post event) {
+        int x = 1;
+    }
+}"#}])
+    let b0=c.hooks.get_cloned("client_tick_post")??[]
+    assert b0.len()==1
+    let expected0:Vec<str>=["if host.local_player().is_none() {", "    return;", "}", "while host.consume_click(ID, \"open\") {", "    let _ = host.chat_line(Text::literal(\"Open\"));", "}"]
+    assert b0[0].lines==expected0
+}
+
+test "chat_and_null_checks upstream fixture" {
+    let c=convert([JavaFile{path:"Test.java",text:r#"
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+class A {
+    void init() {
+        ClientTickEvents.END_CLIENT_TICK.register(this::tick);
+    }
+    private void tick(MinecraftClient client) {
+        if (client.player == null) return;
+        int count = 0;
+        count++;
+        client.player.sendMessage(Text.literal("Count: " + count), false);
+        client.player.networkHandler.sendChatCommand("spawn");
+    }
+}"#}])
+    let b0=c.hooks.get_cloned("client_tick_post")??[]
+    assert b0.len()>0
+    let exp0:Vec<str>=["if host.local_player().is_none() {", "    return;", "}", "let mut count = 0;", "count += 1;", "let _ = host.chat_line(Text::literal(format!(\"{}{}\", \"Count: \", count)));", "let _ = host.send_chat(&format!(\"/{}\", \"spawn\"));"]
+    assert b0[0].lines==exp0
+}
+
+test "neoforge_hud_layers upstream fixture" {
+    let c=convert([JavaFile{path:"Test.java",text:r#"
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.neoforge.client.event.RenderGuiLayerEvent;
+import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
+class Layers {
+    @SubscribeEvent
+    void hide(RenderGuiLayerEvent.Pre event) {
+        if (event.getName().equals(VanillaGuiLayers.CHAT)) event.setCanceled(true);
+    }
+    @SubscribeEvent
+    void armor(RenderGuiLayerEvent.Pre event) {
+        if (VanillaGuiLayers.ARMOR_LEVEL.equals(event.getName())) event.setCanceled(true);
+    }
+}"#}])
+    let b0=c.hooks.get_cloned("gui_layer_pre")??[]
+    assert b0.len()>0
+    let exp0:Vec<str>=["if event.layer.ends_with(\"chat\") {", "    return Flow::Cancel;", "}"]
+    assert b0[0].lines==exp0
+    let sun=c.sunrise.get_cloned("gui_layer_pre")??[]
+    assert sun.len()==2
+    assert sun[1].lines[0]=="if event.layer.ends_with(\"armor_level\") {"
+}
+
+test "a_registration_keeps_its_outer_conditions upstream fixture" {
+    let c=convert([JavaFile{path:"Test.java",text:r#"
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+class A {
+    void init(boolean outer, boolean inner, boolean fallback) {
+        if (outer) {
+            if (inner) {
+                load();
+            } else if (fallback) {
+                ClientTickEvents.END_CLIENT_TICK.register(client -> client.player.sendMessage(Text.literal("fallback"), false));
+            }
+        }
+    }
+}"#}])
+    let b0=c.hooks.get_cloned("client_tick_post")??[]
+    assert b0.len()>0
+    for block in b0{for l in block.lines{assert l.starts_with("// TODO (Java):")}}
+}
+
+test "a_registration_in_a_catch_keeps_the_try upstream fixture" {
+    let c=convert([JavaFile{path:"Test.java",text:r#"
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+class A {
+    void init() {
+        try {
+            load();
+        } catch (IllegalStateException e) {
+            ClientTickEvents.END_CLIENT_TICK.register(client -> client.player.sendMessage(Text.literal("catch"), false));
+        }
+        try (AutoCloseable resource = open()) {
+            load(resource);
+        } catch (Exception e) {
+            ClientTickEvents.END_CLIENT_TICK.register(client -> client.player.sendMessage(Text.literal("resource catch"), false));
+        }
+    }
+}"#}])
+    let b0=c.hooks.get_cloned("client_tick_post")??[]
+    assert b0.len()>0
+    for block in b0{for l in block.lines{assert l.starts_with("// TODO (Java):")}}
+    assert b0.len()==2
+}
+
+test "a_command_registration_callback_under_a_condition_stays_java upstream fixture" {
+    let c=convert([JavaFile{path:"Test.java",text:r#"
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
+class A {
+    void init(boolean enabled) {
+        if (enabled) {
+            ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
+                dispatcher.register(ClientCommands.literal("say").executes(ctx -> 1)));
+        }
+    }
+}"#}])
+    let b0=c.hooks.get_cloned("register_client_commands")??[]
+    assert b0.len()>0
+    for block in b0{for l in block.lines{assert l.starts_with("// TODO (Java):")}}
+}
+
+test "key id maps non-ASCII code points, not UTF-8 continuation bytes" {
+    assert key_id("key.mod.тест")=="____"
+    assert key_id("key.mod.é🧪Z")=="__z"
+    assert key_id("key.mod.ÅB_")=="_b_"
+}
+test "CLI request parser accepts the optional version route and selects one source per class" {
+    let input=r#"{"files":[{"path":"src/main/java/demo/Main.java","text":"package demo; class A {}"},{"path":"versions/26.4/src/main/java/demo/Main.java","text":"package demo; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; class A {void init(){ClientTickEvents.END_CLIENT_TICK.register(c -> {return;});}}"}],"game":"26.4","loader":"fabric"}"#
+    let selected=request_files(input)
+    assert selected is .Some(_)
+    let files=match selected{.Some(f)=>f.clone(),.None=>return}
+    let c=convert(files.files)
+    let blocks=c.hooks.get_cloned("client_tick_post")??[]
+    assert blocks.len()==1
+    assert blocks[0].file=="versions/26.4/src/main/java/demo/Main.java"
+    assert !c.complete
+    assert request_files("[]") is .Some(_)
+    assert request_files("{}") is .None
+}
+
+test "neoforge_add_listener_draws phase-two exact fixture" {
+    let c=convert([JavaFile{path:"Test.java",text:r#"
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.client.event.RenderGuiEvent;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+class Hud {
+    Hud() {
+        NeoForge.EVENT_BUS.addListener((RenderGuiEvent.Post e) -> {
+            e.getGuiGraphics().fill(0, 0, 10, 10, 0xFF000000);
+            GuiGraphicsExtractor g = e.getGuiGraphics();
+            g.text(font, "Hi", 2, 2, 0xFFFFFFFF, false);
+        });
+        NeoForge.EVENT_BUS.addListener(this::tick);
+        NeoForge.EVENT_BUS.addListener(ClientTickEvent.Post.class, e -> count++);
+    }
+    @SubscribeEvent
+    void tick(ClientTickEvent.Pre event) {
+        return;
+    }
+}"#}])
+    let b0=c.hooks.get_cloned("client_tick_post")??[]
+    assert b0.len()==1
+    let expected0_0:Vec<str>=["// TODO (Java): count++"]
+    assert b0[0].lines==expected0_0
+    let b1=c.hooks.get_cloned("client_tick_pre")??[]
+    assert b1.len()==1
+    let expected1_0:Vec<str>=["return;"]
+    assert b1[0].lines==expected1_0
+    let b2=c.hooks.get_cloned("render_gui_post")??[]
+    assert b2.len()==1
+    let expected2_0:Vec<str>=["event.draw.fill([(0) as f32, (0) as f32, (10) as f32 - (0) as f32, (10) as f32 - (0) as f32], 0xFF000000);", "event.draw.text(\"Hi\", [(2) as f32, (2) as f32], 0xFFFFFFFF, false);"]
+    assert b2[0].lines==expected2_0
+    assert c.statements==5 && c.converted==4
+}
+
+test "neoforge_chat_cancel_and_guard phase-two exact fixture" {
+    let c=convert([JavaFile{path:"Test.java",text:r#"
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.neoforge.client.event.ClientChatReceivedEvent;
+class Chat {
+    @SubscribeEvent
+    void onSystem(ClientChatReceivedEvent.System event) {
+        if (event.isOverlay()) {
+            event.setCanceled(true);
+        }
+    }
+    @SubscribeEvent
+    void onAny(ClientChatReceivedEvent event) {
+        boolean hide = true;
+        if (hide) {
+            event.setCanceled(true);
+            return;
+        }
+        event.setCanceled(true);
+        System.out.println("still runs in Java");
+    }
+}"#}])
+    let b0=c.hooks.get_cloned("client_chat_received")??[]
+    assert b0.len()==2
+    let expected0_0:Vec<str>=["if event.system {", "    if event.overlay {", "        return Flow::Cancel;", "    }", "}"]
+    assert b0[0].lines==expected0_0
+    let expected0_1:Vec<str>=["let hide = true;", "if hide {", "    return Flow::Cancel;", "}", "// TODO (Java): event.setCanceled(true);", "// TODO (Java): System.out.println(\"still runs in Java\");"]
+    assert b0[1].lines==expected0_1
+    assert c.statements==8 && c.converted==6
+}
+
+test "client_commands validated command fixture" {
+    let c=convert([JavaFile{path:"Test.java",text:r#"
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
+class E {
+    void init() {
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
+            dispatcher.register(ClientCommands.literal("hello")
+                .executes(context -> {
+                    context.getSource().sendFeedback(Component.literal("Hi!"));
+                    return 1;
+                })
+                .then(ClientCommands.literal("times")
+                    .then(ClientCommands.argument("count", IntegerArgumentType.integer())
+                        .executes(context -> {
+                            int count = IntegerArgumentType.getInteger(context, "count");
+                            context.getSource().sendFeedback(Component.literal("x" + count));
+                            return 1;
+                        }))));
+            dispatcher.register(ClientCommands.literal("say").then(ClientCommands.argument("message", StringArgumentType.greedyString())
+                .executes(ctx -> { ctx.getSource().sendFeedback(Component.literal(StringArgumentType.getString(ctx, "message"))); return 1; })));
+        });
+    }
+}"#}])
+    let b0=c.hooks.get_cloned("command")??[]
+    assert b0.len()==1
+    let expected0_0:Vec<str>=["// /hello", "if let [\"hello\"] = event.command.split_whitespace().collect::<Vec<_>>()[..] {", "    let _ = host.chat_line(Text::literal(\"Hi!\"));", "    return Flow::Cancel;", "}", "// /hello times <count:integer>", "if let [\"hello\", \"times\", count] = event.command.split_whitespace().collect::<Vec<_>>()[..] {", "    if count.bytes().all(|b| b.is_ascii_digit() || b == b'-') {", "        if let Ok(count) = count.parse::<i32>() {", "            let _ = host.chat_line(Text::literal(format!(\"{}{}\", \"x\", count)));", "            return Flow::Cancel;", "        }", "    }", "}", "// /say <message:text>", "if let Some(message) = event.command.strip_prefix(\"say \") {", "    if !message.is_empty() {", "        let _ = host.chat_line(Text::literal(message));", "        return Flow::Cancel;", "    }", "}"]
+    assert b0[0].lines==expected0_0
+    let b1=c.hooks.get_cloned("register_client_commands")??[]
+    assert b1.len()==1
+    let expected1_0:Vec<str>=["event.commands.push(Command::new(\"hello\"));", "event.commands.push(Command::new(\"hello times <count:integer>\"));", "event.commands.push(Command::new(\"say <message:text>\"));"]
+    assert b1[0].lines==expected1_0
+    assert c.statements==10 && c.converted==10
+    let sun=c.sunrise.get_cloned("register_client_commands")??[]
+    assert sun.len()==1
+    let joined=std.text.join(sun[0].lines,"\n")
+    assert joined.contains("Command::new(\"hello\").executes_client(|host, _invocation|")
+    assert joined.contains("let Some(CommandArgumentValue::Integer(count)) = invocation.argument(\"count\")")
+    assert joined.contains("let count = *count;")
+    assert joined.contains("let Some(CommandArgumentValue::String(message)) = invocation.argument(\"message\")")
+    assert !joined.contains("Flow::") && !joined.contains("event.command.")
+    assert (c.sunrise.get_cloned("command")??[]).len()==0
+}
+
+test "a_quoted_command_argument_is_not_a_word validated command fixture" {
+    let c=convert([JavaFile{path:"Test.java",text:r#"
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
+import com.mojang.brigadier.arguments.StringArgumentType;
+class E {
+    void init() {
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
+            dispatcher.register(ClientCommands.literal("say").then(ClientCommands.argument("message", StringArgumentType.string())
+                .executes(ctx -> { ctx.getSource().sendFeedback(Component.literal(StringArgumentType.getString(ctx, "message"))); return 1; })));
+            dispatcher.register(ClientCommands.literal("word").then(ClientCommands.argument("message", StringArgumentType.word())
+                .executes(ctx -> { ctx.getSource().sendFeedback(Component.literal(StringArgumentType.getString(ctx, "message"))); return 1; })));
+        });
+    }
+}"#}])
+    let b0=c.hooks.get_cloned("command")??[]
+    assert b0.len()==1
+    let expected0_0:Vec<str>=["// /word <message:word>", "if let [\"word\", message] = event.command.split_whitespace().collect::<Vec<_>>()[..] {", "    if !message.is_empty() && message.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'+')) {", "        let _ = host.chat_line(Text::literal(message));", "        return Flow::Cancel;", "    }", "}"]
+    assert b0[0].lines==expected0_0
+    let b1=c.hooks.get_cloned("register_client_commands")??[]
+    assert b1.len()==1
+    let expected1_0:Vec<str>=["// TODO: port /say <message:quoted> with its original Brigadier parsing.", "// TODO (Java): ClientCommands.argument(\"message\", StringArgumentType.string())", "// TODO (Java): .executes(ctx -> { ctx.getSource().sendFeedback(Component.literal(StringArgumentType.getString(ctx, \"message\"))); return 1; })", "event.commands.push(Command::new(\"word <message:word>\"));"]
+    assert b1[0].lines==expected1_0
+    assert c.statements==4 && c.converted==3
+    let sun=c.sunrise.get_cloned("register_client_commands")??[]
+    assert sun.len()==1
+    for line in sun[0].lines{if line.contains("say"){assert line.starts_with("//")}}
+}
+
+test "a_command_argument_named_like_rusts_own_words validated command fixture" {
+    let c=convert([JavaFile{path:"Test.java",text:r#"
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+class Words {
+    void init() {
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, access) -> {
+            dispatcher.register(ClientCommands.literal("a").then(ClientCommands.argument("type", StringArgumentType.word())
+                .then(ClientCommands.argument("in", IntegerArgumentType.integer()).executes(context -> {
+                    String type = StringArgumentType.getString(context, "type");
+                    int in = IntegerArgumentType.getInteger(context, "in");
+                    context.getSource().sendFeedback(Text.literal(type + ": " + in));
+                    return 1;
+                }))));
+        });
+    }
+}"#}])
+    let b0=c.hooks.get_cloned("command")??[]
+    assert b0.len()==1
+    let expected0_0:Vec<str>=["// /a <type:word> <in:integer>", "if let [\"a\", type_, in_] = event.command.split_whitespace().collect::<Vec<_>>()[..] {", "    if !type_.is_empty() && type_.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'+')) {", "        if in_.bytes().all(|b| b.is_ascii_digit() || b == b'-') {", "            if let Ok(in_) = in_.parse::<i32>() {", "                let _ = host.chat_line(Text::literal(format!(\"{}{}{}\", type_, \": \", in_)));", "                return Flow::Cancel;", "            }", "        }", "    }", "}"]
+    assert b0[0].lines==expected0_0
+    let b1=c.hooks.get_cloned("register_client_commands")??[]
+    assert b1.len()==1
+    let expected1_0:Vec<str>=["event.commands.push(Command::new(\"a <type:word> <in:integer>\"));"]
+    assert b1[0].lines==expected1_0
+    assert c.statements==5 && c.converted==5
+}
+
+test "neoforge_lazy_key_mapping phase-two exact fixture" {
+    let c=convert([JavaFile{path:"Test.java",text:r#"
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+public class Keys {
+    public static final Lazy<KeyMapping> OPEN = Lazy.of(() -> new KeyMapping("key.lazy.open", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_K, KeyMapping.Category.MISC));
+    @SubscribeEvent
+    public static void onTick(ClientTickEvent.Post event) {
+        while (OPEN.get().consumeClick()) {
+            return;
+        }
+    }
+}"#}])
+    let b0=c.hooks.get_cloned("client_tick_post")??[]
+    assert b0.len()==1
+    let expected0_0:Vec<str>=["while host.consume_click(ID, \"open\") {", "    return;", "}"]
+    assert b0[0].lines==expected0_0
+    assert c.statements==2 && c.converted==2
+}
+
+test "unknown or overlapping Brigadier parse never registers runnable commands"{
+    let s=r#"import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
+class E {
+    void init(){
+        ClientCommandRegistrationCallback.EVENT.register((d,a)->{
+            d.register(ClientCommands.literal("same").then(ClientCommands.argument("quoted",StringArgumentType.string()).executes(c -> { return 1; })));
+            d.register(ClientCommands.literal("same").then(ClientCommands.argument("word",StringArgumentType.word()).executes(c -> { return 1; })));
+        });
+    }
+}"#
+    let c=convert([JavaFile{path:"Test.java",text:s}])
+    assert c.converted==0
+    assert !c.hooks.contains("command")
+    let reg=c.hooks.get_cloned("register_client_commands")??[]
+    assert reg.len()==1
+    for b in reg{for l in b.lines{assert l.starts_with("// TODO (Java):")}}
+}
+test "unsupported command permission and restricted argument forms remain inert"{
+    let s=r#"import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
+class E { void init(){
+    ClientCommandRegistrationCallback.EVENT.register((d,a)->{
+        d.register(ClientCommands.literal("admin").requires(c -> allowed()).executes(c -> {return 1;}));
+        d.register(ClientCommands.literal("bounded").then(ClientCommands.argument("value", IntegerArgumentType.integer(1,9)).executes(c -> {return 1;})));
+    });
+}}"#
+    let c=convert([JavaFile{path:"Test.java",text:s}])
+    assert c.converted==0 && !c.hooks.contains("command")
+}
+
+test "cross-file ConfigData option as in upstream settings_stay_java_on_sunrise" {
+    let f:Vec<JavaFile>=[
+        JavaFile{path:"demo/Main.java",text:r#"package demo;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+public class Main {public void onInitializeClient(){ClientTickEvents.END_CLIENT_TICK.register(client -> {
+    if (DemoConfig.get().shown) return;
+    DemoConfig.get().shown = false;
+});}}"#},
+        JavaFile{path:"demo/DemoConfig.java",text:r#"package demo;
+public class DemoConfig implements ConfigData {
+    public static DemoConfig get() { return null; }
+    public boolean shown = true;
+}"#}
+    ]
+    let c=convert(f)
+    assert c.settings.len()==1
+    let key=c.settings[0].get("key")?
+    assert key.as_str()==.Some("shown")
+    let kind=c.settings[0].get("kind")?
+    assert kind.get("Toggle")?.as_bool()==.Some(true)
+    let horizon=c.hooks.get_cloned("client_tick_post")??[]
+    assert horizon.len()==1
+    let expected:Vec<str>=["if host.setting_bool(\"shown\").unwrap_or(true) {","    return;","}","host.set_setting(ID, \"shown\", \"false\");"]
+    assert horizon[0].lines==expected
+    let sun=c.sunrise.get_cloned("client_tick_post")??[]
+    assert sun.len()==1
+    for line in sun[0].lines{assert line.starts_with("// TODO")}
+    assert c.converted==3 && c.statements==3
+}
+test "unsupported config keys do not produce setting operations"{
+    let config=JavaFile{path:"demo/Other.java",text:r#"package demo; class Other implements ConfigData { public static Other get() {return null;} public static boolean global=true; public final boolean constant=true; public int number=1; }"#}
+    let main=JavaFile{path:"demo/Main.java",text:r#"package demo; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; class Main { void init(){ClientTickEvents.END_CLIENT_TICK.register(c -> {if(Other.get().global) return; Other.get().global=false;});}}"#}
+    let c=convert([main,config])
+    assert c.settings.len()==0
+    assert c.converted==0
+}

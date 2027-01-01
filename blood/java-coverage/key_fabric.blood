@@ -1,0 +1,263 @@
+namespace java_coverage
+
+@derive(std.Json, Eq)
+pub struct KeySpec {
+    pub field_name:str
+    pub lang_key:str
+    pub default_key:str
+    pub category:str
+    pub sdl_scancode:u64
+    pub key_id:str
+}
+@derive(std.Json, Eq)
+pub struct KeyFabricCertificate {
+    pub class_name:str
+    pub class_path:str
+    pub source_path:str
+    pub messages:Vec<str>
+    pub key:KeySpec
+    pub coverage:CoverageCertificate
+}
+
+priv fn key_component(s:str)->bool {
+    if s.len()==0 || s.len()>64 {return false}
+    let c=s.byte(0)
+    if c<'a' || c>'z' {return false}
+    for b in std.bytes.of_str(s) {
+        if !(b>='a' && b<='z' || b>='0' && b<='9' || b=='_') {return false}
+    }
+    true
+}
+priv fn key_api_name(s:str)->bool {
+    s=="ClientModInitializer" || s=="ClientTickEvents" || s=="KeyMappingHelper" ||
+    s=="KeyMapping" || s=="InputConstants" || s=="GLFW" || s=="Component" || s=="Override"
+}
+struct MemberChain {object:str,center:str,name:str}
+priv fn double_member(f:java_ast.AstFile,mut slots:Vec<Slot>,id:u64,chain:MemberChain,r:str) fails {CoverageError} {
+    let c=shape(f,mut slots,id,"field_access",.None,"reference",r)?
+    arity(f,id,c,3)?
+    member(f,mut slots,c[0],.Some("object"),chain.object,chain.center,r)?
+    token(f,mut slots,c[1],".",.None,r)?
+    let _=ident(f,mut slots,c[2],"identifier",.Some("field"),.Some(chain.name.clone()),"reference",r)?
+}
+
+priv fn key_field(f:java_ast.AstFile,mut slots:Vec<Slot>,id:u64,class_name:str)->KeySpec fails {CoverageError} {
+    let r="fabric.key.static-field.v1"
+    let c=shape(f,mut slots,id,"field_declaration",.None,"declaration",r)?
+    arity(f,id,c,4)?
+    let modifiers=shape(f,mut slots,c[0],"modifiers",.None,"declaration",r)?
+    arity(f,c[0],modifiers,3)?
+    token(f,mut slots,modifiers[0],"private",.None,r)?
+    token(f,mut slots,modifiers[1],"static",.None,r)?
+    token(f,mut slots,modifiers[2],"final",.None,r)?
+    let _=ident(f,mut slots,c[1],"type_identifier",.Some("type"),.Some("KeyMapping"),"type",r)?
+    let d=shape(f,mut slots,c[2],"variable_declarator",.Some("declarator"),"declaration",r)?
+    arity(f,c[2],d,3)?
+    let field_name=ident(f,mut slots,d[0],"identifier",.Some("name"),.None,"binding",r)?
+    if field_name==class_name || key_api_name(field_name) {fail node_error(f,d[0],"Certified key field shadows a class or API name")}
+    token(f,mut slots,d[1],"=",.None,r)?
+    let ctor=shape(f,mut slots,d[2],"object_creation_expression",.Some("value"),"invocation",r)?
+    arity(f,d[2],ctor,3)?
+    token(f,mut slots,ctor[0],"new",.None,r)?
+    let _=ident(f,mut slots,ctor[1],"type_identifier",.Some("type"),.Some("KeyMapping"),"type",r)?
+    let args=shape(f,mut slots,ctor[2],"argument_list",.Some("arguments"),"invocation",r)?
+    arity(f,ctor[2],args,9)?
+    token(f,mut slots,args[0],"(",.None,r)?
+    let lang_key=literal(f,mut slots,args[1],r)?
+    let pieces=lang_key.split(".")
+    if pieces.len()!=3 || pieces[0]!="key" || !key_component(pieces[1]) || !key_component(pieces[2]) {fail node_error(f,args[1],"Key language ID must be key.<lowercase_modid>.<lowercase_action>")}
+    let key_id=pieces[2].clone()
+    token(f,mut slots,args[2],",",.None,r)?
+    double_member(f,mut slots,args[3],MemberChain{object:"InputConstants",center:"Type",name:"KEYBOARD"},r)?
+    token(f,mut slots,args[4],",",.None,r)?
+    let input=shape(f,mut slots,args[5],"field_access",.None,"reference",r)?
+    arity(f,args[5],input,3)?
+    let _=ident(f,mut slots,input[0],"identifier",.Some("object"),.Some("InputConstants"),"reference",r)?
+    token(f,mut slots,input[1],".",.None,r)?
+    let key_name=ident(f,mut slots,input[2],"identifier",.Some("field"),.None,"reference",r)?
+    if key_name.len()!=5 || !key_name.starts_with("KEY_") || key_name.byte(4)<'A' || key_name.byte(4)>'Z' {fail node_error(f,input[2],"Certified default key must be InputConstants.KEY_A through KEY_Z")}
+    let letter=key_name.byte(4)
+    // The pinned 26.3 and 26.4.1 official InputConstants constants use
+    // SDL scancodes A=4 through Z=29, not legacy GLFW ASCII codes.
+    let code=letter.to_u64()-65u64+4u64
+    let lower:Vec<u8>=[letter+32u8]
+    let low=std.text.from_utf8_slice(lower)??""
+    if low.len()!=1 {fail node_error(f,input[2],"Invalid certified ASCII key letter")}
+    token(f,mut slots,args[6],",",.None,r)?
+    double_member(f,mut slots,args[7],MemberChain{object:"KeyMapping",center:"Category",name:"MISC"},r)?
+    token(f,mut slots,args[8],")",.None,r)?
+    token(f,mut slots,c[3],";",.None,r)?
+    KeySpec{field_name,lang_key,default_key:"key.keyboard.$low",category:"MISC",sdl_scancode:code,key_id}
+}
+priv fn register_mapping(f:java_ast.AstFile,mut slots:Vec<Slot>,id:u64,key:KeySpec) fails {CoverageError} {
+    let r="fabric.key.register-mapping.v1"
+    let c=shape(f,mut slots,id,"expression_statement",.None,"invocation",r)?
+    arity(f,id,c,2)?
+    let call=shape(f,mut slots,c[0],"method_invocation",.None,"invocation",r)?
+    arity(f,c[0],call,4)?
+    let _=ident(f,mut slots,call[0],"identifier",.Some("object"),.Some("KeyMappingHelper"),"reference",r)?
+    token(f,mut slots,call[1],".",.None,r)?
+    let _=ident(f,mut slots,call[2],"identifier",.Some("name"),.Some("registerKeyMapping"),"reference",r)?
+    let a=shape(f,mut slots,call[3],"argument_list",.Some("arguments"),"invocation",r)?
+    arity(f,call[3],a,3)?
+    token(f,mut slots,a[0],"(",.None,r)?
+    let _=ident(f,mut slots,a[1],"identifier",.None,.Some(key.field_name.clone()),"reference",r)?
+    token(f,mut slots,a[2],")",.None,r)?
+    token(f,mut slots,c[1],";",.None,r)?
+}
+priv fn click_loop(f:java_ast.AstFile,mut slots:Vec<Slot>,id:u64,client:str,key:KeySpec)->Vec<str> fails {CoverageError} {
+    let r="fabric.key.consume-click.v1"
+    let c=shape(f,mut slots,id,"while_statement",.None,"control",r)?
+    arity(f,id,c,3)?
+    token(f,mut slots,c[0],"while",.None,r)?
+    let condition=shape(f,mut slots,c[1],"parenthesized_expression",.Some("condition"),"control",r)?
+    arity(f,c[1],condition,3)?
+    token(f,mut slots,condition[0],"(",.None,r)?
+    let call=shape(f,mut slots,condition[1],"method_invocation",.None,"invocation",r)?
+    arity(f,condition[1],call,4)?
+    let _=ident(f,mut slots,call[0],"identifier",.Some("object"),.Some(key.field_name.clone()),"reference",r)?
+    token(f,mut slots,call[1],".",.None,r)?
+    let _=ident(f,mut slots,call[2],"identifier",.Some("name"),.Some("consumeClick"),"reference",r)?
+    let args=shape(f,mut slots,call[3],"argument_list",.Some("arguments"),"invocation",r)?
+    arity(f,call[3],args,2)?
+    token(f,mut slots,args[0],"(",.None,r)?
+    token(f,mut slots,args[1],")",.None,r)?
+    token(f,mut slots,condition[2],")",.None,r)?
+    let body=shape(f,mut slots,c[2],"block",.Some("body"),"structure",r)?
+    if body.len()<3 || body.len()>18 {fail node_error(f,c[2],"Certified key loop requires 1..16 literal chat statements")}
+    token(f,mut slots,body[0],"{",.None,r)?
+    let messages:Vec<str>=[]
+    for i in 1..body.len()-1 {messages.push(chat(f,mut slots,body[i],client)?)}
+    token(f,mut slots,body[body.len()-1],"}",.None,r)?
+    messages
+}
+priv fn register_key_tick(f:java_ast.AstFile,mut slots:Vec<Slot>,id:u64,key:KeySpec)->Vec<str> fails {CoverageError} {
+    let r="fabric.tick.register-key-lambda.v1"
+    let c=shape(f,mut slots,id,"expression_statement",.None,"invocation",r)?
+    arity(f,id,c,2)?
+    token(f,mut slots,c[1],";",.None,r)?
+    let call=shape(f,mut slots,c[0],"method_invocation",.None,"invocation",r)?
+    arity(f,c[0],call,4)?
+    member(f,mut slots,call[0],.Some("object"),"ClientTickEvents","END_CLIENT_TICK",r)?
+    token(f,mut slots,call[1],".",.None,r)?
+    let _=ident(f,mut slots,call[2],"identifier",.Some("name"),.Some("register"),"reference",r)?
+    let a=shape(f,mut slots,call[3],"argument_list",.Some("arguments"),"invocation",r)?
+    arity(f,call[3],a,3)?
+    token(f,mut slots,a[0],"(",.None,r)?
+    let l=shape(f,mut slots,a[1],"lambda_expression",.None,"declaration",r)?
+    arity(f,a[1],l,3)?
+    let client=ident(f,mut slots,l[0],"identifier",.Some("parameters"),.None,"binding",r)?
+    if key_api_name(client) || client==key.field_name {fail node_error(f,l[0],"Lambda receiver shadows certified API or key field")}
+    token(f,mut slots,l[1],"->",.None,r)?
+    let body=shape(f,mut slots,l[2],"block",.Some("body"),"structure",r)?
+    arity(f,l[2],body,4)?
+    token(f,mut slots,body[0],"{",.None,r)?
+    null_guard(f,mut slots,body[1],client)?
+    let messages=click_loop(f,mut slots,body[2],client,key)?
+    token(f,mut slots,body[3],"}",.None,r)?
+    token(f,mut slots,a[2],")",.None,r)?
+    messages
+}
+priv fn key_initializer(f:java_ast.AstFile,mut slots:Vec<Slot>,id:u64,key:KeySpec)->Vec<str> fails {CoverageError} {
+    let r="fabric.key.client-initializer.v1"
+    let c=shape(f,mut slots,id,"method_declaration",.None,"declaration",r)?
+    arity(f,id,c,5)?
+    let m=shape(f,mut slots,c[0],"modifiers",.None,"declaration",r)?
+    arity(f,c[0],m,2)?
+    let ann=shape(f,mut slots,m[0],"marker_annotation",.None,"annotation","java.override.v1")?
+    arity(f,m[0],ann,2)?
+    token(f,mut slots,ann[0],"@",.None,"java.override.v1")?
+    let _=ident(f,mut slots,ann[1],"identifier",.Some("name"),.Some("Override"),"annotation","java.override.v1")?
+    token(f,mut slots,m[1],"public",.None,r)?
+    let _=leaf(f,mut slots,c[1],"void_type",.Some("type"),.Some("void"),"type",r,true)?
+    let _=ident(f,mut slots,c[2],"identifier",.Some("name"),.Some("onInitializeClient"),"binding",r)?
+    let p=shape(f,mut slots,c[3],"formal_parameters",.Some("parameters"),"declaration",r)?
+    arity(f,c[3],p,2)?
+    token(f,mut slots,p[0],"(",.None,r)?
+    token(f,mut slots,p[1],")",.None,r)?
+    let b=shape(f,mut slots,c[4],"block",.Some("body"),"structure",r)?
+    arity(f,c[4],b,4)?
+    token(f,mut slots,b[0],"{",.None,r)?
+    register_mapping(f,mut slots,b[1],key)?
+    let messages=register_key_tick(f,mut slots,b[2],key)?
+    token(f,mut slots,b[3],"}",.None,r)?
+    messages
+}
+struct KeyClass {name:str,key:KeySpec,messages:Vec<str>}
+priv fn key_class_shape(f:java_ast.AstFile,mut slots:Vec<Slot>,id:u64)->KeyClass fails {CoverageError} {
+    let r="fabric.key.final-client-class.v1"
+    let c=shape(f,mut slots,id,"class_declaration",.None,"declaration",r)?
+    arity(f,id,c,5)?
+    let m=shape(f,mut slots,c[0],"modifiers",.None,"declaration",r)?
+    arity(f,c[0],m,2)?
+    token(f,mut slots,m[0],"public",.None,r)?
+    token(f,mut slots,m[1],"final",.None,r)?
+    token(f,mut slots,c[1],"class",.None,r)?
+    let name=ident(f,mut slots,c[2],"identifier",.Some("name"),.None,"binding",r)?
+    if key_api_name(name) {fail node_error(f,c[2],"Class shadows certified Java API type or annotation")}
+    let i=shape(f,mut slots,c[3],"super_interfaces",.Some("interfaces"),"type",r)?
+    arity(f,c[3],i,2)?
+    token(f,mut slots,i[0],"implements",.None,r)?
+    let types=shape(f,mut slots,i[1],"type_list",.None,"type",r)?
+    arity(f,i[1],types,1)?
+    let _=ident(f,mut slots,types[0],"type_identifier",.None,.Some("ClientModInitializer"),"type",r)?
+    let b=shape(f,mut slots,c[4],"class_body",.Some("body"),"structure",r)?
+    arity(f,c[4],b,4)?
+    token(f,mut slots,b[0],"{",.None,r)?
+    let key=key_field(f,mut slots,b[1],name)?
+    let messages=key_initializer(f,mut slots,b[2],key)?
+    token(f,mut slots,b[3],"}",.None,r)?
+    KeyClass{name,key,messages}
+}
+priv fn fabric_key_ast(project:java_ast.AstProject)->KeyFabricCertificate fails {CoverageError} {
+    if project.files.len()!=1 {fail source_error("","Key-click certified client initializer requires exactly one Java source file")}
+    let f=project.files[0]
+    if f.text.len()>16384 || f.nodes.len()>8192 {fail source_error(f.path,"Certified Java source exceeds strict profile budget")}
+    let slots=start_slots(f)?
+    let profile="fabric.guarded-key-click-literal-chat.v1"
+    let children=shape(f,mut slots,0,"program",.None,"structure",profile)?
+    arity(f,0,children,8)?
+    let package=package_name(f,mut slots,children[0])?
+    let seen=std.BTreeSet.new<str>()
+    for j in 1..7u64 {
+        let imp=import_name(f,mut slots,children[j])?
+        if seen.contains(imp) || !(imp=="net.fabricmc.api.ClientModInitializer" ||
+            imp=="net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents" ||
+            imp=="net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper" ||
+            imp=="net.minecraft.client.KeyMapping" ||
+            imp=="com.mojang.blaze3d.platform.InputConstants" ||
+            imp=="net.minecraft.network.chat.Component") {
+            fail node_error(f,children[j],"Unsupported or duplicate import in certified key initializer")
+        }
+        seen.insert(imp.clone())
+    }
+    let class=key_class_shape(f,mut slots,children[7])?
+    let class_path="${package.replace(".","/")}/${class.name}"
+    if f.path!="src/main/java/$class_path.java" {fail source_error(f.path,"Source path does not exactly match certified Java type")}
+    let claims=output_claims(f,slots,0)?
+    let fp=SourceFingerprint{path:f.path.clone(),sha256:std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(f.text)))}
+    let checked=verify_claims(project,profile,claims,[fp])
+    let coverage=match move checked {.Ok(p)=>p,.Err(e)=>fail e}
+    KeyFabricCertificate{class_name:"$package.${class.name}",class_path,source_path:f.path.clone(),messages:class.messages.clone(),key:class.key.clone(),coverage}
+}
+/// A separate guarded key-click source certificate. Never substitutes for
+/// the original classfile and target-specific SDK verification.
+pub fn certify_fabric_key_ast(project:java_ast.AstProject)->Result<KeyFabricCertificate,CoverageError> {
+    try fabric_key_ast(project)
+}
+pub fn certify_fabric_key(files:[java_ast.SourceFile])->Result<KeyFabricCertificate,CoverageError> needs {java_ast.ParserC} {
+    match java_ast.parse_project(files) {
+        .Ok(project)=>certify_fabric_key_ast(project),
+        .Err(e)=>.Err(source_error("",e)),
+    }
+}
+pub fn key_cli_main()->u8 needs {std.sys.Stdio,java_ast.ParserC} {
+    try {
+        let input=std.sys.Stdio.read_all_bytes(67108864)?
+        let request=std.json.decode<Vec<java_ast.SourceFile>>(std.text.from_utf8_slice(input.view_of())?)?
+        match certify_fabric_key(request) {
+            .Ok(cert)=>{std.sys.Stdio.write_out(std.json.encode(cert))?;std.sys.Stdio.write_out("\n")?;0u8},
+            .Err(e)=>{std.sys.Stdio.eprintln(std.json.encode(e));1u8},
+        }
+    }catch {_=>{std.sys.Stdio.eprintln("java-key-coverage: invalid JSON or I/O");1u8}}
+}

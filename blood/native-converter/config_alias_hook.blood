@@ -1,0 +1,83 @@
+namespace hopper.native_converter
+
+@derive(std.Json)
+priv struct ConfigAliasSetting{key:str,label:str,lang:Vec<str>,kind:std.json.Value,java:str}
+priv fn ca_strip(s:str)->str{
+    let out=""
+    for c in s.chars(){if c!=32u32&&c!=10u32&&c!=13u32&&c!=9u32{out.push(std.text.from_scalar(c))}}
+    out
+}
+// Match every earlier inert source span, even a lexical remainder joining
+// several source AST statements. Only the exact known conditional marker
+// at the end of its proved source if-statement may be removed.
+priv fn ca_source_matches(b:converter.Block,p:semantic.ConfigAliasProof)->bool{
+    let prefix="// TODO (Java): "
+    let marker="// TODO: the code below must only run when the Java above doesn't leave first."
+    let written=""
+    let marks=Set.new<str>()
+    for line in b.lines{
+        if line==marker{
+            if !p.barriers.contains(written)||marks.contains(written){return false}
+            marks.insert(written.clone());continue
+        }
+        if !line.starts_with(prefix){return false}
+        written.push(ca_strip(line[prefix.len()..].clone()))
+    }
+    written==ca_strip(std.text.join(p.source,""))
+}
+priv fn ca_settings(previous:Vec<std.json.Value>,p:semantic.ConfigAliasProof)->Option<Vec<std.json.Value>>{
+    let keys=Set.new<str>()
+    let names=Set.new<str>()
+    let found=Set.new<str>()
+    for old in previous{
+        let java:Option<std.json.Value>=try old.get("java")
+        let key_value:Option<std.json.Value>=try old.get("key")
+        let name=(java?).as_str()?
+        let key=(key_value?).as_str()?
+        if !name.starts_with("${p.root}.")||keys.contains(key)||names.contains(name){return .None}
+        keys.insert(key.clone());names.insert(name.clone())
+        for o in p.options{
+            if o.nested||o.java!=name{continue}
+            let kind:Option<std.json.Value>=try old.get("kind")
+            let value:Option<std.json.Value>=try (kind?).get("Toggle")
+            if key!=o.key||(value?).as_bool()!=.Some(o.default_value){return .None}
+            found.insert(name.clone())
+        }
+    }
+    let out=previous.clone()
+    for o in p.options{
+        if !o.nested{if !found.contains(o.java){return .None};continue}
+        if keys.contains(o.key)||names.contains(o.java)||out.len()>=200u64{return .None}
+        keys.insert(o.key.clone());names.insert(o.java.clone())
+        let field=o.java.split(".")[1]
+        let kind=std.json.Value.parse("{\"Toggle\":${o.default_value}}")??.Null
+        let setting=ConfigAliasSetting{key:o.key.clone(),label:o.label.clone(),lang:[".option.$field",".midnightconfig.$field",".config.$field"],kind,java:o.java.clone()}
+        out.push(std.json.Value.parse(std.json.encode(setting))??.Null)
+    }
+    .Some(out)
+}
+priv fn augment_config_alias_hooks_cached(legacy:converter.Converted,request:converter.ParsedRequest,mut cache:NativeSourceCache)->converter.Converted needs {java_ast.ParserC}{
+    if request.files.len()!=2u64||request.event_hooks.len()!=0||request.selected_resources.len()!=0||legacy.complete||
+        legacy.settings.len()==0||legacy.converted!=0||legacy.statements==0||legacy.kept!=0||legacy.warnings.len()!=0||
+        legacy.variables.len()!=0||legacy.classes.files.len()!=0||legacy.classes.left!=0||legacy.classes.keeps||legacy.classes.draws||
+        legacy.keys.len()!=0||legacy.key_defaults.keys_cloned().len()!=0||legacy.key_ids.keys_cloned().len()!=0||
+        legacy.resource_fragments.len()!=0||legacy.hooks.keys_cloned().len()!=1||legacy.sunrise.keys_cloned().len()!=0{return legacy.clone()}
+    let hook=legacy.hooks.keys_cloned()[0]
+    let blocks=legacy.hooks.get_cloned(hook)??[]
+    if blocks.len()!=1||!has_todo(blocks[0])||!ensure_native_graph(mut cache,request.files){return legacy.clone()}
+    let .Some(g)=cache.graph else{return legacy.clone()}
+    let ps=semantic.config_alias_proofs(g)
+    if ps.len()!=1{return legacy.clone()}
+    let p=ps[0];let b=blocks[0]
+    if p.file!=b.file||p.hook!=hook||legacy.statements>p.statements||!ca_source_matches(b,p){return legacy.clone()}
+    let settings=ca_settings(legacy.settings,p)
+    let .Some(metadata)=settings else{return legacy.clone()}
+    let out=legacy.clone()
+    out.settings=metadata
+    out.hooks.insert(hook.clone(),[converter.Block{file:b.file.clone(),lines:p.horizon.clone()}])
+    // The actual original Sunrise path keeps the unsupported setting
+    // reads/writes/save as explicit Java TODOs; never emit Horizon SDK calls.
+    out.sunrise.insert(hook.clone(),[converter.Block{file:b.file.clone(),lines:p.sunrise.clone()}])
+    out.statements=p.statements;out.converted=p.statements
+    out
+}

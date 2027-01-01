@@ -1,0 +1,250 @@
+{
+  "status": "differential_equal",
+  "cases_equal": 86,
+  "existing_cases": 74,
+  "new_actual_cases": [
+    {
+      "input": [
+        ""
+      ],
+      "rust": null,
+      "blood": null
+    },
+    {
+      "input": [
+        "abc"
+      ],
+      "rust": null,
+      "blood": null
+    },
+    {
+      "input": [
+        "\""
+      ],
+      "rust": 0,
+      "blood": 0
+    },
+    {
+      "input": [
+        "abc\""
+      ],
+      "rust": 3,
+      "blood": 3
+    },
+    {
+      "input": [
+        "é\""
+      ],
+      "rust": 2,
+      "blood": 2
+    },
+    {
+      "input": [
+        "漢字\""
+      ],
+      "rust": 6,
+      "blood": 6
+    },
+    {
+      "input": [
+        "😀\""
+      ],
+      "rust": 4,
+      "blood": 4
+    },
+    {
+      "input": [
+        "\\\""
+      ],
+      "rust": null,
+      "blood": null
+    },
+    {
+      "input": [
+        "\\\"a\""
+      ],
+      "rust": 3,
+      "blood": 3
+    },
+    {
+      "input": [
+        "\\\\\""
+      ],
+      "rust": 2,
+      "blood": 2
+    },
+    {
+      "input": [
+        "\\\\\\\""
+      ],
+      "rust": null,
+      "blood": null
+    },
+    {
+      "input": [
+        "é\\\"漢\""
+      ],
+      "rust": 7,
+      "blood": 7
+    }
+  ],
+  "new_actual_function": {
+    "ledger_id": "core/src/convert/classes/writer.rs::end_of_text",
+    "source": "/// Where a text in quotes ends.\nfn end_of_text(code: &str) -> Option<usize> {\n    let mut skip = false;\n    let mut letters = code.char_indices();\n    letters.find_map(|(i, c)| {\n        let end = !skip && c == '\"';\n        skip = !skip && c == '\\\\';\n        end.then_some(i)\n    })\n}",
+    "generated": "namespace proof.f15\n\n// DRAFT only: end_of_text. Review ownership, effects and differential tests.\npub fn end_of_text(code: str) -> Option<u64> {\n    let skip = false\n    let letters = (code).char_indices()\n    (for (i, c) in letters { match {\n        let end = ((!skip) && (c == 34u32))\n        skip = ((!skip) && (c == 92u32));\n        (if end { Option.Some<u64>(i) } else { Option.None<u64> })\n    } { .Some(value) => break Option.Some<u64>(value), .None => {} } } else { Option.None<u64> })\n}\n"
+  },
+  "string_cases": {
+    "cases": [
+      {
+        "function": "strip",
+        "input": "ébanana",
+        "rust_expected": "S62616e616e61"
+      },
+      {
+        "function": "strip",
+        "input": "é",
+        "rust_expected": "S"
+      },
+      {
+        "function": "strip",
+        "input": "banana",
+        "rust_expected": "N"
+      },
+      {
+        "function": "strip",
+        "input": "é",
+        "rust_expected": "N"
+      },
+      {
+        "function": "strip_or",
+        "input": "A.java.java",
+        "rust_expected": "S412e6a617661"
+      },
+      {
+        "function": "strip_or",
+        "input": "é.java",
+        "rust_expected": "Sc3a9"
+      },
+      {
+        "function": "strip_or",
+        "input": "A.rs",
+        "rust_expected": "S"
+      },
+      {
+        "function": "strip_or",
+        "input": ".java",
+        "rust_expected": "S"
+      },
+      {
+        "function": "ascii",
+        "input": "",
+        "rust_expected": "true"
+      },
+      {
+        "function": "ascii",
+        "input": "abc\n",
+        "rust_expected": "true"
+      },
+      {
+        "function": "ascii",
+        "input": "é",
+        "rust_expected": "false"
+      },
+      {
+        "function": "ascii",
+        "input": "",
+        "rust_expected": "true"
+      },
+      {
+        "function": "ascii",
+        "input": "",
+        "rust_expected": "false"
+      }
+    ],
+    "checks": [
+      {
+        "command": [
+          "check"
+        ],
+        "stdout": "ok: check\n",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "test",
+          "--engine",
+          "vm"
+        ],
+        "stdout": "ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0\n",
+        "stderr": ""
+      },
+      {
+        "command": [
+          "test",
+          "--engine",
+          "native"
+        ],
+        "stdout": "ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0\n",
+        "stderr": ""
+      }
+    ]
+  },
+  "negative_ref_cases": 25,
+  "actual_check_commands": [
+    {
+      "command": [
+        "--json",
+        "--frozen",
+        "check"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "--json",
+        "--frozen",
+        "test",
+        "--engine",
+        "vm"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "--json",
+        "--frozen",
+        "test",
+        "--engine",
+        "native"
+      ],
+      "exit": 0
+    }
+  ],
+  "triage": {
+    "matched": 475,
+    "unmatched": 6,
+    "draftable": [
+      {
+        "ledger_id": "core/src/convert/classes/game.rs::each",
+        "ledger_status": "partial"
+      },
+      {
+        "ledger_id": "core/src/convert/classes/writer.rs::in_condition",
+        "ledger_status": "partial"
+      },
+      {
+        "ledger_id": "core/src/convert/classes/writer.rs::end_of_text",
+        "ledger_status": "not-ported"
+      },
+      {
+        "ledger_id": "core/src/convert/commands.rs::parse",
+        "ledger_status": "partial"
+      },
+      {
+        "ledger_id": "core/src/convert/java.rs::widened",
+        "ledger_status": "partial"
+      }
+    ]
+  },
+  "limits": "draft proof only; not an integration or general language translator claim. Blood 0.0.29; native and VM commands both executed."
+}

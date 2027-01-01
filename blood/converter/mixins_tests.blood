@@ -1,0 +1,77 @@
+namespace converter
+
+priv fn mixin_test(target:str,member:str)->Converted{
+    let src="package demo;\nimport net.minecraft.client.Minecraft;\nimport net.minecraft.client.gui.Hud;\nimport net.minecraft.client.multiplayer.ClientPacketListener;\nimport org.spongepowered.asm.mixin.Mixin;\nimport org.spongepowered.asm.mixin.Shadow;\nimport org.spongepowered.asm.mixin.injection.Inject;\nimport org.spongepowered.asm.mixin.injection.At;\nimport org.spongepowered.asm.mixin.injection.callback.CallbackInfo;\n$target\nabstract class DemoMixin {\n$member\n}"
+    convert([JavaFile{path:"DemoMixin.java",text:src}])
+}
+test "mixin exact tick with explicitly shadowed player" {
+    let c=mixin_test("@Mixin(Minecraft.class)",r#"@Shadow @Nullable public LocalPlayer player;
+    @Inject(method = "tick()V", at = @At("RETURN")) private void demo(CallbackInfo ci) {
+        if (player == null) return;
+        this.player.sendSystemMessage(Component.literal("Hi"));
+    }"#)
+    let b=c.hooks.get_cloned("client_tick_post")??[]
+    assert b.len()==1
+    assert b[0].lines==["// @Inject in Minecraft.tick, at RETURN:","if host.local_player().is_none() {","    return;","}","let _ = host.chat_line(Text::literal(\"Hi\"));"]
+    assert c.statements==3 && c.converted==3 && c.kept==0 && !c.complete
+}
+test "mixin unshadowed player is an upstream TODO" {
+    let c=mixin_test("@Mixin(Minecraft.class)",r#"@Inject(method="tick", at=@At("HEAD"))
+    private void demo(CallbackInfo ci){this.player.sendSystemMessage(Component.literal("Hi"));}"#)
+    let b=c.hooks.get_cloned("client_tick_pre")??[]
+    assert b.len()==1 && c.converted==0
+    assert b[0].lines[1].starts_with("// TODO (Java):")
+}
+test "mixin HUD layer and actual draw" {
+    let c=mixin_test("@Mixin(Hud.class)",r#"@Inject(method="extractChat", at=@At("RETURN"))
+    private void demo(GuiGraphicsExtractor graphics, DeltaTracker counter, CallbackInfo ci) {graphics.fill(0, 0, 10, 10, 0xFF00FF00);}"#)
+    let b=c.hooks.get_cloned("gui_layer_post")??[]
+    assert b.len()==1 && c.converted==1
+    assert b[0].lines[0]=="// @Inject in Hud.extractChat, at RETURN:"
+    assert b[0].lines[1]=="if event.layer.ends_with(\"chat\") {"
+    assert b[0].lines[2].contains("event.draw.fill")
+}
+test "mixin terminal callback cancel on HUD pre" {
+    let c=mixin_test("@Mixin(Hud.class)",r#"@Inject(method="extractCrosshair", at=@At("HEAD"), cancellable=true)
+    private void demo(GuiGraphicsExtractor graphics, DeltaTracker counter, CallbackInfo ci){if (!Minecraft.getInstance().isPaused()) {ci.cancel();}}"#)
+    let b=c.hooks.get_cloned("gui_layer_pre")??[]
+    assert b.len()==1 && c.converted==2
+    assert b[0].lines.contains("        return Flow::Cancel;")
+}
+test "mixin invoke and static hook-only mapping are inert" {
+    let c=mixin_test("@Mixin(Minecraft.class)",r#"@Inject(method="tick", at=@At(value="INVOKE",target="Ldemo/X;y()V"))
+    private void demo(CallbackInfo ci){return;} @WrapMethod(method="tick") private void test(){go();}"#)
+    let b=c.hooks.get_cloned("client_tick_post")??[]
+    assert b.len()==2 && c.converted==0 && c.statements==0 && c.kept==2
+    assert b[0].lines[1]=="// TODO (Java): return;"
+    assert b[1].lines[1]=="// TODO (Java): go();"
+}
+test "mixin uncertain shift, slice, or noncancellable callback never executes" {
+    for injection in [
+        "@Inject(method=\"tick\", at=@At(value=\"HEAD\",shift=At.Shift.AFTER)) private void demo(CallbackInfo ci){return;}",
+        "@Inject(method=\"tick\", at=@At(\"HEAD\"),slice=@Slice()) private void demo(CallbackInfo ci){return;}"
+    ]{
+        let c=mixin_test("@Mixin(Minecraft.class)",injection)
+        assert c.converted==0 && c.kept==1
+    }
+    let c=mixin_test("@Mixin(Hud.class)",r#"@Inject(method="extractCrosshair", at=@At("HEAD"))
+      private void demo(GuiGraphicsExtractor graphics, CallbackInfo ci){ci.cancel();}"#)
+    assert c.converted==0 && c.kept==1
+}
+test "mixin multiple targets or conflicting callback import never translates" {
+    let c=mixin_test("@Mixin({Minecraft.class,Hud.class})",r#"@Inject(method="tick", at=@At("HEAD")) private void demo(CallbackInfo ci){return;}"#)
+    assert c.converted==0 && c.warnings.len()>0
+    for block in c.hooks.get_cloned("client_tick_pre")??[]{assert block.lines[1].starts_with("// TODO (Java):")}
+    let r=convert([JavaFile{path:"Demo.java",text:r#"import other.Mixin;
+import net.minecraft.client.Minecraft;
+@Mixin(Minecraft.class) class Demo { @Inject(method="tick",at=@At("HEAD")) void demo(CallbackInfo ci){return;} }"#}])
+    assert r.converted==0 && r.hooks.len()==0
+}
+test "mixin literal and comments cannot create a hook" {
+    let c=convert([JavaFile{path:"Fake.java",text:r#"class Fake {
+        String fake = "@Mixin(Minecraft.class)";
+        // @Inject(method="tick",at=@At("HEAD"))
+        void demo(){return;}
+    }"#}])
+    assert c.converted==0 && c.hooks.len()==0
+}

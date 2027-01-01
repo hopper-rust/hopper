@@ -1,0 +1,73 @@
+namespace converter
+
+// The original game writer treats Pose as the same mutable Graphics value,
+// and Minecraft/Font/Window as known singleton markers. Preserve aliases only
+// within a closed lexical drawing scope, with exact imported types and no
+// assignment, escape, member storage or independent renderer identity.
+priv struct HudProxy {java:str,kind:str}
+priv fn hud_proxy_is(env:HudBridgeEnv,name:str,kind:str)->bool{
+    for p in env.proxies{if p.java==name&&p.kind==kind{return true}}
+    false
+}
+priv fn hud_proxy_collision(env:HudBridgeEnv,name:str)->bool{
+    for p in env.proxies{if p.java==name||ct_snake(p.java)==ct_snake(name){return true}}
+    false
+}
+priv fn hud_proxy_local(ts:Vec<Token>,a:u64,b:u64,mut env:HudBridgeEnv)->Option<str>{
+    let start=if t(ts,a)=="final"{a+1}else{a}
+    if b<=start+3||t(ts,start+2)!="="||t(ts,b-1)!=";"||env.draw==""{return .None}
+    let kind=t(ts,start);let java=t(ts,start+1)
+    let expected=match kind{
+        "Matrix3x2fStack"=>"org.joml.Matrix3x2fStack",
+        "Minecraft"=>"net.minecraft.client.Minecraft",
+        "Window"=>"com.mojang.blaze3d.platform.Window",
+        "Font"=>"net.minecraft.client.gui.Font",
+        _=>return .None
+    }
+    if env.expr.imp.get_cloned(kind)!=.Some(expected.clone())||!hud_bridge_import(ts,kind,expected)||!hs_import_guard(ts,env.expr.imp){return .None}
+    if !hud_bridge_name(java)||java.starts_with("__hopper_")||env.expr.imp.contains(java)||java==env.expr.class_name||java==env.draw||java==env.font||java==env.font_alias||java==env.window||java==env.client||cv_find(env.expr,java) is .Some(_)||hud_proxy_collision(env,java){return .None}
+    if env.class_ is .Some(c)&&java==c.java{return .None}
+    let rust=ct_snake(java)
+    if rust==env.draw_rust||rust==env.font_rust||env.client!=""&&rust==ct_snake(env.client)||env.window!=""&&rust==ct_snake(env.window)||env.font_alias!=""&&rust==ct_snake(env.font_alias){return .None}
+    for v in env.expr.vars{if rust==v.rust{return .None}}
+    let r=Range{a:start+3,b:b-1}
+    let recv=compact(ts,r.a,r.b)
+    let matches=match kind{
+        "Matrix3x2fStack"=>recv=="${env.draw}.pose()"||hud_proxy_is(env,recv,kind),
+        "Minecraft"=>hud_bridge_client(recv,env),
+        "Window"=>hud_bridge_window(recv,env),
+        "Font"=>hud_bridge_font(ts,r,env),
+        _=>false
+    }
+    if !matches||env.proxies.len()>=16{return .None}
+    env.proxies.push(HudProxy{java:java.clone(),kind:kind.clone()})
+    .Some("// Java $java: scoped $kind alias.")
+}
+priv fn hud_proxy_pose(ts:Vec<Token>,recv:str,m:str,args:Vec<Range>,env:HudBridgeEnv,mut stack:HudBridgeStacks)->Option<str>{
+    if env.draw==""||recv!="${env.draw}.pose()"&&!hud_proxy_is(env,recv,"Matrix3x2fStack"){return .None}
+    let draw=env.draw_rust
+    if m=="pushMatrix"&&args.is_empty(){if stack.pose>=16{return .None};stack.pose+=1;return .Some("$draw.push();")}
+    if m=="popMatrix"&&args.is_empty(){if stack.pose<=stack.pose_base{return .None};stack.pose-=1;return .Some("$draw.pop();")}
+    if stack.pose<=stack.pose_base{return .None}
+    if m=="scale"&&args.len()==1{
+        let value=hud_bridge_expr(ts,args[0],env)?
+        if !value.lit||value.ty!=.Int&&value.ty!=.Float{return .None}
+        let x=ce_cast(value,.Float,false)?.code
+        return .Some("$draw.scale($x, $x);")
+    }
+    if !(m=="rotate"&&args.len()==1||(m=="translate"||m=="scale")&&args.len()==2){return .None}
+    let values:Vec<str>=[];let shared=false
+    for r in args{
+        let v=hs_value(ts,r,env)?
+        if v.value.ty!=.Int&&v.value.ty!=.Float{return .None}
+        values.push(ce_cast(v.value,.Float,false)?.code.clone());shared=shared||v.shared||v.effect
+    }
+    if !shared{return .Some("$draw.$m(${std.text.join(values,", ")});")}
+    let before:Vec<str>=[];let names:Vec<str>=[]
+    for i in 0..values.len(){
+        let tmp="__hopper_pose_arg_$i"
+        if !ht_free(tmp,env)||hud_proxy_collision(env,tmp){return .None}
+        before.push("let $tmp = ${values[i]};");names.push(tmp)
+    }
+    .Some("{ ${std.text.join(before," ")} $draw.$m(${std.text.join(names,", ")}) };")
+}

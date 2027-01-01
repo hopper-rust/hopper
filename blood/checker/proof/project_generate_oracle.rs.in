@@ -1,0 +1,12 @@
+// Test-only append in a separate copy. Call actual private generate::metadata and license_files.
+#[cfg(test)]
+pub(crate) fn project_inputs_proof(op:&str,data:&[u8])->serde_json::Value {
+    use serde_json::json;
+    if op=="metadata" {return match metadata(data){
+        Ok(m)=>json!({"loader":format!("{:?}",m.loader).to_lowercase(),"id":m.id,"name":m.name,"version":m.version,"description":m.description,"authors":m.authors,"environment":m.environment,"requires":m.requires}),
+        Err(e)=>json!({"error":e})
+    }}
+    let limits=Limits::default();
+    let mut zip=match limits.open(Cursor::new(data)){Ok(x)=>x,Err(e)=>return json!({"error":e.to_string()})};
+    json!(license_files(&mut zip,&limits).into_iter().map(|(n,b)|json!([n,crate::modrinth::sha512(&b),b.len()])).collect::<Vec<_>>())
+}

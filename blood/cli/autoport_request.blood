@@ -1,0 +1,196 @@
+namespace hopper.cli
+
+pub const AUTOPORT_REQUEST_USAGE:str="Usage: hopper autoport-request REQUEST.json\n       hopper autoport-doctor REQUEST.json (offline input preflight only)"
+pub const AUTOPORT_CAPTURE_USAGE:str="Usage: hopper prepare-capture PROJECT.json VERSION.json SOURCE_REPO_URL tag|branch REF OUTPUT.json --source-mit"
+
+@derive(std.Json)
+priv struct PortJob {
+    target:str,jar:str,jar_sha512:str,source:str,source_sha512:str,capture:str,capture_sha512:str,
+    output_base:str,stock_tool:str,stock_tool_sha256:str,
+}
+@derive(std.Json)
+priv struct PortRequest {schema:u64,library:str,jobs:Vec<PortJob>}
+
+priv fn request_unique_json(n:std.json.DocNode,depth:u64)->bool{
+    if depth>=32u64{return false}
+    if n.is_object(){
+        if n.len()>4096u64{return false}
+        let seen=Set.new<str>();let it=n.fields()
+        while it.next(n) is .Some(f){if !seen.insert(f.key_str())||!request_unique_json(f.value,depth+1u64){return false}}
+    }else if n.is_array(){
+        if n.len()>4096u64{return false}
+        let it=n.elems()
+        while it.next(n) is .Some(v){if !request_unique_json(v,depth+1u64){return false}}
+    }
+    true
+}
+priv fn request_exact_fields(n:std.json.DocNode,keys:[str])->bool{
+    if !n.is_object()||n.len()!=keys.len(){return false}
+    let it=n.fields()
+    while it.next(n) is .Some(f){
+        let key=f.key_str();let found=false
+        for k in keys{if k==key{found=true;break}}
+        if !found{return false}
+    }
+    true
+}
+priv fn request_json_doc(data:[u8])->std.json.Doc fails {FrontError,std.json.Bad}{
+    let reader=std.json.Pull.with_surrogates(data,.Reject)
+    if (try reader.decode<std.json.Value>()) is .Err||!reader.at_end(){fail front_error("Malformed or trailing JSON; a single document is required")}
+    let doc=std.json.Doc.parse_bytes(data)?
+    if !request_unique_json(doc.root(),0u64){fail front_error("Duplicate fields or oversized JSON tree are not permitted")}
+    doc
+}
+priv fn request_sha512(digest:str)->bool{hopper.network.valid_sha512(digest)&&digest==digest.ascii_lower_str()}
+priv fn parse_port_request(text:str)->PortRequest fails {FrontError,std.json.Bad}{
+    let doc=request_json_doc(text)?
+    let root=doc.root()
+    if !request_exact_fields(root,["schema","library","jobs"]){fail front_error("Expected exact request fields schema, library, jobs")}
+    let .Some(j)=root.get("jobs") else{fail front_error("Missing request jobs")}
+    if !j.is_array()||j.len()==0u64||j.len()>2u64{fail front_error("Request must contain one or two target jobs")}
+    for i in 0u64..j.len(){
+        let .Some(v)=j.at(i) else{fail front_error("Unreadable target job")}
+        if !request_exact_fields(v,["target","jar","jar_sha512","source","source_sha512","capture","capture_sha512","output_base","stock_tool","stock_tool_sha256"]){fail front_error("Unknown or missing request job field")}
+    }
+    let req=std.json.decode<PortRequest>(text)?
+    if req.schema!=1u64||req.library==""{fail front_error("Expected schema-1 request and library directory")}
+    let targets=Set.new<str>()
+    for job in req.jobs{
+        if autoport_pin(job.target) is .None||!targets.insert(job.target.clone()){fail front_error("Use each explicit target horizon/sunrise at most once")}
+        if job.jar==""||job.source==""||job.capture==""||job.output_base==""||job.stock_tool==""{fail front_error("Every request path must be nonempty")}
+        if !request_sha512(job.jar_sha512)||!request_sha512(job.source_sha512)||!request_sha512(job.capture_sha512){fail front_error("Independent lowercase SHA-512 digests required for JAR, source and capture")}
+        if !known_sha256(job.stock_tool_sha256){fail front_error("Independent lowercase SHA-256 digest required for official stock tool")}
+    }
+    req
+}
+priv fn request_join(parent:str,path:str)->str{
+    if std.path.is_abs(path){path}else{std.path.join(parent,path)}
+}
+priv fn request_output_path(parent:str,base:str)->str needs {std.sys.Fs} fails {FrontError,std.sys.IoError}{
+    let full=request_join(parent,base)
+    let candidate:Option<str>=try std.path.file_name(full)
+    let .Some(name)=candidate else{fail front_error("Output base must have a file name")}
+    if name==""||name=="."||name==".."{fail front_error("Output base must have a file name")}
+    let dir=std.path.parent(full)??"."
+    let canon=std.path.resolve(if dir==""{"."}else{dir})?
+    let st=std.sys.Fs.lstat(canon)?
+    if st.kind!=.Dir{fail front_error("Output parent must be an existing directory")}
+    std.path.join(canon,name)
+}
+priv fn request_generator_available()->bool needs {std.sys.Fs,std.sys.Env,std.sys.Process} fails {std.sys.IoError}{
+    let .Some(path)=std.sys.Env.var("HOPPER_BLOOD_GENERATOR_BIN") else{return false}
+    if !std.path.is_abs(path){return false}
+    let resolved=std.path.resolve(path)?
+    let own=std.path.resolve(std.sys.Process.self_path()?)?
+    if resolved==own{return false}
+    let backend=std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(resolved))?
+    let me=std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(own))?
+    backend.kind==.File && !(backend.inode!=0u64&&backend.inode==me.inode&&backend.inode_hi==me.inode_hi&&backend.dev==me.dev)
+}
+@derive(std.Json)
+priv struct DoctorJob {target:str,game:str,sdk:str,build_date:str,output:str,input_preflight:bool,source_files:u64,remote_lookup:bool}
+@derive(std.Json)
+priv struct DoctorReport {schema:u64,ready_for_attempt:bool,doctor_only:bool,stock_tool_executed:bool,gameplay_verified:bool,publication_verified:bool,jobs:Vec<DoctorJob>,note:str}
+priv fn request_preflight(path:str)->(Vec<Vec<str>>,DoctorReport) needs {std.sys.Fs,std.sys.Env,std.sys.Process}
+    fails {FrontError,std.sys.IoError,std.Malformed,std.json.Bad,hopper.checker.LibraryError,hopper.network.NetworkError}{
+    let text=std.sys.Fs.read_regular_bounded_nofollow(path,256u64<<10)?.to_str()?
+    let req=parse_port_request(text)?
+    let raw_parent=std.path.parent(path)??"."
+    let parent=std.path.resolve(if raw_parent==""{"."}else{raw_parent})?
+    let library=request_join(parent,req.library)
+    let lib=hopper.checker.load_library(library)?
+    if !request_generator_available()?{fail front_error("Configure HOPPER_BLOOD_GENERATOR_BIN with a separate absolute native generator executable")}
+    let bases=Set.new<str>();let args:Vec<Vec<str>>=[];let report:Vec<DoctorJob>=[]
+    // Preflight every request before any compiler or final artifact publication.
+    for job in req.jobs{
+        let .Some(p)=autoport_pin(job.target) else{fail front_error(AUTOPORT_REQUEST_USAGE)}
+        let .Some(b)=local_verified_build(p) else{fail front_error("Exact pinned target SDK build absent")}
+        let base=request_output_path(parent,job.output_base)?
+        if !bases.insert(base.ascii_lower_str()){fail front_error("Each target needs a distinct output base")}
+        no_autoport_artifacts(base)?
+        let tool=request_join(parent,job.stock_tool)
+        verified_stock_tool(tool,p,job.stock_tool_sha256)?
+        let jar=request_join(parent,job.jar);let src=request_join(parent,job.source);let capture=request_join(parent,job.capture)
+        let links=local_capture_links(capture,job.capture_sha512)?
+        let staging=std.test.TempDir.with_prefix("hopper-request-doctor")?
+        defer std.test.TempDir.close_quiet(move staging)
+        let dir=std.path.resolve(staging.path())?
+        let policy=if p.target=="horizon"{hopper.network.ResourcePolicy{target:.Horizon,build_date:b.date.clone()}}else{hopper.network.ResourcePolicy{target:.Sunrise,build_date:b.date.clone()}}
+        let analysis=hopper.network.export_trusted_local(lib,jar,job.jar_sha512,src,job.source_sha512,capture,job.capture_sha512,policy,p.game,dir,"analysis.zip")?
+        if !analysis.sha512_verified||analysis.remote_lookup||analysis.port_verified||analysis.basis!="trusted_local_static_check"||analysis.source_files==0u64||
+           analysis.modrinth_url!=links.modrinth_url||analysis.source_url!=links.source.repo||analysis.original_jar_sha512!=job.jar_sha512||analysis.source_archive_sha512!=job.source_sha512||analysis.capture_sha512!=job.capture_sha512{
+            fail front_error("Offline input analysis preflight did not match exactly")
+        }
+        args.push(["autoport-local-verified",p.target.clone(),library.clone(),jar,job.jar_sha512.clone(),src,job.source_sha512.clone(),capture,job.capture_sha512.clone(),base.clone(),"--stock-tool",tool,job.stock_tool_sha256.clone()])
+        report.push(DoctorJob{target:p.target.clone(),game:p.game.clone(),sdk:p.sdk.clone(),build_date:b.date.clone(),output:"$base${p.suffix}",input_preflight:true,source_files:analysis.source_files,remote_lookup:false})
+    }
+    (args,DoctorReport{schema:1u64,ready_for_attempt:true,doctor_only:true,stock_tool_executed:false,gameplay_verified:false,publication_verified:false,jobs:report,note:"Offline input/provenance-shape preflight only. Capture truth or publication, compiler availability, source completeness and gameplay are not independently established. No stock tool or generator was executed."})
+}
+priv fn run_autoport_request(words:Vec<str>,doctor:bool)->u8 needs {std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Stdio}
+    fails {FrontError,std.sys.IoError,std.Malformed,std.json.Bad,hopper.checker.LibraryError,hopper.network.NetworkError}{
+    if words.len()!=2u64{fail front_error(AUTOPORT_REQUEST_USAGE)}
+    let (jobs,report)=request_preflight(words[1])?
+    if doctor{std.sys.Stdio.write_out("${std.json.encode(report)}\n")?;return 0u8}
+    // Each target publication is independently verified and atomic; the entire
+    // request is NOT a transaction. Stop at first failure, never retract an
+    // already verified artifact or pretend the other targets succeeded.
+    for i in 0u64..jobs.len(){
+        let target=report.jobs[i].target
+        let rc=native_autoport_local_verified(jobs[i])
+        if rc!=0u8{
+            std.sys.Stdio.eprintln("Request stopped at $target. Previously successful targets: $i. Remaining targets were not run.")
+            return rc
+        }
+    }
+    std.sys.Stdio.write_out("Request complete: ${jobs.len()} independently stock-verified target package(s); no live registry lookup, gameplay or release signature claimed.\n")?
+    0u8
+}
+fn native_autoport_request(words:Vec<str>,doctor:bool)->u8 needs {std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Stdio}{
+    try {run_autoport_request(words,doctor)?}catch{
+        FrontError{message}=>{std.sys.Stdio.eprintln(message);1u8},
+        hopper.checker.LibraryError{path,message}=>{std.sys.Stdio.eprintln("$path: $message");1u8},
+        hopper.network.NetworkError{message,..}=>{std.sys.Stdio.eprintln(message);1u8},
+        _=>{std.sys.Stdio.eprintln("Request input preflight failed; check readable regular files, parent directories and JSON schema");1u8},
+    }
+}
+priv fn request_doc_text(n:std.json.DocNode,key:str)->str{
+    if n.get(key) is .Some(v){v.as_str()??""}else{""}
+}
+priv fn prepare_capture_text(project:[u8],version:[u8],repo:str,kind:str,ref:str)->str fails {FrontError,std.json.Bad}{
+    let pd=request_json_doc(project)?;let vd=request_json_doc(version)?
+    let p=pd.root();let v=vd.root()
+    if !p.is_object()||!v.is_object(){fail front_error("Use raw Modrinth project and exact single version JSON objects")}
+    let slug=request_doc_text(p,"slug")
+    if slug==""||slug.len>64u64{fail front_error("Missing canonical project slug")}
+    for c in std.bytes.of_str(slug){if !std.text.is_ascii_lower(c)&&!std.text.is_ascii_digit(c)&&c!=45u8&&c!=95u8{fail front_error("Invalid canonical Modrinth project slug")}}
+    if request_doc_text(p,"project_type")!="mod"||request_doc_text(p,"id")==""||request_doc_text(v,"project_id")!=request_doc_text(p,"id")||request_doc_text(v,"id")==""{
+        fail front_error("Project/version identity mismatch")
+    }
+    let .Some(r)=hopper.modrinth.github_repo(repo) else{fail front_error("Canonical GitHub repository root required")}
+    if repo!="https://github.com/${r.owner}/${r.repo}"||request_doc_text(p,"source_url")!=repo||r.owner=="."||r.owner==".."||r.repo=="."||r.repo==".."{
+        fail front_error("Explicit source repository differs from project metadata")
+    }
+    let .Some(license)=p.get("license") else{fail front_error("Captured project license missing")}
+    if request_doc_text(license,"id")!="MIT"{fail front_error("Only captured MIT project license is supported in this lane")}
+    if (kind!="tag"&&kind!="branch")||ref==""||ref.len>128u64||ref.starts_with(".")||ref.ends_with(".")||ref.contains("..")||ref=="HEAD"{fail front_error("Explicit safe source tag or branch required")}
+    for c in std.bytes.of_str(ref){if !std.text.is_ascii_alnum(c)&&c!=45u8&&c!=95u8&&c!=46u8&&c!=43u8{fail front_error("Unsupported source ref character")}}
+    // Shape-only preparation. Do not invent capture provenance or grant trust
+    // to the newly computed digest. Request doctor validates actual inputs.
+    "{\"schema\":1,\"modrinth_url\":${std.json.encode("https://modrinth.com/mod/$slug")},\"project\":${p.to_value().encode()},\"version\":${v.to_value().encode()},\"source\":{\"repo\":${std.json.encode(repo)},\"ref\":{\"name\":${std.json.encode(ref)},\"tag\":${kind=="tag"}},\"license\":\"MIT\"}}\n"
+}
+priv fn run_prepare_capture(args:Vec<str>)->u8 needs {std.sys.Fs,std.sys.Stdio} fails {FrontError,std.sys.IoError,std.json.Bad}{
+    if args.len()!=8u64||args[7]!="--source-mit"||!args[6].ends_with(".json"){fail front_error(AUTOPORT_CAPTURE_USAGE)}
+    let project=std.sys.Fs.read_regular_bounded_nofollow(args[1],1u64<<20)?
+    let version=std.sys.Fs.read_regular_bounded_nofollow(args[2],1u64<<20)?
+    let output=prepare_capture_text(project,version,args[3],args[4],args[5])?
+    if output.len>hopper.network.LOCAL_CAPTURE_CAP{fail front_error("Capture exceeds offline input budget")}
+    publish_autoport(args[6],output)?
+    std.sys.Stdio.write_out("Prepared offline metadata capture: ${args[6]}\nObserved SHA-512: ${std.enc.hex_str(std.crypto.sha512(output))}\nNo live lookup or independent publication, source ref, or license verification was performed. The --source-mit assertion is yours. Independently establish the capture digest and authenticity before using a request.\n")?
+    0u8
+}
+fn native_prepare_capture(args:Vec<str>)->u8 needs {std.sys.Fs,std.sys.Stdio}{
+    try{run_prepare_capture(args)?}catch{
+        FrontError{message}=>{std.sys.Stdio.eprintln(message);1u8},
+        _=>{std.sys.Stdio.eprintln("Capture preparation failed; expected bounded JSON inputs and a new output file");1u8},
+    }
+}

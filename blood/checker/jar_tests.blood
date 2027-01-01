@@ -1,0 +1,160 @@
+namespace hopper.checker
+
+test "game folders: sounds, old and new resource names" {
+    assert folder("assets/demo/sounds.json") == .Some("assets/demo/sounds")
+    assert folder("META-INF/mods.toml") is .None
+    assert folder("assets/UPPER/lang/en_us.json") is .None
+    assert folder("data/ok/recipe/a.json") == .Some("data/ok/recipe")
+    assert for_others(["data/ok/recipes/a.json","data/ok/recipe/b.json","data/ok/addon/x.json"]) == ["data/ok/addon"]
+    assert can_name("abc", "1.0") && !can_name("A", "1.0") && !can_name("a", "1.0")
+    assert !can_name("x-y", "") && !can_name("1-a", "1.0")
+    assert package_name("com.foo.bar.Some") == "com.foo.bar"
+    assert package_name("Upper") == "Upper"
+}
+
+test "Fabric JAR without classes: fully portable verdict only for known folders" {
+    let l = Library.new([])
+    let ar = zip.Archive.new()
+    ar.put("fabric.mod.json", r#"{"id":"demo","version":"1.0","license":"MIT"}"#, .Stored)?
+    ar.put("assets/demo/lang/en_us.json", "{}", .Deflated)?
+    let scan = scan_jar(l, ar.to_bytes())?
+    assert scan.info.loader == "fabric"
+    assert scan.info.mod_id == "demo"
+    assert scan.info.classes == 0u64
+    assert scan.info.only_files
+    assert scan.classification.verdict.overall is .FullyPortable
+    assert scan.info.declared_licenses.len() == 1u64
+    let private_scan = scan_jar(l, ar.to_bytes(), true)?
+    assert private_scan.classification.verdict.overall is .Partial
+}
+
+test "NeoForge JAR with loot_modifiers differs by target platform" {
+    let l = Library.new([])
+    let ar = zip.Archive.new()
+    ar.put("META-INF/neoforge.mods.toml", "[[mods]]\nmodId = \"demo\"\nversion = \"1.0\"\n", .Stored)?
+    ar.put("data/demo/loot_modifiers/some.json", "{}", .Stored)?
+    let scan = scan_jar(l, ar.to_bytes())?
+    assert scan.info.loader == "neoforge"
+    assert scan.classification.verdict.overall is .Partial
+    assert scan.classification.sunrise_verdict.overall is .FullyPortable
+}
+test "Fabric JAR part is read only when declared in jars" {
+    let l = Library.new([])
+    let inner = zip.Archive.new()
+    inner.put("fabric.mod.json", r#"{"id":"demo-core","version":"1.0","depends":{"geckolib":"*"},"license":"MIT"}"#, .Stored)?
+    let outer = zip.Archive.new()
+    outer.put("fabric.mod.json", r#"{"id":"demo","version":"1.0","jars":[{"file":"nested/core.jar"}],"depends":{"demo-core":"*"},"license":"MIT"}"#, .Stored)?
+    outer.put("nested/core.jar", inner.to_bytes(), .Stored)?
+    outer.put("META-INF/jars/unlisted.jar", inner.to_bytes(), .Stored)?
+    let scan = scan_jar(l, outer.to_bytes())?
+    assert scan.info.bundled == ["core.jar"]
+    assert scan.info.bundled_read == ["core.jar"]
+    assert scan.info.r#requires.len() == 1u64
+    assert scan.info.r#requires[0].id == "geckolib"
+    assert scan.info.declared_licenses.len() == 2u64
+}
+
+test "invalid ZIP and metadata are explicitly rejected" {
+    let l = Library.new([])
+    let bad: Option<JarScan> = try scan_jar(l, b"broken")
+    assert bad is .None
+    let ar = zip.Archive.new()
+    ar.put("no-mod", "x", .Stored)?
+    let invalid: Option<JarScan> = try scan_jar(l, ar.to_bytes())
+    assert invalid is .None
+}
+
+test "local license conflicts: metadata and UTF-16 LICENSE" {
+    let l = Library.new([])
+    let ar = zip.Archive.new()
+    ar.put("fabric.mod.json", r#"{"id":"demo","version":"1","license":"All rights reserved"}"#, .Stored)?
+    let scan = scan_jar(l, ar.to_bytes())?
+    assert local_license_conflict(scan.info, "MIT") is .Some
+    let allowed = zip.Archive.new()
+    allowed.put("fabric.mod.json", r#"{"id":"demo","version":"1","license":"MIT"}"#, .Stored)?
+    assert local_license_conflict(scan_jar(l, allowed.to_bytes())?.info, "MIT") is .None
+    let bytes: Vec<u8> = [255u8, 254u8]
+    let text: [u8] = "All rights reserved."
+    for b in text { bytes.push(b); bytes.push(0u8) }
+    allowed.put("LICENSE.txt", bytes, .Stored)?
+    let closed = scan_jar(l, allowed.to_bytes())?
+    assert closed.info.closed_license_file == .Some("LICENSE.txt")
+    assert local_license_conflict(closed.info, "MIT") is .Some
+    assert is_license_file("LiCeNcE.md")
+    assert !is_license_file("META-INF/LICENSE")
+}
+
+test "scanner: only a selected part contributes its extra loader metadata" {
+    let outer=zip.Archive.new()
+    outer.put("fabric.mod.json",r#"{"id":"demo","name":"Demo","version":"1","jars":[{"file":"META-INF/jars/part.jar"}]}"#,.Stored)?
+    let inner=zip.Archive.new()
+    inner.put("fabric.mod.json",r#"{"id":"demo-core","name":"Demo Core","version":"1","license":"MIT"}"#,.Stored)?
+    let bytes:Vec<u8>=[255u8,254u8]
+    inner.put("META-INF/mods.toml",bytes,.Stored)?
+    outer.put("META-INF/jars/part.jar",inner.to_bytes(),.Stored)?
+    let s=scan_jar(Library.new([]),outer.to_bytes())?
+    assert s.info.bundled_read==["part.jar"]
+    assert local_license_conflict(s.info,"MIT") is .Some
+}
+
+test "scanner: limits charge all JVM target/method pairs, including duplicates and omitted methods" {
+    let r=Reading {}
+    let l=hopper.limits.Limits.default()
+    let library=Library.new([])
+    let start=l.names
+    let before=l.report_left
+    let a=hopper.classfile.ClassInfo {mixin:.Some(hopper.classfile.MixinInfo {targets:["game.Class","game.Class"]})}
+    note_class(library,mut r,a,mut l)
+    assert r.mixin_targets.keys_cloned()==["game.Class"]
+    assert start-l.names==2u64*(64u64+10u64+64u64)
+    assert before-l.report_left==74u64
+    let b=hopper.classfile.ClassInfo {mixin:.Some(hopper.classfile.MixinInfo {targets:["game.Class"],methods:["eat","eat"]})}
+    note_class(library,mut r,b,mut l)
+    assert r.mixin_targets.keys_cloned()==["game.Class","game.Class#eat"]
+    assert before-l.report_left==74u64+77u64
+}
+
+test "scanner: batch manifest accepts only a single file and shares exact per-game report conversion" {
+    assert batch_name("demo-über.v2.jar") && batch_name("1.jar")
+    for name in ["","../bad.jar","/absolute.jar","a/b.jar","a\\b.jar",".hidden.jar","C:foo.jar","bad.txt","q\u{0000}.jar"] {assert !batch_name(name)}
+    let ar=zip.Archive.new()
+    ar.put("fabric.mod.json",r#"{"id":"demo","version":"1","license":"MIT"}"#,.Stored)?
+    let r=report_for_bytes(Library.new([]),ar.to_bytes(),"MIT",false)?
+    let s=batch_project(BatchCase {file:"a.jar",spdx:"MIT",target:.Some("sunrise")},move r)
+    assert s.scan is .Some && s.sunrise is .None
+}
+
+test "scanner: empty published directories and prepared resource markers mean different things" {
+    let l=Library.new([])
+    let ar=zip.Archive.new()
+    ar.put("fabric.mod.json",r#"{"id":"demo","name":"Demo","version":"1","license":"MIT"}"#,.Stored)?
+    ar.put("assets/demo/textures/","",.Stored)?
+    assert !scan_jar(l,ar.to_bytes())?.info.only_files
+    assert scan_jar(l,ar.to_bytes(),false,.AlreadySlimmed)?.info.only_files
+    ar.put("assets/demo/textures/pixel.png",b"x",.Stored)?
+    let real=scan_jar(l,ar.to_bytes())?
+    assert real.info.only_files
+    ar.put("data/demo/empty_custom/","",.Stored)?
+    let mixed=scan_jar(l,ar.to_bytes())?
+    assert mixed.info.only_files && mixed.info.other_files.len()==0u64
+}
+
+test "scanner: ordered name sets deduplicate repeat JVM references and preserve accounting" {
+    let r = Reading {}
+    let limits = hopper.limits.Limits.default()
+    let library = Library.new([])
+    let refs: Vec<hopper.classfile.Ref> = []
+    for n in 0u64..256u64 {
+        refs.push(hopper.classfile.Ref {class:"net.minecraft.Sample$n", member:.Some("tick")})
+        refs.push(hopper.classfile.Ref {class:"example.External$n", member:.None})
+    }
+    let class_info = hopper.classfile.ClassInfo {name:"example.Mod", refs}
+    r.own.insert("example.Mod",true)
+    note_class(library,mut r,class_info,mut limits)
+    assert r.refs.len()==256u64 && r.other.len()==256u64
+    let before=limits.report_left
+    note_class(library,mut r,class_info,mut limits)
+    assert r.refs.len()==256u64 && r.other.len()==256u64 && limits.report_left==before
+    assert r.refs.contains(Ref {class:"net.minecraft.Sample255",member:.Some("tick")})
+    assert r.other.contains("example.External255")
+}

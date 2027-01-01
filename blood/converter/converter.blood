@@ -1,0 +1,1289 @@
+namespace converter
+
+@derive(std.Json, Eq)
+pub struct JavaFile { pub path: str, pub text: str }
+@derive(std.Json, Eq)
+pub struct Block { pub file: str, pub lines: Vec<str> }
+@derive(std.Json)
+pub struct Classes { pub files: Vec<(str,str)> = [], pub keeps: bool = false, pub draws: bool = false, pub statements: u64 = 0, pub methods: u64 = 0, pub left: u64 = 0 }
+@derive(std.Json)
+pub struct Converted {
+    pub classes: Classes = .{}
+    pub hooks: std.BTreeMap<str, Vec<Block>> = std.BTreeMap.new<str, Vec<Block>>()
+    pub sunrise: std.BTreeMap<str, Vec<Block>> = std.BTreeMap.new<str, Vec<Block>>()
+    pub key_defaults: std.BTreeMap<str,str> = std.BTreeMap.new<str,str>()
+    pub keys: Vec<str> = []
+    pub key_ids: std.BTreeMap<str,str> = std.BTreeMap.new<str,str>()
+    pub variables: Vec<(str,str)> = []
+    pub settings: Vec<std.json.Value> = []
+    pub statements: u64 = 0
+    pub converted: u64 = 0
+    pub kept: u64 = 0
+    pub warnings: Vec<str> = []
+    pub resource_fragments: Vec<SelectedFragment> = []
+    // This implementation does not yet cover all semantics of the original Rust converter.
+    pub complete: bool = false
+}
+priv fn alpha(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+priv fn digit(c: u8) -> bool { c >= '0' && c <= '9' }
+priv fn word(c: u8) -> bool { alpha(c) || digit(c) || c == '_' || c == 36 || c >= 128 }
+priv fn ws(c: u8) -> bool { c == ' ' || c == 9 || c == 13 || c == 10 || c == 12 }
+priv fn byte_vec(s:str)->Vec<u8>{let out:Vec<u8>=[];for i in 0..s.len(){out.push(s.byte(i))};out}
+priv fn lower_ascii(s: str) -> str {
+    let out: Vec<u8> = []
+    for c in byte_vec(s) { out.push(if c >= 'A' && c <= 'Z' { c + 32 } else { c }) }
+    std.text.from_utf8_slice(out) ?? ""
+}
+pub fn snake(s: str) -> str {
+    let out: Vec<u8> = []
+    for c in byte_vec(s) {
+        if c >= 'A' && c <= 'Z' {
+            if out.len() != 0 { out.push('_') }
+            out.push(c + 32)
+        } else { out.push(c) }
+    }
+    std.text.from_utf8_slice(out) ?? ""
+}
+pub fn variable(s: str) -> str {
+    let v = snake(s).replace("$$", "_")
+    let reserved = " as async await become box crate dyn extern fn gen impl in let loop macro match mod move mut override priv pub ref self struct trait type typeof unsafe unsized use virtual where yield host event invocation "
+    if reserved.contains(" $v ") { "${v}_" } else { v }
+}
+priv fn last_part(s: str, sep: str) -> str { let parts = s.split(sep); parts[parts.len()-1].clone() }
+priv fn all_digits(s: str) -> bool { if s.len() == 0 { return false }; for c in byte_vec(s) { if !digit(c) { return false } }; true }
+priv fn input_key_name(s: str) -> Option<str> {
+    let k = match s {
+        "RETURN" => "enter",
+        "NUMPADENTER" => "keypad.enter",
+        "NUMPADCOMMA" => "keypad.comma",
+        "NUMPADEQUALS" => "keypad.equal",
+        "ADD" => "keypad.add",
+        "MULTIPLY" => "keypad.multiply",
+        "LSHIFT" => "left.shift",
+        "RSHIFT" => "right.shift",
+        "LCONTROL" => "left.control",
+        "RCONTROL" => "right.control",
+        "LALT" => "left.alt",
+        "RALT" => "right.alt",
+        "LGUI" => "left.win",
+        "RGUI" => "right.win",
+        "LBRACKET" => "left.bracket",
+        "RBRACKET" => "right.bracket",
+        "GRAVE" => "grave.accent",
+        "EQUALS" => "equal",
+        "PAGEUP" => "page.up",
+        "PAGEDOWN" => "page.down",
+        "CAPSLOCK" => "caps.lock",
+        "SCROLLLOCK" => "scroll.lock",
+        "NUMLOCK" => "num.lock",
+        "PRINTSCREEN" => "print.screen",
+        "ESCAPE" | "SPACE" | "TAB" | "BACKSPACE" | "DELETE" | "INSERT" | "HOME" | "END" | "PAUSE" | "UP" | "DOWN" | "LEFT" | "RIGHT" | "MINUS" | "COMMA" | "PERIOD" | "SLASH" | "BACKSLASH" | "SEMICOLON" | "APOSTROPHE" => s.clone(),
+        _ => {
+            if s.len() == 1 || (s.starts_with("F") && all_digits(s[1..])) { s.clone() }
+            else if s.starts_with("NUMPAD") && s.len() == 7 && digit(s.byte(6)) { "keypad.${s[6..]}" }
+            else { return .None }
+        }
+    }
+    .Some("key.keyboard.${lower_ascii(k)}")
+}
+pub fn glfw_key_name(s: str) -> Option<str> {
+    let parts=s.split(".")
+    let name=parts[parts.len()-1]
+    if parts.len()>=2 && parts[parts.len()-2]=="InputConstants" && name.starts_with("KEY_") {return input_key_name(name[4..])}
+    if !name.starts_with("GLFW_KEY_") {return .None}
+    let k=lower_ascii(name[9..])
+    let v=if k.starts_with("kp_") {"keypad.${k[3..]}"} else {k}
+    .Some("key.keyboard.${v.replace("_", ".")}")
+}
+pub fn key_id(s:str) -> str {
+    let suffix=if s.starts_with("key.") {s[4..].clone()} else {s.clone()}
+    let rest=if (try suffix.find(".")) is .Ok(n) {suffix[n+1..].clone()} else {suffix}
+    let out:Vec<u8>=[]
+    for c in byte_vec(rest) {
+        if c>=128&&c<192 {continue}
+        out.push(if c >= 'A' && c <= 'Z' {c+32} else if alpha(c)||digit(c) {c} else {'_'})
+    }
+    std.text.from_utf8_slice(out) ?? ""
+}
+priv struct Token { text: str, start: u64, end: u64, pair: u64 = 0, braces: u64 = 0 }
+priv fn lex(s: str) -> Option<Vec<Token>> {
+    // Java Unicode escapes may alter even delimiters. Do not guess this grammar.
+    if s.len()>1048576 || s.contains("\\u") {return .None}
+    let out:Vec<Token>=[]
+    let stack:Vec<u64>=[]
+    let depth:u64=0
+    let i:u64=0
+    while i<s.len() {
+        if out.len()>=150000 {return .None}
+        let c=s.byte(i)
+        let start=i
+        if ws(c) {i+=1;continue}
+        if c=='/' && i+1<s.len() && s.byte(i+1)=='/' {
+            i+=2
+            while i<s.len() && s.byte(i)!=10 && s.byte(i)!=13 {i+=1}
+            continue
+        }
+        if c=='/' && i+1<s.len() && s.byte(i+1)=='*' {
+            i+=2
+            while i+1<s.len() && !(s.byte(i)=='*' && s.byte(i+1)=='/') {i+=1}
+            if i+1>=s.len() {return .None}
+            i+=2;continue
+        }
+        if c=='"' || c==39 {
+            if c=='"' && i+2<s.len() && s.byte(i+1)=='"' && s.byte(i+2)=='"' {return .None}
+            i+=1
+            let closed=false
+            while i<s.len() {
+                if s.byte(i)==c {i+=1;closed=true;break}
+                if s.byte(i)==10||s.byte(i)==13 {return .None}
+                if s.byte(i)==92 {i+=1}
+                i+=1
+            }
+            if !closed {return .None}
+        } else if word(c) {
+            i+=1
+            while i<s.len() && word(s.byte(i)) {i+=1}
+        } else {
+            i+=1
+            if i<s.len() && s.byte(i)<128 {
+                let two=s[start..i+1]
+                if two=="->" || two=="::" || two=="==" || two=="!=" || two=="&&" || two=="||" || two=="++" || two=="--" {i+=1}
+            }
+        }
+        let value=s[start..i].clone()
+        let at=out.len()
+        if value=="{" || value=="(" || value=="[" {
+            if stack.len()>=256 {return .None}
+            stack.push(at)
+        } else if value=="}" || value==")" || value=="]" {
+            let open=match try stack.pop() { .Ok(o) => o, .Err(_) => return .None }
+            if !((out[open].text=="{" && value=="}") || (out[open].text=="(" && value==")") || (out[open].text=="[" && value=="]")) {return .None}
+            out[open].pair=at
+            if value=="}" {depth-=1}
+            out.push(Token{text:value.clone(),start,end:i,pair:open,braces:depth})
+            continue
+        }
+        out.push(Token{text:value.clone(),start,end:i,braces:depth})
+        if value=="{" {depth+=1}
+    }
+    if stack.len()!=0 {return .None}
+    .Some(out)
+}
+priv fn t(ts:Vec<Token>,i:u64) -> str {if i<ts.len() {ts[i].text.clone()} else {""}}
+priv fn raw(s:str,ts:Vec<Token>,a:u64,b:u64)->str {if a>=b||b>ts.len() {""} else {s[ts[a].start..ts[b-1].end].clone()}}
+priv fn compact(ts:Vec<Token>,a:u64,b:u64)->str {
+    if a>b||b>ts.len() {return ""}
+    let out:str=""
+    for i in a..b {out.push(ts[i].text)}
+    out
+}
+@derive(Copy)
+priv struct Range {a:u64,b:u64}
+priv fn split_args(ts:Vec<Token>,a:u64,b:u64)->Vec<Range> {
+    let out:Vec<Range>=[]
+    if a>=b {return out}
+    let start=a
+    let i=a
+    while i<b {
+        let tok=ts[i]
+        if tok.text=="("||tok.text=="["||tok.text=="{" {i=tok.pair+1;continue}
+        if tok.text=="," {out.push(Range{a:start,b:i});start=i+1}
+        i+=1
+    }
+    out.push(Range{a:start,b})
+    out
+}
+priv fn literal(ts:Vec<Token>,r:Range)->Option<str> {
+    if r.b!=r.a+1 {return .None}
+    let s=t(ts,r.a)
+    if s.len()<2||!s.starts_with("\"")||!s.ends_with("\"")||s.contains("\\") {return .None}
+    for c in byte_vec(s) {if c<32||c==127 {return .None}}
+    .Some(s)
+}
+priv fn ident(s:str)->bool {
+    if s.len()==0||!(alpha(s.byte(0))||s.byte(0)=='_') {return false}
+    for c in byte_vec(s){if !(alpha(c)||digit(c)||c=='_'){return false}}
+    true
+}
+priv fn numeric(ts:Vec<Token>,r:Range)->Option<str> {
+    if r.b!=r.a+1 {return .None}
+    let n=t(ts,r.a)
+    if !all_digits(n)||(n.len()>1&&n.starts_with("0")) {return .None}
+    let v:Option<u64>=try std.num.parse_u64(n)
+    if v is .Some(x) {if x<=2147483647 {return .Some(n)}}
+    .None
+}
+priv fn color(ts:Vec<Token>,r:Range)->Option<str> {
+    if r.b!=r.a+1{return .None}
+    let s=t(ts,r.a)
+    if s.starts_with("0x") && s.len()>2 && s.len()<=10 {
+        for c in byte_vec(s[2..]){if !(digit(c)||(c>='A'&&c<='F')||(c>='a'&&c<='f')){return .None}}
+        return .Some(s)
+    }
+    let n=numeric(ts,r)?
+    .Some("($n) as u32")
+}
+priv fn imports(ts:Vec<Token>)->std.BTreeMap<str,str>{
+    let m=std.BTreeMap.new<str,str>()
+    for i in 0..ts.len(){
+        if t(ts,i)!="import"||ts[i].braces!=0||t(ts,i+1)=="static"{continue}
+        let j=i+1
+        while j<ts.len()&&t(ts,j)!=";"{j+=1}
+        if j==ts.len(){continue}
+        let full=compact(ts,i+1,j)
+        let simple=last_part(full,".")
+        if ident(simple){m.insert(simple,full)}
+    }
+    m
+}
+priv struct Key {name:str,lang:str,default_key:str,lazy:bool=false,class:str="",pkg:str="",public_static:bool=false}
+priv fn find_keys(ts:Vec<Token>)->Vec<Key> {
+    let out:Vec<Key>=[]
+    let pkg=java_package(ts)
+    for i in 3..ts.len(){
+        if t(ts,i)!="new"||(t(ts,i+1)!="KeyMapping"&&t(ts,i+1)!="KeyBinding")||t(ts,i+2)!="("{continue}
+        if ts[i].braces!=1{continue}
+        let name=if t(ts,i-1)=="="&&(t(ts,i-3)=="KeyMapping"||t(ts,i-3)=="KeyBinding"){t(ts,i-2)}
+            else if i>=13&&compact(ts,i-7,i)=="Lazy.of(()->"&&t(ts,i-8)=="="&&t(ts,i-10)==">"&&(t(ts,i-11)=="KeyMapping"||t(ts,i-11)=="KeyBinding")&&t(ts,i-12)=="<"&&t(ts,i-13)=="Lazy"{t(ts,i-9)}
+            else{""}
+        if !ident(name){continue}
+        let args=split_args(ts,i+3,ts[i+2].pair)
+        if args.len()==0{continue}
+        if literal(ts,args[0]) is .Some(q){
+            let lang=q[1..q.len()-1].clone()
+            let default_key:str=""
+            for a in args {if glfw_key_name(compact(ts,a.a,a.b)) is .Some(k){default_key=k.clone();break}}
+            let class="";let field_start=i
+            for j in 0..i {if ts[j].braces==0&&t(ts,j)=="class"&&ident(t(ts,j+1)){class=t(ts,j+1)}}
+            while field_start>0&&ts[field_start-1].braces==1&&t(ts,field_start-1)!=";"&&t(ts,field_start-1)!="{"&&t(ts,field_start-1)!="}"{field_start-=1}
+            let pub_found=false;let static_found=false;let final_found=false
+            for j in field_start..i{
+                if t(ts,j)=="public"{pub_found=true};if t(ts,j)=="static"{static_found=true};if t(ts,j)=="final"{final_found=true}
+            }
+            out.push(Key{name:name.clone(),lang,default_key,lazy:t(ts,i-1)!="=",class,pkg:pkg.clone(),public_static:pub_found&&static_found&&final_found})
+        }
+    }
+    for k in initializer_registered_keys(ts){out.push(k.clone())}
+    out
+}
+priv struct Shape {hook:str,roles:Vec<str>,flow:bool=false,allow:bool=false,guard:str="",sun_guard:str="",neo:bool=false,cancel:bool=false,origin:str="",mixin_mc:bool=false,mixin_player:bool=false,mixin_lookup:bool=false,state_fields:Vec<StateField>=[],kept:bool=false,key_helpers:Vec<KeyClassHelperPlan>=[]}
+priv fn fabric(full:str,field:str)->Option<Shape>{
+    match (full,field){
+        ("net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents","END_CLIENT_TICK")=>.Some(Shape{hook:"client_tick_post",roles:["client"]}),
+        ("net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents","START_CLIENT_TICK")=>.Some(Shape{hook:"client_tick_pre",roles:["client"]}),
+        ("net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback","EVENT")=>.Some(Shape{hook:"render_gui_post",roles:["draw","other"]}),
+        ("net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents","GAME")=>.Some(Shape{hook:"client_chat_received",roles:["message","overlay"],flow:true,guard:"event.system"}),
+        ("net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents","ALLOW_GAME")=>.Some(Shape{hook:"client_chat_received",roles:["message","overlay"],flow:true,allow:true,guard:"event.system"}),
+        ("net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents","JOIN")=>.Some(Shape{hook:"client_player_logging_in",roles:["other","other","client"]}),
+        ("net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents","DISCONNECT")=>.Some(Shape{hook:"client_player_logging_out",roles:["other","client"]}),
+        ("net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents","CLIENT_STARTED")=>.Some(Shape{hook:"client_setup",roles:["client"]}),
+        ("net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents","CLIENT_STOPPING")=>.Some(Shape{hook:"client_stopping",roles:["client"]}),
+        _=>.None
+    }
+}
+priv fn hud_layer(name:str,sunrise:bool)->Option<str>{
+    match name{
+        "CROSSHAIR"=>.Some("crosshair"),"HOTBAR"=>.Some("hotbar"),
+        "ARMOR_BAR" if sunrise=>.Some("armor_level"),
+        "FOOD_BAR" if sunrise=>.Some("food_level"),
+        "AIR_BAR" if sunrise=>.Some("air_level"),
+        "HEALTH_BAR"|"ARMOR_BAR"|"FOOD_BAR"|"AIR_BAR"=>.Some("player_health"),
+        "MOUNT_HEALTH"=>.Some("vehicle_health"),"INFO_BAR"|"EXPERIENCE_LEVEL"|"INFO_BAR_FOREGROUND"=>.Some("contextual_info_bar"),
+        "HELD_ITEM_TOOLTIP"=>.Some("selected_item_name"),"MOB_EFFECTS"=>.Some("effects"),"BOSS_BAR"=>.Some("boss_overlay"),
+        "SLEEP"=>.Some("sleep_overlay"),"SCOREBOARD"=>.Some("scoreboard_sidebar"),"OVERLAY_MESSAGE"=>.Some("overlay_message"),
+        "TITLE_AND_SUBTITLE"=>.Some("title"),"CHAT"=>.Some("chat"),"PLAYER_LIST"=>.Some("tab_list"),"SUBTITLES"=>.Some("subtitle_overlay"),_=>.None
+    }
+}
+priv fn neo_shape(full:str)->Option<Shape>{
+    let prefix="net.neoforged.neoforge.client.event."
+    if !full.starts_with(prefix){return .None}
+    let s=match full[prefix.len()..] {
+        "ClientTickEvent.Pre"=>Shape{hook:"client_tick_pre",roles:["event"]},
+        "ClientTickEvent.Post"=>Shape{hook:"client_tick_post",roles:["event"]},
+        "RenderGuiEvent.Pre"=>Shape{hook:"render_gui_pre",roles:["event"],flow:true,cancel:true},
+        "RenderGuiEvent.Post"=>Shape{hook:"render_gui_post",roles:["event"]},
+        "RenderGuiLayerEvent.Pre"=>Shape{hook:"gui_layer_pre",roles:["event"],flow:true,cancel:true},
+        "RenderGuiLayerEvent.Post"=>Shape{hook:"gui_layer_post",roles:["event"]},
+        "ClientChatReceivedEvent"=>Shape{hook:"client_chat_received",roles:["event"],flow:true,cancel:true},
+        "ClientChatReceivedEvent.System"=>Shape{hook:"client_chat_received",roles:["event"],flow:true,cancel:true,guard:"event.system"},
+        "ClientChatReceivedEvent.Player"=>Shape{hook:"client_chat_received",roles:["event"],flow:true,cancel:true,guard:"!event.system"},
+        "ClientChatEvent"=>Shape{hook:"client_chat",roles:["event"],flow:true,cancel:true},
+        "ClientPlayerNetworkEvent.LoggingIn"=>Shape{hook:"client_player_logging_in",roles:["event"]},
+        "ClientPlayerNetworkEvent.LoggingOut"=>Shape{hook:"client_player_logging_out",roles:["event"]},
+        _=>return .None
+    }
+    s.neo=true
+    .Some(s)
+}
+priv struct Context {shape:Shape,client:str="",client_singleton:str="",draw:str="",overlay:str="",event:str="",callback:str="",message:str="",minecraft_known:bool=false,player_alias:str="",level_alias:str="",roles:RolePlan=.{},loop_depth:u64=0,execute_label:str="",execute_depth:u64=0,keys:std.BTreeMap<str,str>=std.BTreeMap.new<str,str>(), sunrise:bool=false, hook_locals:Vec<HookLocal>=[],hook_math:bool=false,hook_system:bool=false,hook_objects:bool=false,hook_input_constants:bool=false,hook_glfw:bool=false,hook_minecraft:bool=false,hook_java:bool=false,rich:HookTextPolicy=. {}, ints:std.BTreeMap<str,str>=std.BTreeMap.new<str,str>(), mutable_ints:Vec<str>=[], collections:Vec<CollectionLocal>=[], bools:std.BTreeMap<str,str>=std.BTreeMap.new<str,str>(), toggles:std.BTreeMap<str,Toggle>=std.BTreeMap.new<str,Toggle>(),has_config:bool=false,linear_int_updates:std.BTreeMap<u64,str>=std.BTreeMap.new<u64,str>(),local_blocked:Vec<str>=[]}
+priv fn context(shape:Shape,names:Vec<str>,keys:std.BTreeMap<str,str>)->Option<Context>{
+    if names.len()!=shape.roles.len(){return .None}
+    let ctx=Context{shape:shape.clone(),keys:keys.clone()}
+    for i in 0..names.len(){
+        if !ident(names[i]){return .None}
+        match shape.roles[i]{
+            "client"=>{ctx.client=names[i].clone()},
+            "draw"=>{ctx.draw=names[i].clone()},
+            "overlay"=>{ctx.overlay=names[i].clone()},
+            "message"=>{ctx.message=names[i].clone()},
+            "event"=>{ctx.event=names[i].clone()},
+            "callback"=>{ctx.callback=names[i].clone()},
+            _=>{}
+        }
+    }
+    .Some(ctx)
+}
+priv fn read_only(ctx:Context)->bool{ctx.shape.hook.starts_with("render_")||ctx.shape.hook.starts_with("gui_layer_")}
+priv fn nf_layer(name:str,sunrise:bool)->Option<str>{
+    match name{
+        "PLAYER_HEALTH" if sunrise=>.Some("player_health"),
+        "ARMOR_LEVEL" if sunrise=>.Some("armor_level"),
+        "FOOD_LEVEL" if sunrise=>.Some("food_level"),
+        "AIR_LEVEL" if sunrise=>.Some("air_level"),
+        "CROSSHAIR"=>.Some("crosshair"),"HOTBAR"=>.Some("hotbar"),"VEHICLE_HEALTH"=>.Some("vehicle_health"),
+        "SELECTED_ITEM_NAME"=>.Some("selected_item_name"),"EFFECTS"=>.Some("effects"),"BOSS_OVERLAY"=>.Some("boss_overlay"),
+        "SLEEP_OVERLAY"=>.Some("sleep_overlay"),"SCOREBOARD_SIDEBAR"=>.Some("scoreboard_sidebar"),"OVERLAY_MESSAGE"=>.Some("overlay_message"),
+        "TITLE"=>.Some("title"),"CHAT"=>.Some("chat"),"TAB_LIST"=>.Some("tab_list"),"SUBTITLE_OVERLAY"=>.Some("subtitle_overlay"),
+        _=>.None
+    }
+}
+priv fn cond(ts:Vec<Token>,a:u64,b:u64,ctx:Context)->Option<str>{cond_depth(ts,a,b,ctx,0)}
+priv fn cond_depth(ts:Vec<Token>,a:u64,b:u64,ctx:Context,depth:u64)->Option<str>{
+    if depth>32||a>=b{return .None}
+    if t(ts,a)=="("&&ts[a].pair==b-1{let inside=cond_depth(ts,a+1,b-1,ctx,depth+1)?;return .Some("($inside)")}
+    let x=compact(ts,a,b)
+    if !ctx.sunrise{
+        if ctx.toggles.get_cloned(x) is .Some(opt){if opt.kind!="toggle"{return .None};return .Some("host.setting_bool(\"${opt.key}\").unwrap_or(${opt.default_value})")}
+        if x.starts_with("!")&&ctx.toggles.get_cloned(x[1..]) is .Some(opt){if opt.kind!="toggle"{return .None};return .Some("!host.setting_bool(\"${opt.key}\").unwrap_or(${opt.default_value})")}
+    }
+    if ctx.overlay!=""&&x==ctx.overlay{return .Some("event.overlay")}
+    if ctx.overlay!=""&&x=="!${ctx.overlay}"{return .Some("!event.overlay")}
+    if ctx.shape.neo&&ctx.event!=""&&ctx.shape.hook=="client_chat_received"{
+        if x=="${ctx.event}.isOverlay()"{return .Some("event.overlay")}
+        if x=="!${ctx.event}.isOverlay()"{return .Some("!event.overlay")}
+    }
+    if ctx.shape.neo&&ctx.event!=""&&ctx.shape.hook.starts_with("gui_layer_") {
+        let left="${ctx.event}.getName().equals(VanillaGuiLayers."
+        let right=".equals(${ctx.event}.getName())"
+        let prefix="VanillaGuiLayers."
+        let constant: str = if x.starts_with(left)&&x.ends_with(")") {x[left.len()..x.len()-1].clone()}
+          else if x.starts_with(prefix)&&x.ends_with(right){x[prefix.len()..x.len()-right.len()].clone()}else{""}
+        if nf_layer(constant,ctx.sunrise) is .Some(layer){return .Some("event.layer.ends_with(\"$layer\")")}
+    }
+    if ctx.shape.mixin_player {
+        if x=="player==null"||x=="null==player"||x=="this.player==null"||x=="null==this.player"{return .Some("host.local_player().is_none()")}
+        if x=="player!=null"||x=="null!=player"||x=="this.player!=null"||x=="null!=this.player"{return .Some("host.local_player().is_some()")}
+    }
+    if ctx.shape.mixin_lookup {
+        if x=="Minecraft.getInstance().isPaused()"{return .Some("host.is_paused()")}
+        if x=="!Minecraft.getInstance().isPaused()"{return .Some("!host.is_paused()")}
+    }
+    for alias in role_names(ctx){
+        let root=if ctx.roles.exact_levels.contains(alias){"host.local_player().and_then(|p| p.entity().level(host))"}else{"host.local_player()"}
+        if x=="$alias==null"||x=="null==$alias"{return .Some("$root.is_none()")}
+        if x=="$alias!=null"||x=="null!=$alias"{return .Some("$root.is_some()")}
+    }
+    for client in [ctx.client.clone(),ctx.client_singleton.clone()]{
+        if client==""{continue}
+        if x=="$client==null"||x=="null==$client"{return .Some("false")}
+        if x=="$client!=null"||x=="null!=$client"{return .Some("true")}
+        if x=="$client.getConnection()==null"||x=="null==$client.getConnection()"||x=="$client.getNetworkHandler()==null"||x=="null==$client.getNetworkHandler()"{return .Some("host.local_player().is_none()")}
+        if x=="$client.getConnection()!=null"||x=="null!=$client.getConnection()"||x=="$client.getNetworkHandler()!=null"||x=="null!=$client.getNetworkHandler()"{return .Some("host.local_player().is_some()")}
+        if x=="$client.gui.screen()==null" || x=="$client.screen==null" {return .Some("host.playing()")}
+        for part in ["player","level","world"]{
+            let value="$client.$part"
+            if x=="$value==null"||x=="null==$value"{return .Some("host.local_player().is_none()")}
+            if x=="$value!=null"||x=="null!=$value"{return .Some("host.local_player().is_some()")}
+        }
+        if x=="$client.isPaused()"{return .Some("host.is_paused()")}
+        if x=="!$client.isPaused()"{return .Some("!host.is_paused()")}
+    }
+    if x=="true"||x=="false"{return .Some(x)}
+    if ctx.bools.get_cloned(x) is .Some(name){return .Some(name.clone())}
+    if x.starts_with("!")&&ctx.bools.get_cloned(x[1..]) is .Some(name){return .Some("!$name")}
+    if state_bool(ts,Range{a,b},ctx) is .Some(value){return .Some(value)}
+    if collection_bool(ts,Range{a,b},ctx) is .Some(value){return .Some(value)}
+    if config_comparison(ts,a,b,ctx) is .Some(value){return .Some(value)}
+    if numeric_condition(ts,a,b,ctx) is .Some(value){return .Some(value)}
+    if hook_condition(ts,a,b,ctx) is .Some(value){return .Some(value)}
+    for name in ctx.keys.keys_cloned(){
+        let id=ctx.keys.get_cloned(name)??""
+        if x=="$name.isDown()"||x=="$name.isPressed()"{return .Some("host.is_down(ID, \"$id\")")}
+        if x=="!$name.isDown()"||x=="!$name.isPressed()"{return .Some("!host.is_down(ID, \"$id\")")}
+    }
+    if !read_only(ctx){
+        for name in ctx.keys.keys_cloned() {
+            let id=ctx.keys.get_cloned(name)??""
+            if x=="$name.consumeClick()"||x=="$name.wasPressed()"||x=="$name!=null&&$name.consumeClick()"||x=="$name!=null&&$name.wasPressed()"{return .Some("host.consume_click(ID, \"$id\")")}
+        }
+    }
+    for op in ["||","&&"]{
+        let i=a
+        while i<b{
+            if t(ts,i)=="("||t(ts,i)=="["{i=ts[i].pair+1;continue}
+            if t(ts,i)==op&&i>a&&i+1<b{
+                let lhs=cond_depth(ts,a,i,ctx,depth+1)?
+                let rhs=cond_depth(ts,i+1,b,ctx,depth+1)?
+                if op=="&&"&&lhs=="true"||op=="||"&&lhs=="false"{return .Some(rhs)}
+                if op=="&&"&&rhs=="true"||op=="||"&&rhs=="false"{return .Some(lhs)}
+                if op=="&&"&&lhs=="false"{return .Some("false")}
+                if op=="||"&&lhs=="true"{return .Some("true")}
+                if lhs=="host.local_player().is_none()"||lhs=="host.local_player().is_some()"{
+                    if lhs==rhs||rhs.starts_with("$lhs $op "){return .Some(rhs)}
+                }
+                return .Some("$lhs $op $rhs")
+            }
+            i+=1
+        }
+    }
+    .None
+}
+priv fn display_expr(ts:Vec<Token>,r:Range,ctx:Context)->Option<str>{
+    if literal(ts,r) is .Some(q){return .Some(q.clone())}
+    if state_ref(ts,r,ctx) is .Some(f){return .Some(field_read(f))}
+    if r.b==r.a+1&&ctx.ints.get_cloned(t(ts,r.a)) is .Some(name){return .Some(name.clone())}
+    .None
+}
+priv fn string_arg(ts:Vec<Token>,r:Range,ctx:Context)->Option<str>{
+    if hook_string_arg(ts,r,ctx) is .Some(value){return .Some(value)}
+    if literal(ts,r) is .Some(q){return .Some(q.clone())}
+    if state_ref(ts,r,ctx) is .Some(f){if f.constant&&f.kind=="String"{return .Some(f.initial.clone())}}
+    if r.b<=r.a+2{return .None}
+    // Only concatenation beginning with a Java string (not a numeric sum).
+    let first=match literal(ts,Range{a:r.a,b:r.a+1}){
+        .Some(q)=>q,
+        .None=>{let field=state_ref(ts,Range{a:r.a,b:r.a+1},ctx)?;if !field.constant||field.kind!="String"{return .None};field.initial.clone()}
+    }
+    let out=first.clone()
+    let i=r.a+1
+    while i<r.b{
+        if i+1>=r.b||t(ts,i)!="+"{return .None}
+        let next=display_expr(ts,Range{a:i+1,b:i+2},ctx)?
+        out="format!(\"{}{}\", $out, $next)"
+        i+=2
+    }
+    .Some(out)
+}
+priv fn text_expr(ts:Vec<Token>,r:Range,ctx:Context)->Option<str>{hook_text_arg(ts,r,ctx)}
+priv fn call_stmt(ts:Vec<Token>,a:u64,b:u64,ctx:Context)->Option<str>{
+    if b<=a+3||t(ts,b-1)!=")"{return .None}
+    let open=ts[b-1].pair
+    if open<=a+1||t(ts,open-2)!="."{return .None}
+    let name=t(ts,open-1)
+    let receiver=compact(ts,a,open-2)
+    let args=split_args(ts,open+1,b-1)
+    if rich_effect_stmt(ts,receiver,name,args,ctx) is .Some(line){return .Some(line)}
+    let draw=(ctx.draw!=""&&receiver==ctx.draw)||(ctx.shape.neo&&ctx.event!=""&&(ctx.shape.hook=="render_gui_post"||ctx.shape.hook.starts_with("gui_layer_"))&&receiver=="${ctx.event}.getGuiGraphics()")
+    if ctx.rich.draw_safe&&draw&&name=="fill"&&args.len()==5{
+        let x=hook_draw_num(ts,args[0],ctx)?;let y=hook_draw_num(ts,args[1],ctx)?
+        let x2=hook_draw_num(ts,args[2],ctx)?;let y2=hook_draw_num(ts,args[3],ctx)?;let c=hook_draw_color(ts,args[4],ctx)?
+        return .Some("event.draw.fill([($x) as f32, ($y) as f32, ($x2) as f32 - ($x) as f32, ($y2) as f32 - ($y) as f32], $c);")
+    }
+    rich_draw_stmt(ts,receiver,name,args,ctx)
+}
+priv struct Output {lines:Vec<str>=[],seen:u64=0,done:u64=0,unsafe_flow:bool=false}
+priv fn append_lines(mut dst:Output,src:Output,pad:str){
+    for l in src.lines{dst.lines.push("$pad$l")}
+    dst.seen+=src.seen;dst.done+=src.done;dst.unsafe_flow=dst.unsafe_flow||src.unsafe_flow
+}
+priv fn todo(mut out:Output,source:str){
+    out.seen+=1
+    for line in source.lines(){out.lines.push("// TODO (Java): ${line.trim()}")}
+}
+priv fn stmt_end(ts:Vec<Token>,a:u64,limit:u64,depth:u64)->u64{
+    if a>=limit||depth>64{return limit}
+    let first=t(ts,a)
+    if first=="{"{return std.num.min(ts[a].pair+1,limit)}
+    if (first=="if"||first=="while"||first=="for"||first=="switch"||first=="synchronized")&&t(ts,a+1)=="("{
+        let next=ts[a+1].pair+1
+        let after=stmt_end(ts,next,limit,depth+1)
+        if first=="if"&&after<limit&&t(ts,after)=="else"{return stmt_end(ts,after+1,limit,depth+1)}
+        return after
+    }
+    if first=="try"{
+        let start=if t(ts,a+1)=="("{ts[a+1].pair+1}else{a+1}
+        if t(ts,start)!="{"{return limit}
+        let at=ts[start].pair+1
+        while at<limit&&t(ts,at)=="catch"&&t(ts,at+1)=="("{
+            let after=ts[at+1].pair+1
+            if t(ts,after)!="{"{return limit};at=ts[after].pair+1
+        }
+        if at<limit&&t(ts,at)=="finally"&&t(ts,at+1)=="{"{at=ts[at+1].pair+1}
+        return std.num.min(at,limit)
+    }
+    if first=="do"{
+        let after=stmt_end(ts,a+1,limit,depth+1)
+        if after<limit&&t(ts,after)=="while"&&t(ts,after+1)=="("{
+            let close=ts[after+1].pair
+            if close+1<limit&&t(ts,close+1)==";"{return close+2}
+        }
+        return limit
+    }
+    let i=a
+    while i<limit{
+        if t(ts,i)==";"{return i+1}
+        if t(ts,i)=="{"||t(ts,i)=="("||t(ts,i)=="["{i=ts[i].pair+1;continue}
+        i+=1
+    }
+    limit
+}
+priv fn may_leave(ts:Vec<Token>,a:u64,b:u64)->bool{
+    for i in a..b{
+        let x=t(ts,i)
+        if x=="return"||x=="throw"||x=="continue"||x=="break"||x=="yield"||x=="try"||x=="do"{return true}
+    }
+    false
+}
+// A client-host alias is admissible only when its binding is not changed.
+priv fn alias_name(ts:Vec<Token>,a:u64,b:u64)->Option<str>{
+    if b!=a+9||!(t(ts,a)=="Minecraft"||t(ts,a)=="MinecraftClient")||!ident(t(ts,a+1))||t(ts,a+2)!="="||t(ts,a+3)!=t(ts,a)||t(ts,a+4)!="."||t(ts,a+5)!="getInstance"||t(ts,a+6)!="("||t(ts,a+7)!=")"||t(ts,a+8)!=";"{return .None}
+    .Some(t(ts,a+1))
+}
+priv fn name_changed(ts:Vec<Token>,a:u64,b:u64,name:str)->bool{
+    if name==""{return false}
+    for i in a..b{
+        if t(ts,i)!=name{continue}
+        let next=t(ts,i+1)
+        let prior=if i>0{t(ts,i-1)}else{""}
+        if next=="="||next=="++"||next=="--"||prior=="++"||prior=="--"||((next=="+"||next=="-"||next=="*"||next=="/"||next=="%")&&t(ts,i+2)=="=")|| (ident(prior)&&prior!="return"&&prior!="throw"&&prior!="assert"){return true}
+    }
+    false
+}
+priv fn body(s:str,ts:Vec<Token>,a:u64,b:u64,ctx:Context,depth:u64,outer_tail:bool)->Output{
+    let active=if depth>0{flow_scope_locals(ts,a,b,ctx)}else{ctx.clone()}
+    if depth>0{
+        let nested_roles=role_aliases(ts,Listener{a,b,params:[]},active,false)
+        role_install(mut active,nested_roles)
+        owned_text_scoped_locals(ts,a,b,mut active)
+    }
+    let out=Output{}
+    if depth>64{todo(mut out,raw(s,ts,a,b));out.unsafe_flow=true;return out}
+    let i=a
+    while i<b{
+        let e=stmt_end(ts,i,b,depth)
+        if e<=i{todo(mut out,raw(s,ts,i,b));break}
+        if active.roles.erased.contains(i){out.seen+=1;out.done+=1;i=e;continue}
+        if active.roles.retained.contains(i){todo(mut out,raw(s,ts,i,e));i=e;continue}
+        if active.roles.cutoff==.Some(i){
+            todo(mut out,raw(s,ts,i,e));out.unsafe_flow=true
+            if e<b{
+                out.lines.push("// TODO: the code below must preserve the Java level effect above.")
+                todo(mut out,raw(s,ts,e,b))
+            }
+            break
+        }
+        if depth==0 && active.draw==""&&active.event!=""&&(active.shape.hook=="render_gui_post"||active.shape.hook.starts_with("gui_layer_")) {
+            if e==i+9&&(t(ts,i)=="GuiGraphicsExtractor"||t(ts,i)=="GuiGraphics")&&ident(t(ts,i+1))&&t(ts,i+2)=="="&&compact(ts,i+3,e)=="${active.event}.getGuiGraphics();"&&!name_changed(ts,e,b,t(ts,i+1)){
+                active.draw=t(ts,i+1);out.seen+=1;out.done+=1;i=e;continue
+            }
+        }
+        if depth==0 && alias_name(ts,i,e) is .Some(name){
+            let original_used=false
+            if active.client!=""{for j in e..b{if t(ts,j)==active.client{original_used=true;break}}}
+            if !original_used&&!name_changed(ts,e,b,name){active.client=name.clone();out.seen+=1;out.done+=1;i=e;continue}
+        }
+        if active.shape.cancel&&active.event!=""&&e+2<=b&&compact(ts,i,e)=="${active.event}.setCanceled(true);"&&t(ts,e)=="return"&&t(ts,e+1)==";"{
+            out.lines.push("return Flow::Cancel;")
+            out.seen+=2;out.done+=2;i=e+2;continue
+        }
+        let sub=statement(s,ts,i,e,active,depth+1,e==b&&outer_tail)
+        if t(ts,i)=="{"&&ts[i].pair==e-1{
+            out.lines.push("{");append_lines(mut out,sub,"    ");out.lines.push("}")
+        }else{append_lines(mut out,sub,"")}
+        if sub.unsafe_flow&&e<b{
+            out.lines.push("// TODO: the code below must only run when the Java above doesn't leave first.")
+            todo(mut out,raw(s,ts,e,b));break
+        }
+        i=e
+    }
+    if depth>0&&(flow_scope_lost(ctx,active,out)||local_scope_alias_lost(ctx,active,out)||owned_text_scope_lost(ctx,active,out)){
+        let inert=Output{};todo(mut inert,raw(s,ts,a,b));inert.unsafe_flow=may_leave(ts,a,b);return inert
+    }
+    out
+}
+// Legacy one-token int initializers also participate in bounded structural loops. Do
+// not replace them with mutable typed locals just to support compound assignment:
+// the structural translator's plain ++/-- and termination proofs use this map.
+// A separate straight-line proof records only standalone +=, -= or *= statements
+// for which *all* writes to that binding are understood, in the same lexical body.
+priv fn linear_int_updates(ts:Vec<Token>,l:Listener,ctx:Context)->std.BTreeMap<u64,str>{
+    let result=std.BTreeMap.new<u64,str>()
+    if l.a>=l.b||l.b-l.a>4096u64||ctx.mutable_ints.len()>64u64{return result}
+    for java in ctx.mutable_ints{
+        let rust=ctx.ints.get_cloned(java)??""
+        if rust==""{continue}
+        let rows:Vec<(u64,str)>=[];let found=false;let valid=true
+        let value:i64=0i64;let at=l.a
+        while at<l.b{
+            let e=stmt_end(ts,at,l.b,0u64)
+            if e<=at{valid=false;break}
+            if !found&&e==at+5u64&&t(ts,at)=="int"&&t(ts,at+1u64)==java&&t(ts,at+2u64)=="="&&t(ts,e-1u64)==";"{
+                if decimal_integer(ts,Range{a:at+3u64,b:e-1u64}) is .Some(n)&&n.kind=="int"{value=n.value;found=true}
+                else{valid=false;break}
+                at=e;continue
+            }
+            if !flow_name_changed(ts,at,e,java){at=e;continue}
+            // Only this binding, in this linear statement. A nonconstant expression,
+            // a nested mutation, an assignment/rebind, or a pre/post value use does
+            // not carry a proof. Keep the original TODO/whole-listener rollback.
+            if !found||t(ts,at)!=java||t(ts,e-1u64)!=";"{valid=false;break}
+            let op=t(ts,at+1u64)
+            if e==at+3u64&&(op=="++"||op=="--"){
+                let wide=value+(if op=="++"{1i64}else{-1i64})
+                let next=wide.to_i32().to_i64()
+                if wide!=next{
+                    let method=if op=="++"{"wrapping_add"}else{"wrapping_sub"}
+                    rows.push((at,"$rust = i32::$method($rust, 1);"))
+                }
+                value=next
+            }else if e>at+4u64&&t(ts,at+2u64)=="="&&(op=="+"||op=="-"||op=="*"){
+                let rhs=local_recovery_rhs(ts,Range{a:at+3u64,b:e-1u64},ctx,l,java)
+                if rhs is .Some(n)&&n.kind=="int"{
+                    // The product of two signed i32 values fits signed i64.
+                    let wide=if op=="+"{value+n.value}else if op=="-"{value-n.value}else{value*n.value}
+                    let next=wide.to_i32().to_i64()
+                    if wide==next{rows.push((at,"$rust $op= ${n.text};"))}
+                    else{
+                        let method=if op=="+"{"wrapping_add"}else if op=="-"{"wrapping_sub"}else{"wrapping_mul"}
+                        rows.push((at,"$rust = ($rust as i32).$method(${n.text});"))
+                    }
+                    value=next
+                }else{valid=false;break}
+            }else{valid=false;break}
+            at=e
+        }
+        if valid&&found{for row in rows{result.insert(row.0,row.1.clone())}}
+    }
+    result
+}
+priv fn local_stmt(ts:Vec<Token>,a:u64,end:u64,ctx:Context)->Option<str>{
+    if ctx.linear_int_updates.get_cloned(a) is .Some(line){return .Some(line)}
+    if state_write(ts,a,end,ctx) is .Some(value){return .Some(value)}
+    if collection_stmt(ts,a,end,ctx) is .Some(value){return .Some(value)}
+    if !ctx.sunrise&&!read_only(ctx)&&end>a+5&&t(ts,end-5)=="."&&t(ts,end-4)=="set"&&t(ts,end-3)=="("&&t(ts,end-1)==")"&&(t(ts,end-2)=="true"||t(ts,end-2)=="false"){
+        let field=compact(ts,a,end-5)
+        if ctx.toggles.get_cloned("$field.get()") is .Some(opt){if opt.holder&&opt.kind=="toggle"{return .Some("host.set_setting(ID, \"${opt.key}\", \"${t(ts,end-2)}\");")}}
+    }
+    if !ctx.sunrise&&!read_only(ctx)&&end>a+2&&t(ts,end-2)=="="&&(t(ts,end-1)=="true"||t(ts,end-1)=="false"){
+        let field=compact(ts,a,end-2)
+        if ctx.toggles.get_cloned(field) is .Some(opt){if opt.kind!="toggle"||opt.holder{return .None};return .Some("host.set_setting(ID, \"${opt.key}\", \"${t(ts,end-1)}\");")}
+    }
+    if t(ts,a)=="boolean"&&end==a+4&&t(ts,a+2)=="="&&(t(ts,a+3)=="true"||t(ts,a+3)=="false"){
+        let name=ctx.bools.get_cloned(t(ts,a+1))?
+        return .Some("let $name = ${t(ts,a+3)};")
+    }
+    if t(ts,a)=="int"&&end==a+4&&t(ts,a+2)=="="{
+        let java=t(ts,a+1)
+        let name=ctx.ints.get_cloned(java)?
+        let n=numeric(ts,Range{a:a+3,b:a+4})?
+        let muta=if ctx.mutable_ints.contains(java){"mut "}else{""}
+        return .Some("let $muta$name = $n;")
+    }
+    if end==a+2&&(t(ts,a+1)=="++"||t(ts,a+1)=="--"){
+        let name=ctx.ints.get_cloned(t(ts,a))?
+        let op=if t(ts,a+1)=="++"{"+"}else{"-"}
+        return .Some("$name $op= 1;")
+    }
+    if end==a+4&&t(ts,a+2)=="="&&(t(ts,a+1)=="%"||t(ts,a+1)=="&"||t(ts,a+1)=="|"||t(ts,a+1)=="^"){
+        let name=ctx.ints.get_cloned(t(ts,a))?
+        let op=t(ts,a+1)
+        let n=numeric(ts,Range{a:a+3,b:a+4})?
+        if op=="%"&&n=="0"{return .None}
+        return .Some("$name $op= $n;")
+    }
+    .None
+}
+// Only a provably monotone, strict integer comparison and one matching local update.
+// Unknown ordinary while loops never become executable Rust merely because the test parses.
+priv fn finite_counting_loop(ts:Vec<Token>,a:u64,close:u64,start:u64,end:u64,ctx:Context)->bool{
+    if close!=a+3||!(t(ts,a+1)==">"||t(ts,a+1)=="<"){return false}
+    let name=t(ts,a)
+    if !ctx.mutable_ints.contains(name)||ctx.ints.get_cloned(name) is .None{return false}
+    if numeric(ts,Range{a:a+2,b:a+3}) is .None{return false}
+    let from=if t(ts,start)=="{"&&ts[start].pair==end-1{start+1}else{start}
+    let until=if from!=start{end-1}else{end}
+    if until!=from+3||t(ts,from)!=name||t(ts,from+2)!=";"{return false}
+    t(ts,from+1)==(if t(ts,a+1)==">"{"--"}else{"++"})
+}
+priv fn statement(s:str,ts:Vec<Token>,a:u64,b:u64,ctx:Context,depth:u64,tail:bool)->Output{
+    let out=Output{}
+    if a>=b{return out}
+    if key_class_helper_effect(a,b,ctx) is .Some(proved){return proved}
+    let first=t(ts,a)
+    if tail&&ctx.execute_depth==0u64&&ctx.loop_depth==0u64&&depth<=64&&(ctx.shape.hook=="client_tick_pre"||ctx.shape.hook=="client_tick_post")&&ctx.client!=""&&first==ctx.client{
+        if terminal_clock_execute(ts,a,b,ctx) is .Some(lines){out.lines=lines;out.seen=4;out.done=4;return out}
+    }
+    if depth<=64&&first==ctx.client&&ctx.client!=""{
+        if scoped_client_execute(s,ts,a,b,ctx,depth,tail) is .Some(scoped){return scoped}
+    }
+    if first=="{"&&ts[a].pair==b-1&&depth<=64{return body(s,ts,a+1,b-1,ctx,depth+1,tail)}
+    if first=="for"||first=="while"||first=="do"||first=="switch"{
+        let attempted:Option<Output>=match first{
+            "for"=>flow_for(s,ts,a,b,ctx,depth,tail),
+            "while"=>flow_while(s,ts,a,b,ctx,depth,tail),
+            "do"=>flow_do(s,ts,a,b,ctx,depth,tail),
+            _=>flow_switch(s,ts,a,b,ctx,depth,tail)
+        }
+        if attempted is .Some(value){return value}
+        todo(mut out,raw(s,ts,a,b));out.unsafe_flow=!local_recovery_non_escape(ts,a,b,ctx);return out
+    }
+    if depth<=64&&first=="if"&&t(ts,a+1)=="("{
+        let close=ts[a+1].pair
+        let start=close+1
+        let condition:Option<str>=if close<b&&start<b{if first=="if"&&state_update_condition(ts,a+2,close,ctx) is .Some(value){Option.Some(value)}else{cond(ts,a+2,close,ctx)}}else{.None}
+        if condition is .Some(c){
+            let e=stmt_end(ts,start,b,depth+1)
+            if e==b{
+                if first=="if"&&c=="false"{out.seen=1;out.done=1;return out}
+                let inside=statement(s,ts,start,e,ctx,depth+1,tail)
+                if !(first=="while"&&(!(c.starts_with("host.consume_click(")||finite_counting_loop(ts,a+2,close,start,e,ctx))||inside.unsafe_flow||(inside.done<inside.seen&&compact(ts,a+2,close).contains("&&")))){
+                    out.lines.push("$first $c {")
+                    append_lines(mut out,inside,"    ")
+                    out.lines.push("}")
+                    out.seen+=1;out.done+=1;return out
+                }
+            }else if first=="if"&&t(ts,e)=="else"{
+                let left=statement(s,ts,start,e,ctx,depth+1,tail)
+                let right=statement(s,ts,e+1,b,ctx,depth+1,tail)
+                out.lines.push("if $c {")
+                append_lines(mut out,left,"    ")
+                if t(ts,e+1)=="if"&&right.lines.len()>0&&right.lines[0].starts_with("if "){
+                    out.lines.push("} else ${right.lines[0]}")
+                    for j in 1..right.lines.len(){out.lines.push(right.lines[j].clone())}
+                    out.seen+=right.seen;out.done+=right.done;out.unsafe_flow=out.unsafe_flow||right.unsafe_flow
+                }else if t(ts,e+1)=="if"&&right.lines.len()==0{
+                    out.lines.push("}");out.seen+=right.seen;out.done+=right.done
+                }else{
+                    out.lines.push("} else {")
+                    append_lines(mut out,right,"    ")
+                    out.lines.push("}")
+                }
+                out.seen+=1;out.done+=1;return out
+            }
+        }
+    }
+    if state_helper_effect(ts,a,b,ctx) is .Some(owned){return owned}
+    if numeric_helper_effect(s,ts,a,b,ctx) is .Some(typed){return typed}
+    let end=if t(ts,b-1)==";"{b-1}else{b}
+    if first=="assert"&&rich_assert_noop(ts,a+1u64,end,ctx){out.seen=1;out.done=1;return out}
+    let line:Option<str>=if first=="return"{
+        if end==a+1&&ctx.execute_label!=""{.Some("break '${ctx.execute_label};")}
+        else if end==a+1&&!ctx.shape.flow{.Some("return;")}
+        else if end==a+1&&ctx.shape.flow&&!ctx.shape.allow{.Some("return Flow::Continue;")}
+        else if end==a+2&&ctx.shape.allow&&t(ts,a+1)=="true"{.Some("return Flow::Continue;")}
+        else if end==a+2&&ctx.shape.allow&&t(ts,a+1)=="false"{.Some("return Flow::Cancel;")}
+        else if ctx.shape.allow&&cond(ts,a+1,end,ctx) is .Some(value){.Some("return if $value { Flow::Continue } else { Flow::Cancel };")}
+        else{.None}
+    }else if (first=="break"||first=="continue")&&end==a+1&&ctx.loop_depth>0{.Some("$first;")}
+    else if ctx.shape.allow&&a>0&&t(ts,a-1)=="->"&&cond(ts,a,end,ctx) is .Some(value){
+        .Some(if value=="true"{"return Flow::Continue;"}else if value=="false"{"return Flow::Cancel;"}else{"return if $value { Flow::Continue } else { Flow::Cancel };"})
+    }else if ctx.shape.cancel&&tail&&((ctx.event!=""&&compact(ts,a,end)=="${ctx.event}.setCanceled(true)")||(ctx.callback!=""&&compact(ts,a,end)=="${ctx.callback}.cancel()")){.Some("return Flow::Cancel;")}
+    else if local_stmt(ts,a,end,ctx) is .Some(local){.Some(local.clone())}
+    else if hook_local_stmt(ts,a,end,ctx) is .Some(local){.Some(local.clone())}
+    else if hook_local_mutation(ts,a,end,ctx) is .Some(local){.Some(local.clone())}
+    else{call_stmt(ts,a,end,ctx)}
+    if line is .Some(l){out.lines.push(l.clone());out.seen=1;out.done=1;return out}
+    todo(mut out,raw(s,ts,a,b));out.unsafe_flow=may_leave(ts,a,b)||((first=="if"||first=="while"||first=="for"||first=="switch"||first=="synchronized")&&!local_recovery_non_escape(ts,a,b,ctx)&&!(first=="if"&&text_ref_comparison_todo(ts,a,b,ctx)))
+    out
+}
+priv struct Listener {params:Vec<str>,a:u64,b:u64}
+priv fn parameters(ts:Vec<Token>,a:u64,b:u64)->Option<Vec<str>>{
+    let ps:Vec<str>=[]
+    for p in split_args(ts,a,b){
+        if p.b==p.a||!ident(t(ts,p.b-1)){return .None}
+        ps.push(t(ts,p.b-1))
+    }
+    .Some(ps)
+}
+priv fn lambda(ts:Vec<Token>,a:u64,b:u64)->Option<Listener>{
+    if a>=b{return .None}
+    let arrow=if t(ts,a)=="("{ts[a].pair+1}else{a+1}
+    if arrow>=b||t(ts,arrow)!="->"||arrow+1>=b{return .None}
+    let ps:Vec<str>=if t(ts,a)=="("{parameters(ts,a+1,arrow-1)?}else{[t(ts,a)]}
+    let start=arrow+1
+    if t(ts,start)=="{"{
+        if ts[start].pair!=b-1{return .None}
+        .Some(Listener{params:ps,a:start+1,b:b-1})
+    }else{.Some(Listener{params:ps,a:start,b})}
+}
+priv fn own_method(ts:Vec<Token>,name:str,arity:u64)->Option<Listener>{
+    let found:Option<Listener>=.None
+    for i in 1..ts.len(){
+        if ts[i].braces!=1||t(ts,i)!=name||t(ts,i+1)!="("||t(ts,i-1)=="."{continue}
+        let close=ts[i+1].pair
+        if t(ts,close+1)!="{"{continue}
+        let ps=parameters(ts,i+2,close)?
+        if ps.len()!=arity{continue}
+        if found is .Some(_){return .None}
+        found=.Some(Listener{params:ps,a:close+2,b:ts[close+1].pair})
+    }
+    found
+}
+priv fn as_listener(ts:Vec<Token>,r:Range,arity:u64)->Option<Listener>{
+    if r.b==r.a+3&&t(ts,r.a)=="this"&&t(ts,r.a+1)=="::"{return own_method(ts,t(ts,r.a+2),arity)}
+    lambda(ts,r.a,r.b)
+}
+priv fn emit_sunrise(mut out:Converted,hook:str,path:str,lines:Vec<str>){
+    let blocks:Vec<Block>=out.sunrise.get_cloned(hook)??[]
+    blocks.push(Block{file:path.clone(),lines:lines.clone()})
+    out.sunrise.insert(hook.clone(),move blocks)
+}
+priv fn emit_block(mut out:Converted,hook:str,path:str,lines:Vec<str>){
+    let blocks:Vec<Block>=out.hooks.get_cloned(hook)??[]
+    blocks.push(Block{file:path.clone(),lines:lines.clone()})
+    out.hooks.insert(hook.clone(),move blocks)
+}
+priv fn wrap(lines:Vec<str>,guard:str)->Vec<str>{
+    if guard==""{return lines.clone()}
+    let out:Vec<str>=["if $guard {"]
+    for line in lines{out.push("    $line")}
+    out.push("}")
+    out
+}
+priv fn shaped_lines(lines:Vec<str>,shape:Shape,guard:str)->Vec<str>{
+    let wrapped=wrap(lines,guard)
+    if shape.origin==""{return wrapped}
+    let result:Vec<str>=["// ${shape.origin}:"]
+    for line in wrapped{result.push(line.clone())}
+    result
+}
+priv fn record(mut out:Converted,src:JavaFile,ts:Vec<Token>,shape:Shape,l:Listener,keys:std.BTreeMap<str,str>,toggles:std.BTreeMap<str,Toggle>){
+    if hud_bridge_record(mut out,src,ts,shape,l){return}
+    if context(shape,l.params,keys) is .Some(ctx){
+        ctx.toggles=toggles.clone()
+        ctx.has_config=!out.settings.is_empty()
+        let imp=imports(ts)
+        let mojang=imp.get_cloned("Minecraft")??"net.minecraft.client.Minecraft"
+        let yarn=imp.get_cloned("MinecraftClient")??"net.minecraft.client.MinecraftClient"
+        ctx.minecraft_known=mojang=="net.minecraft.client.Minecraft"&&yarn=="net.minecraft.client.MinecraftClient"
+        for site in class_sites(ts){if site.name=="Minecraft"||site.name=="MinecraftClient"{ctx.minecraft_known=false}}
+        if ctx.minecraft_known&&rich_client_hook(ctx){
+            ctx.client_singleton=static_client_alias(ts,l)
+            if ctx.client==""{ctx.client=ctx.client_singleton.clone()}
+        }
+        for key in ctx.keys.keys_cloned(){
+            let field=if key.ends_with(".get()"){key[..key.len()-6].clone()}else{key.clone()}
+            if name_changed(ts,l.a,l.b,last_part(field,".")){let _=ctx.keys.remove(key)}
+        }
+        if name_changed(ts,l.a,l.b,ctx.client)||name_changed(ts,l.a,l.b,ctx.draw)||name_changed(ts,l.a,l.b,ctx.overlay)||name_changed(ts,l.a,l.b,ctx.event)||name_changed(ts,l.a,l.b,ctx.callback)||name_changed(ts,l.a,l.b,ctx.message)||(shape.mixin_player&&name_changed(ts,l.a,l.b,"player")){
+            let unsafe_code=Output{};todo(mut unsafe_code,raw(src.text,ts,l.a,l.b))
+            out.statements+=unsafe_code.seen
+            emit_block(mut out,shape.hook,src.path,shaped_lines(unsafe_code.lines,shape,shape.guard))
+            emit_sunrise(mut out,shape.hook,src.path,shaped_lines(unsafe_code.lines,shape,shape.guard))
+            return
+        }
+        let level=if l.a<l.b{ts[l.a].braces}else{0u64}
+        let names:Vec<str>=[]
+        for i in l.a..l.b{
+            if (t(ts,i)!="int"&&t(ts,i)!="boolean")||ts[i].braces!=level||i+4>=l.b||t(ts,i+2)!="="||t(ts,i+4)!=";"{continue}
+            if !ident(t(ts,i+1))||i>=2&&t(ts,i-1)=="("&&t(ts,i-2)=="for"{continue}
+            let java=t(ts,i+1);let rust=variable(java)
+            if names.contains(rust)||ctx.client==java||ctx.draw==java||ctx.overlay==java||ctx.event==java{continue}
+            let other=false
+            let changed=false
+            for j in l.a..l.b{
+                if j==i+1||t(ts,j)!=java{continue}
+                if j<i+1||(j>0&&ident(t(ts,j-1))&&t(ts,j-1)!="return"){other=true;break}
+                if t(ts,j+1)=="++"||t(ts,j+1)=="--"||t(ts,j+1)=="="||(t(ts,j+2)=="="){changed=true}
+            }
+            if other{continue}
+            if t(ts,i)=="boolean"{
+                if changed||name_changed(ts,i+5,l.b,java)|| (t(ts,i+3)!="true"&&t(ts,i+3)!="false"){continue}
+                names.push(rust.clone());ctx.bools.insert(java.clone(),rust);continue
+            }
+            // Retained-state typed locals initialized by a field/known local
+            // are not the legacy literal-int loop bindings. Keep their real
+            // declaration/source position for the typed local pass.
+            if ctx.shape.state_fields.len()>0u64&&numeric(ts,Range{a:i+3u64,b:i+4u64}) is .None{continue}
+            names.push(rust.clone());ctx.ints.insert(java.clone(),rust)
+            if changed{ctx.mutable_ints.push(java.clone())}
+        }
+        ctx.hook_math=(imp.get_cloned("Math")??"java.lang.Math")=="java.lang.Math"&&hook_unshadowed(ts,"Math")
+        ctx.hook_system=(imp.get_cloned("System")??"java.lang.System")=="java.lang.System"&&hook_unshadowed(ts,"System")
+        ctx.hook_objects=imp.get_cloned("Objects")==.Some("java.util.Objects")&&hook_unshadowed(ts,"Objects")
+        ctx.hook_input_constants=imp.get_cloned("InputConstants")==.Some("com.mojang.blaze3d.platform.InputConstants")&&hook_unshadowed(ts,"InputConstants")
+        ctx.hook_glfw=imp.get_cloned("GLFW")==.Some("org.lwjgl.glfw.GLFW")&&hook_unshadowed(ts,"GLFW")
+        ctx.hook_minecraft=hook_unshadowed(ts,"Minecraft")&&hook_unshadowed(ts,"MinecraftClient")
+        ctx.hook_java=hook_unshadowed(ts,"java")
+        ctx.rich=rich_policy(ts,l)
+        for site in class_sites(ts){if site.name=="Math"{ctx.hook_math=false};if site.name=="System"{ctx.hook_system=false};if site.name=="Objects"{ctx.hook_objects=false}}
+        for name in ["Math","System","Objects"]{
+            if name_changed(ts,l.a,l.b,name){if name=="Math"{ctx.hook_math=false}else if name=="System"{ctx.hook_system=false}else{ctx.hook_objects=false}}
+        }
+        let roles=role_aliases(ts,l,ctx)
+        role_install(mut ctx,roles)
+        ctx.collections=collection_candidates(ts,l,ctx)
+        ctx.hook_locals=hook_local_candidates(ts,l,ctx)
+        let collisions=local_recovery_collisions(ts,l)
+        if collisions.len()>0&&ctx.shape.state_fields.len()==0&&ctx.collections.len()==0&&ctx.toggles.len()==0{
+            local_recovery_withhold(mut ctx,collisions)
+        }
+        ctx.linear_int_updates=linear_int_updates(ts,l,ctx)
+        let b=body(src.text,ts,l.a,l.b,ctx,0,true)
+        ctx.sunrise=true
+        let sun=body(src.text,ts,l.a,l.b,ctx,0,true)
+        ctx.sunrise=false
+        if (ctx.shape.state_fields.len()>0||ctx.collections.len()>0)&&(b.seen!=b.done||sun.seen!=sun.done||b.unsafe_flow||sun.unsafe_flow){
+            let immutable:Vec<StateField>=[]
+            for field in ctx.shape.state_fields{if field.constant{immutable.push(field.clone())}}
+            ctx.shape.state_fields=immutable
+            ctx.collections=[]
+            b=body(src.text,ts,l.a,l.b,ctx,0,true)
+            ctx.sunrise=true
+            sun=body(src.text,ts,l.a,l.b,ctx,0,true)
+            ctx.sunrise=false
+        }
+        let lost_alias=false
+        let role_todos=role_safe_todo_lines(src.text,ts,l,ctx)
+        for lines in [b.lines.clone(),sun.lines.clone()]{
+            for line in lines{
+                if !line.trim().starts_with("// TODO")||role_todos.contains(line.trim()){continue}
+                for alias in role_names(ctx){if role_todo_mentions(line,alias){lost_alias=true}}
+            }
+        }
+        if lost_alias{
+            role_clear(mut ctx)
+            b=body(src.text,ts,l.a,l.b,ctx,0,true)
+            ctx.sunrise=true
+            sun=body(src.text,ts,l.a,l.b,ctx,0,true)
+            ctx.sunrise=false
+        }
+        let safe_text_todos=text_ref_todo_lines(src.text,ts,l,ctx)
+        let retry=false
+        if local_recovery_enabled(ctx){
+            for _pass in 0u64..64u64{
+                let lifted=local_todo_names(b,ctx,safe_text_todos)
+                if lifted.len()==0{break}
+                retry=true
+                let both=lifted.clone()
+                for name in local_todo_names(sun,ctx,safe_text_todos){if !both.contains(name){both.push(name.clone())}}
+                local_recovery_withhold(mut ctx,both)
+                safe_text_todos=text_ref_todo_lines(src.text,ts,l,ctx)
+                ctx.linear_int_updates=linear_int_updates(ts,l,ctx)
+                b=body(src.text,ts,l.a,l.b,ctx,0,true)
+                ctx.sunrise=true
+                sun=body(src.text,ts,l.a,l.b,ctx,0,true)
+                ctx.sunrise=false
+            }
+        }
+        let invalid=local_todo_names(b,ctx,safe_text_todos).len()>0||(retry&&!local_recovery_has_effect(b))
+        let inert_mixin=shape.origin!=""&&shape.hook=="render_gui_pre"&&inert_paused_mixin(b.lines)&&inert_paused_mixin(sun.lines)
+        for line in b.lines{
+            if !line.trim().starts_with("// TODO")||safe_text_todos.contains(line.trim()){continue}
+            if shape.origin!=""&&ctx.callback!=""&&line.contains(ctx.callback)&&!inert_mixin{invalid=true}
+        }
+        let sun_invalid=local_todo_names(sun,ctx,safe_text_todos).len()>0
+        if invalid{
+            let kept=Output{};todo(mut kept,raw(src.text,ts,l.a,l.b))
+            out.statements+=kept.seen
+            emit_block(mut out,shape.hook,src.path,shaped_lines(kept.lines,shape,shape.guard))
+            emit_sunrise(mut out,shape.hook,src.path,shaped_lines(kept.lines,shape,shape.guard))
+            return
+        }
+        if sun_invalid{let kept=Output{};todo(mut kept,raw(src.text,ts,l.a,l.b));sun=kept}
+        java_hook_tidy_emitted(mut b,src.text,ts,l,ctx)
+        java_hook_tidy_emitted(mut sun,src.text,ts,l,ctx)
+        state_declarations(mut out,ctx.shape.state_fields)
+        out.statements+=b.seen;out.converted+=b.done
+        emit_block(mut out,shape.hook,src.path,shaped_lines(b.lines,shape,shape.guard))
+        let sg=if shape.sun_guard==""{shape.guard.clone()}else{shape.sun_guard.clone()}
+        emit_sunrise(mut out,shape.hook,src.path,shaped_lines(sun.lines,shape,sg))
+    }else{out.warnings.push("${src.path}: incompatible listener parameter shape")}
+}
+priv fn registration_outer(ts:Vec<Token>,i:u64,end:u64)->Range {
+    // Locate the outer control statement rather than just the nested call.
+    for j in 0..i{
+        if ts[j].braces!=2{continue}
+        let value=t(ts,j)
+        if value=="if"||value=="while"||value=="for"||value=="try"||value=="switch"||value=="do"||value=="synchronized"{
+            let limit=ts.len()
+            let e=stmt_end(ts,j,limit,0)
+            if e>i&&e<=limit{return Range{a:j,b:e}}
+        }
+    }
+    // A ternary or expression-wrapped registration is never plain. Preserve
+    // its entire enclosing statement, instead of only the chosen register call.
+    if ts[i].braces>=2u64{
+        let begin=i
+        while begin>0u64{
+            let before=t(ts,begin-1u64)
+            if (before==";"||before=="{"||before=="}")&&ts[begin].braces==ts[i].braces{break}
+            begin-=1u64
+        }
+        let finish=stmt_end(ts,begin,ts.len(),0u64)
+        if begin<i&&finish>=end{
+            let has_cond=for j in begin..finish{if t(ts,j)=="?"||t(ts,j)=="&&"||t(ts,j)=="||"{break true}}else{false}
+            if has_cond{return Range{a:begin,b:finish}}
+        }
+    }
+    Range{a:i,b:end}
+}
+priv fn plain_registration(ts:Vec<Token>,i:u64,end:u64)->bool {
+    ts[i].braces==2&&(t(ts,i-1)=="{"||t(ts,i-1)==";"||t(ts,i-1)=="}")&&t(ts,end+1)==";"
+}
+priv fn preserve_registration(mut out:Converted,file:JavaFile,ts:Vec<Token>,i:u64,end:u64,shape:Shape,mut guards:Vec<GuardRecord>){
+    let r=registration_outer(ts,i,end+1)
+    for j in 0..guards.len(){
+        let prior=guards[j]
+        if prior.hook==shape.hook&&prior.a==r.a&&prior.b==r.b{
+            if prior.kept&&!shape.kept{guards[j].kept=false;out.kept-=1;out.statements+=1}
+            return
+        }
+    }
+    guards.push(GuardRecord{hook:shape.hook.clone(),a:r.a,b:r.b,kept:shape.kept})
+    let lines:Vec<str>=[]
+    for line in raw(file.text,ts,r.a,r.b).lines(){if line.trim()!=""{lines.push("// TODO (Java): ${line.trim()}")}}
+    if shape.kept{out.kept+=1}else{out.statements+=1}
+    emit_block(mut out,shape.hook,file.path,lines)
+    emit_sunrise(mut out,shape.hook,file.path,lines)
+}
+priv fn resolve_type(imp:std.BTreeMap<str,str>,ty:str)->str{
+    let parts=ty.split(".")
+    let full=imp.get_cloned(parts[0])??ty.clone()
+    if parts.len()>1&&full!=ty{"$full${ty[parts[0].len()..]}"}else{full}
+}
+priv fn method_type(ts:Vec<Token>,name:str)->Option<str>{
+    let found:Option<str>=.None
+    for i in 1..ts.len(){
+        if ts[i].braces!=1||t(ts,i)!=name||t(ts,i+1)!="("||t(ts,i-1)=="."{continue}
+        let close=ts[i+1].pair
+        if t(ts,close+1)!="{"{continue}
+        let params=split_args(ts,i+2,close)
+        if params.len()!=1||params[0].b<=params[0].a+1{continue}
+        if found is .Some(_){return .None}
+        let p=params[0]
+        let start=if t(ts,p.a)=="final"{p.a+1u64}else{p.a}
+        if p.b<=start+1u64{return .None}
+        found=.Some(compact(ts,start,p.b-1u64))
+    }
+    found
+}
+priv fn convert_file(mut out:Converted,source:EventFile,sources:Vec<EventFile>,event_hooks:Vec<EventHook>,bindings:Vec<OwnBinding>,mut seen:Vec<EventSeen>,mut influence:EventMapInfluence){
+    let file=source.file;let ts=source.ts;let keys=source.keys;let toggles=source.toggles
+    let imp=imports(ts);let guards:Vec<GuardRecord>=[]
+    for i in 1..ts.len(){
+        let full="";let field="";let call_start=i;let open=0u64
+        if t(ts,i+1)=="."&&t(ts,i+3)=="."&&t(ts,i+4)=="register"&&t(ts,i+5)=="("{
+            let (start,ty)=class_full(ts,i,imp)
+            full=ty;field=t(ts,i+2);call_start=start;open=i+5
+        }else if t(ts,i+1)=="."&&t(ts,i+2)=="register"&&t(ts,i+3)=="("&&t(ts,i-1)!="."{
+            field=t(ts,i);full=explicit_static_event(ts,field)??"";open=i+3
+        }
+        if full!=""&&open>0{
+            let close=ts[open].pair
+            let args=split_args(ts,open+1,close)
+            if (full=="net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback"||full=="net.fabricmc.fabric.api.client.command.v1.ClientCommandRegistrationCallback")&&field=="EVENT"{
+                let shape=Shape{hook:"register_client_commands",roles:[]}
+                if plain_registration(ts,call_start,close)&&args.len()==1{
+                    if event_listener(sources,source,args[0],.Some(2u64)) is .Some(listener){
+                        let target=event_source(sources,listener.source)
+                        if target is .Some(target_file){
+                            if !record_command_listener(mut out,target_file,listener.listener){
+                                preserve_registration(mut out,file,ts,call_start,close,shape,mut guards)
+                                out.warnings.push("${file.path}: unsupported or overlapping Brigadier command tree retained")
+                            }
+                        }
+                    }else{preserve_registration(mut out,file,ts,call_start,close,shape,mut guards)}
+                }else{preserve_registration(mut out,file,ts,call_start,close,shape,mut guards)}
+                continue
+            }
+            let shape:Option<Shape>=match fabric(full,field){.Some(v)=>.Some(v),.None=>mapped_event(event_hooks,full,.Some(field),mut influence)}
+            if shape is .Some(sh){
+                if !plain_registration(ts,call_start,close)||args.len()==0||(!sh.kept&&args.len()!=1){
+                    out.warnings.push("${file.path}: conditional/nested or phased registration retained")
+                    preserve_registration(mut out,file,ts,call_start,close,sh,mut guards)
+                }else{
+                    let arity:Option<u64>=if sh.kept{.None}else{.Some(sh.roles.len())}
+                    if event_listener(sources,source,args[args.len()-1],arity) is .Some(l){
+                        record_resolved(mut out,sources,sh,l,bindings,mut seen)
+                    }else{preserve_registration(mut out,file,ts,call_start,close,sh,mut guards)}
+                }
+            }
+        }
+        if t(ts,i+1)=="."&&t(ts,i+3)=="("{
+            let (start,full)=class_full(ts,i,imp)
+            if full!="net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry"{continue}
+            let name=t(ts,i+2);let close=ts[i+3].pair;let args=split_args(ts,i+4,close)
+            if args.len()==0{continue}
+            let shape=event_hud_shape(ts,name,args,imp)
+            if shape is .Some(sh){
+                if plain_registration(ts,start,close){
+                    if event_listener(sources,source,args[args.len()-1],.Some(2u64)) is .Some(l){record_resolved(mut out,sources,sh,l,bindings,mut seen)}
+                    else{preserve_registration(mut out,file,ts,start,close,sh,mut guards)}
+                }else{preserve_registration(mut out,file,ts,start,close,sh,mut guards)}
+            }else{out.warnings.push("${file.path}: unsupported HudElementRegistry call")}
+        }
+    }
+    for i in 1..ts.len(){
+        if t(ts,i+1)=="."&&t(ts,i+2)=="EVENT_BUS"&&t(ts,i+3)=="."&&t(ts,i+4)=="addListener"&&t(ts,i+5)=="("{
+            let (start,full)=class_full(ts,i,imp)
+            if full!="net.neoforged.neoforge.common.NeoForge"{continue}
+            let close=ts[i+5].pair;let args=split_args(ts,i+6,close)
+            if args.len()==0{continue}
+            let l=event_listener(sources,source,args[args.len()-1],.Some(1u64))
+            let ty="";let compatible=true
+            if args.len()==2&&t(ts,args[0].b-1)=="class"&&t(ts,args[0].b-2)=="."{
+                ty=resolve_type(imp,compact(ts,args[0].a,args[0].b-2))
+                if l is .Some(resolved){let inferred=resolved_event_type(sources,resolved);if inferred!=""&&inferred!=ty{compatible=false}}
+            }else if l is .Some(resolved){ty=resolved_event_type(sources,resolved)}
+            let shape:Option<Shape>=match neo_shape(ty){.Some(v)=>.Some(v),.None=>mapped_event(event_hooks,ty,.None,mut influence)}
+            if shape is .Some(sh){
+                if compatible&&plain_registration(ts,start,close)&&(args.len()==1||args.len()==2&&t(ts,args[0].b-1)=="class"){
+                    if l is .Some(resolved){record_resolved(mut out,sources,sh,resolved,bindings,mut seen)}
+                    else{preserve_registration(mut out,file,ts,start,close,sh,mut guards)}
+                }else{preserve_registration(mut out,file,ts,start,close,sh,mut guards)}
+            }else{out.warnings.push("${file.path}: unresolved NeoForge listener type; source retained in original project")}
+        }
+        if t(ts,i)=="@"&&ts[i].braces==1{
+            let ann=annotation_at(ts,i)
+            if ann is .Some(a){
+                let full=if a.name=="SubscribeEvent"{imp.get_cloned(a.name)??""}else{a.name.clone()}
+                let verified=full=="net.neoforged.bus.api.SubscribeEvent"
+                if !verified&&!(full==""&&a.name=="SubscribeEvent"){continue}
+                let j=a.next
+                while j<ts.len()&&t(ts,j)!="("&&t(ts,j)!=";"&&t(ts,j)!="{"&&t(ts,j)!="@"{j+=1}
+                if t(ts,j)!="("{continue}
+                let end=ts[j].pair;let args=split_args(ts,j+1,end)
+                if args.len()!=1||t(ts,end+1)!="{"||args[0].b<=args[0].a+1{continue}
+                let p=args[0];let begin=if t(ts,p.a)=="final"{p.a+1}else{p.a}
+                let ty=resolve_type(imp,compact(ts,begin,p.b-1))
+                let shape:Option<Shape>=if verified{match neo_shape(ty){.Some(v)=>.Some(v),.None=>mapped_event(event_hooks,ty,.None,mut influence)}}else{mapped_event(event_hooks,ty,.None,mut influence)}
+                if shape is .Some(sh){
+                    let l=Listener{params:[t(ts,p.b-1)],a:end+2,b:ts[end+1].pair}
+                    let resolved=EventListener{source:source.index,listener:l}
+                    if a.params.a==a.params.b||sh.kept{record_resolved(mut out,sources,sh,resolved,bindings,mut seen)}
+                    else{
+                        // Any explicit event ordering/cancellation option is not guessed.
+                        let inert=sh.clone();inert.kept=true
+                        record_resolved(mut out,sources,inert,resolved,bindings,mut seen)
+                    }
+                }
+            }
+        }
+    }
+    convert_mixins(mut out,file,ts,keys,toggles,event_hooks,mut influence)
+}
+priv struct Parsed {index:u64,ts:Vec<Token>,keys:Vec<Key>}
+pub fn convert(files:Vec<JavaFile>)->Converted{convert_with_hooks(files,[])}
+pub struct MappedConversion {pub converted:Converted,pub mapping_may_affect:bool}
+pub fn convert_with_hooks(files:Vec<JavaFile>,event_hooks:Vec<EventHook>)->Converted{
+    convert_with_hook_proof(files,event_hooks).converted
+}
+pub fn convert_with_hook_proof(files:Vec<JavaFile>,event_hooks:Vec<EventHook>)->MappedConversion{
+    let influence=EventMapInfluence{}
+    let out=Converted{}
+    out.classes=convert_classes(files)
+    hud_bridge_classes(files,mut out.classes)
+    if event_hooks.len()>4096{out.warnings.push("Event hook mapping budget exhausted");return MappedConversion{converted:out,mapping_may_affect:true}}
+    let parsed:Vec<Parsed>=[]
+    let all_toggles:Vec<Toggle>=[]
+    let lang:Vec<str>=[]
+    let total:u64=0
+    for i in 0..files.len(){
+        total+=files[i].text.len()
+        if total>16777216{out.warnings.push("Java input budget exhausted: remaining files left unconverted");break}
+        if lex(files[i].text) is .Some(ts){
+            let keys=find_keys(ts)
+            for k in keys{
+                if !lang.contains(k.lang){lang.push(k.lang.clone())}
+                if k.default_key!=""{out.key_defaults.insert(k.lang.clone(),k.default_key.clone())}
+            }
+            parsed.push(Parsed{index:i,ts:ts.clone(),keys:keys.clone()})
+        }else{out.warnings.push("${files[i].path}: unsupported Java lexing, depth or source size; source left unconverted")}
+    }
+    let config_policy=config_authority(parsed,files.len()==parsed.len())
+    for p in parsed{for toggle in scan_toggles(p.ts,config_policy){if all_toggles.len()<201{all_toggles.push(toggle.clone())}}}
+    lang.sort()
+    let used:Vec<str>=[]
+    let collision:Vec<str>=[]
+    for l in lang{
+        let first=key_id(l)
+        if used.contains(first){collision.push(l.clone())}
+        else{used.push(first.clone());out.key_ids.insert(l.clone(),first)}
+    }
+    for l in collision{
+        let first=key_id(l);let n:u64=2
+        while used.contains("${first}_$n"){n+=1}
+        let id="${first}_$n"
+        used.push(id.clone());out.key_ids.insert(l.clone(),id)
+    }
+    out.keys=lang.clone()
+    let toggles:Vec<Toggle>=[]
+    if all_toggles.len()<=200{
+        for toggle in named_toggles(all_toggles){toggles.push(toggle.clone());out.settings.push(toggle_json(toggle))}
+    }else{out.warnings.push("Config setting count exceeds supported limit; settings left unconverted")}
+    let sources:Vec<EventFile>=[]
+    for p in parsed{
+        let table=std.BTreeMap.new<str,str>()
+        for k in p.keys{
+            let count:u64=0
+            for other in p.keys{if other.name==k.name{count+=1}}
+            if count==1{
+                let refname=if k.lazy{"${k.name}.get()"}else{k.name.clone()}
+                let id=out.key_ids.get_cloned(k.lang)??""
+                table.insert(refname.clone(),id.clone())
+                if k.class!=""{table.insert("${k.class}.$refname",id.clone());table.insert("this.$refname",id.clone())}
+            }
+        }
+        let imp=imports(p.ts);let pkg=java_package(p.ts)
+        for other in parsed{
+            if p.index==other.index{continue}
+            for k in other.keys{
+                if !k.public_static||k.class==""{continue}
+                let full=if k.pkg==""{k.class.clone()}else{"${k.pkg}.${k.class}"}
+                let imported=imp.get_cloned(k.class)
+                if imported is .Some(other_full){if other_full!=full{continue}}else if pkg!=k.pkg{continue}
+                let count:u64=0
+                for q in parsed{for candidate in q.keys{if candidate.class==k.class&&candidate.name==k.name{count+=1}}}
+                if count==1{
+                    let refname=if k.lazy{"${k.class}.${k.name}.get()"}else{"${k.class}.${k.name}"}
+                    if !table.contains(refname){table.insert(refname,out.key_ids.get_cloned(k.lang)??"")}
+                }
+            }
+        }
+        sources.push(EventFile{index:p.index,file:files[p.index].clone(),ts:p.ts.clone(),keys:table,toggles:visible_toggles(p.ts,toggles)})
+    }
+    let bindings=ownership_plan(sources,files.len()==parsed.len())
+    let seen:Vec<EventSeen>=[]
+    for source in sources{convert_file(mut out,source,sources,event_hooks,bindings,mut seen,mut influence)}
+    out.variables.sort_by {a,b => state_order(bindings,a.0).cmp(state_order(bindings,b.0))}
+    for hook in out.sunrise.keys_cloned(){
+        let a=out.sunrise.get_cloned(hook)??[]
+        let b=out.hooks.get_cloned(hook)??[]
+        if a==b{let _=out.sunrise.remove(hook)}
+    }
+    MappedConversion{converted:out,mapping_may_affect:influence.may_affect}
+}
+@derive(std.Json)
+priv struct ConversionRequest { files:Vec<JavaFile>, game:Option<str>=.None, loader:Option<str>=.None, event_hooks:Vec<EventHook>=[], resources:Vec<SourceFragment>=[] }
+pub struct ParsedRequest {pub files:Vec<JavaFile>,pub event_hooks:Vec<EventHook>=[],pub selected_resources:Vec<SelectedFragment>=[],pub source_game:str="",pub source_loader:str=""}
+pub fn request_files(input:[u8])->Option<ParsedRequest>{
+    let parsed:Option<Vec<JavaFile>>=try std.json.decode_bytes<Vec<JavaFile>>(input)
+    if parsed is .Some(f){return .Some(ParsedRequest{files:f.clone()})}
+    let request:Option<ConversionRequest>=try std.json.decode_bytes<ConversionRequest>(input)
+    let r=request?
+    if r.files.len()>4096||r.event_hooks.len()>4096||r.resources.len()>4096{return .None}
+    if r.game is .Some(game){
+        let loader=r.loader?
+        return .Some(ParsedRequest{files:one_of_each(r.files,game,loader),event_hooks:r.event_hooks.clone(),selected_resources:select_fragments(r.resources,game,loader),source_game:game.clone(),source_loader:loader.clone()})
+    }
+    if r.loader is .Some(_)||r.resources.len()>0{return .None}
+    .Some(ParsedRequest{files:r.files.clone(),event_hooks:r.event_hooks.clone()})
+}
+pub fn main()->u8 needs {std.sys.Stdio}{
+    cli_main()
+}
+
+// Independently wireable entry logic for the shared root apps package.
+pub fn cli_main()->u8 needs {std.sys.Stdio}{
+    try{
+        let input=std.sys.Stdio.read_all_bytes(33554432)?
+        let request=request_files(input.view_of())
+        let r=match request{.Some(f)=>f.clone(),.None=>{std.sys.Stdio.eprintln("converter: invalid request or too many files for version selection");return 1u8}}
+        let converted=if r.event_hooks.len()==0{convert(r.files)}else{convert_with_hooks(r.files,r.event_hooks)}
+        converted.resource_fragments=r.selected_resources.clone()
+        std.sys.Stdio.write_out(std.json.encode(converted))?
+        std.sys.Stdio.write_out("\n")?
+        0u8
+    }catch{_=>{std.sys.Stdio.eprintln("converter: invalid request, input exceeds limit, or I/O failed");1u8}}
+}

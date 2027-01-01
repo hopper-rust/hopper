@@ -1,0 +1,90 @@
+namespace converter
+
+priv fn crr_source(tree:str,methods:str="",prefix:str="")->str{
+    "import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback; import net.fabricmc.fabric.api.client.command.v2.ClientCommands; import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource; import com.mojang.brigadier.context.CommandContext; import com.mojang.brigadier.arguments.IntegerArgumentType; import com.mojang.brigadier.arguments.LongArgumentType; import com.mojang.brigadier.arguments.StringArgumentType; import com.mojang.brigadier.arguments.BoolArgumentType; import net.minecraft.network.chat.Component; $prefix class Demo {void init(){ClientCommandRegistrationCallback.EVENT.register((d,a)->{d.register($tree);});} $methods }"
+}
+priv fn crr_reference_tree()->str{
+    r#"ClientCommands.literal("act").executes(this::base)
+      .then(ClientCommands.literal("show").executes(Demo::show))
+      .then(ClientCommands.argument("value",IntegerArgumentType.integer(-5,5)).executes(this::value))"#
+}
+priv fn crr_reference_methods()->str{
+    r#"private int base(CommandContext<FabricClientCommandSource> ctx){ctx.getSource().sendFeedback(Component.literal("default"));return 1;}
+    private static int show(CommandContext<FabricClientCommandSource> ctx){ctx.getSource().sendFeedback(Component.literal("show"));return 1;}
+    private int value(CommandContext<FabricClientCommandSource> ctx){int value=IntegerArgumentType.getInteger(ctx,"value");ctx.getSource().sendFeedback(Component.literal("value="+value));return 1;}"#
+}
+priv fn crr_rich_tree()->str{
+    r#"ClientCommands.literal("report").then(ClientCommands.argument("n",IntegerArgumentType.integer())
+       .then(ClientCommands.argument("flag",BoolArgumentType.bool())
+       .then(ClientCommands.argument("name",StringArgumentType.string()).executes(ctx->{
+           final var source=ctx.getSource();
+           final int n=IntegerArgumentType.getInteger(ctx,"n");
+           final String name=StringArgumentType.getString(ctx,"name");
+           int sum=n+1; long widened=(long)n+2147483648L;
+           String label=name+":"+sum;
+           if(BoolArgumentType.getBool(ctx,"flag") && n>=0){
+               Component feedback=Component.literal(label+":"+widened);
+               source.sendFeedback(feedback);
+               if(name.length()>2)source.sendFeedback(Component.literal("long"));
+           }else{
+               int half=n/2;
+               source.sendFeedback(Component.literal("half="+half+":"+name.length()));
+           }
+           return 1;
+       }))))"#
+}
+priv fn crr_convert(src:str)->Converted{convert([JavaFile{path:"Demo.java",text:src.clone()}])}
+test "rich command same owner direct references preserve default literal and argument branches"{
+    let c=crr_convert(crr_source(crr_reference_tree(),crr_reference_methods()))
+    let h=typed_cmd_hook(c,"command");let s=typed_cmd_hook(c,"register_client_commands",true)
+    assert c.converted==c.statements&&c.converted>0
+    assert h.contains("client_command_invocation(event.command)")&&h.contains("Java this::base")&&h.contains("Java Demo::show")&&h.contains("Java this::value")
+    assert s.contains("Command::new(\"act\")")&&s.contains("Command::new(\"act show\")")&&s.contains("Command::new(\"act <value:integer(-5,5)>\")")&&!s.contains("TODO")
+}
+test "rich command Java integral local expressions and nested feedback preserve lexical order"{
+    let c=crr_convert(crr_source(crr_rich_tree()))
+    let h=typed_cmd_hook(c,"command");let s=typed_cmd_hook(c,"register_client_commands",true)
+    assert c.converted==c.statements&&c.converted>0
+    assert h.contains("i32::wrapping_add(")&&h.contains("i64::wrapping_add(")&&h.contains("i32::wrapping_div(")
+    assert h.contains("if flag &&")&&h.contains("} else {")&&h.contains(".encode_utf16().count() as i32")&&h.contains("host.chat_line(")
+    assert s.contains("CommandArgumentValue::Integer(n)")&&s.contains("CommandArgumentValue::Boolean(flag)")&&s.contains("CommandArgumentValue::String(name)")&&!s.contains("TODO")
+}
+test "rich command direct reference final owner and rich helper body"{
+    let body=r#"int get(CommandContext<FabricClientCommandSource> ctx){int n=IntegerArgumentType.getInteger(ctx,"n"); if(n>0){ctx.getSource().sendFeedback(Component.literal("yes"));}else{ctx.getSource().sendFeedback(Component.literal("no"));}return 1;}"#
+    let tree=r#"ClientCommands.literal("get").then(ClientCommands.argument("n",IntegerArgumentType.integer()).executes(this::get))"#
+    let c=crr_convert(crr_source(tree,body,"final"))
+    assert c.converted==c.statements&&c.converted>0&&typed_cmd_hook(c,"command").contains("Java this::get")
+    let v=crr_convert(crr_source(tree,body))
+    assert v.converted==0&&!v.hooks.contains("command")
+}
+test "rich command unknown direct references and ambiguous mixed routes remain inert"{
+    let methods=crr_reference_methods()
+    for bad in [crr_reference_tree().replace("this::base","other::base"),crr_reference_tree().replace("Demo::show","this::show"),crr_reference_tree().replace("this::value","Demo::value")]{
+        let c=crr_convert(crr_source(bad,methods))
+        // A distinct registered literal child can still survive an omitted
+        // unknown parent/default; the invalid reference itself never runs.
+        let h=typed_cmd_hook(c,"command")
+        assert !h.contains("Java other::base")&&!h.contains("Java this::show")&&!h.contains("Java Demo::value")
+    }
+    let bad_type=crr_convert(crr_source(crr_reference_tree(),methods.replace("CommandContext<FabricClientCommandSource> ctx","CommandContext ctx")))
+    assert bad_type.converted==0&&!bad_type.hooks.contains("command")
+    let unknown=crr_convert(crr_source(r#"ClientCommands.literal("act").then(ClientCommands.literal("missing").executes(this::unknown)).then(ClientCommands.literal("safe").executes(c->{return 1;}))"#))
+    assert unknown.converted==2&&typed_cmd_hook(unknown,"command").contains("/act safe")&&!typed_cmd_hook(unknown,"command").contains("/act missing")
+    let overlap=crr_convert(crr_source(r#"ClientCommands.literal("x").then(ClientCommands.argument("name",StringArgumentType.word()).executes(this::name)).then(ClientCommands.argument("n",IntegerArgumentType.integer()).executes(c->{return 1;}))"#,
+        r#"private int name(CommandContext<FabricClientCommandSource> ctx){ctx.getSource().sendFeedback(Component.literal("name"));return 1;}"#))
+    assert overlap.converted==0&&!overlap.hooks.contains("command")
+}
+test "rich command unknown effects early return invalid divisor and branch local escape roll back"{
+    let raw=crr_rich_tree()
+    for bad in [
+        raw.replace("int half=n/2;","int half=n/n;"),
+        raw.replace("int half=n/2;","int half=n/0;"),
+        raw.replace("int half=n/2;","unknown(ctx);int half=n/2;"),
+        raw.replace("if(name.length()>2)source.sendFeedback(Component.literal(\"long\"));","if(name.length()>2)return 1;"),
+        raw.replace("return 1;","source.sendFeedback(Component.literal(feedback));return 1;"),
+        raw.replace("int sum=n+1;","int sum=n+1;sum++;"),
+    ]{
+        let c=crr_convert(crr_source(bad))
+        assert c.converted==0&&!c.hooks.contains("command")
+    }
+}

@@ -1,0 +1,212 @@
+namespace converter
+
+// Source-indexed role aliases. Preserve the old direct singleton forms, while
+// permitting a bounded declaration group of identical immutable game roles.
+priv struct RoleGroup {player:bool,names:Vec<str>}
+priv struct RolePlan {
+    players:Vec<str>=[],levels:Vec<str>=[],exact_levels:Vec<str>=[],
+    erased:Vec<u64>=[],retained:Vec<u64>=[],cutoff:Option<u64>=.None,
+}
+priv fn role_names(ctx:Context)->Vec<str>{
+    let names:Vec<str>=[]
+    for n in [ctx.player_alias.clone(),ctx.level_alias.clone()]{if n!=""&&!names.contains(n){names.push(n.clone())}}
+    for ns in [ctx.roles.players.clone(),ctx.roles.levels.clone()]{for n in ns{if !names.contains(n){names.push(n.clone())}}}
+    move names
+}
+priv fn role_player(ctx:Context,n:str)->bool{n!=""&&(ctx.player_alias==n||ctx.roles.players.contains(n))}
+priv fn role_level(ctx:Context,n:str)->bool{n!=""&&(ctx.level_alias==n||ctx.roles.levels.contains(n))}
+priv fn role_type(ts:Vec<Token>,ty:str)->Option<bool>{
+    let expected=match ty{
+        "LocalPlayer"=>"net.minecraft.client.player.LocalPlayer",
+        "ClientPlayerEntity"=>"net.minecraft.client.network.ClientPlayerEntity",
+        "ClientLevel"=>"net.minecraft.client.multiplayer.ClientLevel",
+        "ClientWorld"=>"net.minecraft.client.world.ClientWorld",
+        _=>return .None
+    }
+    // Existing historical fixtures omit imports, but the known client field
+    // determines the role. Conflicting explicit imports/local classes never do.
+    if imports(ts).get_cloned(ty) is .Some(found)&&found!=expected{return .None}
+    for c in class_sites(ts){if c.name==ty{return .None}}
+    .Some(ty=="LocalPlayer"||ty=="ClientPlayerEntity")
+}
+priv fn role_alias_group(ts:Vec<Token>,a:u64,b:u64,ctx:Context)->Option<RoleGroup>{
+    if ctx.client==""||b<a+7u64||b-a>64u64||t(ts,b-1u64)!=";"{return .None}
+    let player=role_type(ts,t(ts,a))?
+    let names:Vec<str>=[]
+    let i=a+1u64;let finished=false
+    while i<b-1u64{
+        let name=t(ts,i)
+        if !ident(name)||names.contains(name)||t(ts,i+1u64)!="="{return .None}
+        let after=i+2u64
+        let rhs_end=after
+        if t(ts,after)==ctx.client&&t(ts,after+1u64)=="."{
+            let part=t(ts,after+2u64)
+            if player&&part!="player"||!player&&part!="level"&&part!="world"{return .None}
+            rhs_end=after+3u64
+        }else if names.contains(t(ts,after)){
+            // A same-declaration alias of an earlier proven role is just the
+            // same immutable Java reference (e.g. level=client.level,last=level).
+            rhs_end=after+1u64
+        }else{return .None}
+        names.push(name.clone())
+        if rhs_end==b-1u64{finished=true;break}
+        if rhs_end>b-1u64||t(ts,rhs_end)!=","{return .None}
+        i=rhs_end+1u64
+        if names.len()>=8u64{return .None}
+    }
+    if names.is_empty()||!finished{return .None}
+    .Some(RoleGroup{player,names})
+}
+priv fn role_alias_decl(ts:Vec<Token>,a:u64,b:u64,ctx:Context)->Option<str>{
+    let group=role_alias_group(ts,a,b,ctx)?
+    .Some(group.names[0].clone())
+}
+// The unsupported disconnect is a distinct terminal boundary, not an
+// invented host call. No translated following code may run after it; its
+// declaration remains visible as Java for the developer finishing the port.
+priv fn role_disconnect_at(ts:Vec<Token>,l:Listener,at:u64,name:str)->bool{
+    if t(ts,at)!=name||compact(ts,at,at+6u64)!="$name.disconnect();" {return false}
+    let i=l.a
+    while i<l.b{
+        let e=stmt_end(ts,i,l.b,0u64)
+        if e<=i{break}
+        if i==at{return e==at+6u64}
+        if i>at||e>at{return false}
+        i=e
+    }
+    false
+}
+priv fn role_aliases(ts:Vec<Token>,l:Listener,ctx:Context,terminal:bool=true)->RolePlan{
+    let plan=RolePlan{}
+    if ctx.client==""||read_only(ctx){return plan}
+    let i=l.a;let prelude=true
+    while i<l.b{
+        let end=stmt_end(ts,i,l.b,0u64)
+        if end<=i{break}
+        if role_alias_group(ts,i,end,ctx) is .Some(group){
+            let extra=group.names.len()>1u64||group.player&&!plan.players.is_empty()||!group.player&&!plan.levels.is_empty()
+            let safe=!extra||prelude;let used=false;let cutoff:Option<u64>=.None
+            for name in group.names{
+                if ctx.local_blocked.contains(name)||role_names(ctx).contains(name)||plan.players.contains(name)||plan.levels.contains(name)||
+                   name==ctx.client||name==ctx.event||name==ctx.callback||name==ctx.message||name==ctx.draw||name==ctx.overlay||name_changed(ts,end,l.b,name){safe=false;break}
+                for j in l.a..l.b{
+                    if (j>=i&&j<end)||t(ts,j)!=name||j>0u64&&t(ts,j-1u64)=="."{continue}
+                    if j<end{safe=false;break}
+                    used=true
+                    let next=t(ts,j+1u64);let prev=t(ts,j-1u64)
+                    if (next=="=="||next=="!=")&&t(ts,j+2u64)=="null"{continue}
+                    if (prev=="=="||prev=="!=")&&j>=2u64&&t(ts,j-2u64)=="null"{continue}
+                    if group.player&&next=="."{
+                        let member=t(ts,j+2u64)
+                        if (member=="sendSystemMessage"||member=="sendOverlayMessage"||member=="sendMessage"||member=="displayClientMessage")&&t(ts,j+3u64)=="("{continue}
+                        if (member=="connection"||member=="networkHandler")&&t(ts,j+3u64)=="."{
+                            let method=t(ts,j+4u64)
+                            if (method=="sendChatCommand"||method=="sendCommand"||method=="sendChatMessage"||method=="sendChat")&&t(ts,j+5u64)=="("{continue}
+                        }
+                    }
+                    if !group.player&&terminal&&prelude&&role_disconnect_at(ts,l,j,name){
+                        if cutoff is .Some(_){safe=false;break}
+                        cutoff=.Some(j);continue
+                    }
+                    // Do not translate subsequent source after this effect. A
+                    // retained level alias may still appear in the inert tail.
+                    if cutoff is .Some(at)&&j>at{continue}
+                    safe=false;break
+                }
+                if !safe{break}
+            }
+            if safe&&used{
+                for name in group.names{
+                    if group.player{plan.players.push(name.clone())}
+                    else{
+                        plan.levels.push(name.clone())
+                        if group.names.len()>1u64||cutoff is .Some(_){plan.exact_levels.push(name.clone())}
+                    }
+                }
+                if cutoff is .Some(at){
+                    plan.retained.push(i)
+                    if plan.cutoff is .Some(old){if at<old{plan.cutoff=.Some(at)}}else{plan.cutoff=.Some(at)}
+                }else{plan.erased.push(i)}
+            }
+        }else{prelude=false}
+        i=end
+    }
+    // The retained unsupported effect is only admitted after a source-proven
+    // straight-line prelude, exact null-return guards and known chat sends.
+    // An unknown earlier effect could invalidate the Java alias snapshot.
+    if plan.cutoff is .Some(at)&&!role_prefix_safe(ts,l,ctx,plan,at){return RolePlan{}}
+    plan
+}
+priv fn role_prefix_safe(ts:Vec<Token>,l:Listener,ctx:Context,plan:RolePlan,at:u64)->bool{
+    let active=ctx.clone();role_install(mut active,plan)
+    let i=l.a
+    while i<at{
+        let e=stmt_end(ts,i,at,0u64)
+        if e<=i||e>at{return false}
+        if role_alias_group(ts,i,e,active) is .Some(_){i=e;continue}
+        if t(ts,i)=="if"&&t(ts,i+1u64)=="("{
+            let close=ts[i+1u64].pair
+            let all_safe=close<e
+            for j in i+2u64..close{
+                let word=t(ts,j)
+                if !role_names(active).contains(word)&&word!="null"&&word!="=="&&word!="!="&&word!="&&"&&word!="||"&&word!="("&&word!=")"{all_safe=false;break}
+            }
+            let tail=compact(ts,close+1u64,e)
+            if all_safe&&(tail=="return;"||tail=="{return;}")&&cond(ts,i+2u64,close,active) is .Some(_){i=e;continue}
+        }
+        let end=if t(ts,e-1u64)==";"{e-1u64}else{e}
+        let code=call_stmt(ts,i,end,active)??""
+        if code.starts_with("let _ = host.chat_line(")||code.starts_with("let _ = host.send_chat("){i=e;continue}
+        return false
+    }
+    i==at
+}
+priv fn role_install(mut ctx:Context,plan:RolePlan){
+    for n in plan.players{if !ctx.roles.players.contains(n){ctx.roles.players.push(n.clone())};if ctx.player_alias==""{ctx.player_alias=n.clone()}}
+    for n in plan.levels{if !ctx.roles.levels.contains(n){ctx.roles.levels.push(n.clone())};if ctx.level_alias==""{ctx.level_alias=n.clone()}}
+    for n in plan.exact_levels{if !ctx.roles.exact_levels.contains(n){ctx.roles.exact_levels.push(n.clone())}}
+    for n in plan.erased{if !ctx.roles.erased.contains(n){ctx.roles.erased.push(n)}}
+    for n in plan.retained{if !ctx.roles.retained.contains(n){ctx.roles.retained.push(n)}}
+    if plan.cutoff is .Some(at){
+        if ctx.roles.cutoff is .Some(old){if at<old{ctx.roles.cutoff=.Some(at)}}else{ctx.roles.cutoff=.Some(at)}
+    }
+}
+priv fn role_clear(mut ctx:Context){ctx.player_alias="";ctx.level_alias="";ctx.roles=RolePlan{}}
+priv fn role_safe_todo_lines(source:str,ts:Vec<Token>,l:Listener,ctx:Context)->Vec<str>{
+    let out:Vec<str>=[]
+    let i=l.a
+    while i<l.b{
+        let e=stmt_end(ts,i,l.b,0u64)
+        if e<=i{break}
+        if ctx.roles.retained.contains(i){
+            for line in raw(source,ts,i,e).lines(){out.push("// TODO (Java): ${line.trim()}")}
+        }
+        if ctx.roles.cutoff==.Some(i){
+            for line in raw(source,ts,i,e).lines(){out.push("// TODO (Java): ${line.trim()}")}
+            if e<l.b{for line in raw(source,ts,e,l.b).lines(){out.push("// TODO (Java): ${line.trim()}")}}
+            break
+        }
+        i=e
+    }
+    move out
+}
+// Distinguish a local player named 'player' from the field client.player
+// in a preserved Java declaration of another binding.
+priv fn role_todo_mentions(line:str,name:str)->bool{
+    let trimmed=line.trim();let prefix="// TODO (Java): "
+    if !trimmed.starts_with(prefix){return false}
+    let source=trimmed[prefix.len()..]
+    if lex(source) is .Some(ts){
+        for j in 0u64..ts.len(){if t(ts,j)==name&&(j==0u64||t(ts,j-1u64)!="."){return true}}
+        return false
+    }
+    rich_mentions_local(source,name)
+}
+priv fn local_scope_alias_lost(outer:Context,active:Context,out:Output)->bool{
+    let original=role_names(outer)
+    for n in role_names(active){
+        if original.contains(n){continue}
+        for line in out.lines{if role_todo_mentions(line,n){return true}}
+    }
+    false
+}

@@ -1,0 +1,83 @@
+namespace hopper.checker
+
+// Compute what the *finished* port would need from its target, not a claim that
+// every class was translated. Converted lines are optional pre-existing work;
+// collect host calls as strings, never invoke user-supplied code.
+@derive(std.Json)
+pub struct ConvertedHookInput {hook:str,lines:Vec<str>=[]}
+@derive(std.Json)
+struct ApiGapConfig {target:str="horizon",build:str="newest",private:bool=false,converted_for_target:Vec<ConvertedHookInput>=[]}
+@derive(std.Json)
+pub struct GenerationSaid {shown:str,notes:str,status:str}
+pub fn generation_needed(l:Library,rows:Vec<Mapped>,converted:Vec<ConvertedHookInput>,t:Target)->Vec<str>{
+    let names=Set.new<str>()
+    for m in rows{
+        if l.entry(m.entry) is .Some(e){
+            let on=e.on(t)
+            if on.hook is .Some(h){let _=names.insert(h.clone())}
+            if on.host is .Some(h){
+                for v in generation_calls(h){let _=names.insert(v.clone())}
+                if t is .Horizon{for (name,_) in generation_apis(h){let _=names.insert(name.clone())}}
+            }
+        }
+    }
+    for h in converted{
+        let _=names.insert(h.hook.clone())
+        for line in h.lines{for v in generation_calls(line){let _=names.insert(v.clone())}}
+    }
+    let out:Vec<str>=[];for n in names.items_view(){out.push(n.clone())};out.sort();out
+}
+pub fn generation_said(l:Library,m:Mapped,t:Target,b:CatalogBuild)->GenerationSaid{
+    if l.entry(m.entry) is .Some(e){
+        let on=e.on(t)
+        return GenerationSaid{shown:target_words(t,on.shown),notes:generation_note(on.notes,t,b),status:status_text(on.status)}
+    }
+    GenerationSaid{shown:target_words(t,m.horizon),notes:target_words(t,m.notes),status:status_text(m.status)}
+}
+@derive(std.Json)
+struct GapMapping {source:str,entry:str,via:str,shown:str,note:str,status:str}
+@derive(std.Json)
+struct ApiGaps {
+    kind:str="static_generator_api_requirements",target:str,build:Option<str>,refused:bool,reason:Option<str>,
+    required:Vec<str>=[],absent_on_selected_build:Vec<str>=[],missing_mappings:Vec<GapMapping>=[],partial_mappings:Vec<GapMapping>=[],
+    unmapped_java_classes:Vec<Unknown>=[],unmapped_mixin_targets:Vec<str>=[],optional_other_mod_mixins:Vec<str>=[],
+    converted_hooks_supplied:u64=0u64,compiled:bool=false,game_tested:bool=false,
+}
+fn gap_emit(r:ApiGaps)->u8 needs {std.sys.Stdio} fails {std.sys.IoError}{std.sys.Stdio.write_out("${std.json.encode(r)}\n")?;0u8}
+fn run_api_gaps(library:str,root:str,path:str,spdx:str,spec:str)->u8 needs {std.sys.Fs,std.sys.Stdio,std.tasks.Tasks}
+    fails {ScanError,LibraryError,hopper.limits.LimitError,zip.Error,std.sys.IoError,std.Malformed,std.json.Bad}{
+    let raw=std.sys.Fs.read_regular_bounded_nofollow(spec,4u64<<20)?
+    let q=std.json.decode<ApiGapConfig>(raw.to_str()?)?
+    let .Some(t)=parse_target(q.target) else{fail ScanError{message:"Unknown target: ${q.target}"}}
+    let game=if t is .Horizon{"horizon"}else{"sunrise"}
+    let license=hopper_metadata.license.check(spdx)
+    let private_port=license.verdict is .Stop && q.private && license.private
+    if license.verdict is .Stop && !private_port{return gap_emit(ApiGaps{target:game,build:.None,refused:true,reason:.Some(license.reason.clone())})?}
+    if private_port && !q.converted_for_target.is_empty(){fail ScanError{message:"A private-only port cannot include copied or converted source"}}
+    if q.converted_for_target.len()>1024u64{fail ScanError{message:"Too many converted hooks in one input"}}
+    let count=0u64
+    for h in q.converted_for_target{
+        count+=h.lines.len();if h.hook==""||h.hook.len>256u64||count>8192u64{fail ScanError{message:"Converted hook input exceeds limits"}}
+        for line in h.lines{if line.len>65536u64{fail ScanError{message:"Converted line exceeds 64 KiB"}}}
+    }
+    let cat=load_catalog(root,t)?
+    let .Some(index)=cat.find(q.build) else{fail ScanError{message:"Unknown build for $game: ${q.build}"}}
+    let b=cat.builds[index]
+    let lib=load_library_parallel(library)?
+    let data=std.sys.Fs.read_regular_bounded_nofollow(path,200u64<<20)?
+    let j=scan_jar(lib,data,private_port)?
+    if local_license_conflict(j.info,spdx) is .Some((_,why)){return gap_emit(ApiGaps{target:game,build:.Some(b.commit.clone()),refused:true,reason:.Some(why.clone())})?}
+    if j.info.obfuscated{return gap_emit(ApiGaps{target:game,build:.Some(b.commit.clone()),refused:true,reason:.Some("This mod is obfuscated, so Hopper doesn't port it.")})?}
+    let rows=if t is .Horizon{j.classification.mapped.clone()}else{j.classification.sunrise_mapped.clone()}
+    let required=generation_needed(lib,rows,q.converted_for_target,t)
+    let absent:Vec<str>=[];for n in required{if !b.has(n){absent.push(n.clone())}}
+    let missing:Vec<GapMapping>=[];let partial:Vec<GapMapping>=[]
+    for m in rows{
+        let said=generation_said(lib,m,t,b)
+        let row=GapMapping{source:m.fabric.clone(),entry:m.entry.clone(),via:m.via.clone(),shown:said.shown.clone(),note:said.notes.clone(),status:said.status.clone()}
+        if said.status=="missing"{missing.push(move row)}else if said.status=="partial"{partial.push(move row)}
+    }
+    let unknown=if t is .Horizon{j.classification.unknown_mixins.clone()}else{j.classification.sunrise_unknown_mixins.clone()}
+    gap_emit(ApiGaps{target:game,build:.Some(b.commit.clone()),refused:false,reason:.None,required,absent_on_selected_build:absent,missing_mappings:missing,partial_mappings:partial,
+        unmapped_java_classes:j.classification.unknown.clone(),unmapped_mixin_targets:unknown,optional_other_mod_mixins:j.classification.compat_mixins.clone(),converted_hooks_supplied:q.converted_for_target.len()})?
+}

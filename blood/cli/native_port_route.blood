@@ -1,0 +1,99 @@
+namespace hopper.cli
+
+// Opt-in native routing for the two already implemented original starter paths.
+// A local JAR is published only if the exact bytes are known to Modrinth.
+// Every selected route independently revalidates its inputs; no failure triggers
+// an implicit Rust fallback or turns an unknown license into an authorization.
+@derive(Copy, Eq)
+pub enum NativePortRoute { Local, Published }
+
+@derive(Copy, Eq)
+pub enum NativePortInput { Remote, KnownLocal, UnknownLocal }
+
+pub fn choose_native_port_route(input:NativePortInput)->NativePortRoute {
+    if input is .UnknownLocal { .Local } else { .Published }
+}
+
+priv fn inspect_native_port_route(a:Args)->NativePortRoute needs {std.sys.Fs,hopper.network.Transport}
+    fails {FrontError,hopper.modrinth.Error}{
+    let .Some(out)=a.out else{fail front_error("port needs --out <folder>")}
+    if local_port_output_exists(out){fail front_error("$out already exists")}
+    if a.build is .Some(name)&&find_build(a.for_game,name) is .None{
+        fail front_error("--build: not a ${game_name(a.for_game)} build Hopper knows (run `hopper builds`)")
+    }
+    let .Some(path)=local_file(a.target)? else{return .Published}
+    let data=std.sys.Fs.read_regular_bounded(path,200u64<<20) catch {_=>fail front_error("Could not read this local JAR within the 200 MB limit")}
+    let known=local_publication(data)? is .Some
+    choose_native_port_route(if known{.KnownLocal}else{.UnknownLocal})
+}
+
+fn native_auto_route_port(a:Args)->u8 needs {std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Stdio,java_ast.ParserC}{
+    let route=try{provide {hopper.network.SystemCurl}{inspect_native_port_route(a)?}}catch{
+        FrontError{message}=>{std.sys.Stdio.eprintln(message);return 1u8},
+        hopper.modrinth.Error{message}=>{std.sys.Stdio.eprintln(message);return 1u8},
+    }
+    match route{
+        .Local=>native_local_port(a),
+        .Published=>native_published_port(a),
+    }
+}
+
+test "native auto port routes exact published local files and remote slugs to published" {
+    assert choose_native_port_route(.Remote)==.Published
+    assert choose_native_port_route(.KnownLocal)==.Published
+    assert choose_native_port_route(.UnknownLocal)==.Local
+}
+
+priv layer RouteNoPublication:hopper.network.Transport {
+    fn send(request:hopper.network.Request)->hopper.network.Response fails {hopper.network.NetworkError}{
+        if request.url.starts_with("https://api.modrinth.com/v2/version_file/"){return hopper.network.Response{status:404u16}}
+        fail hopper.network.NetworkError{kind:.Transport,message:"Unexpected route probe"}
+    }
+}
+priv layer RouteUnreachable:hopper.network.Transport {
+    fn send(request:hopper.network.Request)->hopper.network.Response fails {hopper.network.NetworkError}{
+        fail hopper.network.NetworkError{kind:.Transport,message:"Unexpected or unavailable route probe"}
+    }
+}
+
+test "native auto port inspection checks paths before network and permits only explicit unknown publication" {
+    provide {std.sys.MemFs,RouteNoPublication}{
+        std.sys.Fs.write("/mine.jar",[1u8,2u8,3u8])?
+        assert inspect_native_port_route(parse(["port","/mine.jar","--out","/output"])?)?==.Local
+        assert inspect_native_port_route(parse(["port","sodium","--out","/output"])?)?==.Published
+        let missing:Option<NativePortRoute>=try inspect_native_port_route(parse(["port","/missing.jar","--out","/output"])?)
+        assert missing is .None
+        std.sys.Fs.make_dir_all("/output")?
+        let existing:Option<NativePortRoute>=try inspect_native_port_route(parse(["port","sodium","--out","/output"])?)
+        assert existing is .None
+    }
+    provide {std.sys.MemFs,RouteUnreachable}{
+        std.sys.Fs.write("/mine.jar",[1u8,2u8,3u8])?
+        let denied:Option<NativePortRoute>=try inspect_native_port_route(parse(["port","/mine.jar","--out","/output"])?)
+        assert denied is .None
+    }
+}
+
+priv layer RoutePublished:hopper.network.Transport {
+    fn send(request:hopper.network.Request)->hopper.network.Response fails {hopper.network.NetworkError}{
+        let sha=std.enc.hex_str(std.crypto.sha512([1u8,2u8,3u8]))
+        if request.url==hopper.modrinth.file_url(sha){
+            let body="{\"project_id\":\"demo\",\"game_versions\":[\"26.3\"],\"files\":[{\"size\":3,\"hashes\":{\"sha512\":\"$sha\"}}]}"
+            return hopper.network.Response{status:200u16,body:std.bytes.of_str(body)}
+        }
+        if request.url==hopper.modrinth.project_url("demo"){
+            return hopper.network.Response{status:200u16,body:std.bytes.of_str("{\"project_type\":\"mod\",\"slug\":\"demo\",\"title\":\"Demo\",\"license\":{\"id\":\"MIT\"},\"loaders\":[\"fabric\"]}")}
+        }
+        fail hopper.network.NetworkError{kind:.Transport,message:"Unexpected route identity probe"}
+    }
+}
+
+test "native auto port inspects exact local digest before selecting publication" {
+    provide {std.sys.MemFs,RoutePublished}{
+        std.sys.Fs.write("/mine.jar",[1u8,2u8,3u8])?
+        assert inspect_native_port_route(parse(["port","/mine.jar","--out","/output"])?)?==.Published
+        std.sys.Fs.write("/mine.jar",[1u8,2u8,4u8])?
+        let rejected:Option<NativePortRoute>=try inspect_native_port_route(parse(["port","/mine.jar","--out","/output"])?)
+        assert rejected is .None
+    }
+}

@@ -1,0 +1,60 @@
+namespace hopper.cli
+
+fn cli_count(n:u64,one:str,many:str)->str {let label=if n==1u64{one}else{many};"$n $label"}
+fn upper_verdict(s:str)->str {match s {"ok"=>"Ok","careful"=>"Careful","stop"=>"Stop",_=>s.clone()}}
+fn print_report(title:str,file:Option<str>,r:hopper.checker.UpstreamReport,game:Game,all:bool)->str {
+    let out:Vec<str>=[title.clone()]
+    if file is .Some(f){out.push("  file: $f")}
+    let id=if r.license.id==""{"none"}else{r.license.id.clone()}
+    out.push("");out.push("License: $id (${upper_verdict(r.license.verdict)})");out.push("  ${r.license.reason}")
+    if r.scan is .Some(s){
+        let loader=if s.loader=="neoforge"{"NeoForge"}else{"Fabric"}
+        out.push("");out.push("Loader: $loader")
+        out.push("Size: ${cli_count(s.classes,"class","classes")}, ${cli_count(s.mixins,"mixin","mixins")}, side: ${s.environment}")
+        if !s.bundled_read.is_empty(){out.push("  read from bundled jars: ${std.text.join(s.bundled_read,", ")}")}
+        let unread=hopper.checker.bundled_unread(s.bundled,s.bundled_read)
+        if !unread.is_empty(){out.push("  bundles (not checked): ${std.text.join(unread,", ")}")}
+        if !s.bundled_maybe.is_empty(){out.push("  part of this mod may not have been read: ${std.text.join(s.bundled_maybe,", ")}")}
+        if s.obfuscated{out.push("  obfuscated")}
+        if !s.r#requires.is_empty(){
+            let ids:Vec<str>=[]
+            for dep in s.r#requires{ids.push(if dep.known{dep.id.clone()}else{"${dep.id} (not checked)"})}
+            out.push("  requires other mods: ${std.text.join(ids,", ")}")
+        }
+        if !s.optional_code.is_empty(){
+            let names:Vec<str>=[];for v in s.optional_code {names.push(v.package.clone())}
+            out.push("  optional support for ${std.text.join(names,", ")} (not counted)")
+        }
+        if !s.other_code.is_empty(){
+            let names:Vec<str>=[];for v in s.other_code {names.push("${v.package} (${cli_count(v.classes.len(),"class","classes")})")}
+            out.push("  uses code Hopper didn't read, from another mod or a jar inside this one: ${std.text.join(names,", ")}")
+        }
+        out.push("");out.push("Maps to ${game_name(game)}:")
+        if s.mapped.is_empty(){out.push("  nothing yet")}
+        for m in s.mapped {
+            let tag=match m.status {"direct"=>"direct ","partial"=>"partial",_=>"MISSING"}
+            let suffix=if m.via=="mixin"{" (mixin)"}else{""}
+            out.push("  [$tag] ${m.fabric} -> ${m.horizon}$suffix")
+            if m.status!="direct"{out.push("            ${m.notes}")}
+        }
+        let total=s.unknown.len()
+        let shown=if all{total}else{std.num.min(15u64,total)}
+        out.push("");out.push("Not in the library yet: ${cli_count(total,"class","classes")}")
+        for i in 0u64..shown {
+            let item=s.unknown[i]
+            let used=if item.members.is_empty(){"used as a type"}else{std.text.join(item.members,", ")}
+            out.push("  ${item.class} ($used)")
+        }
+        if shown<total{out.push("  ... and ${total-shown} more (--all lists them)")}
+        if !s.unknown_mixins.is_empty(){out.push("");out.push("Mixin targets not in the library yet:");for m in s.unknown_mixins{out.push("  $m")}}
+        if !s.compat_mixins.is_empty(){out.push("");out.push("Mixins into other mods (not counted; only needed next to those mods):");for m in s.compat_mixins{out.push("  $m")}}
+    }
+    let verdict=match r.verdict{"fully_portable"=>"fully portable with Hopper","easy"=>"easy","partial"=>"partial","needs_a_person"=>"hard",_=>"can't port"}
+    out.push("");out.push("Verdict: $verdict");out.push("  ${r.summary}");out.push("")
+    std.text.join(out,"\n")
+}
+fn copy_warning(on:hopper.modrinth.Project)->str {
+    let license=if on.license==""{"no license"}else{on.license.clone()}
+    let counts=if hopper_metadata.license.check(on.license).verdict is .Stop {"Hopper doesn't port that mod: if this file is a copy of it, or a changed one, don't port it."}else{"If this file is a copy of it, or a changed one, that license counts."}
+    "Modrinth has a mod with the same id: ${on.title} (https://modrinth.com/mod/${on.slug}), license: $license. $counts"
+}

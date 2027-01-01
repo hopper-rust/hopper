@@ -1,0 +1,140 @@
+namespace hopper.cli
+
+const UNUSED_GAME:str="--game isn't used for a jar on your computer: it picks a version on Modrinth. Hopper ports the jar as it is."
+const PORT_PROMPT:str="Write the project? [y/N] "
+fn unused_game(target:str,game:Option<str>)->Option<str> needs {std.sys.Fs}{
+    if game is .None || !local_intent(target) || !std.text.eq_ignore_ascii_case(std.path.extension(target)??"","jar"){return .None}
+    let st:Option<std.sys.Stat>=try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(target))
+    if st is .Some(s) && s.kind==.File{.Some(UNUSED_GAME)}else{.None}
+}
+fn confirm_text(spdx:str,same_warning:Option<str>)->str {
+    let lines:Vec<str>=["This mod comes from a file on your computer, and Modrinth doesn't have that file.","","  * You say its license is $spdx. Hopper couldn't check that: make sure it is right."]
+    if same_warning is .Some(w){lines.push("  * $w")}
+    lines.push("  * Don't publish the port unless that license allows it.")
+    lines.push("  * If you publish it, that is your responsibility, not Hopper's.")
+    lines.push("");lines.push("")
+    std.text.join(lines,"\n")
+}
+fn prompt_needed(spdx:str,same:Option<str>,yes:bool)->bool {
+    if !yes{return true}
+    if same is .Some(s){return !std.text.eq_ignore_ascii_case(s,spdx)}
+    false
+}
+fn answer_yes()->bool needs {std.sys.Stdio} fails {std.sys.IoError}{
+    let line=std.bytes.Bytes.new()
+    loop{
+        let c=std.bytes.Bytes.new();let n=std.sys.Stdio.read_in(mut c)?
+        if n==0u64{break}
+        let done=false
+        for b in c.view_of(){
+            if b==10u8{done=true;break}
+            if line.len()>=4096u64{return false}
+            line.push_byte(b)
+        }
+        if done{break}
+    }
+    let s:Option<str>=try line.to_str()
+    s is .Some(v) && std.text.eq_ignore_ascii_case(v.trim(),"y")
+}
+@derive(std.Json)
+struct PortReview {
+    kind:str="port_preflight_not_generation",wrote_project:bool=false,compiled:bool=false,game:str,
+    title:str,unverified_local:bool,required_input:bool,unused_game:Option<str>,message:str,original_prompt:Option<str>,
+    report:hopper.checker.UpstreamReport,
+}
+fn run_port_review(a:Args)->u8 needs {std.sys.Fs,std.sys.Stdio,std.sys.Process,hopper.network.Transport}
+    fails {FrontError,hopper.modrinth.Error,hopper.network.NetworkError,hopper.checker.ScanError,hopper.checker.LibraryError,hopper.limits.LimitError,zip.Error,std.sys.IoError,std.json.Bad}{
+    let lib=hopper.checker.Library.load(cli_library_dir(a.library))?
+    let .Some(out)=a.out else {fail front_error("port needs --out <folder>")}
+    let present:Option<std.sys.Stat>=try std.sys.Fs.lstat(out)
+    if present is .Some{fail front_error("$out already exists")}
+    if a.build is .Some(name) && find_build(a.for_game,name) is .None {fail front_error("--build: not a ${game_name(a.for_game)} build Hopper knows (run `hopper builds`)")}
+    let unused=unused_game(a.target,a.game)
+    if !a.json && unused is .Some(note){std.sys.Stdio.write_out("$note\n\n")?}
+    let c=if local_file(a.target)? is .Some(path){check_local(lib,path,a)?}else{check_published(lib,a)?}
+    if c.report.verdict=="cant_port"{fail front_error(c.report.summary)}
+    let ask=c.unverified && prompt_needed(c.report.license.id,c.same_license,a.yes)
+    let body=if c.unverified {confirm_text(c.report.license.id,c.warning)}else if c.from_known_local is .Some(slug){
+        let unused_license=if a.license is .Some{"--license isn't used for it: the license on Modrinth counts.\n\n"}else{""}
+        "Modrinth has this exact file, so Hopper ports it as from https://modrinth.com/mod/$slug\n\n$unused_license"
+    }else{""}
+    if a.json {
+        let on:hopper.checker.Target=if a.for_game is .Sunrise{.Sunrise}else{.Horizon}
+        let info=PortReview{game:game_id(a.for_game),title:c.title.clone(),unverified_local:c.unverified,required_input:ask,unused_game:unused.clone(),
+            message:body.clone(),original_prompt:if ask{.Some(PORT_PROMPT)}else{.None},report:hopper.checker.UpstreamReport.for_game(c.report.clone(),on)}
+        std.sys.Stdio.write_out("${std.json.format_pretty(std.json.encode(info))?}\n")?
+        return 0u8
+    }
+    std.sys.Stdio.eprintln("Dry run: reviewing the original consent step only. No project or package will be written.")
+    std.sys.Stdio.write_out(body)?
+    if ask{
+        std.sys.Stdio.write_out(PORT_PROMPT)?
+        let yes=answer_yes()?
+        std.sys.Stdio.write_out("\n")?
+        if !yes{fail front_error("Nothing was written.")}
+    }
+    std.sys.Stdio.write_out("Review complete; nothing was written or compiled.\n")?
+    0u8
+}
+fn port_review(a:Args)->u8 needs {std.sys.Fs,std.sys.Env,std.sys.Stdio,std.sys.Process}{
+    try{provide {hopper.network.SystemCurl}{run_port_review(a)?}}catch{
+        FrontError{message}=>{std.sys.Stdio.eprintln(message);1u8},
+        hopper.modrinth.Error{message}=>{std.sys.Stdio.eprintln(message);1u8},
+        hopper.network.NetworkError{message,..}=>{std.sys.Stdio.eprintln(message);1u8},
+        hopper.checker.ScanError{message}=>{std.sys.Stdio.eprintln(message);1u8},
+        hopper.checker.LibraryError{path,message}=>{std.sys.Stdio.eprintln("$path: $message");1u8},
+        hopper.limits.LimitError{message}=>{std.sys.Stdio.eprintln(message);1u8},
+        _=>{std.sys.Stdio.eprintln("Could not read or write port review data");1u8},
+    }
+}
+fn new_artifact(path:str)->bool needs {std.sys.Fs}{
+    let s:Option<std.sys.Stat>=try std.sys.Fs.lstat(path)
+    s is .Some(v) && v.kind==.File && v.len>0u64
+}
+fn verify_output_kind(path:str,complete:bool)->bool needs {std.sys.Fs} {
+    let data:Option<std.bytes.Bytes>=try std.sys.Fs.read_regular_bounded_nofollow(path,64u64<<20)
+    let .Some(bytes)=data else{return false}
+    let limits=hopper.limits.Limits.default()
+    let parsed:Option<zip.Archive>=try hopper.limits.open(bytes,mut limits)
+    let .Some(ar)=parsed else{return false}
+    let names=Set.new<str>();let manifest=""
+    for entry in ar.entries(){
+        let n=entry.path
+        if !hopper.network.portable_export_path(n) || names.contains_str(n){return false}
+        names.insert(n.clone())
+        if complete && (n.starts_with("src/")||n.ends_with(".rs")||n.ends_with(".class")||n=="Cargo.toml"){return false}
+        if !complete && n.ends_with("/horizon-mod.toml"){if manifest!=""{return false};manifest=n.clone()}
+    }
+    if complete {return names.contains_str("horizon-mod.toml")&&names.contains_str("LICENSE.txt")}
+    if manifest==""{return false}
+    let root=manifest[..manifest.len-"horizon-mod.toml".len].clone()
+    names.contains_str("${root}Cargo.toml")&&names.contains_str("${root}src/lib.rs")&&names.contains_str("${root}PORTING.md")
+}
+fn run_verified(args:Vec<str>)->u8 needs {std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Stdio} fails {FrontError,std.sys.IoError}{
+    let base=args[5];let hmod="$base.hmod";let starter="$base.starter.zip"
+    if base=="" || base.ends_with(".hmod") || base.ends_with(".zip"){fail front_error("Use an output base without .hmod or .zip; no file was written.")}
+    let h:Option<std.sys.Stat>=try std.sys.Fs.lstat(hmod);let s:Option<std.sys.Stat>=try std.sys.Fs.lstat(starter)
+    if h is .Some || s is .Some{fail front_error("Output base already has a complete or starter artifact; refusal to overwrite or create ambiguous pair")}
+    if !hopper.network.valid_sha512(args[3]){fail front_error("Provide the independently trusted SHA-512 of the complete published JAR; no file was written.")}
+    let .Some(slug)=hopper.modrinth.slug(args[4]) else {fail front_error("Provide the canonical Modrinth project URL; no file was written.")}
+    if args[4]!="https://modrinth.com/mod/$slug"{fail front_error("Provide the canonical Modrinth project URL; no file was written.")}
+    if args.len()!=7u64{
+        std.sys.Stdio.write_out("This writes one new file after provenance and license checks: a supported data-only .hmod, or an explicitly incomplete Rust .starter.zip. No existing file will be replaced. Continue? [y/N] ")?
+        let ok=answer_yes()?;std.sys.Stdio.write_out("\n")?;if !ok{fail front_error("Nothing was written.")}
+    }
+    let av=Vec.new<std.bytes.Bytes>()
+    for i in 0u64..6u64{
+        let b=std.bytes.Bytes.new();b.push_str(if i==0u64{"export-port"}else{args[i].clone()});av.push(move b)
+    }
+    let rc=launch("HOPPER_BLOOD_GENERATOR_BIN",av,false,false)
+    if rc!=0u8{return rc}
+    let complete=new_artifact(hmod);let partial=new_artifact(starter)
+    if complete==partial{fail front_error("Generator returned success without exactly one regular package or starter; unable to confirm the output.")}
+    if !verify_output_kind(if complete{hmod}else{starter},complete){fail front_error("Generator created a file but its ZIP structure does not match the claimed artifact; not reporting a successful port.")}
+    if complete{std.sys.Stdio.write_out("Result: data-only package at $hmod. No Rust compilation or gameplay test was performed by this command.\n")?}
+    else{std.sys.Stdio.write_out("Result: incomplete Rust starter at $starter, not an installable .hmod. See its PORTING.md for what is missing.\n")?}
+    0u8
+}
+fn port_verified(args:Vec<str>)->u8 needs {std.sys.Fs,std.sys.Env,std.sys.Stdio,std.sys.Process}{
+    try{run_verified(args)?}catch{FrontError{message}=>{std.sys.Stdio.eprintln(message);1u8},std.sys.IoError{..}=>{std.sys.Stdio.eprintln("Could not read confirmation or inspect the new output");1u8}}
+}

@@ -1,0 +1,88 @@
+namespace hopper.network
+
+pub service ByteDigest { fn sha512(bytes: [u8]) -> str fails { NetworkError } }
+// Worker-only in-process implementation, using the pinned standard library's
+// full SHA-512 primitive. Every input byte is still hashed. No temporary copy,
+// subprocess, network, or new caller authority is needed for this operation.
+// Keep the separate SystemDigest transport adapter for existing consumers.
+pub layer NativeDigest: ByteDigest {
+    fn sha512(bytes: [u8]) -> str fails { NetworkError } {
+        if bytes.len() > MAX_FILE { fail net_error(.TooLarge,"Digest input exceeds the JAR limit") }
+        std.enc.hex_str(std.crypto.sha512(bytes))
+    }
+}
+pub layer SystemDigest: ByteDigest needs { std.sys.Env,std.sys.Fs,std.sys.Process } {
+    fn sha512(bytes: [u8]) -> str fails { NetworkError } {
+        if bytes.len() > MAX_FILE { fail net_error(.TooLarge,"Digest input exceeds the JAR limit") }
+        let dir=try {std.test.TempDir.with_prefix("hopper-range-hash")?} catch {
+            _=>fail net_error(.Integrity,"Could not create private digest storage"),
+        }
+        defer std.test.TempDir.close_quiet(move dir)
+        let temp=DownloadTemp.new(dir,"file")?
+        defer {let _=temp.close()}
+        let path=temp.path.clone()
+        let owned:Vec<u8>=[]
+        owned.push_bytes(bytes)
+        try {std.sys.Fs.write(path,owned)?} catch {_=>fail net_error(.Integrity,"Could not stage the file for SHA-512 verification")}
+        checked_sha512(path,dir.path())?
+    }
+}
+
+/// A bounded reader using the original Hopper remote state-machine port. Each missing cache
+/// range is retrieved from the exact authenticated Modrinth CDN URL with the range checks above.
+pub struct RangeReader {
+    ready: ReadyRemote,
+    remote: hopper.source.remote.Remote,
+    transferred: u64 = 0,
+    requests: u64 = 0,
+}
+pub fn RangeReader.new(ready: ReadyRemote) -> RangeReader fails { NetworkError } {
+    ensure_policy(ready.project,ready.private_port)?
+    if ready.version.size == 0u64 || ready.version.size > ready.max_jar || ready.max_jar > MAX_FILE {
+        fail net_error(.TooLarge,"The version has no usable size for bounded random access")
+    }
+    RangeReader {ready:ready.clone(),remote:hopper.source.remote.Remote.new(ready.version.size)}
+}
+pub fn RangeReader.read_at(mut r:RangeReader,start:u64,count:u64)->Vec<u8> needs {Transport} fails {NetworkError} {
+    if r.remote.failed() {fail net_error(.Transport,"The range reader has already failed")}
+    if start>r.ready.version.size || count>r.ready.version.size-start {
+        fail net_error(.InvalidRequest,"The requested read exceeds the file boundaries")
+    }
+    let _=r.seek(.Start(start))?
+    let out:Vec<u8>=[]
+    while out.len()<count {
+        let chunk=r.read(count-out.len())?
+        if chunk.len()==0u64 {fail net_error(.BadResponse,"Unexpected EOF in the remote range reader")}
+        out.push_bytes(chunk)
+    }
+    out
+}
+@derive(Eq,Show)
+pub struct Downloaded {body:Vec<u8>,mode:str,range_bytes:u64,range_requests:u64}
+pub fn download_ranges(ready:ReadyRemote)->Downloaded needs {Transport,ByteDigest} fails {NetworkError} {
+    let .Some(expected)=ready.version.sha512 else {fail net_error(.Integrity,"Modrinth supplied no SHA-512 digest for this file")}
+    if !valid_sha512(expected) {fail net_error(.Integrity,"Modrinth supplied an invalid SHA-512 digest")}
+    let reader=RangeReader.new(ready)?
+    let body=reader.read_at(0u64,ready.version.size)?
+    let digest=ByteDigest.sha512(body)?
+    if !valid_sha512(digest) || !std.text.eq_ignore_ascii_case(expected,digest) {
+        fail net_error(.Integrity,"The reconstructed file's SHA-512 does not match Modrinth")
+    }
+    Downloaded {body,mode:"range_full_verified",range_bytes:reader.transferred,range_requests:reader.requests}
+}
+pub fn fallback_eligible(error:NetworkError)->bool {
+    error.kind is .Transport | .BadResponse | .TooLarge
+}
+pub fn download_prefer_ranges(ready:ReadyRemote)->Downloaded needs {Transport,ByteDigest} fails {NetworkError} {
+    if hopper.modrinth.fetch_mode(ready.version) is .Whole || ready.version.size==0u64 {
+        return Downloaded {body:download(ready)?,mode:"whole_verified",range_bytes:0u64,range_requests:0u64}
+    }
+    match try download_ranges(ready) {
+        .Ok(result)=>result,
+        .Err(e)=>{
+            // No fallback after rate limit, license refusal, invalid URL/redirect, or digest mismatch.
+            if !fallback_eligible(e){fail e}
+            Downloaded {body:download(ready)?,mode:"whole_verified_after_range_failure",range_bytes:0u64,range_requests:0u64}
+        },
+    }
+}

@@ -1,0 +1,93 @@
+namespace converter
+
+priv fn ht_test_source(members:str)->str{
+    ct_cat([r#"package demo; import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font; import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.renderer.RenderPipelines; import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier; import org.joml.Matrix3x2fStack;
+class Demo { private static final Minecraft MC = Minecraft.getInstance();
+"#,members.clone(),"}"])
+}
+priv fn ht_test_icon()->str{r#"static final Identifier ICON = Identifier.fromNamespaceAndPath("demo","textures/gui/icon.png");"#}
+priv fn ht_test_draw()->str{
+    r#"static void draw(GuiGraphicsExtractor graphics,float size,String name,Component title){
+        Font font=MC.font; int x=graphics.guiWidth()/2-font.width(title)/2;
+        graphics.pose().pushMatrix(); graphics.pose().translate(x,4); graphics.pose().scale(size,size);
+        graphics.fill(-2,-2,font.width(name)+2,10,0x80000000);
+        graphics.text(font,title,0,0,0xFFFFFF55,false); graphics.pose().popMatrix();
+        int y=line(graphics,font,name,font.width(name));
+        line(graphics,font,name,line(graphics,font,"b",y));
+        graphics.centeredText(font,name+y,MC.getWindow().getGuiScaledWidth()/2,y,-1);
+        graphics.blit(RenderPipelines.GUI_TEXTURED,ICON,x,y,0,0,16,16,16,16);
+        graphics.blit(RenderPipelines.GUI_TEXTURED,ICON,x,y,0,0.5f,16,16,8,8,32,32,0xFF00FF00);
+        graphics.enableScissor(0,0,line(graphics,font,"a",1),5); graphics.disableScissor();
+        graphics.nextStratum();
+    }"#
+}
+test "HUD texture wave original balanced helper class retains icon and both blit geometry forms"{
+    let src=ht_test_source(ct_cat([ht_test_icon(),hs_test_line(),ht_test_draw()]))
+    let c=hs_test_modules(src);let code=hs_test_code(c)
+    assert c.keeps&&c.draws&&c.methods==2u64&&c.left==0u64
+    assert code.contains("pub fn icon() -> &'static super::Kept<mod_api::Identifier>")
+    assert code.contains("mod_api::Identifier::from_parts(\"demo\", \"textures/gui/icon.png\").unwrap()")
+    assert code.contains("pub fn draw(graphics: &mut super::Graphics<'_>, size: f32, name: &str, title: &mod_api::Text)")
+    assert code.contains("let __hopper_texture_id = Self::icon().get();")
+    assert code.contains("[__hopper_texture_arg_6, __hopper_texture_arg_7], [__hopper_texture_arg_8, __hopper_texture_arg_9], -1")
+    assert code.contains("[__hopper_texture_arg_8, __hopper_texture_arg_9], [__hopper_texture_arg_10, __hopper_texture_arg_11], __hopper_texture_arg_12")
+    assert code.contains("// Java nextStratum: target draws in call order.")
+}
+test "HUD texture wave all four overloads stage exact texture and ordered nested geometry effects"{
+    let src=ht_test_source(ct_cat([ht_test_icon(),hs_test_line(),r#"
+    static void draw(GuiGraphicsExtractor g,Font f){
+        g.blit(RenderPipelines.GUI_TEXTURED,ICON,line(g,f,"x",2),line(g,f,"y",3),0,0,4,5,32,32);
+        g.blit(RenderPipelines.GUI_TEXTURED,Identifier.parse("minecraft:textures/gui/a.png"),2,3,0,0.5f,4,5,32,32,0x80FF0000);
+        g.blit(RenderPipelines.GUI_TEXTURED,Identifier.withDefaultNamespace("textures/gui/a.png"),2,3,0,0,4,5,8,9,32,32);
+        g.blit(RenderPipelines.GUI_TEXTURED,Demo.ICON,2,3,0,0,4,5,8,9,32,32,0xFF00FF00);
+    }"#]))
+    let c=hs_test_modules(src);let code=hs_test_code(c)
+    assert c.methods==2u64&&c.left==0u64
+    assert code.split("g.blit(&__hopper_texture_id").len()==5u64
+    assert code.contains("let __hopper_texture_arg_2 = {")&&code.contains("let __hopper_texture_arg_3 = {")
+    assert code.contains("mod_api::Identifier::parse(\"minecraft:textures/gui/a.png\").unwrap()")
+    assert code.contains("mod_api::Identifier::from_parts(\"minecraft\", \"textures/gui/a.png\").unwrap()")
+}
+test "HUD texture wave unknown pipeline texture extent and unbalanced state remain whole-method TODO"{
+    let valid=ht_test_draw()
+    for changed in [
+        valid.replace("RenderPipelines.GUI_TEXTURED","RenderPipelines.GUI"),
+        valid.replace("RenderPipelines.GUI_TEXTURED","GUI_TEXTURED"),
+        valid.replace("RenderPipelines.GUI_TEXTURED","other.pipeline"),
+        valid.replace("ICON,x,y","unknownTexture,x,y"),
+        valid.replace("ICON,x,y","Identifier.parse(name),x,y"),
+        valid.replace("ICON,x,y","Identifier.parse(\"bad:../x.png\"),x,y"),
+        valid.replace("16,16,16,16","16,16,0,16"),
+        valid.replace("16,16,16,16","16,16,x,16"),
+        valid.replace("graphics.pose().pushMatrix();",""),
+        valid.replace("graphics.disableScissor();",""),
+        valid.replace("graphics.blit(RenderPipelines.GUI_TEXTURED,ICON,x,y,0,0,16,16,16,16);","graphics.blitSprite(RenderPipelines.GUI_TEXTURED,ICON,x,y,16,16);")
+    ]{
+        let c=hs_test_modules(ht_test_source(ct_cat([ht_test_icon(),hs_test_line(),changed.clone()])))
+        let code=hs_test_code(c)
+        assert c.methods==1u64&&c.left==1u64&&!code.contains("pub fn draw(")&&!code.contains(".blit(&")
+    }
+    let wrong=ht_test_source(ct_cat([ht_test_icon(),hs_test_line(),valid])).replace("net.minecraft.client.renderer.RenderPipelines","other.RenderPipelines")
+    let c=hs_test_modules(wrong)
+    assert c.methods==1u64&&!hs_test_code(c).contains("pub fn draw(")
+}
+test "HUD texture wave raw unscoped pose and unsupported sprite preserve valid line and icon"{
+    let raw=ht_test_draw().replace("graphics.enableScissor(0,0,line(graphics,font,\"a\",1),5);","Matrix3x2fStack pose=graphics.pose(); pose.rotate(0.5f); graphics.enableScissor(0,0,line(graphics,font,\"a\",1),5);")
+    let src=ht_test_source(ct_cat([ht_test_icon(),hs_test_line(),raw,"static void other(GuiGraphicsExtractor graphics){graphics.blitSprite(RenderPipelines.GUI_TEXTURED,ICON,1,2,3,4);}"]))
+    let c=hs_test_modules(src);let code=hs_test_code(c)
+    assert c.methods==1u64&&c.keeps&&c.left==2u64&&code.contains("pub fn icon(")&&code.contains("pub fn line(")
+    assert !code.contains("pub fn draw(")&&!code.contains("pub fn other(")
+}
+test "HUD texture wave actual callback literal texture and unsupported pipeline rollback"{
+    let src=drawing_fixture("graphics.blit(RenderPipelines.GUI_TEXTURED, Identifier.parse(\"minecraft:textures/gui/a.png\"), 1,2,0,0,8,9,32,32); graphics.nextStratum();")
+        .replace("import net.minecraft.client.gui.Font;","import net.minecraft.client.gui.Font; import net.minecraft.client.renderer.RenderPipelines;")
+    let c=convert([JavaFile{path:"Test.java",text:src.clone()}])
+    assert c.converted==2u64&&c.statements==2u64&&c.classes.draws
+    let h=draw_hook(c)
+    assert h.contains("mod_api::Identifier::parse(\"minecraft:textures/gui/a.png\").unwrap()")&&h.contains(".blit(&__hopper_texture_id")
+    let bad=convert([JavaFile{path:"Test.java",text:src.replace("RenderPipelines.GUI_TEXTURED","RenderPipelines.UNKNOWN")}])
+    assert bad.converted==0u64&&draw_hook(bad).contains("TODO")&&!draw_hook(bad).contains(".blit(&")
+}

@@ -1,0 +1,46 @@
+namespace hopper.native_converter
+
+priv fn cp_config()->converter.JavaFile{
+    converter.JavaFile{path:"ModConfig.java",text:"package demo; import me.shedaniel.autoconfig.ConfigData; import me.shedaniel.autoconfig.AutoConfig; public class ModConfig implements ConfigData { public boolean shown; public static ModConfig get(){return AutoConfig.getConfigHolder(ModConfig.class).getConfig();} public static void save(){AutoConfig.getConfigHolder(ModConfig.class).save();} }"}
+}
+priv fn cp_main(body:str,extra:str="import me.shedaniel.autoconfig.AutoConfig;")->converter.JavaFile{
+    converter.JavaFile{path:"Main.java",text:"package demo; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; $extra class Main {void init(){ClientTickEvents.END_CLIENT_TICK.register(client->{ $body });}}"}
+}
+priv fn cp_convert(files:Vec<converter.JavaFile>)->converter.Converted needs {java_ast.ParserC}{
+    convert_native_selected(converter.ParsedRequest{files:files.clone()})
+}
+test "Config persistence proof erases redundant verified Horizon save only"{
+    provide {java_ast.ParserC}{
+        for save in ["ModConfig.save();","AutoConfig.getConfigHolder(ModConfig.class).save();"]{
+            let fs:Vec<converter.JavaFile>=[cp_config(),cp_main("ModConfig.get().shown = true; $save")]
+            let c=cp_convert(fs)
+            let old=converter.convert(fs)
+            assert old.converted==1u64&&old.statements==2u64&&c.converted==2u64&&c.statements==2u64
+            assert c.settings.len()==1u64&&!c.complete
+            assert (c.hooks.get_cloned("client_tick_post")??[])[0].lines==["host.set_setting(ID, \"shown\", \"true\");"]
+            assert (c.sunrise.get_cloned("client_tick_post")??[])[0].lines==["// TODO (Java): ModConfig.get().shown = true;","// TODO (Java): $save"]
+            assert std.json.encode(c.settings)==std.json.encode(old.settings)
+        }
+    }
+}
+test "Config persistence proof refuses receiver names foreign owners missing writes callbacks and custom wrappers"{
+    provide {java_ast.ParserC}{
+        for code in ["ModConfig.save();","ModConfig.get().shown = true; fake.getConfigHolder(ModConfig.class).save();","ModConfig.get().shown = true; AutoConfig.getConfigHolder(Other.class).save();","ModConfig.get().shown = true; unrelated.save();","if(true) ModConfig.get().shown = true; ModConfig.save();","ModConfig.get().shown = unknown(); ModConfig.save();","ModConfig.get().shown = true; ModConfig.save(1);"]{
+            let fs:Vec<converter.JavaFile>=[cp_config(),cp_main(code)]
+            assert std.json.encode(cp_convert(fs))==std.json.encode(converter.convert(fs))
+        }
+        let good=cp_config()
+        for bad in [good.text.replace("import me.shedaniel.autoconfig.AutoConfig;","import fake.AutoConfig;"),good.text.replace("import me.shedaniel.autoconfig.ConfigData;","import fake.ConfigData;"),good.text.replace("AutoConfig.getConfigHolder(ModConfig.class).save();}","other(); AutoConfig.getConfigHolder(ModConfig.class).save();}"),good.text.replace("public boolean shown;","private boolean shown;")]{
+            let fs:Vec<converter.JavaFile>=[converter.JavaFile{path:"ModConfig.java",text:bad.clone()},cp_main("ModConfig.get().shown = false; ModConfig.save();")]
+            assert std.json.encode(cp_convert(fs))==std.json.encode(converter.convert(fs))
+        }
+        let registered:Vec<converter.JavaFile>=[cp_config(),cp_main("ModConfig.get().shown = false; ModConfig.save();"), converter.JavaFile{path:"Extra.java",text:"package demo; import me.shedaniel.autoconfig.AutoConfig; import me.shedaniel.autoconfig.serializer.GsonConfigSerializer; class Extra {void init(){AutoConfig.register(ModConfig.class,GsonConfigSerializer::new);}}"}]
+        assert cp_convert(registered).converted==converter.convert(registered).converted+1u64
+        let custom:Vec<converter.JavaFile>=[cp_config(),cp_main("ModConfig.get().shown = false; ModConfig.save();"), converter.JavaFile{path:"Extra.java",text:"package demo; import me.shedaniel.autoconfig.AutoConfig; class Extra {void init(){AutoConfig.register(ModConfig.class,CustomSerializer::new);}}"}]
+        assert std.json.encode(cp_convert(custom))==std.json.encode(converter.convert(custom))
+        let wrong_import:Vec<converter.JavaFile>=[cp_config(),cp_main("ModConfig.get().shown = true; AutoConfig.getConfigHolder(ModConfig.class).save();","import fake.AutoConfig;")]
+        assert std.json.encode(cp_convert(wrong_import))==std.json.encode(converter.convert(wrong_import))
+        let callbacks:Vec<converter.JavaFile>=[cp_config(),cp_main("ModConfig.get().shown = true; ModConfig.save();"),converter.JavaFile{path:"Extra.java",text:"class Extra {void hook(){holder.registerSaveListener(this::run);}}"}]
+        assert std.json.encode(cp_convert(callbacks))==std.json.encode(converter.convert(callbacks))
+    }
+}

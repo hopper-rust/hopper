@@ -349,6 +349,13 @@ class Trim(unittest.TestCase):
         trim(self.jars, 25)
         self.assertEqual(self.left(files), [False, True, True])
 
+    def test_native_full_verified_cache_participates_in_original_trim(self):
+        old = self.file(f"jars/1-26.4.1-26.3/{'12' * 64}.jar", 1)
+        new = self.file(f"jars/blood-full-v1/{'ab' * 64}.jar", 2)
+        unrelated = self.file(f"jars/blood-full-v1/unrelated.jar", 0, 1000)
+        trim(self.jars, 15)
+        self.assertEqual(self.left([old, new, unrelated]), [False, True, True])
+
     def test_other_files_stay_and_dont_count(self):
         ours, name = "jars/1-26.4.1-26.3", "ab" * 64
         others = [self.file(f, 0, 1000) for f in (

@@ -1,0 +1,71 @@
+namespace converter
+
+priv fn retained_case(members:str,code:str)->Converted{
+    convert([JavaFile{path:"demo/Main.java",text:"package demo; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.network.chat.Component; public class Main {$members public void onInitializeClient(){ClientTickEvents.END_CLIENT_TICK.register(client->{$code});}}"}])
+}
+test "retained mixed original capture widens field and local exact original"{
+    let src=r#"package demo;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+public class Main {
+    static int ticks;
+    static long last;
+    static final long FAR = 3000000000L;
+    public void onInitializeClient() {
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+ticks++;
+last = ticks;
+if (last > ticks) ticks = 0;
+if (ticks > 3000000000L) ticks = 0;
+if (ticks > FAR) ticks = 0;
+long seen = ticks;
+if (seen > last) last = seen;
+        });
+    }
+}
+"#
+    let c=convert([JavaFile{path:"demo/Main.java",text:src}])
+    assert c.converted==11u64&&c.statements==11u64
+    assert c.variables==[("LAST","/// `Main.last` in the original.\nstatic LAST: AtomicI64 = AtomicI64::new(0);"),("TICKS","/// `Main.ticks` in the original.\nstatic TICKS: AtomicI32 = AtomicI32::new(0);")]
+    assert tick_lines(c)==["TICKS.fetch_add(1, Relaxed);","LAST.store((TICKS.load(Relaxed)) as i64, Relaxed);","if LAST.load(Relaxed) > (TICKS.load(Relaxed) as i64) {","    TICKS.store(0, Relaxed);","}","if (TICKS.load(Relaxed) as i64) > 3000000000i64 {","    TICKS.store(0, Relaxed);","}","if (TICKS.load(Relaxed) as i64) > 3000000000i64 {","    TICKS.store(0, Relaxed);","}","let seen = TICKS.load(Relaxed) as i64;","if seen > LAST.load(Relaxed) {","    LAST.store((seen) as i64, Relaxed);","}"]
+}
+test "retained mixed local and field arithmetic wraps at Java width"{
+    let c=retained_case("static int ticks=2147483647; static long last=9223372036854775807L;",r#"int local=ticks;long wide=last;local+=wide;wide+=local; ticks=local+1;last=wide+1L;ticks*=last;ticks^=wide;last*=ticks;client.player.sendSystemMessage(Component.literal(""+ticks+"/"+last));"#)
+    assert c.converted==10u64&&c.statements==10u64&&c.variables.len()==2u64
+    let lines=std.text.join(tick_lines(c),"\n")
+    assert lines.contains("local = (local as i32).wrapping_add((wide) as i32);")
+    assert lines.contains("TICKS.store(TICKS.load(Relaxed).wrapping_mul((LAST.load(Relaxed)) as i32), Relaxed);")
+    assert lines.contains("TICKS.fetch_xor((wide) as i32, Relaxed);")
+    assert lines.contains("LAST.store(LAST.load(Relaxed).wrapping_mul((TICKS.load(Relaxed)) as i64), Relaxed);")
+}
+test "retained primitive boolean local writes and eager compounds"{
+    let c=retained_case("static boolean enabled=true; static int ticks=1;",r#"boolean flag=enabled;flag^=true;enabled=flag&&ticks>0;if(enabled)ticks+=2;enabled|=flag;flag&=enabled;enabled^=flag;client.player.sendSystemMessage(Component.literal(""+enabled+"/"+ticks));"#)
+    assert c.converted==9u64&&c.statements==9u64&&c.variables.len()==2u64
+    let lines=std.text.join(tick_lines(c),"\n")
+    assert lines.contains("flag = flag ^ (true);")&&lines.contains("ENABLED.store(flag && TICKS.load(Relaxed) > 0, Relaxed);")
+    assert lines.contains("ENABLED.fetch_or(flag, Relaxed);")&&lines.contains("ENABLED.fetch_xor(flag, Relaxed);")
+}
+test "retained primitive RHS only source-proved locals fields and width-safe assignments"{
+    let c=retained_case("static int ticks=2;static long last=3000000000L;static boolean enabled=true;",r#"long seen=ticks; int n=ticks;n|=last;seen-=n;enabled=!enabled;last=enabled?seen:5L;ticks=(int)last;client.player.sendSystemMessage(Component.literal(""+ticks+"/"+last));"#)
+    assert c.converted==8u64&&c.statements==8u64&&c.variables.len()==3u64
+    let lines=std.text.join(tick_lines(c),"\n")
+    assert lines.contains("n = (n as i32) | ((LAST.load(Relaxed)) as i32);")&&lines.contains("let mut seen = TICKS.load(Relaxed) as i64;")
+    assert lines.contains("TICKS.store(LAST.load(Relaxed) as i32, Relaxed);")||lines.contains("TICKS.store((LAST.load(Relaxed)) as i32, Relaxed);")
+}
+test "retained mixed state refuses escapes unknown writes narrowing and unproved repeat"{
+    for code in [
+        "long seen=ticks; other.run(()->{last=seen;});ticks++;",
+        "long seen=ticks;last=unknown(seen);ticks++;",
+        "long seen=ticks;int bad=unknown();last=seen+bad;ticks++;",
+        "long seen=last;ticks=seen;last++;",
+        "long seen=ticks;last=seen++;ticks++;",
+        "long seen=ticks;while(unknown()){last=seen;seen++;}ticks++;",
+        "long seen=ticks;for(int i=0;i<3;i++){last=seen;seen++;}ticks++;",
+        "long seen=ticks;last=unknown();ticks++;",
+        "long seen=ticks;last=seen;consume(last);ticks++;"
+    ]{
+        let c=retained_case("static int ticks;static long last;",code)
+        assert c.variables.len()==0u64
+        let lines=std.text.join(tick_lines(c),"\n")
+        for line in tick_lines(c){assert line.trim().starts_with("// TODO")||!line.contains("LAST.store(")&&!line.contains("TICKS.fetch_")}
+    }
+}

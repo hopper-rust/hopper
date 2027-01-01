@@ -1,0 +1,281 @@
+{
+  "scope": "native executable inventory and overload selection smoke; not semantic parity",
+  "input": {
+    "files": [
+      {
+        "path": "demo/Main.java",
+        "text": "package demo; class Main { static int f(int x){ return x; } static int f(String x){return 0;} private int only(){return 7;} class Nested { int n; } }"
+      },
+      {
+        "path": "demo/Helper.java",
+        "text": "package demo; final class Helper { static int target(int value){ return value+1; } }"
+      }
+    ],
+    "queries": [
+      {
+        "place": {
+          "file": 0,
+          "class_id": 0
+        },
+        "node": 10,
+        "variables": [],
+        "name": "f",
+        "takes": 1,
+        "of_class": true
+      },
+      {
+        "place": {
+          "file": 0,
+          "class_id": 0
+        },
+        "node": 10,
+        "variables": [],
+        "name": "only",
+        "takes": 0,
+        "of_class": false
+      },
+      {
+        "place": {
+          "file": 1,
+          "class_id": 2
+        },
+        "node": 12,
+        "variables": [],
+        "name": "target",
+        "takes": 1,
+        "of_class": true
+      }
+    ]
+  },
+  "output": {
+    "classes": [
+      {
+        "class_id": 0,
+        "class_data": {
+          "original": {
+            "file": 0,
+            "node": 5,
+            "outer": null,
+            "name": "demo.Main",
+            "written": "Main",
+            "interface": false,
+            "main": false,
+            "mixin": false,
+            "extends": false,
+            "open": false,
+            "declared": [],
+            "constants": []
+          },
+          "body": 8,
+          "methods": [
+            {
+              "name": "f",
+              "nodes": [
+                10,
+                30
+              ]
+            },
+            {
+              "name": "only",
+              "nodes": [
+                49
+              ]
+            }
+          ]
+        },
+        "parents": "",
+        "methods": [
+          {
+            "node": 10,
+            "params": [
+              "x"
+            ],
+            "types": [
+              "int"
+            ],
+            "returned": "int",
+            "body": 23
+          },
+          {
+            "node": 30,
+            "params": [
+              "x"
+            ],
+            "types": [
+              "String"
+            ],
+            "returned": "int",
+            "body": 42
+          },
+          {
+            "node": 49,
+            "params": [],
+            "types": [],
+            "returned": "int",
+            "body": 58
+          }
+        ]
+      },
+      {
+        "class_id": 1,
+        "class_data": {
+          "original": {
+            "file": 0,
+            "node": 65,
+            "outer": 0,
+            "name": "demo.Main.Nested",
+            "written": "Nested",
+            "interface": false,
+            "main": false,
+            "mixin": false,
+            "extends": false,
+            "open": false,
+            "declared": [
+              {
+                "java": "n",
+                "declaration": 70,
+                "own": 73,
+                "ty": 71
+              }
+            ],
+            "constants": []
+          },
+          "body": 68,
+          "methods": []
+        },
+        "parents": "",
+        "methods": []
+      },
+      {
+        "class_id": 2,
+        "class_data": {
+          "original": {
+            "file": 1,
+            "node": 5,
+            "outer": null,
+            "name": "demo.Helper",
+            "written": "Helper",
+            "interface": false,
+            "main": false,
+            "mixin": false,
+            "extends": false,
+            "open": false,
+            "declared": [],
+            "constants": []
+          },
+          "body": 10,
+          "methods": [
+            {
+              "name": "target",
+              "nodes": [
+                12
+              ]
+            }
+          ]
+        },
+        "parents": "",
+        "methods": [
+          {
+            "node": 12,
+            "params": [
+              "value"
+            ],
+            "types": [
+              "int"
+            ],
+            "returned": "int",
+            "body": 25
+          }
+        ]
+      }
+    ],
+    "bodies": [
+      [
+        {
+          "start": 25,
+          "end": 149,
+          "class_id": 0
+        },
+        {
+          "start": 137,
+          "end": 147,
+          "class_id": 1
+        }
+      ],
+      [
+        {
+          "start": 33,
+          "end": 84,
+          "class_id": 2
+        }
+      ]
+    ],
+    "queries": [
+      {
+        "text": "static int f(int x){ return x; }",
+        "around": [
+          0
+        ],
+        "named_class": null,
+        "around_with": 0,
+        "selected_method": null,
+        "declared": null,
+        "field": null,
+        "object": null,
+        "class_index": null,
+        "instance": null,
+        "class_of": null,
+        "called": null,
+        "referenced": null
+      },
+      {
+        "text": "static int f(int x){ return x; }",
+        "around": [
+          0
+        ],
+        "named_class": null,
+        "around_with": 0,
+        "selected_method": {
+          "place": {
+            "file": 0,
+            "class_id": 0
+          },
+          "node": 49,
+          "body": 58
+        },
+        "declared": null,
+        "field": null,
+        "object": null,
+        "class_index": null,
+        "instance": null,
+        "class_of": null,
+        "called": null,
+        "referenced": null
+      },
+      {
+        "text": "static int target(int value){ return value+1; }",
+        "around": [
+          2
+        ],
+        "named_class": null,
+        "around_with": 2,
+        "selected_method": {
+          "place": {
+            "file": 1,
+            "class_id": 2
+          },
+          "node": 12,
+          "body": 25
+        },
+        "declared": null,
+        "field": null,
+        "object": null,
+        "class_index": null,
+        "instance": null,
+        "class_of": null,
+        "called": null,
+        "referenced": null
+      }
+    ]
+  }
+}

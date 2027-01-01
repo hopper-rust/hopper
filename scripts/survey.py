@@ -76,7 +76,7 @@ RETRIES = (5, 30, 60)
 CANT_SAVE = "this computer can't save"
 # The jars Hopper keeps, as `Jars` in core/src/jars.rs names them: `<SLIM_VERSION>-<Horizon's Minecraft>-<Sunrise's>`,
 # such as `1-26.4.1-26.3`, and in it `<SHA-512>.jar`.
-KEPT_JAR = re.compile(r"[0-9]+(-[0-9]+(\.[0-9]+)+){2}/[0-9a-f]{128}\.jar")
+KEPT_JAR = re.compile(r"(?:[0-9]+(?:-[0-9]+(?:\.[0-9]+)+){2}|blood-full-v1)/[0-9a-f]{128}\.jar")
 
 
 def write_whole(path, text):
@@ -176,13 +176,13 @@ class Worker:
     """A `hopper worker`, which checks one mod after another. One that breaks it or takes too long costs only that mod:
     the next gets a new worker."""
 
-    def __init__(self, command):
-        self.command, self.program = command, None
+    def __init__(self, command, env=None):
+        self.command, self.program, self.env = command, None, env
 
     def ask(self, job):
         if not self.program:
             low = {"creationflags": subprocess.BELOW_NORMAL_PRIORITY_CLASS} if sys.platform == "win32" else {}
-            self.program = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8", **low)
+            self.program = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8", env=self.env, **low)
         try:
             self.program.stdin.write(json.dumps(job) + "\n")
             self.program.stdin.flush()
@@ -208,12 +208,12 @@ class Worker:
 class Checker:
     """Checks mods and writes their reports, `jobs` at a time."""
 
-    def __init__(self, command, jobs, modrinth, reports):
+    def __init__(self, command, jobs, modrinth, reports, worker_env=None):
         self.modrinth, self.reports = modrinth, reports
         self.pool = concurrent.futures.ThreadPoolExecutor(jobs)
         self.workers = queue.SimpleQueue()
         for _ in range(jobs):
-            self.workers.put(Worker(command))
+            self.workers.put(Worker(command, worker_env))
         self.lock, self.done, self.total = threading.Lock(), 0, 0
         # Why no mod can be checked anymore.
         self.broken = None
@@ -407,7 +407,7 @@ def main():
     if a.compare and pathlib.Path(a.compare).resolve() == (out / "survey.json").resolve():
         sys.exit("--compare must use a separate file: copy the earlier survey.json before writing a new survey")
     reports = out / "reports"
-    reports.mkdir(parents=True, exist_ok=True)
+    reports.mkdir(parents=True, exist_ok=True, mode=0o700)
 
     modrinth = Modrinth()
     listed = out / "mods.json"
@@ -426,21 +426,45 @@ def main():
     # generation has only the reports actually completed for that run.
     found = {m["slug"]: m for m in listing}
     mods = sorted(found.values(), key=lambda m: -m["downloads"])
-    # A failed worker startup must not replace the active report generation.
-    if not a.summary_only:
-        if hasattr(os, "nice"):
-            os.nice(10)
-        command = [str(exe), "worker", a.jars] + ([a.library] if a.library else [])
-        if subprocess.run(command, stdin=subprocess.DEVNULL).returncode:
-            sys.exit("`hopper worker` doesn't start")
+    # Select the exact job output directory before worker startup, but do not
+    # commit the generation until the worker is known to start. The Blood
+    # worker uses this caller-selected root to confine its report writes;
+    # upstream Rust ignores these environment values.
     generation = saved.get("report_generation") if saved else None
+    created_generation = False
     if fresh:
         generation = pathlib.Path(tempfile.mkdtemp(prefix="run-", dir=reports)).name
+        created_generation = True
     if generation is not None:
         if not isinstance(generation, str) or not re.fullmatch(r"run-[A-Za-z0-9_]+", generation):
             sys.exit("mods.json has an invalid report generation")
         reports = reports / generation
-        reports.mkdir(exist_ok=True)
+        if not reports.exists():
+            reports.mkdir(mode=0o700)
+            created_generation = True
+    if not a.summary_only:
+        if hasattr(os, "nice"):
+            os.nice(10)
+        command = [str(exe), "worker", a.jars] + ([a.library] if a.library else [])
+        worker_env = os.environ | {
+            "HOPPER_BLOOD_WORKER_REPORT_DIR": str(reports.resolve()),
+            # The verified full-file cache has a bounded per-worker cap.
+            # The user's aggregate trim still applies to both cache formats.
+            "HOPPER_BLOOD_WORKER_CACHE_BYTES": str(int(max(1, min(a.jars_limit * 1e9, 4 << 30)))),
+        }
+        try:
+            worker_status = subprocess.run(command, stdin=subprocess.DEVNULL, env=worker_env).returncode
+        except OSError:
+            worker_status = 1
+        if worker_status:
+            if created_generation:
+                # Remove only our newly made, still-empty generation. Existing
+                # reports and the active generation are never deleted here.
+                try:
+                    reports.rmdir()
+                except OSError:
+                    pass
+            sys.exit("`hopper worker` doesn't start")
     saved = {"scope": a.scope, "asked": a.mods, "game_versions": versions, "mods": mods}
     if generation is not None:
         saved["report_generation"] = generation
@@ -449,7 +473,7 @@ def main():
 
     if not a.summary_only:
         todo = (m for m in found.values() if not (reports / f"{m['slug']}.json").exists())
-        Checker(command, a.jobs, modrinth, reports).run(todo)
+        Checker(command, a.jobs, modrinth, reports, worker_env).run(todo)
         trim(pathlib.Path(a.jars), a.jars_limit * 1e9)
     # With --summary-only, only the mods checked so far.
     asked, mods = len(mods), [m for m in mods if (reports / f"{m['slug']}.json").exists()]

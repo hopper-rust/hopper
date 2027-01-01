@@ -1,0 +1,53 @@
+namespace hopper.cli
+
+pub const AUTOPORT_VERIFIED_USAGE:str="Usage: hopper autoport-verified horizon|sunrise ANALYSIS.zip ORIGINAL.jar TRUSTED_JAR_SHA512 MODRINTH_URL SOURCE.zip TRUSTED_SOURCE_SHA512 TRUSTED_SOURCE_GITHUB_URL OUTPUT_BASE --stock-tool ABSOLUTE_CARGO_MOD_TOOL TRUSTED_TOOL_SHA256"
+
+pub fn local_candidate_notice(data:[u8],capture_hash:str)->bool fails {hopper.limits.LimitError,zip.Error,std.Malformed}{
+    if !hopper.network.valid_sha512(capture_hash)||capture_hash!=capture_hash.ascii_lower_str(){return false}
+    let limits=hopper.limits.Limits.default()
+    let ar=hopper.limits.open(data,mut limits)?
+    let .Some(i)=ar.find("NOTICE-Port.txt") else{return false}
+    let notice=hopper.limits.extract(ar,i,mut limits,1u64<<20)?.to_str()?
+    let suffix="\nAnalysis origin: caller-supplied offline captured metadata. Reported capture SHA-512: $capture_hash. The trusted-local exporter/wrapper verifies capture bytes against the caller-supplied digest; this source generator independently verifies the original JAR and source ZIP but does not receive or rehash the capture. No live remote registry/repository lookup or independent publication verification was performed. Source ref and license are reported by the trusted capture.\n"
+    notice.ends_with(suffix)
+}
+
+// The public destination is reserved for a real stock-validated source
+// package. Both existing paths retain their own independent checks: this
+// command composes them with a private, automatically removed intermediate.
+fn run_autoport_verified(args:Vec<str>,expected_capture_hash:str="")->u8 needs {std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Stdio}
+    fails {FrontError,std.sys.IoError,hopper.limits.LimitError,zip.Error,std.Malformed,std.json.Bad}{
+    if args.len()!=13u64||args[10]!="--stock-tool"{fail front_error(AUTOPORT_VERIFIED_USAGE)}
+    let .Some(p)=autoport_pin(args[1]) else{fail front_error(AUTOPORT_VERIFIED_USAGE)}
+    let final=args[9]
+    no_autoport_artifacts(final)?
+    // Refuse an untrusted or missing executable before even invoking the
+    // source generator. The stock step re-verifies it just before execution.
+    verified_stock_tool(args[11],p,args[12])?
+    let parent=std.path.parent(final)??"."
+    let staging=std.test.TempDir.new_in(if parent==""{"."}else{parent},"hopper-autoport-verified")?
+    defer std.test.TempDir.close_quiet(move staging)
+    let raw_base=std.path.join(staging.path(),"candidate")
+    let gen:Vec<str>=["autoport-source",args[1].clone(),args[2].clone(),args[3].clone(),args[4].clone(),args[5].clone(),args[6].clone(),args[7].clone(),args[8].clone(),raw_base.clone()]
+    // Reuse source/JAR integrity, source-bytecode certificate, exact grammar,
+    // staged output validation and no-overwrite publication. Silence only the
+    // successful intermediate candidate announcement, never errors.
+    let rc=run_autoport(gen,false)?
+    if rc!=0u8{return rc}
+    let candidate="$raw_base${p.suffix}"
+    let bytes=std.sys.Fs.read_regular_bounded_nofollow(candidate,16u64<<20)?
+    if expected_capture_hash!=""&&!local_candidate_notice(bytes,expected_capture_hash)?{fail front_error("Verified local candidate did not preserve the exact offline metadata capture digest and origin in NOTICE-Port.txt; refusing stock publication")}
+    let digest=std.enc.hex_str(std.crypto.sha256(bytes))
+    // The candidates originate from the just-verified isolated native producer.
+    // The stock path independently reads this digest and validates its exact
+    // certificate, source grammar, dependencies and official generated files.
+    let stock:Vec<str>=["autoport-build",p.target.clone(),candidate,digest,final.clone(),"--stock-tool",args[11].clone(),args[12].clone()]
+    run_autoport_build(stock)?
+}
+fn native_autoport_verified(args:Vec<str>)->u8 needs {std.sys.Fs,std.sys.Env,std.sys.Process,std.sys.Stdio}{
+    try {run_autoport_verified(args)?}catch{
+        FrontError{message}=>{std.sys.Stdio.eprintln(message);1u8},
+        hopper.limits.LimitError{message}=>{std.sys.Stdio.eprintln(message);1u8},
+        _=>{std.sys.Stdio.eprintln("Verified source-to-stock autoport could not finish; no successful package is claimed");1u8},
+    }
+}

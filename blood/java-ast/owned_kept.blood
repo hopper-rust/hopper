@@ -1,0 +1,506 @@
+namespace java_ast
+
+// Static and instance field uses, nullable origins and mutation classification
+// over the same arena-backed identity graph used for owned method resolution.
+@derive(std.Json,Eq)
+pub struct IndexedKeptUse {pub of:Option<OwnField>,pub name:str,pub file:u64,pub node:u64,pub deep:bool}
+priv fn kept_part(f:AstFile,n:u64,name:str)->bool{
+    if f.nodes[n].parent is .Some(p){return child_by_field(f,p,name)==.Some(n)}
+    false
+}
+priv fn kept_variables(f:AstFile,node:u64)->Vec<str>{
+    let found=Set.new<str>()
+    for n in original_walk(f,node){
+        match f.nodes[n].kind{
+            "variable_declarator"|"formal_parameter"|"catch_formal_parameter"|"enhanced_for_statement"|"resource"|"instanceof_expression"=>{
+                if child_by_field(f,n,"name") is .Some(name){found.insert(source_text(f,name))}
+            },
+            "lambda_expression"=>{
+                if child_by_field(f,n,"parameters") is .Some(p){
+                    if f.nodes[p].kind=="identifier"{found.insert(source_text(f,p))}
+                }
+            },
+            "inferred_parameters"|"type_pattern"|"record_pattern_component"=>{
+                for p in named_children(f,n){
+                    if f.nodes[p].kind=="identifier"{found.insert(source_text(f,p))}
+                }
+            },
+            _=>{},
+        }
+    }
+    let out:Vec<str>=[]
+    for name in found.items_view(){out.push(name.clone())}
+    out.sort();out
+}
+pub fn indexed_kept_uses(files:[AstFile],g:OwnedIndex)->Vec<IndexedKeptUse>{
+    let names=Set.new<str>()
+    for c in g.classes{for d in c.original.declared{names.insert(d.java.clone())}}
+    let out:Vec<IndexedKeptUse>=[]
+    for i in 0..files.len(){
+        let f=files[i];let nodes=original_walk(f,f.root)
+        let bodies=indexed_own_bodies(files,g,i,nodes)
+        let methods:Vec<u64>=[]
+        for n in nodes{
+            let k=f.nodes[n].kind
+            if k=="method_declaration"||k=="constructor_declaration"||k=="static_initializer"{methods.push(n)}
+        }
+        let cached=std.BTreeMap.new<u64,Vec<str>>()
+        let ends:Vec<u64>=[]
+        for n in nodes{
+            let a=f.nodes[n]
+            while ends.len()>0&&a.start>=ends[ends.len()-1]{let _=ends.try_pop()}
+            ends.push(a.end);let deep=ends.len()>300
+            let name_node:Option<u64>=if a.kind=="identifier"{.Some(n)}else if a.kind=="field_access"{child_by_field(f,n,"field")}else{.None}
+            let .Some(named)=name_node else{continue}
+            let name=source_text(f,named)
+            if !names.contains(name){continue}
+            if deep{out.push(IndexedKeptUse{of:.None,name:name.clone(),file:i,node:n,deep});continue}
+            if a.kind=="identifier"&&(kept_part(f,n,"field")||kept_part(f,n,"name")){continue}
+            let b=bodies.len();let class_id:Option<u64>=.None
+            while b>0{
+                b-=1
+                if bodies[b].start<=a.start&&a.start<bodies[b].end{class_id=bodies[b].class_id;break}
+            }
+            let m=methods.len();let around=n
+            while m>0{
+                m-=1;let ma=f.nodes[methods[m]]
+                if ma.start<=a.start&&a.start<ma.end{around=methods[m];break}
+            }
+            let start=f.nodes[around].start
+            let variables=if cached.get_cloned(start) is .Some(v){v}else{
+                let v=kept_variables(f,around);cached.insert(start,v.clone());v
+            }
+            let of=indexed_own_field(files,g,OwnPlace{file:i,class_id},n,variables)
+            if of is .None{
+                if a.kind=="identifier"{
+                    let declared=false
+                    for v in variables{if v==name{declared=true;break}}
+                    if declared{continue}
+                }
+            }
+            out.push(IndexedKeptUse{of:move of,name:name.clone(),file:i,node:n,deep})
+        }
+    }
+    out
+}
+priv fn kept_null_value(f:AstFile,n:u64)->bool{
+    let todo:Vec<u64>=[class_inner(f,n)]
+    while todo.try_pop() is .Some(v){
+        if f.nodes[v].kind=="null_literal"{return true}
+        if f.nodes[v].kind=="ternary_expression"{
+            if child_by_field(f,v,"consequence") is .Some(c){todo.push(class_inner(f,c))}
+            if child_by_field(f,v,"alternative") is .Some(c){todo.push(class_inner(f,c))}
+        }
+    }
+    false
+}
+priv fn kept_null_other(f:AstFile,p:u64,n:u64,name:str)->bool{
+    if child_by_field(f,p,name) is .Some(o){return o!=n&&kept_null_value(f,o)}
+    false
+}
+priv fn kept_nulls(f:AstFile,n:u64)->bool{
+    let .Some(p)=f.nodes[n].parent else{return false}
+    match f.nodes[p].kind{
+        "binary_expression"=>{
+            let op=if child_by_field(f,p,"operator") is .Some(o){source_text(f,o)}else{""}
+            (op=="=="||op=="!=")&&(kept_null_other(f,p,n,"left")||kept_null_other(f,p,n,"right"))
+        },
+        "assignment_expression"=>kept_null_other(f,p,n,"right"),
+        "variable_declarator"=>child_by_field(f,p,"name")==.Some(n)&&kept_null_other(f,p,n,"value"),
+        _=>false,
+    }
+}
+priv fn kept_sets(f:AstFile,nodes:Vec<u64>,name:str)->bool{
+    for n in nodes{
+        if f.nodes[n].kind=="assignment_expression"{
+            if child_by_field(f,n,"left") is .Some(left){
+                let target=source_text(f,left)
+                while target.starts_with("this."){target=target[5..].clone()}
+                if target==name{return true}
+            }
+        }
+        if child_by_field(f,n,"constructor") is .Some(c){if f.nodes[c].kind=="this"{return true}}
+    }
+    false
+}
+pub fn indexed_kept_nullable(files:[AstFile],g:OwnedIndex,mut layouts:Vec<OriginalLayout>,uses:Vec<IndexedKeptUse>){
+    let found=Set.new<str>()
+    for u in uses{
+        if u.of is .Some(v){
+            if kept_nulls(files[u.file],u.node){found.insert("${v.class_id}:${v.name}")}
+        }
+    }
+    for i in 0..layouts.len(){
+        let c=g.classes[i];let f=files[c.original.file]
+        let body=class_children(f,c.body)
+        let members=body.clone()
+        for n in body{
+            if f.nodes[n].kind=="enum_body_declarations"{for m in class_children(f,n){members.push(m)}}
+        }
+        let makers:Vec<Vec<u64>>=[]
+        for n in members{if f.nodes[n].kind=="constructor_declaration"{makers.push(original_walk(f,n))}}
+        for j in 0..layouts[i].fields.len(){
+            let field=layouts[i].fields[j]
+            let declared=false
+            for d in c.original.declared{if d.java==field.java{declared=true;break}}
+            if !declared{continue}
+            let set=field.value is .Some(_)
+            if !set&&!field.of_class&&makers.len()>0{
+                set=true
+                for m in makers{if !kept_sets(f,m,field.java){set=false;break}}
+            }
+            let null_literal=if field.value is .Some(v){f.nodes[v].kind=="null_literal"}else{false}
+            layouts[i].fields[j].nullable=!set||null_literal||found.contains("$i:${field.java}")
+        }
+    }
+}
+pub fn indexed_kept_may_change(f:AstFile,of:IndexedKeptUse,shared:bool)->bool{
+    let n=of.node
+    while f.nodes[n].parent is .Some(p){
+        if f.nodes[p].kind!="parenthesized_expression"{break}
+        n=p
+    }
+    let .Some(p)=f.nodes[n].parent else{return true}
+    let k=f.nodes[p].kind
+    if k=="assignment_expression"{return child_by_field(f,p,"left")==.Some(n)||shared}
+    if k=="update_expression"{return true}
+    if !shared{return false}
+    if k=="method_invocation"&&child_by_field(f,p,"object")==.Some(n){
+        let .Some(name)=child_by_field(f,p,"name") else{return true}
+        match source_text(f,name){
+            "size"|"isEmpty"|"contains"|"containsKey"|"containsValue"|"get"|"getOrDefault"|"indexOf"|"length"|"toString"=>{return false},
+            _=>{return true},
+        }
+    }
+    if k=="field_access"||k=="enhanced_for_statement"||k=="binary_expression"{return false}
+    if k=="array_access"&&child_by_field(f,p,"array")==.Some(n){
+        let .Some(up)=f.nodes[p].parent else{return true}
+        return match f.nodes[up].kind{
+            "assignment_expression"=>child_by_field(f,up,"left")==.Some(p),
+            "update_expression"|"array_access"=>true,
+            _=>false,
+        }
+    }
+    true
+}
+pub fn indexed_kept_items(f:AstFile,value:u64)->Option<u64>{
+    match f.nodes[value].kind{
+        "array_creation_expression"=>child_by_field(f,value,"value"),
+        "array_initializer"=>.Some(value),
+        _=>.None,
+    }
+}
+pub fn indexed_kept_known(f:AstFile,value:u64)->bool{
+    for n in original_walk(f,value){
+        match f.nodes[n].kind{
+            "method_invocation"|"object_creation_expression"|"array_creation_expression"|"array_initializer"|"array_access"|"lambda_expression"|"switch_expression"=>{return false},
+            _=>{},
+        }
+    }
+    true
+}
+
+@derive(std.Json,Eq,Copy)
+pub struct IndexedKeptSite{pub file:u64,pub node:u64}
+@derive(std.Json,Eq,Copy)
+pub struct IndexedKeptMethod{pub class_id:u64,pub file:u64,pub node:u64,pub body:u64}
+@derive(std.Json,Eq)
+pub struct IndexedKeptField{
+    pub class_id:u64,pub index:u64,pub layout:LayoutField,pub ty:Option<OriginalTy>,
+    pub changes:Option<Vec<u64>>=.None,pub sites:Vec<IndexedKeptSite>=[],
+}
+@derive(std.Json,Eq)
+pub struct IndexedKeptClass{pub layout:OriginalLayout,pub fields:Vec<IndexedKeptField>}
+@derive(std.Json,Eq)
+pub struct IndexedKeptGraph{pub classes:Vec<IndexedKeptClass>,pub methods:Vec<IndexedKeptMethod>}
+@derive(std.Json,Eq,Ord,Hash,Copy)
+pub struct IndexedKeptItem{pub kind:u64,pub owner:u64,pub index:u64}
+@derive(std.Json,Eq)
+pub struct IndexedKeptWritten{pub item:IndexedKeptItem,pub code:str="",pub needs:Vec<IndexedKeptItem>=[],pub statements:u64=0,pub works:bool=false}
+@derive(std.Json,Eq)
+pub struct IndexedKeptWhy{pub item:IndexedKeptItem,pub why:str}
+@derive(std.Json,Eq)
+pub struct IndexedKeptDone{pub written:Vec<IndexedKeptWritten>=[],pub why:Vec<IndexedKeptWhy>=[]}
+
+priv fn kept_copy_debug(debug:str)->bool{
+    let tag=debug.clone()
+    while tag.starts_with("Maybe(")&&tag.ends_with(")"){tag=tag[6..tag.len()-1].clone()}
+    if tag.starts_with("Enum("){return true}
+    if tag.starts_with("Game(")&&tag.ends_with(")"){
+        if game_type(tag[5..tag.len()-1]) is .Some(ty){return ty.copy}
+    }
+    match tag{"Byte"|"Short"|"Int"|"Long"|"Float"|"Double"|"Bool"=>true,_=>false}
+}
+pub fn indexed_kept_constant(f:AstFile,field:IndexedKeptField)->bool{
+    if !field.layout.fixed{return false}
+    let .Some(value)=field.layout.value else{return false}
+    let .Some(ty)=field.ty else{return false}
+    if indexed_kept_items(f,value) is .Some(list){
+        if ty.tag=="Array"&&ty.debug.starts_with("Array(")&&ty.debug.ends_with(")"){
+            let unchanged=if field.changes is .Some(c){c.len()==0}else{false}
+            if !unchanged||!kept_copy_debug(ty.debug[6..ty.debug.len()-1]){return false}
+            for n in class_children(f,list){if !indexed_kept_known(f,n){return false}}
+            return true
+        }
+    }
+    if ty.tag=="Str"{return f.nodes[value].kind=="string_literal"}
+    ty.copy&&indexed_kept_known(f,value)&&!field.layout.nullable
+}
+priv fn kept_method_index(files:[AstFile],g:OwnedIndex)->Vec<IndexedKeptMethod>{
+    let out:Vec<IndexedKeptMethod>=[]
+    for i in 0..g.classes.len(){
+        let c=g.classes[i];let f=files[c.original.file]
+        let body=class_children(f,c.body)
+        let members=body.clone()
+        for n in body{if f.nodes[n].kind=="enum_body_declarations"{for m in class_children(f,n){members.push(m)}}}
+        let nodes=indexed_class_all_methods(c)
+        for n in members{if f.nodes[n].kind=="constructor_declaration"{nodes.push(n)}}
+        nodes.sort_by {a,b=>f.nodes[a].start.cmp(f.nodes[b].start)}
+        for n in nodes{
+            if child_by_field(f,n,"body") is .Some(b){out.push(IndexedKeptMethod{class_id:i,file:c.original.file,node:n,body:b})}
+        }
+    }
+    out
+}
+priv fn kept_method_around(f:AstFile,file:u64,n:u64,methods:std.BTreeMap<str,u64>)->Option<u64>{
+    let up=f.nodes[n].parent
+    while up is .Some(p){
+        if methods.get_cloned("$file:$p") is .Some(m){return .Some(m)}
+        up=f.nodes[p].parent
+    }
+    .None
+}
+priv fn kept_matching_use(c:OriginalClass,field:LayoutField,u:IndexedKeptUse,f:AstFile,class_id:u64)->Option<bool>{
+    if u.of is .Some(v){if v.class_id!=class_id||v.name!=field.java{return .None};return .Some(true)}
+    if f.nodes[u.node].kind=="identifier"{
+        let one="${c.written}.${field.java};";let every="${c.written}.*;"
+        if u.file!=c.file&&!f.text.contains(one)&&!f.text.contains(every){return .None}
+        return .Some(false)
+    }
+    let object=if child_by_field(f,u.node,"object") is .Some(o){source_text(f,o)}else{""}
+    if own_simple(object)!=c.written&&object!="this"{return .None}
+    .Some(false)
+}
+priv fn kept_types(files:[AstFile],g:OwnedIndex,layouts:Vec<OriginalLayout>)->Vec<IndexedKeptClass>{
+    let originals:Vec<OriginalClass>=[]
+    for c in g.classes{originals.push(c.original.clone())}
+    let ctx=create_type_context(files,originals);let shapes:Vec<str>=[]
+    for l in layouts{shapes.push(l.shape.clone())}
+    while true{
+        let classes:Vec<IndexedKeptClass>=[];let worse:Vec<u64>=[]
+        for i in 0..layouts.len(){
+            let layout=layouts[i].clone()
+            layout.shape=shapes[i].clone()
+            let fields:Vec<IndexedKeptField>=[]
+            let bad=false
+            for j in 0..layout.fields.len(){
+                let field=layout.fields[j]
+                let ty:Option<OriginalTy>=match layout_field_type(files,ctx,layouts,shapes,i,field.java){
+                    .Ok(t)=>.Some(t),.Err(_)=>.None,
+                }
+                if !field.of_class{
+                    if ty is .Some(t){if t.tag=="Value"&&t.class_id==.Some(i){bad=true}}
+                    else{bad=true}
+                }
+                fields.push(IndexedKeptField{class_id:i,index:j,layout:field.clone(),ty})
+            }
+            if shapes[i]=="Value"&&bad{worse.push(i)}
+            classes.push(IndexedKeptClass{layout,fields})
+        }
+        if worse.len()==0{return classes}
+        for i in worse{shapes[i]="Object"}
+    }
+    []
+}
+pub fn indexed_kept_changes(files:[AstFile],g:OwnedIndex,layouts:Vec<OriginalLayout>,uses:Vec<IndexedKeptUse>,hooks:Vec<OwnField>)->IndexedKeptGraph{
+    let methods=kept_method_index(files,g)
+    let method_map=std.BTreeMap.new<str,u64>()
+    for i in 0..methods.len(){method_map.insert("${methods[i].file}:${methods[i].node}",i)}
+    let hook_fields=Set.new<str>()
+    for h in hooks{hook_fields.insert("${h.class_id}:${h.name}")}
+    let by_name=std.BTreeMap.new<str,Vec<u64>>()
+    for i in 0..uses.len(){
+        let indices:Vec<u64>=by_name.get_cloned(uses[i].name)??[];indices.push(i);by_name.insert(uses[i].name.clone(),indices)
+    }
+    let classes=kept_types(files,g,layouts)
+    for i in 0..classes.len(){
+        let c=g.classes[i].original
+        for j in 0..classes[i].fields.len(){
+            let field=classes[i].fields[j].layout
+            if !field.of_class{continue}
+            let .Some(ty)=classes[i].fields[j].ty else{continue}
+            let shared=ty.shared||ty.debug=="Game(Text)"
+            let found=Set.new<u64>();let complete=true;let sites:Vec<IndexedKeptSite>=[]
+            let indices:Vec<u64>=by_name.get_cloned(field.java)??[]
+            for k in indices{
+                let u=uses[k];let f=files[u.file]
+                if u.deep{complete=false;break}
+                let .Some(known)=kept_matching_use(c,field,u,f,i) else{continue}
+                if !ty.has_shared&&!indexed_kept_may_change(f,u,shared){continue}
+                sites.push(IndexedKeptSite{file:u.file,node:u.node})
+                if known{
+                    if kept_method_around(f,u.file,u.node,method_map) is .Some(m){found.insert(m)}
+                    else{complete=false}
+                }else{complete=false}
+                if !complete{break}
+            }
+            let same=false
+            for other in classes[i].fields{
+                if other.layout.of_class&&other.layout.java!=field.java&&class_variable(other.layout.java)==class_variable(field.java){same=true;break}
+            }
+            if same||hook_fields.contains("$i:${field.java}"){complete=false}
+            let changed:Vec<u64>=[]
+            for m in found.items_view(){changed.push(m)}
+            changed.sort()
+            classes[i].fields[j].changes=if complete{.Some(changed)}else{.None}
+            classes[i].fields[j].sites=move sites
+            classes[i].fields[j].layout.constant=indexed_kept_constant(files[c.file],classes[i].fields[j])
+        }
+    }
+    while true{
+        let others=Set.new<str>()
+        for c in classes{for field in c.fields{if field.layout.of_class&&!field.layout.constant{others.insert(field.layout.java.clone())}}}
+        let again:Vec<(u64,u64)>=[]
+        for i in 0..classes.len(){
+            let f=files[g.classes[i].original.file]
+            for j in 0..classes[i].fields.len(){
+                let field=classes[i].fields[j].layout
+                if !field.constant{continue}
+                if field.value is .Some(v){
+                    for n in original_walk(f,v){
+                        if f.nodes[n].kind=="identifier"&&others.contains(source_text(f,n)){again.push((i,j));break}
+                    }
+                }
+            }
+        }
+        if again.len()==0{break}
+        for p in again{classes[p.0].fields[p.1].layout.constant=false}
+    }
+    for i in 0..classes.len(){
+        for j in 0..classes[i].fields.len(){classes[i].layout.fields[j]=classes[i].fields[j].layout.clone()}
+    }
+    IndexedKeptGraph{classes,methods}
+}
+pub fn indexed_kept_is_kept(g:IndexedKeptGraph,item:IndexedKeptItem)->bool{
+    if item.kind!=1||item.owner>=g.classes.len()||item.index>=g.classes[item.owner].fields.len(){return false}
+    let f=g.classes[item.owner].fields[item.index].layout
+    f.of_class&&!f.constant
+}
+priv fn kept_value_need(changes:Vec<u64>,n:IndexedKeptItem)->bool{
+    if n.kind!=0{return true}
+    for m in changes{if m==n.owner{return false}}
+    true
+}
+pub fn indexed_kept_drop_circles(files:[AstFile],own:OwnedIndex,g:IndexedKeptGraph,mut done:IndexedKeptDone)->bool{
+    let written=std.BTreeMap.new<IndexedKeptItem,IndexedKeptWritten>()
+    for w in done.written{written.insert(w.item,w.clone())}
+    let bad:Vec<IndexedKeptWhy>=[]
+    for item in written.keys_cloned(){
+        if !indexed_kept_is_kept(g,item){continue}
+        let field=g.classes[item.owner].fields[item.index]
+        let changes:Vec<u64>=field.changes??[]
+        let f=files[own.classes[item.owner].original.file]
+        let calls=false
+        if field.layout.value is .Some(v){
+            for n in original_walk(f,v){if f.nodes[n].kind=="method_invocation"{calls=true;break}}
+        }
+        let next:Vec<IndexedKeptItem>=[];let circle=false
+        let .Some(w)=written.get_cloned(item) else{continue}
+        for n in w.needs{if kept_value_need(changes,n){next.push(n)}else if calls{circle=true}}
+        let seen=Set.new<IndexedKeptItem>()
+        while !circle&&next.try_pop() is .Some(n){
+            if seen.contains(n){continue}
+            seen.insert(n)
+            if indexed_kept_is_kept(g,n){
+                let other=g.classes[n.owner].fields[n.index]
+                let unchanged=if other.changes is .Some(c){c.len()==0}else{false}
+                if n==item||!unchanged{circle=true}
+            }
+            if written.get_cloned(n) is .Some(w){for edge in w.needs{next.push(edge)}}
+        }
+        if circle{bad.push(IndexedKeptWhy{item,why:field.layout.java.clone()})}
+    }
+    let drop=Set.new<IndexedKeptItem>()
+    let why=std.BTreeMap.new<IndexedKeptItem,str>()
+    for w in done.why{why.insert(w.item,w.why.clone())}
+    for b in bad{drop.insert(b.item);why.insert(b.item,b.why.clone())}
+    let reasons:Vec<IndexedKeptWhy>=[]
+    for item in why.keys_cloned(){if why.get_cloned(item) is .Some(reason){reasons.push(IndexedKeptWhy{item,why:reason})}}
+    done.why=move reasons
+    let clean:Vec<IndexedKeptWritten>=[]
+    for w in done.written{if !drop.contains(w.item){clean.push(w.clone())}}
+    done.written=move clean
+    bad.len()>0
+}
+
+@derive(std.Json,Eq)
+pub struct IndexedKeptInitializer {
+    pub item:IndexedKeptItem,pub node:u64,pub expr:IndexedGameExpr,pub needs:Vec<IndexedKeptItem>=[],
+}
+priv fn kept_name(files:[AstFile],g:IndexedKeptGraph,id:u64,java:str)->str{
+    let taken=Set.new<str>()
+    if g.classes[id].layout.shape=="Enum"{taken.insert("name")}
+    for m in g.methods{
+        if m.class_id!=id{continue}
+        let f=files[m.file]
+        let wanted=if f.nodes[m.node].kind=="constructor_declaration"{"new"}else{class_variable(field_text(f,m.node,"name"))}
+        let name=wanted.clone();let suffix=1u64
+        while taken.contains(name){
+            suffix+=1;let stem=wanted.clone()
+            while stem.ends_with("_"){stem=stem[..stem.len()-1].clone()}
+            name="${stem}_$suffix"
+        }
+        taken.insert(name)
+    }
+    let name=class_variable(java)
+    if name!="name"&&!taken.contains(name){return name}
+    while name.ends_with("_"){name=name[..name.len()-1].clone()}
+    "${name}_field"
+}
+priv fn kept_literal(f:AstFile,node:u64,ty:OriginalTy)->Option<str>{
+    let inner=class_inner(f,node)
+    if f.nodes[inner].kind=="null_literal"&&ty.tag=="Maybe"{return .Some("None")}
+    let .Some(value)=enum_literal(f,inner) else{return .None}
+    if ty.tag=="Maybe"{
+        if ty.debug=="Maybe(Str)"&&value.tag=="Str"{
+            if enum_give(value,"Str",true) is .Some(v){return .Some("Some(${v.code})")}
+        }
+        return .None
+    }
+    if enum_give(value,ty.tag,true) is .Some(v){return .Some(v.code.clone())}
+    .None
+}
+// A real output-stage writer. The full expression writer may hand over an
+// already lowered initial value of the exact declared type and the source node
+// it came from; unsupported/lossy initializers refuse, never invent defaults.
+pub fn indexed_kept_write(files:[AstFile],own:OwnedIndex,g:IndexedKeptGraph,item:IndexedKeptItem,initial:Option<IndexedKeptInitializer>)->Result<IndexedKeptWritten,str>{
+    if !indexed_kept_is_kept(g,item){return .Err("not a kept field")}
+    let field=g.classes[item.owner].fields[item.index]
+    let .Some(changes)=field.changes else{return .Err(field.layout.java.clone())}
+    let .Some(ty)=field.ty else{return .Err(field.layout.java.clone())}
+    if ty.tag=="Builder"||(g.classes[item.owner].layout.shape=="Statics"&&own.classes[item.owner].original.mixin){return .Err(field.layout.java.clone())}
+    let f=files[own.classes[item.owner].original.file]
+    let first=""
+    let needs=Set.new<IndexedKeptItem>()
+    if field.layout.value is .Some(v){
+        if initial is .Some(i){
+            if i.item!=item||i.node!=v||i.expr.ty!=ty{return .Err("initializer type or source mismatch")}
+            first=i.expr.code.clone()
+            for n in i.needs{needs.insert(n)}
+        }else{
+            let .Some(code)=kept_literal(f,v,ty) else{return .Err(field.layout.java.clone())}
+            first=code
+        }
+    }else{
+        let .Some(zero)=ty.zero else{return .Err("null")}
+        first=zero.clone()
+    }
+    for m in changes{needs.insert(IndexedKeptItem{kind:0,owner:m,index:0})}
+    let ordered:Vec<IndexedKeptItem>=[]
+    for n in needs.items_view(){ordered.push(n)}
+    ordered.sort()
+    let name=kept_name(files,g,item.owner,field.layout.java)
+    let rust=ty.rust
+    let code="pub fn $name() -> &'static super::Kept<$rust> {\n    static KEPT: super::Kept<$rust> = super::Kept::new(|| $first);\n    &KEPT\n}"
+    .Ok(IndexedKeptWritten{item,code,needs:ordered})
+}

@@ -1,0 +1,72 @@
+namespace converter
+
+test "Current original unused_variables_stay_java/raw0" {
+    let c=convert([JavaFile{path:"Test.java",text:r#"
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+class D {
+    void init() {
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            int color = 0xFFFFFFFF;
+            if (client.options.foo) color = 0xFF00FF00;
+            int small = 0x10;
+            client.player.sendMessage(Text.literal("x" + small), false);
+        });
+    }
+}"#}])
+    assert c.statements==4&&c.converted==2
+    assert tick_lines(c)==["// TODO (Java): int color = 0xFFFFFFFF;","// TODO (Java): if (client.options.foo) color = 0xFF00FF00;","let small = 0x10;","let _ = host.chat_line(Text::literal(format!(\"{}{}\", \"x\", small)));"]
+}
+
+test "Current original different_java_locals_must_not_share_a_rust_name/block0" {
+    let c=convert([JavaFile{path:"Test.java",text:r#"
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+class Deep {
+    static final KeyMapping KEY = new KeyMapping("key.deep.key", GLFW.GLFW_KEY_K, "deep");
+    void init() { ClientTickEvents.END_CLIENT_TICK.register(client -> { int maxFPS = 10; int max_f_p_s = 20;
+        client.player.sendMessage(Text.literal("sum=" + (maxFPS + max_f_p_s)), false);
+        int safe = 3; client.player.sendMessage(Text.literal("" + safe), false); }); }
+}"#}])
+    assert c.statements==5&&c.converted==2
+    assert tick_lines(c)==["// TODO (Java): int maxFPS = 10;","// TODO (Java): int max_f_p_s = 20;","// TODO (Java): client.player.sendMessage(Text.literal(\"sum=\" + (maxFPS + max_f_p_s)), false);","let safe = 3;","let _ = host.chat_line(Text::literal(format!(\"{}{}\", \"\", safe)));"]
+}
+
+test "Current original variables_named_like_rusts_own_words/block0" {
+    let c=convert([JavaFile{path:"Test.java",text:r#"
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+class Deep {
+    static final KeyMapping KEY = new KeyMapping("key.deep.key", GLFW.GLFW_KEY_K, "deep");
+    void init() { ClientTickEvents.END_CLIENT_TICK.register(client -> { int type = 1; int host = 2; type += host; client.player.sendSystemMessage(Component.literal("" + type)); }); }
+}"#}])
+    assert c.statements==4&&c.converted==4
+    assert tick_lines(c)==["let mut type_ = 1;","let host_ = 2;","type_ += host_;","let _ = host.chat_line(Text::literal(format!(\"{}{}\", \"\", type_)));"]
+}
+
+test "Current original a_name_declared_again_means_the_new_one/block0" {
+    let c=convert([JavaFile{path:"Test.java",text:r#"
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+class Deep {
+    static final KeyMapping KEY = new KeyMapping("key.deep.key", GLFW.GLFW_KEY_K, "deep");
+    void init() { ClientTickEvents.END_CLIENT_TICK.register(client -> { { int n = 1; client.player.sendMessage(Text.literal("" + n), false); }
+        { int n = count(); client.player.sendMessage(Text.literal("" + n), false); }
+        { LocalPlayer p = client.player; p.sendSystemMessage(Text.literal("a")); }
+        { Player p = nearest(); p.sendSystemMessage(Text.literal("b")); } }); }
+}"#}])
+    assert c.statements==8&&c.converted==4
+    assert tick_lines(c)==["{","    let n = 1;","    let _ = host.chat_line(Text::literal(format!(\"{}{}\", \"\", n)));","}","{","    // TODO (Java): int n = count();","    // TODO (Java): client.player.sendMessage(Text.literal(\"\" + n), false);","}","{","    let _ = host.chat_line(Text::literal(\"a\"));","}","{","    // TODO (Java): Player p = nearest();","    // TODO (Java): p.sendSystemMessage(Text.literal(\"b\"));","}"]
+}
+
+test "Current original a_variable_that_java_changes_stays_java/block0" {
+    let c=convert([JavaFile{path:"Test.java",text:r#"
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+class Deep {
+    static final KeyMapping KEY = new KeyMapping("key.deep.key", GLFW.GLFW_KEY_K, "deep");
+    void init() { ClientTickEvents.END_CLIENT_TICK.register(client -> { int n = 0; int m = 1; if (n > 3) { client.player.sendMessage(Text.literal("a"), false); } n = count(); m += 2;
+        for (String s : names) { m++; } String sure = "b"; client.player.sendMessage(Text.literal(sure + 1), false); }); }
+}"#}])
+    assert c.statements==8&&c.converted==2
+    assert tick_lines(c)==["// TODO (Java): int n = 0;","// TODO (Java): int m = 1;","// TODO (Java): if (n > 3) { client.player.sendMessage(Text.literal(\"a\"), false); }","// TODO (Java): n = count();","// TODO (Java): m += 2;","// TODO (Java): for (String s : names) { m++; }","let sure = \"b\";","let _ = host.chat_line(Text::literal(format!(\"{}{}\", sure, 1)));"]
+}

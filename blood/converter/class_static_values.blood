@@ -1,0 +1,114 @@
+namespace converter
+
+// Portable counterpart of the original cw_color / cw_formatted subset.
+// Require typed providers; never guess an overloaded or shadowed receiver.
+priv fn ct_static_provider(e:CEnv,name:str)->bool{
+    e.extended_values&&cv_find(e,name) is .None&&e.class_name!=name&&!ct_in(e.unknown_names,name)&&
+        (name=="String"&&e.string_static||name=="ARGB"&&e.argb_static)
+}
+// Resolve imports and conservative source-wide shadow blockers once per
+// class, not once per translated expression or fixed-point pass.
+priv fn ct_static_provider_file(ts:Vec<Token>,name:str,full:str)->bool{
+    let count:u64=0
+    let wildcard=false
+    for i in 0..ts.len(){
+        if ts[i].braces==0&&t(ts,i)=="import"{
+            let start=if t(ts,i+1)=="static"{i+2}else{i+1}
+            let end=start;while end<ts.len()&&t(ts,end)!=";"{end+=1}
+            if end==ts.len(){return false}
+            let path=compact(ts,start,end)
+            if last_part(path,".")==name{
+                if path!=full||start!=i+1{return false}
+                count+=1
+            }
+            if path.ends_with(".*")&&path!="java.lang.*"{
+                if start!=i+1{return false}
+                wildcard=true
+            }
+        }
+        if t(ts,i)==name&&i>0{
+            let before=t(ts,i-1);let after=t(ts,i+1)
+            if ident(before)&&before!="return"&&before!="throw"&&before!="import"&&before!="case"&&before!="public"&&before!="private"&&before!="static"&&before!="final"&&before!="protected"{return false}
+            // Unsupported generic/array/compound declarations may omit
+            // the actual binding from class metadata. They still shadow
+            // the provider in Java. E.g. Holder<T> ARGB; Foo x, String;
+            if ct_in(["]",">",","],before)&&ct_in([";","=",",",")","["],after){return false}
+            if before=="."&&i>=3&&t(ts,i-2)=="."&&t(ts,i-3)=="."{return false}
+            if after=="="||after=="++"||after=="--"{return false}
+        }
+    }
+    if name=="ARGB"{return count==1}
+    count==1||count==0&&!wildcard
+}
+priv fn ct_color_whole(x:CE)->Option<str>{
+    if x.ty!=.Byte&&x.ty!=.Short&&x.ty!=.Int{return .None}
+    .Some(ce_at(ce_cast(x,.Int,false)?,15))
+}
+priv fn ct_color_alpha(x:CE)->Option<str>{
+    if x.ty==.Float{
+        // Preserve the Java f32 intermediate before integer truncation.
+        let n=ce_operand(x,15)
+        return .Some("(f32::floor($n * 255.0_f32) as i32)")
+    }
+    ct_color_whole(x)
+}
+priv fn ct_color_static(name:str,args:Vec<CE>)->Option<CE>{
+    let code=""
+    if name=="color"&&args.len()==3{
+        let r=ct_color_whole(args[0])?;let g=ct_color_whole(args[1])?;let b=ct_color_whole(args[2])?
+        code="-0x1000000 | (($r & 255) << 16) | (($g & 255) << 8) | ($b & 255)"
+    }else if name=="color"&&args.len()==4{
+        let a=ct_color_whole(args[0])?;let r=ct_color_whole(args[1])?;let g=ct_color_whole(args[2])?;let b=ct_color_whole(args[3])?
+        code="($a << 24) | (($r & 255) << 16) | (($g & 255) << 8) | ($b & 255)"
+    }else if name=="color"&&args.len()==2{
+        code="(${ct_color_alpha(args[0])?} << 24) | (${ct_color_whole(args[1])?} & 0xFFFFFF)"
+    }else if args.len()==1{
+        let x=args[0]
+        if name=="white"{code="(${ct_color_alpha(x)?} << 24) | 0xFFFFFF"}
+        else if name=="black"{code="${ct_color_alpha(x)?} << 24"}
+        else if name=="opaque"{code="${ct_color_whole(x)?} | -0x1000000"}
+        else if name=="blue"{code="${ct_color_whole(x)?} & 255"}
+        else if name=="alpha"||name=="red"||name=="green"{
+            let by=if name=="alpha"{"24"}else if name=="red"{"16"}else{"8"}
+            code="(${ct_color_whole(x)?} >> $by) & 255"
+        }else{return .None}
+    }else{return .None}
+    .Some(CE{code,ty:.Int,p:0,busy:true})
+}
+priv fn ct_format_shown(x:CE)->Option<str>{
+    if x.ty!=.Str&&x.ty!=.Bool&&!ct_integral(x.ty){return .None}
+    .Some(ce_format(x))
+}
+priv fn ct_format_static(args:Vec<CE>)->Option<CE>{
+    if args.len()<1||!args[0].lit||args[0].ty!=.Str{return .None}
+    let literal=args[0].code
+    if !literal.starts_with("\"")||!literal.ends_with("\"")||literal.len()<2||literal.len()>4096{return .None}
+    let format:Vec<u32>=[]
+    for c in literal[1..literal.len()-1u64].chars(){let scalar:u32=c;format.push(scalar)}
+    let i:u64=0;let next:u64=1;let out="";let rest=""
+    while i<format.len(){
+        let c=format[i];i+=1
+        if c==123u32{out.push("{{");continue}
+        if c==125u32{out.push("}}");continue}
+        if c!=37u32{std.text.push_scalar(mut out,c);continue}
+        let width=""
+        while i<format.len()&&format[i]>=48u32&&format[i]<=57u32{std.text.push_scalar(mut width,format[i]);i+=1}
+        if i>=format.len(){return .None}
+        let kind=format[i];i+=1
+        if kind==37u32&&width==""{out.push("%");continue}
+        if next>=args.len(){return .None}
+        let arg=args[next];next+=1
+        if kind==115u32&&width==""{out.push("{}")}
+        else if kind==100u32&&ct_integral(arg.ty){
+            // Same locale-neutral integer subset as the original writer.
+            // JVM proof uses Locale.ROOT; other locale overloads/flags/widths
+            // are not guessed.
+            if width==""{out.push("{}")}
+            else if width.len()==2&&width.byte(0)=='0'&&width.byte(1)>='1'&&width.byte(1)<='9'{out.push("{:$width}")}
+            else{return .None}
+        }else{return .None}
+        rest.push(", ${ct_format_shown(arg)?}")
+    }
+    if next!=args.len(){return .None}
+    .Some(CE{code:"format!(\"$out\"$rest)",ty:.Str,busy:true})
+}

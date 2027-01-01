@@ -1,0 +1,11 @@
+namespace semantic
+
+test "hybrid original AST hook concatenation emits real approved Rust text" {
+    provide {java_ast.ParserC}{
+        let src="import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.network.chat.Component; class Demo {void init(){ClientTickEvents.END_CLIENT_TICK.register(client->{client.player.sendSystemMessage(Component.literal(\"Count: \"+7));});}}"
+        let .Ok(out)=emit_sources([java_ast.SourceFile{path:"Demo.java",text:src}])else{assert false;return}
+        assert out.emitted==1u64&&out.gaps.len()==0u64&&!out.complete
+        let hooks=out.hooks.get_cloned("client_tick_post")??[]
+        assert hooks.len()==1u64&&hooks[0].lines==["let _ = host.chat_line(Text::literal(format!(\"{}{}\", \"Count: \", 7)));"]
+    }
+}

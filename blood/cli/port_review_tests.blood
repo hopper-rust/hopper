@@ -1,0 +1,22 @@
+namespace hopper.cli
+
+test "port consent: --yes never overrides different same-id license" {
+    assert prompt_needed("MIT",.None,false)
+    assert !prompt_needed("MIT",.None,true)
+    assert !prompt_needed("MIT",.Some("mit"),true)
+    assert prompt_needed("MIT",.Some("ARR"),true)
+    assert prompt_needed("MIT",.Some(""),true)
+}
+test "port consent notice includes each original warning and no fabricated permission" {
+    let plain=confirm_text("MIT",.None)
+    assert plain.starts_with("This mod comes from a file on your computer, and Modrinth doesn't have that file.\n\n  * You say its license is MIT.")
+    assert !plain.contains("same id")
+    assert plain.ends_with("your responsibility, not Hopper's.\n\n")
+    assert confirm_text("GPL-3.0",.Some("same id")).contains("  * same id\n  * Don't publish")
+}
+test "port route parsing requires an explicit destination and exact verified arguments" {
+    assert parse(["port-review","demo","--out","destination","--json"])?.verb==.PortReview
+    assert (try parse(["port-review","demo"])) is .Err
+    assert parse(["port-verified","a.zip","a.jar","digest","url","output","--yes"])?.verb==.PortVerified
+    assert (try parse(["port-verified","a.zip","a.jar","digest","url","output","--private"])) is .Err
+}

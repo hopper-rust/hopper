@@ -1,0 +1,38 @@
+namespace converter
+
+test "audit ordered Brigadier terminal siblings preserve safe first match" {
+    let src=r#"import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal;
+import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.argument;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+class A { void init(){
+ClientCommandRegistrationCallback.EVENT.register((dispatcher, access) -> dispatcher.register(literal("home")
+    .then(argument("name", StringArgumentType.word()).executes(context -> { return 1; }))
+    .then(argument("n", IntegerArgumentType.integer(1, 9)).executes(context -> { return 1; }))
+    .then(literal("list").executes(context -> { return 1; }))));
+}}"#
+    let c=convert([JavaFile{path:"Test.java",text:src}])
+    assert c.converted==7u64&&c.statements==7u64
+    let run=(c.hooks.get_cloned("command")??[])[0].lines
+    let names:Vec<str>=[]
+    for l in run{if l.starts_with("// /"){names.push(l.clone())}}
+    assert names==["// /home list","// /home <name:word>","// /home <n:integer>"]
+    let code=std.text.join(run,"\n")
+    assert code.contains("parse::<i32>()")&&code.contains("_n >= 1 && _n <= 9")
+    assert code.contains("_name.bytes().all")&&code.contains("return Flow::Cancel;")
+    let sun=(c.sunrise.get_cloned("register_client_commands")??[])[0].lines
+    for l in sun{assert l.starts_with("// TODO")}
+}
+test "audit ordered Brigadier unverified builder and unknown sibling stay inert"{
+    let raw=cmd_test(r#"literal("home").then(argument("name", StringArgumentType.word()).executes(c->{return 1;})).then(literal("list").executes(c->{return 1;}))"#)
+    assert raw.converted==0&&!raw.hooks.contains("command")
+    let mixed=cmd_test(r#"literal("home").then(argument("name", StringArgumentType.word()).executes(c->{unknown(c);return 1;})).then(argument("n",IntegerArgumentType.integer(1,9)).executes(c->{return 1;}))"#,"import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal; import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.argument; import com.mojang.brigadier.arguments.StringArgumentType; import com.mojang.brigadier.arguments.IntegerArgumentType;")
+    assert mixed.converted==0&&!mixed.hooks.contains("command")
+}
+test "audit ordered Brigadier duplicate argument names and deeper alternatives remain inert"{
+    let duplicate=cmd_test(r#"ClientCommands.literal("home").then(ClientCommands.argument("value", StringArgumentType.word()).executes(c->{return 1;})).then(ClientCommands.argument("value",IntegerArgumentType.integer(1,9)).executes(c->{return 1;}))"#,"import com.mojang.brigadier.arguments.StringArgumentType; import com.mojang.brigadier.arguments.IntegerArgumentType;")
+    assert duplicate.converted==0&&!duplicate.hooks.contains("command")
+    let deeper=cmd_test(r#"ClientCommands.literal("home").then(ClientCommands.argument("value", StringArgumentType.word()).then(ClientCommands.literal("one").executes(c->{return 1;}))).then(ClientCommands.argument("n",IntegerArgumentType.integer()).then(ClientCommands.literal("two").executes(c->{return 1;})))"#,"import com.mojang.brigadier.arguments.StringArgumentType; import com.mojang.brigadier.arguments.IntegerArgumentType;")
+    assert deeper.converted==0&&!deeper.hooks.contains("command")
+}

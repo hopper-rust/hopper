@@ -1,0 +1,43 @@
+namespace hopper.cli
+priv fn example_window_code(p:AutoportPin,low:i64,high:i64)->str{
+    let mark=std.text.from_utf8_slice([96u8])??""
+    "// Automatically emitted from fully certified Java static i32 local/boolean client-tick source via the local typed semantic graph.\nuse mod_api::{ClientHost, ClientTickPostEvent, Hooks, Text};\nuse std::sync::atomic::{AtomicI32, Ordering::Relaxed};\n\n/// ${mark}Main.tickCount${mark} in the original.\nstatic TICK_COUNT: AtomicI32 = AtomicI32::new(0);\n\n#[derive(Default)]\nstruct AutoportMod;\n\n#[mod_api::${p.target}_mod]\nimpl Hooks for AutoportMod {\n    fn client_tick_post(&self, host: &mut dyn ClientHost, _event: &mut ClientTickPostEvent) {\n        if host.local_player().is_none() {\n            return;\n        }\n        let mut local_3: i32 = ((TICK_COUNT.load(Relaxed)) as i32).wrapping_add(1);\n        let mut local_7: bool = (local_3 >= $low) && (local_3 <= $high);\n        if local_7 {\n            let _ = host.chat_line(Text::literal(\"window\"));\n            TICK_COUNT.store(0, Relaxed);\n        } else {\n            TICK_COUNT.store(local_3, Relaxed);\n        }\n    }\n}\n"
+}
+test "autoport window stock grammar: exact two typed local identities and control flow" {
+    assert window_binding("local_0")
+    assert window_binding("local_17")
+    assert !window_binding("local_00")
+    assert !window_binding("local_-1")
+    assert !window_binding("local_18446744073709551616")
+    for target in ["horizon","sunrise"]{
+        let p=fixture_pin(target)
+        let code=example_window_code(p,3i64,5i64)
+        assert stock_window_body_certified(code,p,8u64,"demo.Main")
+        assert stock_window_body_certified(example_window_code(p,1i64,2147483647i64),p,8u64,"demo.Main")
+        assert stock_window_body_certified(code.replace("let mut local_","let local_"),p,8u64,"demo.Main")
+        assert !stock_window_body_certified(example_window_code(p,0i64,5i64),p,8u64,"demo.Main")
+        assert !stock_window_body_certified(example_window_code(p,3i64,2i64),p,8u64,"demo.Main")
+        assert !stock_window_body_certified(example_window_code(p,3i64,2147483648i64),p,8u64,"demo.Main")
+        assert !stock_window_body_certified(code.replace("wrapping_add(1)","wrapping_add(2)"),p,8u64,"demo.Main")
+        assert !stock_window_body_certified(code.replace(") && (",") || ("),p,8u64,"demo.Main")
+        assert !stock_window_body_certified(code.replace("local_7","local_3"),p,8u64,"demo.Main")
+        assert !stock_window_body_certified(code.replace("store(local_3","store(0"),p,8u64,"demo.Main")
+        assert !stock_window_body_certified(code.replace(">= 3","> 3"),p,8u64,"demo.Main")
+        assert !stock_window_body_certified(code,p,9u64,"demo.Main")
+        assert !stock_window_body_certified(code,p,8u64,"demo.Other")
+    }
+}
+test "autoport window stock grammar: exact profile count and single source owner" {
+    let p=fixture_pin("horizon");let c=fixture_cert(p)
+    c.certification="strict_fabric_static_i32_local_window_guarded_literal_chat_v1"
+    c.source_files=["src/main/java/demo/Main.java"];c.source_class="demo.Main"
+    c.converter_statements=8u64;c.converter_converted=8u64
+    assert certificate_matches(c,p,"jar","mod-url","source","repo-url")
+    c.converter_statements=7u64;c.converter_converted=7u64
+    assert !certificate_matches(c,p,"jar","mod-url","source","repo-url")
+    c.converter_statements=8u64;c.converter_converted=8u64
+    c.source_files=["src/main/java/demo/Other.java"]
+    assert !certificate_matches(c,p,"jar","mod-url","source","repo-url")
+    c.source_files=["src/main/java/demo/Main.java","src/main/java/demo/Helper.java"]
+    assert !certificate_matches(c,p,"jar","mod-url","source","repo-url")
+}

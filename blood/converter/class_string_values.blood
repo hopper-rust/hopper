@@ -1,0 +1,46 @@
+namespace converter
+
+// These class-method rules are shared by the native and portable lexical
+// converters, including multi-file inputs. The receiver is already typed as
+// a non-null Java String (an optional receiver was unwrapped by its owner).
+priv fn ct_string_value_method(x:CE,name:str,args:Vec<CE>)->Option<CE>{
+    let o=ce_obj(x)
+    if args.len()==1&&args[0].ty==.Str{
+        let method=match name{"contains"=>"contains","startsWith"=>"starts_with","endsWith"=>"ends_with",_=>""}
+        if method!=""{return .Some(CE{code:ct_cat([o,".",method,"(",ce_lent(args[0],.Str)?,")"]),ty:.Bool,busy:true})}
+        if name=="concat"{return ce_concat(x,args[0])}
+    }
+    if name=="toString"&&args.len()==0{return .Some(x.clone())}
+    if name=="trim"&&args.len()==0{
+        // Java trims exactly U+0000..U+0020, not all Unicode whitespace.
+        // Own the result so trimming a temporary cannot leak a borrow.
+        return .Some(CE{code:ct_cat([o,".trim_matches(|c: char| c <= ' ').to_string()"]),ty:.Str,busy:true})
+    }
+    if name=="repeat"&&args.len()==1&&ct_integral(args[0].ty)&&args[0].ty!=.Long{
+        let count=ce_cast(args[0],.Int,false)?
+        return .Some(CE{code:ct_cat([o,".repeat(usize::try_from(",count.code.clone(),").expect(\"negative Java repeat count\"))"]),ty:.Str,busy:true})
+    }
+    if name=="replace"&&args.len()==2&&args[0].ty==.Str&&args[1].ty==.Str{
+        // Java inserts between UTF-16 units for an empty needle. Rust inserts
+        // between Unicode scalars; with non-BMP input the results diverge.
+        if !args[0].lit||args[0].code=="\"\""{return .None}
+        return .Some(CE{code:ct_cat([o,".replace(",ce_lent(args[0],.Str)?,", ",ce_lent(args[1],.Str)?,")"]),ty:.Str,busy:true})
+    }
+    .None
+}
+
+// A closed native AST module can have canonical original Rust text that the
+// portable writer also happens to represent. Preserve that established choice
+// if, and only if, this lexical module depends on the new loop/String rules.
+// Fast negative filter only; admission is proved by the class writer itself.
+pub fn class_needs_extended_values(files:Vec<JavaFile>)->bool{
+    if files.len()!=1{return false}
+    let src=files[0].text
+    let possible=false
+    for name in ["for","contains","startsWith","endsWith","concat","repeat","replace","trim","toString","format","ARGB"]{
+        if src.contains(name){possible=true;break}
+    }
+    if !possible{return false}
+    let core=convert_classes(files,false)
+    core.left!=0||core.files.len()==0
+}

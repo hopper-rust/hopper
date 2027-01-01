@@ -1,0 +1,121 @@
+namespace converter
+
+// Identify distinct source declarations that would share the same generated
+// Rust spelling. Withhold both, rather than accidentally binding one Java
+// variable to the other's value. A repeated spelling in sibling Java scopes
+// is not itself a collision.
+priv fn local_recovery_collisions(ts:Vec<Token>,l:Listener)->Vec<str>{
+    let out:Vec<str>=[];let seen=std.BTreeMap.new<str,str>()
+    if l.b-l.a>4096u64{return out}
+    for i in l.a..l.b{
+        let ty=t(ts,i)
+        if !(ty=="int"||ty=="long"||ty=="double"||ty=="float"||ty=="boolean"||ty=="String"||ty=="var"||ty=="Component"||ty=="Text"||ty=="MutableComponent"||ty=="MutableText"||ty=="LocalPlayer"||ty=="ClientPlayerEntity"||ty=="ClientLevel"||ty=="ClientWorld"){continue}
+        let name=t(ts,i+1)
+        if !ident(name)||!(t(ts,i+2)=="="||t(ts,i+2)==";"||t(ts,i+2)==","){continue}
+        let rust=variable(name)
+        if seen.get_cloned(rust) is .Some(other){
+            if name!=other{if !out.contains(name){out.push(name.clone())};if !out.contains(other){out.push(other.clone())}}
+        }else{seen.insert(rust,name)}
+    }
+    out
+}
+priv fn local_recovery_names(ctx:Context)->Vec<str>{
+    let out=ctx.local_blocked.clone()
+    for n in ctx.ints.keys_cloned(){if !out.contains(n){out.push(n.clone())}}
+    for n in ctx.bools.keys_cloned(){if !out.contains(n){out.push(n.clone())}}
+    for l in ctx.hook_locals{if !out.contains(l.java){out.push(l.java.clone())}}
+    out
+}
+// Generated TODO Java source only; matching at lexical word boundaries avoids
+// spuriously losing "n" because another identifier contains an n. Unknown
+// comments stay conservatively dependent if the source is multiline or opaque.
+priv fn local_todo_names(out:Output,ctx:Context,ignore:[str])->Vec<str>{
+    let lost:Vec<str>=[]
+    for line in out.lines{
+        let java=line.trim()
+        if !java.starts_with("// TODO (Java):"){continue}
+        let exempt=false;for row in ignore{if java==row{exempt=true;break}}
+        if exempt{continue}
+        let source=java[15u64..].trim()
+        for name in local_recovery_names(ctx){
+            if ctx.local_blocked.contains(name)||lost.contains(name){continue}
+            if rich_mentions_local(source,name){lost.push(name.clone())}
+        }
+    }
+    lost
+}
+priv fn local_recovery_withhold(mut ctx:Context,names:[str]){
+    for n in names{
+        if !ctx.local_blocked.contains(n){ctx.local_blocked.push(n.clone())}
+        let _=ctx.ints.remove(n);let _=ctx.bools.remove(n)
+        if role_player(ctx,n)||role_level(ctx,n){role_clear(mut ctx)}
+    }
+    let mutable_ints:Vec<str>=[]
+    for n in ctx.mutable_ints{if !ctx.local_blocked.contains(n){mutable_ints.push(n.clone())}}
+    ctx.mutable_ints=mutable_ints
+    let kept:Vec<HookLocal>=[]
+    for l in ctx.hook_locals{if !ctx.local_blocked.contains(l.java){kept.push(l.clone())}}
+    ctx.hook_locals=kept
+}
+priv fn local_recovery_enabled(ctx:Context)->bool{
+    ctx.shape.origin==""&&ctx.shape.state_fields.len()==0&&ctx.collections.len()==0&&ctx.toggles.len()==0&&ctx.player_alias==""&&ctx.level_alias==""&&local_recovery_names(ctx).len()>0&&local_recovery_names(ctx).len()<=64u64
+}
+// The original allows a nonescaping unsupported local-only conditional or
+// enhanced for to remain Java without discarding independent later source.
+// Preserve explicit exits, nested loop/exception flow, and generic while/do.
+// This gate is limited to listeners with local proof/recovery state.
+priv fn local_recovery_non_escape(ts:Vec<Token>,a:u64,b:u64,ctx:Context)->bool{
+    if b-a>4096u64||!local_recovery_enabled(ctx)||may_leave(ts,a,b)||t(ts,a+1)!="("{return false}
+    let first=t(ts,a);let close=ts[a+1].pair
+    if close>=b{return false}
+    if first=="for"{
+        if flow_parts(ts,a+2,close,";").len()!=1||flow_parts(ts,a+2,close,":").len()!=2{return false}
+    }else if first!="if"{return false}
+    for i in close+1u64..b{
+        let t=t(ts,i)
+        if t=="for"||t=="while"||t=="do"||t=="switch"||t=="synchronized"||t=="try"{return false}
+    }
+    let names=local_recovery_names(ctx)
+    for n in names{
+        if flow_name_changed(ts,a,b,n){return true}
+        if ctx.local_blocked.contains(n){for i in a..b{if t(ts,i)==n{return true}}}
+    }
+    false
+}
+// The compound RHS is either an exact literal or a distinct, immutable,
+// already-declared local int whose initial value is proven. This enables
+// x += y without relying on Rust overflow behavior or guessing a value.
+priv fn local_recovery_rhs(ts:Vec<Token>,r:Range,ctx:Context,l:Listener,lhs:str)->Option<IntegerValue>{
+    if decimal_integer(ts,r) is .Some(value){if value.kind=="int"{return .Some(value)};return .None}
+    if r.b!=r.a+1{return .None}
+    let name=t(ts,r.a)
+    if name==lhs||ctx.mutable_ints.contains(name)||ctx.local_blocked.contains(name){return .None}
+    let rust=ctx.ints.get_cloned(name)?
+    let found:Option<i64>=.None
+    let at=l.a
+    while at<r.a{
+        let e=stmt_end(ts,at,l.b,0u64)
+        if e<=at||e>r.a{break}
+        if t(ts,at)=="int"&&t(ts,at+1)==name&&t(ts,at+2)=="="&&t(ts,e-1)==";"{
+            if found is .Some{return .None}
+            let value=decimal_integer(ts,Range{a:at+3,b:e-1})?
+            if value.kind!="int"||flow_name_changed(ts,e,l.b,name){return .None}
+            found=.Some(value.value)
+        }
+        at=e
+    }
+    .Some(IntegerValue{text:rust,kind:"int",value:found?})
+}
+
+// A recreated conditional shell containing only TODO cannot justify changing
+// the old whole-listener refusal. Require an independent emitted executable
+// statement, not indentation/braces or an otherwise unused declaration.
+priv fn local_recovery_has_effect(out:Output)->bool{
+    for line in out.lines{
+        let code=line.trim()
+        if code.starts_with("//")||!code.ends_with(";"){continue}
+        if code.starts_with("let ")&&!code.starts_with("let _ = "){continue}
+        return true
+    }
+    false
+}

@@ -1,0 +1,27 @@
+namespace projectgen
+
+// Blood's native GUI sprite extension. The exact original Rust Graphics
+// adapter remains unchanged; append this implementation only for native
+// converted code that uses the reserved sprite call. SDK names and region
+// order are verified in each pinned target's actual mod vocab.
+priv fn hud_sprite_adapter(horizon:bool)->str{
+    if horizon{return r#"
+impl Graphics<'_> {
+    pub fn __hopper_blit_sprite(&mut self, id: &str, at: [i32; 4], region: Option<[i32; 4]>, color: i32) {
+        let [x, y, w, h] = at;
+        self.paint(mod_api::GuiDraw::Sprite {
+            sprite: std::borrow::Cow::Owned(id.to_owned()), x, y, w, h, region,
+            color: color as u32, blend: mod_api::client::hud_layout::Blend::Textured,
+        });
+    }
+}
+"#}
+    r#"
+impl Graphics<'_> {
+    pub fn __hopper_blit_sprite(&mut self, id: &str, at: [i32; 4], region: Option<[i32; 4]>, color: i32) {
+        let region = region.map(|[w, h, u, v]| mod_api::GuiSpriteRegion::new([w, h], [u, v]));
+        self.paint(|to| to.blit_sprite(id, at.map(|n| n as f32), region, color as u32, mod_api::client::hud_layout::Blend::Textured));
+    }
+}
+"#
+}

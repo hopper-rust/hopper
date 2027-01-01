@@ -1,0 +1,66 @@
+namespace generator
+
+priv fn expected_multi_block(messages:[str])->Vec<str> {
+    let lines:Vec<str>=["if host.local_player().is_none() {","    return;","}"]
+    for m in messages {lines.push("let _ = host.chat_line(Text::literal(${toml_str(m)}));")}
+    lines
+}
+priv fn expected_multi_dispatch(callbacks:[Vec<str>])->Vec<str> {
+    let out:Vec<str>=[]
+    for i in 0..callbacks.len() {
+        let lines=expected_multi_block(callbacks[i])
+        if i+1u64<callbacks.len() {
+            out.push("'listener${i}: {")
+            for line in lines {if line.trim()=="return;"{out.push("        break 'listener${i};")}else{out.push("    $line")}}
+            out.push("}")
+        }else{for line in lines {out.push(line.clone())}}
+    }
+    out
+}
+priv fn certified_multi_dispatch(c:MultiChatCert,ast:java_coverage.MultiTickCertificate,graph:semantic.SemanticEmit,converted:converter.Converted,target:AutoportTarget)->Vec<str> fails {Invalid} {
+    let count=c.callbacks.len();let total=0u64
+    for cb in c.callbacks {total+=cb.len()+2u64}
+    if count!=ast.callbacks.len()||graph.source_game!=target.game||graph.recognized!=count||graph.emitted!=count||graph.statements!=total||graph.converted!=total||graph.kept!=0||!graph.gaps.is_empty()||!graph.keys.is_empty()||!graph.key_bindings.is_empty()||!graph.hud_bindings.is_empty()||!graph.variables.is_empty()||!graph.state_variables.is_empty()||!graph.client_prefixes.is_empty()||graph.key_defaults.keys_cloned().len()!=0||graph.key_ids.keys_cloned().len()!=0||graph.callback_bindings.len()!=count||graph.hooks.keys_cloned()!=["client_tick_post"]||graph.sunrise.keys_cloned().len()!=0 {fail Invalid{message:"Semantic graph does not fully isolate the certified multiple END callbacks"}}
+    if converted.statements!=total||converted.converted!=total||converted.kept!=0||!converted.warnings.is_empty()||!converted.variables.is_empty()||!converted.settings.is_empty()||!converted.keys.is_empty()||converted.classes.files.len()!=0||converted.classes.keeps||converted.classes.draws||converted.classes.statements!=0||converted.classes.methods!=0||converted.classes.left!=0||converted.key_defaults.keys_cloned().len()!=0||converted.key_ids.keys_cloned().len()!=0||converted.resource_fragments.len()!=0||converted.hooks.keys_cloned()!=["client_tick_post"]||converted.sunrise.keys_cloned().len()!=0 {fail Invalid{message:"Established local converter multiple-END inventory differs from source"}}
+    let blocks=graph.hooks.get_cloned("client_tick_post")??[];let lexical=converted.hooks.get_cloned("client_tick_post")??[]
+    if blocks.len()!=count||lexical.len()!=count {fail Invalid{message:"Multiple-END listener block inventory mismatch"}}
+    let installer=graph.callback_bindings[0].installer_method
+    for i in 0..count {
+        let cb=graph.callback_bindings[i];let src=ast.callbacks[i];let expected=expected_multi_block(c.callbacks[i])
+        if c.callbacks[i]!=src.messages||cb.registration.file!=src.registration.file||cb.registration.node!=src.registration.node||cb.installer_method!=installer||cb.installer_owner!=c.class_name||cb.installer_name!="onInitializeClient"||cb.callback_file!=c.source_path||cb.callback_method is .Some||cb.callback_owner!=""||cb.callback_name!=""||cb.hook!="client_tick_post"||cb.roles!=["client"]||blocks[i].file!=c.source_path||lexical[i].file!=c.source_path||blocks[i].lines!=expected||lexical[i].lines!=expected {fail Invalid{message:"Multiple-END source, callback identity/order or exact body differs from both converters"}}
+    }
+    // Exact independently reconstructed dispatch protects listener-local returns
+    // and rechecks both target projections, not just the aggregate statements.
+    let expected=expected_multi_dispatch(c.callbacks)
+    let dispatch=graph.tick_dispatch.get_cloned("client_tick_post")??[];let sunrise=graph.sunrise_tick_dispatch.get_cloned("client_tick_post")??[]
+    if graph.tick_dispatch.keys_cloned()!=["client_tick_post"]||graph.sunrise_tick_dispatch.keys_cloned()!=["client_tick_post"]||dispatch!=expected||sunrise!=expected {fail Invalid{message:"Multiple-END listener-local return/order dispatch mismatch"}}
+    dispatch
+}
+priv fn multi_source_rust(target:AutoportTarget,body:[str])->str {
+    let code="// Automatically emitted from fully certified ordered Java END client-tick callbacks via the local semantic graph.\nuse mod_api::{ClientHost, ClientTickPostEvent, Hooks, Text};\n\n#[derive(Default)]\nstruct AutoportMod;\n\n#[mod_api::${target.target}_mod]\nimpl Hooks for AutoportMod {\n    fn client_tick_post(&self, host: &mut dyn ClientHost, _event: &mut ClientTickPostEvent) {\n"
+    for line in body{code.push("        $line\n")};code.push("    }\n}\n");code
+}
+priv fn prepare_complete_multi_end(target:AutoportTarget,ex:zip.Archive,original:zip.Archive,source:zip.Archive,mut exl:hopper.limits.Limits,mut jl:hopper.limits.Limits,mut sl:hopper.limits.Limits,root:std.json.DocNode,p:CertifiedCodeInputs,c:MultiChatCert,text:str)->AutoportPackage needs {java_ast.ParserC} fails {Invalid,hopper.limits.LimitError,zip.Error,std.Malformed} {
+    let files:Vec<java_ast.SourceFile>=[java_ast.SourceFile{path:c.source_path.clone(),text:text.clone()}]
+    let ast=match java_coverage.certify_fabric_multi_end(files){.Ok(v)=>v.clone(),.Err(e)=>fail Invalid{message:"Native multi END AST coverage refused: ${e.message}"}}
+    if ast.class_name!=c.class_name||ast.class_path!=c.class_path||ast.source_path!=c.source_path||ast.callbacks.len()!=c.callbacks.len()||ast.coverage.profile!="fabric.multi-end-guarded-chat.v1"||!ast.coverage.source_complete||ast.coverage.files.len()!=1||ast.coverage.claims.len()!=ast.coverage.files[0].nodes||ast.coverage.files[0].sha256!=std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(text))) {fail Invalid{message:"Independent multi END source certificate mismatch"}}
+    for i in 0..c.callbacks.len(){if ast.callbacks[i].messages!=c.callbacks[i]{fail Invalid{message:"Multiple-END literal source inventory/order mismatch"}}}
+    let report=doc_checked(export_member(ex,"report.json",mut exl,4*1024*1024)?,4*1024*1024)?
+    check_autoport_scan(report.root(),target,false)?
+    let class_file="${c.class_path}.class"
+    certify_multi_original_class(export_member(original,class_file,mut jl,1_048_576)?,c)?
+    let identity=verify_certified_code_inventory(target,ex,original,source,mut exl,mut jl,mut sl,root,p,c.class_name,[class_file],[c.source_path.clone()])?
+    exl.check()?;jl.check()?;sl.check()?
+    let graph=match semantic.emit_sources_for_game(files,target.game) {.Ok(v)=>v.clone(),.Err(e)=>fail Invalid{message:"Native semantic multi END graph failed: $e"}}
+    let converted=converter.convert([converter.JavaFile{path:c.source_path.clone(),text:text.clone()}])
+    let body=certified_multi_dispatch(c,ast,graph,converted,target)?
+    let certificate=AutoportCertificate{schema:1,target:target.target.clone(),game:target.game.clone(),sdk:target.sdk.clone(),mixins:target.mixins.clone(),original_jar_sha512:p.jar_digest.clone(),source_archive_sha512:p.source_digest.clone(),modrinth_url:p.mod_url.clone(),source_url:p.source_url.clone(),source_files:[c.source_path.clone()],source_class:c.class_name.clone(),certification:"strict_fabric_ordered_multi_end_guarded_literal_chat_v1",source_bytecode_verified:true,converter_statements:graph.statements,converter_converted:graph.converted,converter_kept:graph.kept,converter_generic_complete:graph.complete,missing:[],complete:true,sdk_compilation_verified:false}
+    let credits="Certified whole-source Java ordered multiple END tick port of ${identity.name} ${identity.version}, ${p.mod_url}. Original MIT notices retained."
+    let manifest=autoport_manifest(target,identity.id,identity.name,identity.version,identity.authors,credits)?
+    let cargo=cargo_toml(identity.id,identity.name,"MIT",target.target,false)?.replace("version = \"0.1.0\"","version = ${toml_str(identity.version)}").replace("publish = false","publish = false\nbuild = false")
+    let provenance="Verified original JAR SHA-512: ${p.jar_digest}\nIndependently supplied source ZIP SHA-512: ${p.source_digest}\nSource URL: ${p.source_url}\nReported tree ref: ${p.ref_name}\nComplete lexical and independent Java AST source coverage, exact ${c.callbacks.len()} ordered END_CLIENT_TICK source registrations, exact original JVM distinct lambda/bootstrap and complete executable method/class inventory. Each emitted listener matches both the native semantic graph and the established local converter; actual native dispatch retains source registration order and independently limits each early return to its own listener before later listeners. Each guard independently reads local-player presence. Only a sequential same-event listener group is claimed; stock SDK compilation and gameplay are separate.\nOriginal Fabric metadata (not loaded by native SDK):\n${std.bytes.to_str(identity.metadata)?}\n"
+    provenance.push(local_analysis_provenance(report.root(),root,p.source_digest)?)
+    let readme="# Certified ordered multiple END client tick callbacks\n\nWhole source and original JVM certified. The actual native semantic graph emits ordinary Rust source with listener-local early-return isolation and preserved original order. This source candidate still requires the actual stock pinned SDK check/build/API-use metadata before installation; no linked binary or gameplay claim.\n"
+    let members:Vec<File>=[text_file("${target.target}-mod.toml",manifest),text_file("Cargo.toml",cargo),text_file("src/lib.rs",multi_source_rust(target,body)),File{path:"LICENSE",bytes:identity.license.clone()},File{path:"NOTICE-Source-MIT.txt",bytes:identity.source_license.clone()},text_file("NOTICE-Hopper.txt",HOPPER_NOTICE),text_file("NOTICE-Port.txt",provenance),text_file("NOTICE-AUTOPORT.json",std.json.encode(certificate)),text_file("README.md",readme)]
+    AutoportPackage{bytes:zip_stored(members)?,certificate}
+}

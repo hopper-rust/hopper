@@ -1,0 +1,84 @@
+namespace converter
+
+priv fn hs_test_source(methods:str)->str{
+    "import net.minecraft.client.Minecraft; import net.minecraft.client.gui.Font; import net.minecraft.client.gui.GuiGraphicsExtractor; import net.minecraft.network.chat.Component; class Demo { private static final Minecraft MC = Minecraft.getInstance(); $methods }"
+}
+priv fn hs_test_modules(src:str)->Classes{convert([JavaFile{path:"Demo.java",text:src.clone()}]).classes}
+priv fn hs_test_code(c:Classes)->str{
+    for (module,code) in c.files{if module=="demo"{return code.clone()}}
+    ""
+}
+priv fn hs_test_line()->str{
+    r#"static int line(GuiGraphicsExtractor g, Font font, String text, int y) { g.text(font, text, 2, y, 0xFFFFFFFF); return y + font.lineHeight + 1; }"#
+}
+test "Scalar drawing helper returns typed result and retains nested argument order"{
+    let src=hs_test_source(ct_cat([hs_test_line(),r#"
+        static void draw(GuiGraphicsExtractor graphics, float size, String name, Component title) {
+            Font font = MC.font;
+            int x = graphics.guiWidth()/2-font.width(title)/2;
+            graphics.pose().pushMatrix();
+            graphics.pose().translate(x, 4);
+            graphics.pose().scale(size,size);
+            graphics.fill(-2,-2,font.width(name)+2,10,0x80000000);
+            graphics.text(font,title,0,0,0xFFFFFF55,false);
+            graphics.pose().popMatrix();
+            int y = line(graphics,font,name,font.width(name));
+            line(graphics,font,name,line(graphics,font,"b",y));
+            graphics.centeredText(font,name+y,MC.getWindow().getGuiScaledWidth()/2,y,-1);
+            graphics.enableScissor(0,0,line(graphics,font,"a",1),5);
+            graphics.disableScissor();
+        }"#]))
+    let c=hs_test_modules(src)
+    let code=hs_test_code(c)
+    assert c.draws&&c.methods==2&&c.left==0
+    assert code.contains("pub fn line(g: &mut super::Graphics<'_>, font: super::Font, text: &str, y: i32) -> i32")
+    assert code.contains("0xFFFFFFFF_u32 as i32")&&code.contains("i32::wrapping_add(y, 9)")
+    assert code.contains("font = super::Font")&&code.contains("graphics.width(title)")
+    assert code.contains("Self::line(graphics, font, __hopper_scalar_arg_2.as_str(), __hopper_scalar_arg_3)")
+    assert code.contains("graphics.enable_scissor(__hopper_scalar_arg_0, __hopper_scalar_arg_1, __hopper_scalar_arg_2, __hopper_scalar_arg_3)")
+}
+test "Scalar drawing class keeps complete helper but refuses texture and unscoped pose methods"{
+    let c=hs_test_modules(hs_test_source(ct_cat([hs_test_line(),r#"static void draw(GuiGraphicsExtractor graphics, String name) {Font font=MC.font; int y=line(graphics,font,name,1);graphics.pose().rotate(0.5f);} static void other(GuiGraphicsExtractor graphics){graphics.blitSprite(RenderPipelines.GUI_TEXTURED,ICON,1,2,3,4);}"#])))
+    let code=hs_test_code(c)
+    assert c.draws&&c.methods==1&&c.left==2
+    assert code.contains("pub fn line(")&&!code.contains("pub fn draw(")&&!code.contains("pub fn other(")
+    assert code.contains("TODO (Java): draw")&&code.contains("TODO (Java): other")
+}
+test "Scalar drawing helper rejects unresolved forward recursive escaping and shadowed receivers"{
+    let variants:Vec<str>=[
+        hs_test_line().replace("return y + font.lineHeight + 1;","return line(g,font,text,y);"),
+        hs_test_line().replace("g.text(font, text, 2, y, 0xFFFFFFFF);","unknown(g);"),
+        hs_test_line().replace("g.text(font, text, 2, y, 0xFFFFFFFF);","g.pose().rotate(0.5f);"),
+        hs_test_line().replace("g.text(font, text, 2, y, 0xFFFFFFFF);","g.text(otherFont,text,2,y,-1);"),
+        hs_test_line().replace("g.text(font, text, 2, y, 0xFFFFFFFF);","g.text(font,text,2,y,-1);g=g2;"),
+        hs_test_line().replace("return y + font.lineHeight + 1;","return later(g,font,text,y);"),
+    ]
+    for methods in variants{
+        let c=hs_test_modules(hs_test_source(methods))
+        assert !c.draws&&c.methods==0
+    }
+    let fake=hs_test_modules(hs_test_source(hs_test_line()).replace("net.minecraft.client.gui.Font","other.Font"))
+    assert !fake.draws
+}
+test "Scalar drawing helper extends nested utility bridge without changing callback claim"{
+    let src=r#"import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.minecraft.client.Minecraft;import net.minecraft.client.gui.Font;import net.minecraft.client.gui.GuiGraphicsExtractor;import net.minecraft.resources.Identifier;
+class Main implements ClientModInitializer{
+private static final Minecraft MC=Minecraft.getInstance();
+static class Panel{
+ static int line(GuiGraphicsExtractor g,Font f,String s,int y){g.text(f,s,2,y,-1);return y+f.lineHeight;}
+ static void draw(GuiGraphicsExtractor g,Font f,String s){line(g,f,s,line(g,f,"b",1));}
+}
+public void onInitializeClient(){HudElementRegistry.addLast(Identifier.parse("a:b"),(g,d)->{Panel.draw(g,MC.font,"x");});}
+}"#
+    let c=convert([JavaFile{path:"Main.java",text:src}])
+    assert c.classes.methods==2&&c.classes.draws&&c.converted==1
+    let code=c.classes.files[0].1
+    assert code.contains("Self::line(")
+}
+test "Scalar drawing helper stages mutable effect before immutable font width borrow"{
+    let c=hs_test_modules(hs_test_source(ct_cat([hs_test_line(),r#"static int width(GuiGraphicsExtractor g,Font f){return f.width("number"+line(g,f,"a",2));}"#])))
+    let code=hs_test_code(c)
+    assert c.methods==2&&c.left==0&&code.contains("let __hopper_scalar_width = ")&&code.contains("g.width(&__hopper_scalar_width)")
+}

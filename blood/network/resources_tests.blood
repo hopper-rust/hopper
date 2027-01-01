@@ -1,0 +1,94 @@
+namespace hopper.network
+fn policy()->ResourcePolicy {
+    ResourcePolicy{target:.Horizon,build_date:"2026-12-31",max_total:1024u64,max_file:512u64}
+}
+test "original resource extraction obtains exact decompressed bytes, not metadata or bytecode" {
+    provide {std.sys.Host,SystemDigest} {
+        let ar=zip.Archive.new()
+        ar.put("fabric.mod.json",r#"{"id":"demo","version":"1","license":"MIT"}"#,.Stored)?
+        ar.put("assets/demo/textures/a.png",b"fixture-texture",.Deflated)?
+        ar.put("assets/demo/lang/en_us.json",r#"{"x":"text"}"#,.Deflated)?
+        ar.put("data/demo/recipe/a.json","{}",.Deflated)?
+        let bytes=ar.to_bytes()
+        let hash=ByteDigest.sha512(bytes)?
+        let ready=cache_ready(bytes,hash,"MIT",false)
+        provide {CachedJarFixture(bytes,hash)} {
+            let .Some(result)=original_bundle(hopper.checker.Library.new([]),ready,policy())? else {assert false;return}
+            assert result.entries.len()==3u64 && result.selection.take is .None
+            assert result.manifest is .Some
+            assert (result.manifest??"").contains(hash)
+            let got=Map.new<str,Vec<u8>>()
+            for item in result.entries{got.insert(item.path.clone(),item.bytes.clone())}
+            let texture=got.get("assets/demo/textures/a.png")?
+            let recipe=got.get("data/demo/recipe/a.json")?
+            assert std.text.from_utf8_lossy(texture)=="fixture-texture"
+            assert std.text.from_utf8_lossy(recipe)=="{}"
+            assert !got.contains_str("fabric.mod.json")
+        }
+    }
+}
+test "code-bearing mod selects compatible resources and explicitly excludes pending data" {
+    provide {std.sys.Host,SystemDigest} {
+        let ar=zip.Archive.new()
+        ar.put("fabric.mod.json",r#"{"id":"demo","version":"1","license":"MIT"}"#,.Stored)?
+        ar.put("demo/Main.class",b"\xca\xfe\xba\xbe",.Stored)?
+        ar.put("assets/demo/textures/a.png","x",.Deflated)?
+        ar.put("assets/demo/lang/en_us.json","{}",.Deflated)?
+        ar.put("assets/minecraft/fonts/a.json","{}",.Deflated)?
+        ar.put("data/demo/recipe/a.json","{}",.Deflated)?
+        ar.put("data/demo/tags/item/a.json","{}",.Deflated)?
+        let bytes=ar.to_bytes()
+        let hash=ByteDigest.sha512(bytes)?
+        let ready=cache_ready(bytes,hash,"MIT",false)
+        provide {CachedJarFixture(bytes,hash)} {
+            let .Some(result)=original_bundle(hopper.checker.Library.new([]),ready,policy())? else {assert false;return}
+            assert result.selection.left.contains("data/demo/tags")
+            let paths:Vec<str>=[]
+            for item in result.entries{paths.push(item.path.clone())}
+            assert paths.contains("assets/demo/textures/a.png")
+            assert paths.contains("data/demo/recipe/a.json")
+            assert !paths.contains("assets/minecraft/fonts/a.json")
+            assert !paths.contains("data/demo/tags/item/a.json")
+            assert !paths.contains("demo/Main.class")
+            let old=ResourcePolicy{target:.Horizon,build_date:"2026-11-23"}
+            assert original_bundle(hopper.checker.Library.new([]),ready,old)? is .None
+            assert original_bundle(hopper.checker.Library.new([]),ready,ResourcePolicy{target:.Sunrise,build_date:"2026-12-31"})? is .None
+        }
+    }
+}
+test "resource extraction refuses oversize and private or contradictory licenses" {
+    provide {std.sys.Host,SystemDigest} {
+        let ar=zip.Archive.new()
+        ar.put("fabric.mod.json",r#"{"id":"demo","version":"1","license":"MIT"}"#,.Stored)?
+        ar.put("assets/demo/textures/a.png","12345",.Deflated)?
+        let bytes=ar.to_bytes()
+        let hash=ByteDigest.sha512(bytes)?
+        let ready=cache_ready(bytes,hash,"MIT",false)
+        provide {CachedJarFixture(bytes,hash)} {
+            let result=try original_bundle(hopper.checker.Library.new([]),ready,ResourcePolicy{target:.Horizon,build_date:"2026-12-31",max_file:4u64})
+            let .Err(e)=result else {assert false;return}
+            assert e.kind is .TooLarge
+        }
+        provide {NoNetwork} {
+            let private=cache_ready(bytes,hash,"LicenseRef-Custom",true)
+            let .Err(e)=try original_bundle(hopper.checker.Library.new([]),private,policy()) else {assert false;return}
+            assert e.kind is .License
+        }
+    }
+}
+
+test "offline local resource extraction does not claim Modrinth provenance" {
+    provide {std.sys.Host,SystemDigest} {
+        let dir=std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path=dir.join("fixture.jar")?
+        let ar=zip.Archive.new()
+        ar.put("fabric.mod.json",r#"{"id":"demo","version":"1","license":"MIT"}"#,.Stored)?
+        ar.put("data/demo/recipe/a.json","{}",.Deflated)?
+        std.sys.Fs.write(path,ar.to_bytes())?
+        let .Some(bundle)=local_original_bundle(hopper.checker.Library.new([]),path,"MIT",policy())? else {assert false;return}
+        assert bundle.entries.len()==1u64 && bundle.manifest is .None
+        let .Err(e)=try local_original_bundle(hopper.checker.Library.new([]),"/not/a/file","All-Rights-Reserved",policy()) else {assert false;return}
+        assert e.kind is .License
+    }
+}

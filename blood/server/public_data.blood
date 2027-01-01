@@ -1,0 +1,102 @@
+namespace hopper.server
+
+@derive(std.Json)
+struct WireFrom { loader: str, class: str, member: Option<str>, aliases: Vec<str> }
+@derive(std.Json)
+struct WireTo { hook: Option<str>, host: Option<str>, api: Option<str>, rust: Option<str>, missing: Option<str> }
+@derive(std.Json)
+struct WireInfo {
+    status: str, notes: str, since_api: str,
+    @std.Json(omit_empty: true) minor: Option<bool>,
+    seen_in: Vec<str>
+}
+@derive(std.Json)
+struct WireSunrise { hook: Option<str>, host: Option<str>, api: Option<str>, rust: Option<str>, notes: str, status: Option<str> }
+@derive(std.Json)
+struct WireEntry {
+    id: str, from: WireFrom, to: WireTo, info: WireInfo,
+    @std.Json(omit_empty: true) sunrise: Option<WireSunrise>
+}
+
+@derive(std.Json, Eq)
+struct Side { notes: str, status: str, to: str }
+@derive(std.Json)
+struct EntrySummary {
+    horizon: Side, id: str, loader: str, names: Vec<str>,
+    @std.Json(omit_empty: true) seen_in: Vec<str>,
+    @std.Json(omit_empty: true) sunrise: Option<Side>
+}
+@derive(std.Json, Copy)
+struct LibraryStats { direct: u64, entries: u64, missing: u64, mods_checked: u64, partial: u64 }
+
+pub struct PublicData {
+    stats: str, entries_json: str, full_json: str, survey_json: str,
+    finder: hopper.server_data.Finder, roadmap: hopper.server_data.Page, library:hopper.checker.Library
+}
+
+fn wire_entry(e: hopper.checker.Entry) -> WireEntry {
+    let sun: Option<WireSunrise> = match e.sunrise {
+        .Some(s) => .Some(WireSunrise {
+            hook:s.hook.clone(), host:s.host.clone(), api:s.api.clone(), rust:s.rust.clone(),
+            notes:s.notes.clone(), status: if s.status is .Some(st) { .Some(hopper.checker.status_text(st)) } else { .None },
+        }),
+        .None => .None,
+    }
+    WireEntry {
+        id:e.id.clone(),
+        from:WireFrom {loader:e.from.loader.clone(), class:e.from.class.clone(), member:e.from.member.clone(), aliases:e.from.aliases.clone()},
+        to:WireTo {hook:e.to.hook.clone(),host:e.to.host.clone(),api:e.to.api.clone(),rust:e.to.rust.clone(),missing:e.to.missing.clone()},
+        info:WireInfo {status:hopper.checker.status_text(e.info.status),notes:e.info.notes.clone(),since_api:e.info.since_api.clone(),
+            minor:if e.info.minor {.Some(true)}else{.None},seen_in:e.info.seen_in.clone()},
+        sunrise:move sun
+    }
+}
+
+fn side(on: hopper.checker.On, target: hopper.checker.Target) -> Side {
+    Side { to:hopper.checker.target_words(target,on.shown),status:hopper.checker.status_text(on.status),notes:hopper.checker.target_words(target,on.notes) }
+}
+fn summary(e: hopper.checker.Entry) -> EntrySummary {
+    let h = side(e.on(.Horizon),.Horizon)
+    let s = side(e.on(.Sunrise),.Sunrise)
+    let names:Vec<str> = []
+    for k in e.keys() { names.push(hopper.checker.ref_name(k)) }
+    let sun: Option<Side> = if s == h { .None } else { .Some(move s) }
+    EntrySummary {id:e.id.clone(),loader:e.from.loader.clone(),names:move names,horizon:move h,
+        sunrise:move sun,seen_in:e.info.seen_in.clone()}
+}
+
+
+pub fn PublicData.load(root: str) -> PublicData needs { std.sys.Fs } fails { hopper.checker.LibraryError, std.sys.IoError, std.Malformed, std.json.Bad } {
+    PublicData.load_from(root,std.path.join(root,"library"))?
+}
+
+pub fn PublicData.load_from(root:str,library_path:str,pack:Option<EmbeddedSite>=.None)->PublicData needs {std.sys.Fs} fails {hopper.checker.LibraryError,std.sys.IoError,std.Malformed,std.json.Bad}{
+    let l = hopper.checker.Library.load(library_path)?
+    let survey = site_read(pack,std.path.join(root,"survey/all/survey.json"),"survey/all/survey.json",67108864u64)?.to_str()?
+    let road = site_read(pack,std.path.join(root,"ROADMAP.md"),"ROADMAP.md",2097152u64)?.to_str()?
+    PublicData.from_library(l,survey,road)?
+}
+
+pub fn PublicData.from_library(l: hopper.checker.Library,survey:str,road:str) -> PublicData fails { std.json.Bad } {
+    let full:Vec<WireEntry>=[]
+    let summaries:Vec<EntrySummary>=[]
+    let known_entries:Vec<hopper.server_data.LibraryEntry>=[]
+    let direct:u64=0
+    let partial:u64=0
+    let missing:u64=0
+    for e in l.entries {
+        match e.info.status { .Direct=>{direct+=1u64},.Partial=>{partial+=1u64},.Missing=>{missing+=1u64} }
+        full.push(wire_entry(e))
+        summaries.push(summary(e))
+        known_entries.push(hopper.server_data.library_entry_fields(e.id,e.from.class,e.from.member,e.from.aliases,hopper.checker.status_text(e.info.status)))
+    }
+    let wire = std.json.encode(full)
+    // Parse the exact survey once and build both projections from it. Avoid
+    // serializing and re-decoding all library entries just for the name index.
+    let (finder,page,count)=hopper.server_data.prepare_survey(survey,known_entries)
+    let stats = std.json.encode(LibraryStats {entries:l.entries.len(),mods_checked:count,direct,partial,missing})
+    let summary_json = std.json.encode(summaries)
+    let data = sorted_json(page)?
+    PublicData {stats:move stats,entries_json:move summary_json,full_json:move wire,survey_json:move data,
+        finder:move finder,roadmap:hopper.server_data.render(road),library:l.clone()}
+}

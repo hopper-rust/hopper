@@ -1,0 +1,171 @@
+namespace hopper.bytecode_layout
+
+// Independent, bounded integer-only JVM evaluator for differential tests.
+// No allocation, calls, field access, objects, host effects or exception
+// handling are executed. Passing a finite trace is not a proof of equivalence
+// for every input or for the complete class.
+@derive(Eq,Show,std.Json)
+pub struct IntExecution {pub result:i64,pub steps:u64,pub visited:Vec<u64>}
+
+priv fn jvm_i32(n:i64)->i64 {
+    let m=n%4294967296i64
+    if m< -2147483648i64 {m+4294967296i64}
+    else if m>2147483647i64 {m-4294967296i64}else{m}
+}
+priv fn unsigned_i32(n:i64)->u64 {if n<0 {(n+4294967296i64).to_u64()}else{n.to_u64()}}
+priv fn pop_i32(mut stack:Vec<i64>,at:u64)->i64 fails {LayoutError} {
+    if stack.len()==0 {fail LayoutError{at,message:"Pure-int JVM stack underflow"}}
+    match try stack.pop() {.Ok(v)=>v,.Err(_)=>fail LayoutError{at,message:"Pure-int JVM stack underflow"}}
+}
+priv fn local_read(locals:[Option<i64>],i:u64,at:u64)->i64 fails {LayoutError} {
+    if i>=locals.len() {fail LayoutError{at,message:"Pure-int JVM local out of range"}}
+    let .Some(value)=locals[i] else {fail LayoutError{at,message:"Pure-int JVM read of uninitialized local"}}
+    value
+}
+priv fn local_store(mut locals:Vec<Option<i64>>,i:u64,value:i64,at:u64) fails {LayoutError} {
+    if i>=locals.len() {fail LayoutError{at,message:"Pure-int JVM local out of range"}}
+    locals[i]=.Some(value)
+}
+priv fn unary_branch(op:u64,v:i64)->bool {
+    match op {0x99=>v==0,0x9a=>v!=0,0x9b=>v<0,0x9c=>v>=0,0x9d=>v>0,0x9e=>v<=0,_=>false}
+}
+priv fn compare_branch(op:u64,a:i64,b:i64)->bool {
+    match op {0x9f=>a==b,0xa0=>a!=b,0xa1=>a<b,0xa2=>a>=b,0xa3=>a>b,0xa4=>a<=b,_=>false}
+}
+priv fn binary_int(op:u64,a:i64,b:i64,at:u64)->i64 fails {LayoutError} {
+    match op {
+        0x60=>jvm_i32(a+b),
+        0x64=>jvm_i32(a-b),
+        0x68=>jvm_i32(a*b),
+        0x6c=>{if b==0 {fail LayoutError{at,message:"Pure-int JVM division by zero"}};jvm_i32(a/b)},
+        0x70=>{if b==0 {fail LayoutError{at,message:"Pure-int JVM remainder by zero"}};jvm_i32(a%b)},
+        0x78=>jvm_i32(((unsigned_i32(a)<<(unsigned_i32(b)&31))&0xffffffffu64).to_i64()),
+        0x7a=>a>>((unsigned_i32(b)&31).to_i64()),
+        0x7c=>jvm_i32((unsigned_i32(a)>>(unsigned_i32(b)&31)).to_i64()),
+        0x7e=>jvm_i32((unsigned_i32(a)&unsigned_i32(b)).to_i64()),
+        0x80=>jvm_i32((unsigned_i32(a)|unsigned_i32(b)).to_i64()),
+        0x82=>jvm_i32((unsigned_i32(a)^unsigned_i32(b)).to_i64()),
+        _=>fail LayoutError{at,message:"Unsupported pure-int binary opcode"}
+    }
+}
+priv fn signed8(n:u8)->i64 {if n>=128 {n.to_i64()-256i64}else{n.to_i64()}}
+priv fn admitted_int_opcode(i:Instruction)->bool {
+    let op=i.opcode
+    op==0||op>=2&&op<=8||op>=0x10&&op<=0x13||op==0x15||op>=0x1a&&op<=0x1d||
+    op==0x36||op>=0x3b&&op<=0x3e||op==0x57||op==0x59||op==0x5f||
+    op==0x60||op==0x64||op==0x68||op==0x6c||op==0x70||op==0x74||
+    op==0x78||op==0x7a||op==0x7c||op==0x7e||op==0x80||op==0x82||op==0x84||
+    op>=0x99&&op<=0xa4||op==0xa7||op==0xaa||op==0xab||op==0xac||op==0xc8||
+    op==0xc4&&(i.operands[0]==0x15||i.operands[0]==0x36||i.operands[0]==0x84)
+}
+priv fn switch_int(inst:Instruction,key:i64)->u64 fails {LayoutError} {
+    let pad=(4-(inst.pc+1)%4)%4
+    let args=inst.operands
+    let branches=inst.branch_targets
+    if inst.opcode==0xaa {
+        let low=signed32(u32_at(args,pad+4)?);let high=signed32(u32_at(args,pad+8)?)
+        if key<low||key>high {return branches[0]}
+        return branches[(key-low).to_u64()+1]
+    }
+    let count=u32_at(args,pad+4)?
+    for n in 0..count {if signed32(u32_at(args,pad+8+n*8)?)==key {return branches[n+1]}}
+    branches[0]
+}
+
+/// Run only integer instructions in a previously decoded trusted CodeLayout.
+/// Inputs use signed i32 values represented exactly in i64. Constants are
+/// independently obtained integer CP slots by the class-input wrapper.
+priv fn eval_layout(layout:CodeLayout,args:[i64],max_stack:u64,max_locals:u64,constants:Map<u64,i64>,budget:u64)->IntExecution fails {LayoutError} {
+    if budget==0||budget>100000||max_stack>4096||max_locals>4096||args.len()>max_locals {fail LayoutError{at:0,message:"Pure-int JVM execution bounds exceeded"}}
+    let locals:Vec<Option<i64>>=[]
+    for _ in 0..max_locals {locals.push(.None)}
+    for i in 0..args.len() {
+        if args[i]!=jvm_i32(args[i]) {fail LayoutError{at:0,message:"Pure-int JVM argument outside i32"}}
+        locals[i]=.Some(args[i])
+    }
+    let indices=Map.new<u64,u64>()
+    for i in 0..layout.instructions.len() {
+        let inst=layout.instructions[i]
+        if !admitted_int_opcode(inst) {fail LayoutError{at:inst.pc,message:"Instruction outside pure-int JVM subset"}}
+        indices.insert(inst.pc,i)
+    }
+    let stack:Vec<i64>=[]
+    let visited:Vec<u64>=[]
+    let pc=0u64
+    while visited.len()<budget {
+        let .Some(idx)=indices.get_cloned(pc) else {fail LayoutError{at:pc,message:"Pure-int JVM fell outside instruction layout"}}
+        let inst=layout.instructions[idx];let op=inst.opcode;let raw=inst.operands;let at=pc
+        pc=at+inst.length;visited.push(at)
+        if op==0 {}
+        else if op>=2&&op<=8 {stack.push(op.to_i64()-3)}
+        else if op==0x10 {stack.push(signed8(raw[0]))}
+        else if op==0x11 {stack.push(signed16(u16_at(raw,0)?))}
+        else if op==0x12||op==0x13 {
+            let index=if op==0x12 {raw[0].to_u64()}else{u16_at(raw,0)?}
+            let .Some(value)=constants.get_cloned(index) else {fail LayoutError{at,message:"Pure-int JVM ldc is not an integer constant"}}
+            stack.push(value)
+        }else if op==0x15||op>=0x1a&&op<=0x1d {
+            let i=if op==0x15 {raw[0].to_u64()}else{op-0x1a};stack.push(local_read(locals,i,at)?)
+        }else if op==0x36||op>=0x3b&&op<=0x3e {
+            let i=if op==0x36 {raw[0].to_u64()}else{op-0x3b};let value=pop_i32(mut stack,at)?;local_store(mut locals,i,value,at)?
+        }else if op==0x84 {
+            let i=raw[0].to_u64();let value=local_read(locals,i,at)?;local_store(mut locals,i,jvm_i32(value+signed8(raw[1])),at)?
+        }else if op==0xc4 {
+            let i=u16_at(raw,1)?
+            if raw[0]==0x15 {stack.push(local_read(locals,i,at)?)}
+            else if raw[0]==0x36 {let value=pop_i32(mut stack,at)?;local_store(mut locals,i,value,at)?}
+            else {let value=local_read(locals,i,at)?;local_store(mut locals,i,jvm_i32(value+signed16(u16_at(raw,3)?)),at)?}
+        }else if op==0x57 {let _=pop_i32(mut stack,at)?}
+        else if op==0x59 {let v=pop_i32(mut stack,at)?;stack.push(v);stack.push(v)}
+        else if op==0x5f {let b=pop_i32(mut stack,at)?;let a=pop_i32(mut stack,at)?;stack.push(b);stack.push(a)}
+        else if op==0x74 {stack.push(jvm_i32(-pop_i32(mut stack,at)?))}
+        else if op>=0x60&&op<=0x82 {
+            let b=pop_i32(mut stack,at)?;let a=pop_i32(mut stack,at)?;let r=binary_int(op,a,b,at)?;stack.push(r)
+        }else if op>=0x99&&op<=0x9e {if unary_branch(op,pop_i32(mut stack,at)?) {pc=inst.branch_targets[0]}}
+        else if op>=0x9f&&op<=0xa4 {
+            let b=pop_i32(mut stack,at)?;let a=pop_i32(mut stack,at)?;if compare_branch(op,a,b) {pc=inst.branch_targets[0]}
+        }else if op==0xa7||op==0xc8 {pc=inst.branch_targets[0]}
+        else if op==0xaa||op==0xab {pc=switch_int(inst,pop_i32(mut stack,at)?)?}
+        else if op==0xac {
+            let value=pop_i32(mut stack,at)?
+            if stack.len()!=0 {fail LayoutError{at,message:"Pure-int JVM return has extra stack operands"}}
+            return IntExecution{result:value,steps:visited.len(),visited}
+        }else{fail LayoutError{at,message:"Pure-int JVM dispatch outside subset"}}
+        if stack.len()>max_stack {fail LayoutError{at,message:"Pure-int JVM stack exceeds declared max_stack"}}
+    }
+    fail LayoutError{at:pc,message:"Pure-int JVM execution exceeded step budget"}
+}
+
+pub fn evaluate_int_code(code:[u8],args:[i64],max_stack:u64,max_locals:u64,budget:u64)->IntExecution fails {LayoutError} {
+    let layout=decode(code)?
+    let constants=Map.new<u64,i64>()
+    eval_layout(layout,args,max_stack,max_locals,constants,budget)?
+}
+
+/// Evaluate exactly one pure static (int..., int return) method of supplied
+/// bytes. Its Code and integer constants are read directly, not supplied by a
+/// caller-built JSON AST. Class initialization is out of scope.
+pub fn evaluate_int_class(data:[u8],name:str,args:[i64],budget:u64)->IntExecution fails {LayoutError} {
+    if args.len()>255 || name=="" || name.len()>256 {fail LayoutError{at:0,message:"Pure-int JVM method input outside bounds"}}
+    let inventory=class_layout(data)?
+    let descriptor="("
+    for _ in args {descriptor.push("I")}
+    descriptor.push(")I")
+    let selected:Option<MethodLayout>=.None
+    for method in inventory.methods {
+        if method.name==name && method.descriptor==descriptor {
+            if selected is .Some {fail LayoutError{at:0,message:"Ambiguous pure-int JVM method"}}
+            selected=.Some(method.clone())
+        }
+    }
+    let .Some(method)=selected else {fail LayoutError{at:0,message:"Exact pure-int static method not found"}}
+    if (method.flags&0x0008)==0 || (method.flags&0x0520)!=0 || method.exceptions.len()!=0 {fail LayoutError{at:0,message:"Pure-int method is not ordinary unsynchronized static Code"}}
+    let .Some(layout)=method.layout else {fail LayoutError{at:0,message:"Pure-int method missing Code"}}
+    let r=LayoutReader{at:8,end:data.len()}
+    let slots=parse_slots(mut r,data)?
+    let constants=Map.new<u64,i64>()
+    for i in 1..slots.len() {
+        if slots[i].tag==3 {constants.insert(i,signed32(slots[i].a))}
+    }
+    eval_layout(layout,args,method.max_stack,method.max_locals,constants,budget)?
+}

@@ -1,0 +1,129 @@
+namespace semantic
+
+priv fn from_source(files:[java_ast.SourceFile])->Option<SemanticGraph> needs {java_ast.ParserC}{
+    let parsed=java_ast.parse_project(files)
+    let .Ok(project)=parsed else{return .None}
+    build(project.clone())
+}
+priv fn call_named(r:SemanticReport,text:str)->Option<CallInfo>{
+    for c in r.calls{if c.text==text{return .Some(c.clone())}}
+    .None
+}
+test "Actual parser multi-file typed local and field shadow resolution"{
+    provide {java_ast.ParserC}{
+        let g=from_source([
+            java_ast.SourceFile{path:"demo/Main.java",text:"package demo; import demo.util.Helper; class Main {int value; void run(int n){int value=2; Helper h=new Helper(); Helper.twice(n); h.read(); this.value++; value++;}}"},
+            java_ast.SourceFile{path:"demo/util/Helper.java",text:"package demo.util; public final class Helper {public static int twice(int n){return n*2;} public int read(){return 7;}}"}
+        ])
+        let .Some(graph)=g else{assert false;return}
+        let r=report(graph)
+        assert r.classes.len()==2&&r.fields.len()==1&&r.methods.len()==3
+        let .Some(call)=call_named(r,"h.read()") else{assert false;return}
+        assert call.method is .Some(_) && call.proof=="final value receiver"
+        assert r.field_uses.len()==1&&r.field_uses[0].access=="read_write"
+        assert r.effects[0].direct_writes==[0u64]
+        assert r.effects[0].calls.len()==2
+    }
+}
+test "Method arity and inherited virtual dispatch remain conservative"{
+    provide {java_ast.ParserC}{
+        let .Some(g)=from_source([
+            java_ast.SourceFile{path:"Base.java",text:"class Base {void go(){} final void sure(){}}"},
+            java_ast.SourceFile{path:"Sub.java",text:"class Sub extends Base {void go(){}}"},
+            java_ast.SourceFile{path:"Main.java",text:"class Main {Base base; void f(int n){} void f(String n){} void run(){base.go();base.sure();f(1);}}"}
+        ]) else{assert false;return}
+        let r=report(g)
+        let .Some(a)=call_named(r,"base.go()") else{assert false;return}
+        let .Some(b)=call_named(r,"base.sure()") else{assert false;return}
+        let .Some(c)=call_named(r,"f(1)") else{assert false;return}
+        assert a.method==.None&&a.reason=="virtual dispatch is not proved"
+        assert b.method is .Some(_) && b.proof=="final method"
+        assert c.method==.None&&c.reason=="ambiguous overload arity"
+    }
+}
+test "Known method reference arity resolves exact private overload"{
+    provide {java_ast.ParserC}{
+        let .Some(g)=from_source([java_ast.SourceFile{path:"Demo.java",text:"class Demo{private void run(){} private void run(int a){} void init(){Runnable x=this::run;}}"}]) else{assert false;return}
+        let r=report(g)
+        let .Some(ref)=call_named(r,"this::run") else{assert false;return}
+        assert ref.method==.None
+        let selected=resolve_reference(g,ref.at,.Some(0))
+        assert selected.method is .Some(_) && selected.proof=="private method"
+    }
+}
+test "Duplicate full names do not resolve by insertion order"{
+    provide {java_ast.ParserC}{
+        let .Some(g)=from_source([
+            java_ast.SourceFile{path:"one/A.java",text:"package demo; class A {}"},
+            java_ast.SourceFile{path:"two/A.java",text:"package demo; class A {}"},
+            java_ast.SourceFile{path:"Main.java",text:"package demo; class Main {}"}
+        ]) else{assert false;return}
+        assert resolve_class(g,2,.None,"A")==.None
+    }
+}
+test "Malformed root is excluded and cannot prove closed-source virtual dispatch"{
+    provide {java_ast.ParserC}{
+        let .Some(g)=from_source([
+            java_ast.SourceFile{path:"Broken.java",text:"class Broken {int = ;"},
+            java_ast.SourceFile{path:"Main.java",text:"class Main {void f(){} static void g(){} void run(){f();g();}}"}
+        ]) else{assert false;return}
+        let r=report(g)
+        assert !r.complete_sources&&r.classes.len()==1&&r.diagnostics.len()==1
+        let .Some(a)=call_named(r,"f()") else{assert false;return}
+        let .Some(b)=call_named(r,"g()") else{assert false;return}
+        assert a.method==.None&&b.method is .Some(_)
+    }
+}
+test "Exact lexical scope restores field after inner local shadow"{
+    provide {java_ast.ParserC}{
+        let .Some(g)=from_source([java_ast.SourceFile{path:"Main.java",text:"class Main {int x; void run(){{int x=1;x++;} x++;}}"}]) else{assert false;return}
+        let r=report(g)
+        assert r.bindings.len()==1&&r.field_uses.len()==1
+        let use=r.field_uses[0]
+        assert ast_text(g.files,use.at)=="x"&&use.access=="read_write"
+        assert ast_start(g.files,use.at)>=r.bindings[0].visible_end
+    }
+}
+test "Transitive owned method writes and external unknown effects are conservative"{
+    provide {java_ast.ParserC}{
+        let .Some(g)=from_source([java_ast.SourceFile{path:"Main.java",text:"class Main {private static int x; static void write(){x++;} static void next(){write();} static void finalStep(){next();Unknown.sideEffect();}}"}]) else{assert false;return}
+        let r=report(g)
+        assert r.effects.len()==3
+        assert r.effects[0].direct_writes==[0u64]
+        assert r.effects[1].transitive_writes==[0u64]
+        assert r.effects[2].transitive_writes==[0u64]&&r.effects[2].transitive_unknown
+    }
+}
+test "Record components and implicit canonical constructor have semantic identities"{
+    provide {java_ast.ParserC}{
+        let .Some(g)=from_source([
+            java_ast.SourceFile{path:"Point.java",text:"record Point(int x,int y){int sum(){return x+y;}}"},
+            java_ast.SourceFile{path:"Demo.java",text:"class Demo{int f(){return new Point(1,2).x();}}"}
+        ]) else{assert false;return}
+        let r=report(g)
+        assert r.fields.len()==2&&r.fields[0].record_component&&r.fields[1].record_component
+        let .Some(a)=call_named(r,"new Point(1,2)") else{assert false;return}
+        let .Some(b)=call_named(r,"new Point(1,2).x()") else{assert false;return}
+        assert a.proof=="implicit canonical record constructor"
+        assert b.field is .Some(_) && b.proof=="implicit record accessor"
+    }
+}
+test "Malformed normalized AST ranges do not reach semantic lookup"{
+    provide {java_ast.ParserC}{
+        let .Ok(p)=java_ast.parse_project([java_ast.SourceFile{path:"Name.java",text:"class Démo {}"}]) else{assert false;return}
+        let files=p.files.clone()
+        assert validate(files)==.None
+        files[0].nodes[1].start=99999
+        assert validate(files) is .Some(_)
+    }
+}
+test "Array element writes and receiver effects remain explicit"{
+    provide {java_ast.ParserC}{
+        let .Some(g)=from_source([java_ast.SourceFile{path:"Main.java",text:"import java.util.List; class Main {int[] a; List<Integer> b; void run(){a[0]++; b.add(1);}}"}]) else{assert false;return}
+        let r=report(g)
+        assert r.field_uses.len()==2
+        assert r.field_uses[0].access=="element_read_write"&&r.field_uses[1].access=="possible_receiver_effect"
+        assert r.effects[0].direct_writes==[0u64]&&r.effects[0].receiver_effects==[1u64]
+        assert r.effects[0].transitive_unknown
+    }
+}

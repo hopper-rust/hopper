@@ -1,0 +1,1837 @@
+{
+  "scope": "All directly extractable raw Java and literal in_block source fixtures from pinned original tests.rs, not every dynamic or data-driven Rust test",
+  "original_tests": 88,
+  "actual_extracted_cases": 50,
+  "exact_json": 27,
+  "exit_parity": 50,
+  "cases": [
+    {
+      "case": "key_loop_in_a_tick/raw0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": true,
+      "diff": [],
+      "rust_converted": 1,
+      "blood_converted": 1,
+      "rust_statements": 2,
+      "blood_statements": 2
+    },
+    {
+      "case": "audit_h11_colliding_source_keys_get_distinct_ids/raw0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": true,
+      "diff": [],
+      "rust_converted": 2,
+      "blood_converted": 2,
+      "rust_statements": 2,
+      "blood_statements": 2
+    },
+    {
+      "case": "chat_and_null_checks/raw0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": true,
+      "diff": [],
+      "rust_converted": 6,
+      "blood_converted": 6,
+      "rust_statements": 6,
+      "blood_statements": 6
+    },
+    {
+      "case": "compound_assignments_keep_the_local_mutable/block0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": true,
+      "diff": [],
+      "rust_converted": 10,
+      "blood_converted": 10,
+      "rust_statements": 10,
+      "blood_statements": 10
+    },
+    {
+      "case": "hud_drawing_and_messages/raw0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": true,
+      "diff": [],
+      "rust_converted": 5,
+      "blood_converted": 5,
+      "rust_statements": 5,
+      "blood_statements": 5
+    },
+    {
+      "case": "hud_elements_by_layer/raw0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": false,
+      "diff": [
+        "converted",
+        "hooks"
+      ],
+      "rust_converted": 2,
+      "blood_converted": 1,
+      "rust_statements": 3,
+      "blood_statements": 3,
+      "rust": {
+        "classes": [],
+        "converted": 2,
+        "hooks": {
+          "gui_layer_pre": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "if event.layer.ends_with(\"chat\") {",
+                "    // TODO (Java): if (!enabled) return;",
+                "    // TODO: the code below must only run when the Java above doesn't leave first.",
+                "    event.draw.fill([(1) as f32, (1) as f32, (2) as f32 - (1) as f32, (2) as f32 - (1) as f32], 0xFFFFFFFF);",
+                "}"
+              ]
+            }
+          ],
+          "render_gui_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "event.draw.fill([(0) as f32, (0) as f32, (4) as f32 - (0) as f32, (4) as f32 - (0) as f32], 0xFF000000);"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {},
+        "statements": 3
+      },
+      "blood": {
+        "classes": [],
+        "converted": 1,
+        "hooks": {
+          "gui_layer_pre": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "if event.layer.ends_with(\"chat\") {",
+                "    // TODO (Java): if (!enabled) return;",
+                "    // TODO: the code below must only run when the Java above doesn't leave first.",
+                "    // TODO (Java): graphics.fill(1, 1, 2, 2, 0xFFFFFFFF);",
+                "}"
+              ]
+            }
+          ],
+          "render_gui_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "event.draw.fill([(0) as f32, (0) as f32, (4) as f32 - (0) as f32, (4) as f32 - (0) as f32], 0xFF000000);"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {},
+        "statements": 3
+      },
+      "source": "\nimport net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;\nimport net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;\nclass C {\n    void init() {\n        HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT, Identifier.fromNamespaceAndPath(\"x\", \"y\"), this::draw);\n        HudElementRegistry.addLast(Identifier.fromNamespaceAndPath(\"x\", \"z\"), (graphics, delta) -> graphics.fill(0, 0, 4, 4, 0xFF000000));\n    }\n    private void draw(GuiGraphicsExtractor graphics, DeltaTracker deltaTracker) {\n        if (!enabled) return;\n        graphics.fill(1, 1, 2, 2, 0xFFFFFFFF);\n    }\n}"
+    },
+    {
+      "case": "unused_variables_stay_java/raw0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": false,
+      "diff": [
+        "converted",
+        "hooks",
+        "statements"
+      ],
+      "rust_converted": 2,
+      "blood_converted": 0,
+      "rust_statements": 4,
+      "blood_statements": 1,
+      "rust": {
+        "classes": [],
+        "converted": 2,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "// TODO (Java): int color = 0xFFFFFFFF;",
+                "// TODO (Java): if (client.options.foo) color = 0xFF00FF00;",
+                "let small = 0x10;",
+                "let _ = host.chat_line(Text::literal(format!(\"{}{}\", \"x\", small)));"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {},
+        "statements": 4
+      },
+      "blood": {
+        "classes": [],
+        "converted": 0,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "// TODO (Java): int color = 0xFFFFFFFF;",
+                "// TODO (Java): if (client.options.foo) color = 0xFF00FF00;",
+                "// TODO (Java): int small = 0x10;",
+                "// TODO (Java): client.player.sendMessage(Text.literal(\"x\" + small), false);"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {},
+        "statements": 1
+      },
+      "source": "\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nclass D {\n    void init() {\n        ClientTickEvents.END_CLIENT_TICK.register(client -> {\n            int color = 0xFFFFFFFF;\n            if (client.options.foo) color = 0xFF00FF00;\n            int small = 0x10;\n            client.player.sendMessage(Text.literal(\"x\" + small), false);\n        });\n    }\n}"
+    },
+    {
+      "case": "client_commands/raw0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": false,
+      "diff": [
+        "hooks"
+      ],
+      "rust_converted": 10,
+      "blood_converted": 10,
+      "rust_statements": 10,
+      "blood_statements": 10,
+      "rust": {
+        "classes": [],
+        "converted": 10,
+        "hooks": {
+          "command": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "// /hello",
+                "if let [\"hello\"] = event.command.split_whitespace().collect::<Vec<_>>()[..] {",
+                "    let _ = host.chat_line(Text::literal(\"Hi!\"));",
+                "    return Flow::Cancel;",
+                "}",
+                "// /hello times <count:integer>",
+                "if let [\"hello\", \"times\", count] = event.command.split_whitespace().collect::<Vec<_>>()[..] {",
+                "    if let Ok(count) = count.parse::<i64>() {",
+                "        let _ = host.chat_line(Text::literal(format!(\"{}{}\", \"x\", count)));",
+                "        return Flow::Cancel;",
+                "    }",
+                "}",
+                "// /say <message:text>",
+                "if let Some(message) = event.command.strip_prefix(\"say \") {",
+                "    let _ = host.chat_line(Text::literal(message));",
+                "    return Flow::Cancel;",
+                "}"
+              ]
+            }
+          ],
+          "register_client_commands": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "event.commands.push(Command::new(\"hello\"));",
+                "event.commands.push(Command::new(\"hello times <count:integer>\"));",
+                "event.commands.push(Command::new(\"say <message:text>\"));"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {},
+        "statements": 10
+      },
+      "blood": {
+        "classes": [],
+        "converted": 10,
+        "hooks": {
+          "command": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "// /hello",
+                "if let [\"hello\"] = event.command.split_whitespace().collect::<Vec<_>>()[..] {",
+                "    let _ = host.chat_line(Text::literal(\"Hi!\"));",
+                "    return Flow::Cancel;",
+                "}",
+                "// /hello times <count:integer>",
+                "if let [\"hello\", \"times\", count] = event.command.split_whitespace().collect::<Vec<_>>()[..] {",
+                "    if count.bytes().all(|b| b.is_ascii_digit() || b == b'-') {",
+                "        if let Ok(count) = count.parse::<i32>() {",
+                "            let _ = host.chat_line(Text::literal(format!(\"{}{}\", \"x\", count)));",
+                "            return Flow::Cancel;",
+                "        }",
+                "    }",
+                "}",
+                "// /say <message:text>",
+                "if let Some(message) = event.command.strip_prefix(\"say \") {",
+                "    if !message.is_empty() {",
+                "        let _ = host.chat_line(Text::literal(message));",
+                "        return Flow::Cancel;",
+                "    }",
+                "}"
+              ]
+            }
+          ],
+          "register_client_commands": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "event.commands.push(Command::new(\"hello\"));",
+                "event.commands.push(Command::new(\"hello times <count:integer>\"));",
+                "event.commands.push(Command::new(\"say <message:text>\"));"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {},
+        "statements": 10
+      },
+      "source": "\nimport net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;\nimport net.fabricmc.fabric.api.client.command.v2.ClientCommands;\nclass E {\n    void init() {\n        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {\n            dispatcher.register(ClientCommands.literal(\"hello\")\n                .executes(context -> {\n                    context.getSource().sendFeedback(Component.literal(\"Hi!\"));\n                    return 1;\n                })\n                .then(ClientCommands.literal(\"times\")\n                    .then(ClientCommands.argument(\"count\", IntegerArgumentType.integer())\n                        .executes(context -> {\n                            int count = IntegerArgumentType.getInteger(context, \"count\");\n                            context.getSource().sendFeedback(Component.literal(\"x\" + count));\n                            return 1;\n                        }))));\n            dispatcher.register(ClientCommands.literal(\"say\").then(ClientCommands.argument(\"message\", StringArgumentType.greedyString())\n                .executes(ctx -> { ctx.getSource().sendFeedback(Component.literal(StringArgumentType.getString(ctx, \"message\"))); return 1; })));\n        });\n    }\n}"
+    },
+    {
+      "case": "a_quoted_command_argument_is_not_a_word/raw0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": false,
+      "diff": [
+        "hooks"
+      ],
+      "rust_converted": 3,
+      "blood_converted": 3,
+      "rust_statements": 4,
+      "blood_statements": 4,
+      "rust": {
+        "classes": [],
+        "converted": 3,
+        "hooks": {
+          "command": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "// /word <message:word>",
+                "if let [\"word\", message] = event.command.split_whitespace().collect::<Vec<_>>()[..] {",
+                "    let _ = host.chat_line(Text::literal(message));",
+                "    return Flow::Cancel;",
+                "}"
+              ]
+            }
+          ],
+          "register_client_commands": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "// TODO: port /say <message:quoted> with its original Brigadier parsing.",
+                "// TODO (Java): ClientCommands.argument(\"message\", StringArgumentType.string())",
+                "// TODO (Java): .executes(ctx -> { ctx.getSource().sendFeedback(Component.literal(StringArgumentType.getString(ctx, \"message\"))); return 1; })",
+                "event.commands.push(Command::new(\"word <message:word>\"));"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {},
+        "statements": 4
+      },
+      "blood": {
+        "classes": [],
+        "converted": 3,
+        "hooks": {
+          "command": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "// /word <message:word>",
+                "if let [\"word\", message] = event.command.split_whitespace().collect::<Vec<_>>()[..] {",
+                "    if !message.is_empty() && message.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'+')) {",
+                "        let _ = host.chat_line(Text::literal(message));",
+                "        return Flow::Cancel;",
+                "    }",
+                "}"
+              ]
+            }
+          ],
+          "register_client_commands": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "// TODO: port /say <message:quoted> with its original Brigadier parsing.",
+                "// TODO (Java): ClientCommands.argument(\"message\", StringArgumentType.string())",
+                "// TODO (Java): .executes(ctx -> { ctx.getSource().sendFeedback(Component.literal(StringArgumentType.getString(ctx, \"message\"))); return 1; })",
+                "event.commands.push(Command::new(\"word <message:word>\"));"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {},
+        "statements": 4
+      },
+      "source": "\nimport net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;\nimport net.fabricmc.fabric.api.client.command.v2.ClientCommands;\nimport com.mojang.brigadier.arguments.StringArgumentType;\nclass E {\n    void init() {\n        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {\n            dispatcher.register(ClientCommands.literal(\"say\").then(ClientCommands.argument(\"message\", StringArgumentType.string())\n                .executes(ctx -> { ctx.getSource().sendFeedback(Component.literal(StringArgumentType.getString(ctx, \"message\"))); return 1; })));\n            dispatcher.register(ClientCommands.literal(\"word\").then(ClientCommands.argument(\"message\", StringArgumentType.word())\n                .executes(ctx -> { ctx.getSource().sendFeedback(Component.literal(StringArgumentType.getString(ctx, \"message\"))); return 1; })));\n        });\n    }\n}"
+    },
+    {
+      "case": "join_and_leave/raw0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": true,
+      "diff": [],
+      "rust_converted": 2,
+      "blood_converted": 2,
+      "rust_statements": 2,
+      "blood_statements": 2
+    },
+    {
+      "case": "more_client_rules/raw0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": true,
+      "diff": [],
+      "rust_converted": 8,
+      "blood_converted": 8,
+      "rust_statements": 8,
+      "blood_statements": 8
+    },
+    {
+      "case": "the_client_in_a_field/raw0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": false,
+      "diff": [
+        "converted",
+        "hooks",
+        "statements"
+      ],
+      "rust_converted": 4,
+      "blood_converted": 0,
+      "rust_statements": 6,
+      "blood_statements": 2,
+      "rust": {
+        "classes": [],
+        "converted": 4,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "// TODO (Java): if (other.player == null) return;",
+                "// TODO: the code below must only run when the Java above doesn't leave first.",
+                "// greet(F.mc.player, new Connection()):",
+                "{",
+                "    let _ = host.chat_line(Text::literal(\"a\"));",
+                "    // TODO (Java): if (mc.player == null) return;",
+                "}"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {},
+        "statements": 6
+      },
+      "blood": {
+        "classes": [],
+        "converted": 0,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "// TODO (Java): if (mc.player == null || this.mc.level == null) return;",
+                "// TODO: the code below must only run when the Java above doesn't leave first.",
+                "// TODO (Java): if (other.player == null) return;",
+                "// TODO (Java): greet(F.mc.player, new Connection());"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {},
+        "statements": 2
+      },
+      "source": "\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nclass F {\n    private static final Minecraft mc = Minecraft.getInstance();\n    private Connection other;\n    void init() {\n        ClientTickEvents.END_CLIENT_TICK.register(client -> {\n            if (mc.player == null || this.mc.level == null) return;\n            if (other.player == null) return;\n            greet(F.mc.player, new Connection());\n        });\n    }\n    void greet(LocalPlayer player, Connection mc) {\n        player.sendSystemMessage(Component.literal(\"a\"));\n        if (mc.player == null) return;\n    }\n}"
+    },
+    {
+      "case": "drawing_only_reads_the_game/raw0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": false,
+      "diff": [
+        "hooks",
+        "statements"
+      ],
+      "rust_converted": 5,
+      "blood_converted": 5,
+      "rust_statements": 8,
+      "blood_statements": 7,
+      "rust": {
+        "classes": [],
+        "converted": 5,
+        "hooks": {
+          "render_gui_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "if host.is_down(ID, \"key\") {",
+                "    event.draw.fill([(0) as f32, (0) as f32, (1) as f32 - (0) as f32, (1) as f32 - (0) as f32], (0) as u32);",
+                "}",
+                "// TODO (Java): if (KEY.consumeClick()) return;",
+                "// TODO (Java): mc.player.sendSystemMessage(Component.literal(\"Hi\"));",
+                "// TODO (Java): mc.getConnection().sendCommand(\"spawn\");"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {
+          "key.h.key": "key.keyboard.m"
+        },
+        "statements": 8
+      },
+      "blood": {
+        "classes": [],
+        "converted": 5,
+        "hooks": {
+          "render_gui_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "if host.is_down(ID, \"key\") {",
+                "    event.draw.fill([(0) as f32, (0) as f32, (1) as f32 - (0) as f32, (1) as f32 - (0) as f32], (0) as u32);",
+                "}",
+                "// TODO (Java): if (KEY.consumeClick()) return;",
+                "// TODO: the code below must only run when the Java above doesn't leave first.",
+                "// TODO (Java): mc.player.sendSystemMessage(Component.literal(\"Hi\"));",
+                "// TODO (Java): mc.getConnection().sendCommand(\"spawn\");"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {
+          "key.h.key": "key.keyboard.m"
+        },
+        "statements": 7
+      },
+      "source": "\nimport net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;\nclass H {\n    static KeyMapping KEY = new KeyMapping(\"key.h.key\", GLFW.GLFW_KEY_M, \"h\");\n    void init() {\n        HudRenderCallback.EVENT.register((graphics, tick) -> {\n            Minecraft mc = Minecraft.getInstance();\n            if (mc.player == null) return;\n            if (KEY.isDown()) graphics.fill(0, 0, 1, 1, 0);\n            if (KEY.consumeClick()) return;\n            mc.player.sendSystemMessage(Component.literal(\"Hi\"));\n            mc.getConnection().sendCommand(\"spawn\");\n        });\n    }\n}"
+    },
+    {
+      "case": "a_return_in_execute_leaves_only_it/block0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": false,
+      "diff": [
+        "converted",
+        "hooks",
+        "statements"
+      ],
+      "rust_converted": 3,
+      "blood_converted": 0,
+      "rust_statements": 5,
+      "blood_statements": 2,
+      "rust": {
+        "classes": [],
+        "converted": 3,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "'execute: {",
+                "    if true {",
+                "        break 'execute;",
+                "    }",
+                "    // TODO (Java): client.stop();",
+                "}",
+                "// TODO (Java): client.close();"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {
+          "key.deep.key": "key.keyboard.k"
+        },
+        "statements": 5
+      },
+      "blood": {
+        "classes": [],
+        "converted": 0,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "// TODO (Java): client.execute(() -> { if (true) return; client.stop(); });",
+                "// TODO: the code below must only run when the Java above doesn't leave first.",
+                "// TODO (Java): client.close();"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {
+          "key.deep.key": "key.keyboard.k"
+        },
+        "statements": 2
+      },
+      "source": "\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;\nclass Deep {\n    static final KeyMapping KEY = new KeyMapping(\"key.deep.key\", GLFW.GLFW_KEY_K, \"deep\");\n    void init() { ClientTickEvents.END_CLIENT_TICK.register(client -> { client.execute(() -> { if (true) return; client.stop(); }); client.close(); }); }\n}"
+    },
+    {
+      "case": "a_command_argument_named_like_rusts_own_words/raw0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": false,
+      "diff": [
+        "hooks"
+      ],
+      "rust_converted": 5,
+      "blood_converted": 5,
+      "rust_statements": 5,
+      "blood_statements": 5,
+      "rust": {
+        "classes": [],
+        "converted": 5,
+        "hooks": {
+          "command": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "// /a <type:word> <in:integer>",
+                "if let [\"a\", type_, in_] = event.command.split_whitespace().collect::<Vec<_>>()[..] {",
+                "    if let Ok(in_) = in_.parse::<i64>() {",
+                "        let _ = host.chat_line(Text::literal(format!(\"{}{}{}\", type_, \": \", in_)));",
+                "        return Flow::Cancel;",
+                "    }",
+                "}"
+              ]
+            }
+          ],
+          "register_client_commands": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "event.commands.push(Command::new(\"a <type:word> <in:integer>\"));"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {},
+        "statements": 5
+      },
+      "blood": {
+        "classes": [],
+        "converted": 5,
+        "hooks": {
+          "command": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "// /a <type:word> <in:integer>",
+                "if let [\"a\", type_, in_] = event.command.split_whitespace().collect::<Vec<_>>()[..] {",
+                "    if !type_.is_empty() && type_.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'+')) {",
+                "        if in_.bytes().all(|b| b.is_ascii_digit() || b == b'-') {",
+                "            if let Ok(in_) = in_.parse::<i32>() {",
+                "                let _ = host.chat_line(Text::literal(format!(\"{}{}{}\", type_, \": \", in_)));",
+                "                return Flow::Cancel;",
+                "            }",
+                "        }",
+                "    }",
+                "}"
+              ]
+            }
+          ],
+          "register_client_commands": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "event.commands.push(Command::new(\"a <type:word> <in:integer>\"));"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {},
+        "statements": 5
+      },
+      "source": "\nimport net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;\nclass Words {\n    void init() {\n        ClientCommandRegistrationCallback.EVENT.register((dispatcher, access) -> {\n            dispatcher.register(ClientCommands.literal(\"a\").then(ClientCommands.argument(\"type\", StringArgumentType.word())\n                .then(ClientCommands.argument(\"in\", IntegerArgumentType.integer()).executes(context -> {\n                    String type = StringArgumentType.getString(context, \"type\");\n                    int in = IntegerArgumentType.getInteger(context, \"in\");\n                    context.getSource().sendFeedback(Text.literal(type + \": \" + in));\n                    return 1;\n                }))));\n        });\n    }\n}"
+    },
+    {
+      "case": "different_java_locals_must_not_share_a_rust_name/block0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": false,
+      "diff": [
+        "converted",
+        "hooks",
+        "statements"
+      ],
+      "rust_converted": 2,
+      "blood_converted": 0,
+      "rust_statements": 5,
+      "blood_statements": 1,
+      "rust": {
+        "classes": [],
+        "converted": 2,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "// TODO (Java): int maxFPS = 10;",
+                "// TODO (Java): int max_f_p_s = 20;",
+                "// TODO (Java): client.player.sendMessage(Text.literal(\"sum=\" + (maxFPS + max_f_p_s)), false);",
+                "let safe = 3;",
+                "let _ = host.chat_line(Text::literal(format!(\"{}{}\", \"\", safe)));"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {
+          "key.deep.key": "key.keyboard.k"
+        },
+        "statements": 5
+      },
+      "blood": {
+        "classes": [],
+        "converted": 0,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "// TODO (Java): int maxFPS = 10; int max_f_p_s = 20;",
+                "// TODO (Java): client.player.sendMessage(Text.literal(\"sum=\" + (maxFPS + max_f_p_s)), false);",
+                "// TODO (Java): int safe = 3; client.player.sendMessage(Text.literal(\"\" + safe), false);"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {
+          "key.deep.key": "key.keyboard.k"
+        },
+        "statements": 1
+      },
+      "source": "\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;\nclass Deep {\n    static final KeyMapping KEY = new KeyMapping(\"key.deep.key\", GLFW.GLFW_KEY_K, \"deep\");\n    void init() { ClientTickEvents.END_CLIENT_TICK.register(client -> { int maxFPS = 10; int max_f_p_s = 20;\n        client.player.sendMessage(Text.literal(\"sum=\" + (maxFPS + max_f_p_s)), false);\n        int safe = 3; client.player.sendMessage(Text.literal(\"\" + safe), false); }); }\n}"
+    },
+    {
+      "case": "variables_named_like_rusts_own_words/block0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": false,
+      "diff": [
+        "converted",
+        "hooks",
+        "statements"
+      ],
+      "rust_converted": 4,
+      "blood_converted": 0,
+      "rust_statements": 4,
+      "blood_statements": 1,
+      "rust": {
+        "classes": [],
+        "converted": 4,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "let mut type_ = 1;",
+                "let host_ = 2;",
+                "type_ += host_;",
+                "let _ = host.chat_line(Text::literal(format!(\"{}{}\", \"\", type_)));"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {
+          "key.deep.key": "key.keyboard.k"
+        },
+        "statements": 4
+      },
+      "blood": {
+        "classes": [],
+        "converted": 0,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "// TODO (Java): int type = 1; int host = 2; type += host; client.player.sendSystemMessage(Component.literal(\"\" + type));"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {
+          "key.deep.key": "key.keyboard.k"
+        },
+        "statements": 1
+      },
+      "source": "\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;\nclass Deep {\n    static final KeyMapping KEY = new KeyMapping(\"key.deep.key\", GLFW.GLFW_KEY_K, \"deep\");\n    void init() { ClientTickEvents.END_CLIENT_TICK.register(client -> { int type = 1; int host = 2; type += host; client.player.sendSystemMessage(Component.literal(\"\" + type)); }); }\n}"
+    },
+    {
+      "case": "an_event_registration_under_a_condition_stays_java/raw0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": true,
+      "diff": [],
+      "rust_converted": 1,
+      "blood_converted": 1,
+      "rust_statements": 3,
+      "blood_statements": 3
+    },
+    {
+      "case": "a_command_registration_callback_under_a_condition_stays_java/raw0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": true,
+      "diff": [],
+      "rust_converted": 0,
+      "blood_converted": 0,
+      "rust_statements": 1,
+      "blood_statements": 1
+    },
+    {
+      "case": "a_registration_keeps_its_outer_conditions/raw0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": true,
+      "diff": [],
+      "rust_converted": 0,
+      "blood_converted": 0,
+      "rust_statements": 1,
+      "blood_statements": 1
+    },
+    {
+      "case": "a_registration_in_a_catch_keeps_the_try/raw0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": true,
+      "diff": [],
+      "rust_converted": 0,
+      "blood_converted": 0,
+      "rust_statements": 2,
+      "blood_statements": 2
+    },
+    {
+      "case": "a_shared_registration_guard_is_written_once_per_hook/raw0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": true,
+      "diff": [],
+      "rust_converted": 0,
+      "blood_converted": 0,
+      "rust_statements": 3,
+      "blood_statements": 3
+    },
+    {
+      "case": "neoforge_subscribed_tick/raw0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": true,
+      "diff": [],
+      "rust_converted": 5,
+      "blood_converted": 5,
+      "rust_statements": 5,
+      "blood_statements": 5
+    },
+    {
+      "case": "neoforge_add_listener_draws/raw0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": true,
+      "diff": [],
+      "rust_converted": 4,
+      "blood_converted": 4,
+      "rust_statements": 5,
+      "blood_statements": 5
+    },
+    {
+      "case": "neoforge_chat_cancel_and_guard/raw0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": true,
+      "diff": [],
+      "rust_converted": 6,
+      "blood_converted": 6,
+      "rust_statements": 8,
+      "blood_statements": 8
+    },
+    {
+      "case": "neoforge_hud_layers/raw0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": true,
+      "diff": [],
+      "rust_converted": 2,
+      "blood_converted": 2,
+      "rust_statements": 3,
+      "blood_statements": 3
+    },
+    {
+      "case": "hud_layers_only_sunrise_has_apart/raw0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": true,
+      "diff": [],
+      "rust_converted": 2,
+      "blood_converted": 2,
+      "rust_statements": 2,
+      "blood_statements": 2
+    },
+    {
+      "case": "neoforge_unknown_events_and_widgets_are_left_alone/raw0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": true,
+      "diff": [],
+      "rust_converted": 0,
+      "blood_converted": 0,
+      "rust_statements": 0,
+      "blood_statements": 0
+    },
+    {
+      "case": "neoforge_lazy_key_mapping/raw0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": true,
+      "diff": [],
+      "rust_converted": 2,
+      "blood_converted": 2,
+      "rust_statements": 2,
+      "blood_statements": 2
+    },
+    {
+      "case": "else_if_without_a_rule_keeps_its_block/block0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": true,
+      "diff": [],
+      "rust_converted": 5,
+      "blood_converted": 5,
+      "rust_statements": 7,
+      "blood_statements": 7
+    },
+    {
+      "case": "an_else_if_that_never_holds_closes_the_if/block0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": true,
+      "diff": [],
+      "rust_converted": 4,
+      "blood_converted": 4,
+      "rust_statements": 4,
+      "blood_statements": 4
+    },
+    {
+      "case": "a_small_long_literal_stays_long/block0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": false,
+      "diff": [
+        "hooks"
+      ],
+      "rust_converted": 5,
+      "blood_converted": 5,
+      "rust_statements": 5,
+      "blood_statements": 5,
+      "rust": {
+        "classes": [],
+        "converted": 5,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "let n = 2147483647i64;",
+                "let hex = 0x7fffffffi64;",
+                "let ordinary = 3;",
+                "if n + 1 > 0 && hex + 1 > (ordinary as i64) {",
+                "    let _ = host.chat_line(Text::literal(\"ok\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {
+          "key.deep.key": "key.keyboard.k"
+        },
+        "statements": 5
+      },
+      "blood": {
+        "classes": [],
+        "converted": 5,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "let n = 2147483647i64;",
+                "let hex = 0x7fffffffi64;",
+                "let ordinary = 3;",
+                "if n + 1i64 > 0i64 && hex + 1i64 > (ordinary as i64) {",
+                "    let _ = host.chat_line(Text::literal(\"ok\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {
+          "key.deep.key": "key.keyboard.k"
+        },
+        "statements": 5
+      },
+      "source": "\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;\nclass Deep {\n    static final KeyMapping KEY = new KeyMapping(\"key.deep.key\", GLFW.GLFW_KEY_K, \"deep\");\n    void init() { ClientTickEvents.END_CLIENT_TICK.register(client -> { long n = 2147483647L; long hex = 0x7fffffffl; int ordinary = 3;\n        if (n + 1 > 0 && hex + 1 > ordinary) client.player.sendMessage(Text.literal(\"ok\"), false); }); }\n}"
+    },
+    {
+      "case": "whole_numbers_as_fractions/raw0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": false,
+      "diff": [
+        "classes",
+        "converted",
+        "hooks",
+        "statements"
+      ],
+      "rust_converted": 9,
+      "blood_converted": 0,
+      "rust_statements": 9,
+      "blood_statements": 1,
+      "rust": {
+        "classes": [
+          [
+            "test",
+            "//! Converted from Test.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct A {}\n\nimpl A {\n    pub fn new() -> Self {\n        Self {}\n    }\n\n    pub fn tick(&self, width: f32, count: i32) {\n        let mut x = 5.0;\n        let half = (count.wrapping_neg() / 2) as f32;\n        x += 1.0;\n        x += 1.0;\n        x += 0.5;\n        let big: i64 = 5000000000;\n        while (width / 2.0) as f64 > x - 1.0 && ((count / 2) as f32) < half && big > 10 {\n            return;\n        }\n    }\n\n    // Still to port from the Java class:\n    // TODO (Java): `init` (no rule for `ClientTickEvents`)\n}\n"
+          ]
+        ],
+        "converted": 9,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "// tick(7, 3):",
+                "'in_tick: {",
+                "    let mut x = 5.0;",
+                "    let half = (-3 / 2) as f64;",
+                "    x += 1.0;",
+                "    x += 1.0;",
+                "    x += 0.5;",
+                "    let big = 5000000000i64;",
+                "    while 7.0 / 2.0 > x - 1.0 && ((3 / 2) as f64) < half && big > 10i64 {",
+                "        break 'in_tick;",
+                "    }",
+                "}"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {},
+        "statements": 9
+      },
+      "blood": {
+        "classes": [
+          [
+            "test",
+            "//! Converted from Test.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct A {}\n\nimpl A {\n    pub fn new() -> Self {\n        Self {  }\n    }\n\n    pub fn tick(&self, width: f32, count: i32) {\n        let mut x: f64 = 5.0;\n        let half: f32 = i32::wrapping_div(i32::wrapping_neg(count), 2) as f32;\n        x = x + 1.0_f64;\n        x = x + 1.0_f64;\n        x = x + 0.5_f64;\n        let big: i64 = 5000000000;\n        while (width / 2.0_f32) as f64 > x - 1.0_f64 && (i32::wrapping_div(count, 2) as f32) < half && big > 10 {\n            return;\n        }\n    }\n\n    // Still to port from the Java class:\n    // TODO (Java): init (unsupported whole method)\n}\n"
+          ]
+        ],
+        "converted": 0,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "// TODO (Java): tick(7, 3)"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {},
+        "statements": 1
+      },
+      "source": "\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nclass A {\n    void init() { ClientTickEvents.END_CLIENT_TICK.register(client -> tick(7, 3)); }\n    private void tick(float width, int count) {\n        double x = 5;\n        float half = -count / 2;\n        x += 1;\n        x++;\n        x += 0.5;\n        long big = 5000000000L;\n        while (width / 2 > x - 1 && count / 2 < half && big > 10L) return;\n    }\n}"
+    },
+    {
+      "case": "text_joined_from_the_left/block0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": false,
+      "diff": [
+        "converted",
+        "hooks",
+        "statements"
+      ],
+      "rust_converted": 4,
+      "blood_converted": 0,
+      "rust_statements": 5,
+      "blood_statements": 1,
+      "rust": {
+        "classes": [],
+        "converted": 4,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "let x = 1;",
+                "let s = \"At \";",
+                "let all = format!(\"{}{}{}{}\", s, x, \", \", host.is_paused());",
+                "let _ = host.chat_line(Text::literal(format!(\"{}{}{}\", all, x + 1, x)));",
+                "// TODO (Java): client.player.sendMessage(Text.literal(\"Half: \" + 0.5), false);"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {
+          "key.deep.key": "key.keyboard.k"
+        },
+        "statements": 5
+      },
+      "blood": {
+        "classes": [],
+        "converted": 0,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "// TODO (Java): int x = 1; String s = \"At \"; String all = s + x + \", \" + client.isPaused(); client.player.sendMessage(Text.literal(all + (x + 1) + x), false); client.player.sendMessage(Text.literal(\"Half: \" + 0.5), false);"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {
+          "key.deep.key": "key.keyboard.k"
+        },
+        "statements": 1
+      },
+      "source": "\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;\nclass Deep {\n    static final KeyMapping KEY = new KeyMapping(\"key.deep.key\", GLFW.GLFW_KEY_K, \"deep\");\n    void init() { ClientTickEvents.END_CLIENT_TICK.register(client -> { int x = 1; String s = \"At \"; String all = s + x + \", \" + client.isPaused(); client.player.sendMessage(Text.literal(all + (x + 1) + x), false); client.player.sendMessage(Text.literal(\"Half: \" + 0.5), false); }); }\n}"
+    },
+    {
+      "case": "text_that_changes_or_is_used_again/block0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": false,
+      "diff": [
+        "converted",
+        "hooks"
+      ],
+      "rust_converted": 10,
+      "blood_converted": 6,
+      "rust_statements": 10,
+      "blood_statements": 10,
+      "rust": {
+        "classes": [],
+        "converted": 10,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "let hi = Text::literal(\"Hi\");",
+                "let name = format!(\"{}{}\", \"a\", 1);",
+                "let mut line = \"b\".to_string();",
+                "line = \"c\".to_string();",
+                "line = format!(\"{}{}\", line, 1);",
+                "while host.consume_click(ID, \"key\") {",
+                "    let _ = host.chat_line(hi.clone());",
+                "}",
+                "let _ = host.chat_line(Text::literal(name.clone()));",
+                "let _ = host.chat_line(Text::literal(name.clone()));",
+                "let _ = host.chat_line(Text::literal(line));"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {
+          "key.deep.key": "key.keyboard.k"
+        },
+        "statements": 10
+      },
+      "blood": {
+        "classes": [],
+        "converted": 6,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "let hi = Text::literal(\"Hi\");",
+                "let name = format!(\"{}{}\", \"a\", 1);",
+                "// TODO (Java): String line = \"b\";",
+                "// TODO (Java): line = \"c\";",
+                "// TODO (Java): line += 1;",
+                "while host.consume_click(ID, \"key\") {",
+                "    let _ = host.chat_line(hi);",
+                "}",
+                "let _ = host.chat_line(Text::literal(name.clone()));",
+                "let _ = host.chat_line(Text::literal(name.clone()));",
+                "// TODO (Java): client.player.sendMessage(Text.literal(line), false);"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {
+          "key.deep.key": "key.keyboard.k"
+        },
+        "statements": 10
+      },
+      "source": "\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;\nclass Deep {\n    static final KeyMapping KEY = new KeyMapping(\"key.deep.key\", GLFW.GLFW_KEY_K, \"deep\");\n    void init() { ClientTickEvents.END_CLIENT_TICK.register(client -> { Text hi = Text.literal(\"Hi\"); String name = \"a\" + 1; String line = \"b\"; line = \"c\"; line += 1;\n        while (KEY.consumeClick()) client.player.sendMessage(hi, false);\n        client.player.sendMessage(Text.literal(name), false);\n        client.player.sendMessage(Text.literal(name), false);\n        client.player.sendMessage(Text.literal(line), false); }); }\n}"
+    },
+    {
+      "case": "a_name_declared_again_means_the_new_one/block0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": false,
+      "diff": [
+        "converted",
+        "hooks"
+      ],
+      "rust_converted": 4,
+      "blood_converted": 2,
+      "rust_statements": 8,
+      "blood_statements": 8,
+      "rust": {
+        "classes": [],
+        "converted": 4,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "{",
+                "    let n = 1;",
+                "    let _ = host.chat_line(Text::literal(format!(\"{}{}\", \"\", n)));",
+                "}",
+                "{",
+                "    // TODO (Java): int n = count();",
+                "    // TODO (Java): client.player.sendMessage(Text.literal(\"\" + n), false);",
+                "}",
+                "{",
+                "    let _ = host.chat_line(Text::literal(\"a\"));",
+                "}",
+                "{",
+                "    // TODO (Java): Player p = nearest();",
+                "    // TODO (Java): p.sendSystemMessage(Text.literal(\"b\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {
+          "key.deep.key": "key.keyboard.k"
+        },
+        "statements": 8
+      },
+      "blood": {
+        "classes": [],
+        "converted": 2,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "{",
+                "    let n = 1;",
+                "    let _ = host.chat_line(Text::literal(format!(\"{}{}\", \"\", n)));",
+                "}",
+                "{",
+                "    // TODO (Java): int n = count();",
+                "    // TODO (Java): client.player.sendMessage(Text.literal(\"\" + n), false);",
+                "}",
+                "{",
+                "    // TODO (Java): LocalPlayer p = client.player;",
+                "    // TODO (Java): p.sendSystemMessage(Text.literal(\"a\"));",
+                "}",
+                "{",
+                "    // TODO (Java): Player p = nearest();",
+                "    // TODO (Java): p.sendSystemMessage(Text.literal(\"b\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {
+          "key.deep.key": "key.keyboard.k"
+        },
+        "statements": 8
+      },
+      "source": "\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;\nclass Deep {\n    static final KeyMapping KEY = new KeyMapping(\"key.deep.key\", GLFW.GLFW_KEY_K, \"deep\");\n    void init() { ClientTickEvents.END_CLIENT_TICK.register(client -> { { int n = 1; client.player.sendMessage(Text.literal(\"\" + n), false); }\n        { int n = count(); client.player.sendMessage(Text.literal(\"\" + n), false); }\n        { LocalPlayer p = client.player; p.sendSystemMessage(Text.literal(\"a\")); }\n        { Player p = nearest(); p.sendSystemMessage(Text.literal(\"b\")); } }); }\n}"
+    },
+    {
+      "case": "a_received_message_said_again/raw0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": true,
+      "diff": [],
+      "rust_converted": 1,
+      "blood_converted": 1,
+      "rust_statements": 1,
+      "blood_statements": 1
+    },
+    {
+      "case": "a_variable_that_java_changes_stays_java/block0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": false,
+      "diff": [
+        "converted",
+        "hooks",
+        "statements"
+      ],
+      "rust_converted": 2,
+      "blood_converted": 0,
+      "rust_statements": 8,
+      "blood_statements": 1,
+      "rust": {
+        "classes": [],
+        "converted": 2,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "// TODO (Java): int n = 0;",
+                "// TODO (Java): int m = 1;",
+                "// TODO (Java): if (n > 3) { client.player.sendMessage(Text.literal(\"a\"), false); }",
+                "// TODO (Java): n = count();",
+                "// TODO (Java): m += 2;",
+                "// TODO (Java): for (String s : names) { m++; }",
+                "let sure = \"b\";",
+                "let _ = host.chat_line(Text::literal(format!(\"{}{}\", sure, 1)));"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {
+          "key.deep.key": "key.keyboard.k"
+        },
+        "statements": 8
+      },
+      "blood": {
+        "classes": [],
+        "converted": 0,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "// TODO (Java): int n = 0; int m = 1; if (n > 3) { client.player.sendMessage(Text.literal(\"a\"), false); } n = count(); m += 2;",
+                "// TODO (Java): for (String s : names) { m++; } String sure = \"b\"; client.player.sendMessage(Text.literal(sure + 1), false);"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {
+          "key.deep.key": "key.keyboard.k"
+        },
+        "statements": 1
+      },
+      "source": "\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;\nclass Deep {\n    static final KeyMapping KEY = new KeyMapping(\"key.deep.key\", GLFW.GLFW_KEY_K, \"deep\");\n    void init() { ClientTickEvents.END_CLIENT_TICK.register(client -> { int n = 0; int m = 1; if (n > 3) { client.player.sendMessage(Text.literal(\"a\"), false); } n = count(); m += 2;\n        for (String s : names) { m++; } String sure = \"b\"; client.player.sendMessage(Text.literal(sure + 1), false); }); }\n}"
+    },
+    {
+      "case": "a_parameter_that_java_changes_stays_java/raw0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": false,
+      "diff": [
+        "hooks",
+        "statements"
+      ],
+      "rust_converted": 0,
+      "blood_converted": 0,
+      "rust_statements": 2,
+      "blood_statements": 1,
+      "rust": {
+        "classes": [],
+        "converted": 0,
+        "hooks": {
+          "client_chat_received": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "if event.system {",
+                "    // TODO (Java): overlay = shown();",
+                "    // TODO (Java): return !overlay;",
+                "}"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {},
+        "statements": 2
+      },
+      "blood": {
+        "classes": [],
+        "converted": 0,
+        "hooks": {
+          "client_chat_received": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "if event.system {",
+                "    // TODO (Java): overlay = shown(); return !overlay;",
+                "}"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {},
+        "statements": 1
+      },
+      "source": "\nimport net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;\nclass A {\n    void init() {\n        ClientReceiveMessageEvents.ALLOW_GAME.register((message, overlay) -> { overlay = shown(); return !overlay; });\n    }\n}"
+    },
+    {
+      "case": "a_variable_means_nothing_after_its_block/block0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": true,
+      "diff": [],
+      "rust_converted": 5,
+      "blood_converted": 5,
+      "rust_statements": 7,
+      "blood_statements": 7
+    },
+    {
+      "case": "a_loop_that_only_its_body_ends_stays_java/block0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": true,
+      "diff": [],
+      "rust_converted": 0,
+      "blood_converted": 0,
+      "rust_statements": 1,
+      "blood_statements": 1
+    },
+    {
+      "case": "an_incomplete_while_loop_stays_java/block0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": false,
+      "diff": [
+        "statements"
+      ],
+      "rust_converted": 0,
+      "blood_converted": 0,
+      "rust_statements": 3,
+      "blood_statements": 1,
+      "rust": {
+        "classes": [],
+        "converted": 0,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "// TODO (Java): while (client.player != null) { ThirdParty.update(); break; }"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {
+          "key.deep.key": "key.keyboard.k"
+        },
+        "statements": 3
+      },
+      "blood": {
+        "classes": [],
+        "converted": 0,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "// TODO (Java): while (client.player != null) { ThirdParty.update(); break; }"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {
+          "key.deep.key": "key.keyboard.k"
+        },
+        "statements": 1
+      },
+      "source": "\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;\nclass Deep {\n    static final KeyMapping KEY = new KeyMapping(\"key.deep.key\", GLFW.GLFW_KEY_K, \"deep\");\n    void init() { ClientTickEvents.END_CLIENT_TICK.register(client -> { while (client.player != null) { ThirdParty.update(); break; } }); }\n}"
+    },
+    {
+      "case": "an_incomplete_while_loop_stays_java/block1",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": false,
+      "diff": [
+        "hooks",
+        "statements"
+      ],
+      "rust_converted": 0,
+      "blood_converted": 0,
+      "rust_statements": 2,
+      "blood_statements": 1,
+      "rust": {
+        "classes": [],
+        "converted": 0,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "// TODO (Java): int n = 2;",
+                "// TODO (Java): while (n > 0) { n = unknown(); }"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {
+          "key.deep.key": "key.keyboard.k"
+        },
+        "statements": 2
+      },
+      "blood": {
+        "classes": [],
+        "converted": 0,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "// TODO (Java): int n = 2; while (n > 0) { n = unknown(); }"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {
+          "key.deep.key": "key.keyboard.k"
+        },
+        "statements": 1
+      },
+      "source": "\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;\nclass Deep {\n    static final KeyMapping KEY = new KeyMapping(\"key.deep.key\", GLFW.GLFW_KEY_K, \"deep\");\n    void init() { ClientTickEvents.END_CLIENT_TICK.register(client -> { int n = 2; while (n > 0) { n = unknown(); } }); }\n}"
+    },
+    {
+      "case": "an_incomplete_while_loop_stays_java/block2",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": true,
+      "diff": [],
+      "rust_converted": 3,
+      "blood_converted": 3,
+      "rust_statements": 3,
+      "blood_statements": 3
+    },
+    {
+      "case": "a_key_click_loop_can_have_an_unconverted_body/block0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": true,
+      "diff": [],
+      "rust_converted": 2,
+      "blood_converted": 2,
+      "rust_statements": 3,
+      "blood_statements": 3
+    },
+    {
+      "case": "string_reference_equality_stays_java/block0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": false,
+      "diff": [
+        "converted",
+        "hooks",
+        "statements"
+      ],
+      "rust_converted": 3,
+      "blood_converted": 0,
+      "rust_statements": 5,
+      "blood_statements": 3,
+      "rust": {
+        "classes": [],
+        "converted": 3,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "let a = \"HELLO\".to_lowercase();",
+                "// TODO (Java): if (a == \"hello\") client.player.sendMessage(Text.literal(\"same object\"), false);",
+                "// TODO (Java): if (a != \"hello\") client.player.sendMessage(Text.literal(\"different object\"), false);",
+                "if (a == \"hello\") {",
+                "    let _ = host.chat_line(Text::literal(\"same contents\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {
+          "key.deep.key": "key.keyboard.k"
+        },
+        "statements": 5
+      },
+      "blood": {
+        "classes": [],
+        "converted": 0,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "// TODO (Java): String a = \"HELLO\".toLowerCase();",
+                "// TODO (Java): if (a == \"hello\") client.player.sendMessage(Text.literal(\"same object\"), false);",
+                "// TODO: the code below must only run when the Java above doesn't leave first.",
+                "// TODO (Java): if (a != \"hello\") client.player.sendMessage(Text.literal(\"different object\"), false);",
+                "// TODO (Java): if (a.equals(\"hello\")) client.player.sendMessage(Text.literal(\"same contents\"), false);"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {
+          "key.deep.key": "key.keyboard.k"
+        },
+        "statements": 3
+      },
+      "source": "\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;\nclass Deep {\n    static final KeyMapping KEY = new KeyMapping(\"key.deep.key\", GLFW.GLFW_KEY_K, \"deep\");\n    void init() { ClientTickEvents.END_CLIENT_TICK.register(client -> { String a = \"HELLO\".toLowerCase();\n        if (a == \"hello\") client.player.sendMessage(Text.literal(\"same object\"), false);\n        if (a != \"hello\") client.player.sendMessage(Text.literal(\"different object\"), false);\n        if (a.equals(\"hello\")) client.player.sendMessage(Text.literal(\"same contents\"), false); }); }\n}"
+    },
+    {
+      "case": "comparisons_in_other_expressions/block0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": false,
+      "diff": [
+        "converted",
+        "hooks",
+        "statements"
+      ],
+      "rust_converted": 4,
+      "blood_converted": 0,
+      "rust_statements": 4,
+      "blood_statements": 1,
+      "rust": {
+        "classes": [],
+        "converted": 4,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "let n = 1;",
+                "let same = !(n == 2);",
+                "if same == (n == 3) {",
+                "    return;",
+                "}"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {
+          "key.deep.key": "key.keyboard.k"
+        },
+        "statements": 4
+      },
+      "blood": {
+        "classes": [],
+        "converted": 0,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "// TODO (Java): int n = 1; boolean same = !Objects.equals(n, 2); if (same == Objects.equals(n, 3)) { return; }"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {
+          "key.deep.key": "key.keyboard.k"
+        },
+        "statements": 1
+      },
+      "source": "\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;\nclass Deep {\n    static final KeyMapping KEY = new KeyMapping(\"key.deep.key\", GLFW.GLFW_KEY_K, \"deep\");\n    void init() { ClientTickEvents.END_CLIENT_TICK.register(client -> { int n = 1; boolean same = !Objects.equals(n, 2); if (same == Objects.equals(n, 3)) { return; } }); }\n}"
+    },
+    {
+      "case": "fractions_without_a_digit_before_or_after_the_point/block0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": false,
+      "diff": [
+        "hooks"
+      ],
+      "rust_converted": 4,
+      "blood_converted": 4,
+      "rust_statements": 4,
+      "blood_statements": 4,
+      "rust": {
+        "classes": [],
+        "converted": 4,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "let a = 0.5;",
+                "let b = 2.0;",
+                "if a < b {",
+                "    return;",
+                "}"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {
+          "key.deep.key": "key.keyboard.k"
+        },
+        "statements": 4
+      },
+      "blood": {
+        "classes": [],
+        "converted": 4,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "let a = 0.5f32;",
+                "let b = 2.0;",
+                "if ((a) as f64) < b {",
+                "    return;",
+                "}"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {
+          "key.deep.key": "key.keyboard.k"
+        },
+        "statements": 4
+      },
+      "source": "\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;\nclass Deep {\n    static final KeyMapping KEY = new KeyMapping(\"key.deep.key\", GLFW.GLFW_KEY_K, \"deep\");\n    void init() { ClientTickEvents.END_CLIENT_TICK.register(client -> { float a = .5f; double b = 2.; if (a < b) { return; } }); }\n}"
+    },
+    {
+      "case": "the_command_that_brigadier_would_run_comes_first/raw0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": false,
+      "diff": [
+        "converted",
+        "hooks",
+        "statements"
+      ],
+      "rust_converted": 6,
+      "blood_converted": 0,
+      "rust_statements": 7,
+      "blood_statements": 1,
+      "rust": {
+        "classes": [],
+        "converted": 6,
+        "hooks": {
+          "command": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "// /home list",
+                "if let [\"home\", \"list\"] = event.command.split_whitespace().collect::<Vec<_>>()[..] {",
+                "    return Flow::Cancel;",
+                "}",
+                "// /home <name:word>",
+                "if let [\"home\", _name] = event.command.split_whitespace().collect::<Vec<_>>()[..] {",
+                "    return Flow::Cancel;",
+                "}",
+                "// /home <n:integer>",
+                "if let [\"home\", n] = event.command.split_whitespace().collect::<Vec<_>>()[..] {",
+                "    if let Ok(_n) = n.parse::<i64>() {",
+                "        // TODO (Java): only for a n that is IntegerArgumentType.integer(1, 9)",
+                "        return Flow::Cancel;",
+                "    }",
+                "}"
+              ]
+            }
+          ],
+          "register_client_commands": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "event.commands.push(Command::new(\"home <name:word>\"));",
+                "event.commands.push(Command::new(\"home <n:integer>\"));",
+                "event.commands.push(Command::new(\"home list\"));"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {},
+        "statements": 7
+      },
+      "blood": {
+        "classes": [],
+        "converted": 0,
+        "hooks": {
+          "register_client_commands": [
+            {
+              "file": "Test.java",
+              "lines": [
+                "// TODO (Java): ClientCommandRegistrationCallback.EVENT.register((dispatcher, access) -> dispatcher.register(literal(\"home\")",
+                "// TODO (Java): .then(argument(\"name\", StringArgumentType.word()).executes(context -> { return 1; }))",
+                "// TODO (Java): .then(argument(\"n\", IntegerArgumentType.integer(1, 9)).executes(context -> { return 1; }))",
+                "// TODO (Java): .then(literal(\"list\").executes(context -> { return 1; }))))"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {},
+        "statements": 1
+      },
+      "source": "\nimport net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;\nclass A {\n    void init() {\n        ClientCommandRegistrationCallback.EVENT.register((dispatcher, access) -> dispatcher.register(literal(\"home\")\n            .then(argument(\"name\", StringArgumentType.word()).executes(context -> { return 1; }))\n            .then(argument(\"n\", IntegerArgumentType.integer(1, 9)).executes(context -> { return 1; }))\n            .then(literal(\"list\").executes(context -> { return 1; }))));\n    }\n}"
+    },
+    {
+      "case": "own_variables_that_other_code_changes_stay_java/raw0",
+      "rust_exit": 0,
+      "blood_exit": 0,
+      "exact": true,
+      "diff": [],
+      "rust_converted": 0,
+      "blood_converted": 0,
+      "rust_statements": 1,
+      "blood_statements": 1
+    }
+  ]
+}

@@ -1,0 +1,71 @@
+namespace converter
+
+priv fn assigned_key_fixture(field:str,initial:str,after:str,helper_import:str)->Converted {
+    let src="import net.fabricmc.api.ClientModInitializer;\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport net.minecraft.client.KeyMapping;\nimport com.mojang.blaze3d.platform.InputConstants;\nimport net.minecraft.network.chat.Component;\nimport $helper_import;\npublic class Demo implements ClientModInitializer {\n$field\npublic void onInitializeClient(){\n$initial\n$after\nClientTickEvents.END_CLIENT_TICK.register(client -> {while(open.consumeClick()){client.player.sendSystemMessage(Component.literal(\"hello\"));}});}\n}"
+    convert([JavaFile{path:"Demo.java",text:src}])
+}
+priv const ASSIGN_KEY:str="open = KeyMappingHelper.registerKeyMapping(new KeyMapping(\"key.demo.open\", InputConstants.Type.KEYBOARD, InputConstants.KEY_O, KeyMapping.Category.MISC));"
+priv const HELPER_IMPORT:str="net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper"
+test "initializer key assignment resolves one owned static field and default" {
+    let c=assigned_key_fixture("private static KeyMapping open;",ASSIGN_KEY,"",HELPER_IMPORT)
+    assert c.key_defaults.get_cloned("key.demo.open")==.Some("key.keyboard.o")
+    assert c.keys==["key.demo.open"]&&c.converted==2u64&&c.statements==2u64
+    assert (c.hooks.get_cloned("client_tick_post")??[])[0].lines==["while host.consume_click(ID, \"open\") {","    let _ = host.chat_line(Text::literal(\"hello\"));","}"]
+}
+test "initializer key assignment refuses conditional alternate writes and unknown owners" {
+    for (field,initial,after,import_) in [
+        ("private static KeyMapping open;","if (allowed()) {${ASSIGN_KEY}}","",HELPER_IMPORT),
+        ("private static KeyMapping open;",ASSIGN_KEY,"open = replacement();",HELPER_IMPORT),
+        ("private static KeyMapping open;",ASSIGN_KEY,"KeyMapping open = replacement();",HELPER_IMPORT),
+        ("private KeyMapping open;",ASSIGN_KEY,"",HELPER_IMPORT),
+        ("public static KeyMapping open;",ASSIGN_KEY,"",HELPER_IMPORT),
+        ("private static KeyMapping open;",ASSIGN_KEY,"other(open -> open.consumeClick());",HELPER_IMPORT),
+        ("private static KeyMapping open;",ASSIGN_KEY,"","other.KeyMappingHelper"),
+        ("private static KeyMapping open;",ASSIGN_KEY,"open++;",HELPER_IMPORT)
+    ]{
+        let c=assigned_key_fixture(field,initial,after,import_)
+        assert c.keys.is_empty()&&c.converted==0u64&&!std.text.join((c.hooks.get_cloned("client_tick_post")??[])[0].lines,"\n").contains("host.consume_click")
+    }
+}
+priv fn singleton_fixture(field:str,body:str)->Converted {
+    let src="import net.minecraft.client.Minecraft; import net.minecraft.network.chat.Component; import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents; public class Demo {$field void setup(){ClientReceiveMessageEvents.GAME.register((message, overlay)->{if(!overlay){$body}});}}"
+    convert([JavaFile{path:"Demo.java",text:src}])
+}
+test "owned immutable singleton resolves callback chat receiver" {
+    let c=singleton_fixture("private static final Minecraft CLIENT = Minecraft.getInstance();","CLIENT.player.sendSystemMessage(message);")
+    assert (c.hooks.get_cloned("client_chat_received")??[])[0].lines==["if event.system {","    if !event.overlay {","        let _ = host.chat_line(event.message.clone());","    }","}"]
+}
+test "singleton rejects mutable or shadowed aliases" {
+    for (field,body) in [
+        ("private static Minecraft CLIENT = Minecraft.getInstance();","CLIENT.player.sendSystemMessage(message);"),
+        ("private static final Minecraft CLIENT = Minecraft.getInstance();","Minecraft CLIENT = other(); CLIENT.player.sendSystemMessage(message);"),
+        ("private static final Minecraft CLIENT = other();","CLIENT.player.sendSystemMessage(message);"),
+        ("private final Minecraft CLIENT = Minecraft.getInstance();","CLIENT.player.sendSystemMessage(message);")
+    ]{
+        let c=singleton_fixture(field,body)
+        assert !std.text.join((c.hooks.get_cloned("client_chat_received")??[])[0].lines,"\n").contains("host.chat_line")
+    }
+}
+test "mapped command registration is consumed once and local player predicate kept" {
+    let text=r#"import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback; import net.fabricmc.fabric.api.client.command.v2.ClientCommands; import com.mojang.brigadier.arguments.IntegerArgumentType; import net.minecraft.network.chat.Component; class Demo { void setup(){ClientCommandRegistrationCallback.EVENT.register((dispatcher, access)->dispatcher.register(ClientCommands.literal("demo").requires(source -> source.getPlayer() != null).then(ClientCommands.argument("type", IntegerArgumentType.integer()).executes(context -> { context.getSource().sendFeedback(Component.literal("Type " + IntegerArgumentType.getInteger(context,"type"))); return 1; }))));}}"#
+    let mapping:Vec<EventHook>=[EventHook{class:"net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback",member:.Some("EVENT"),hook:"register_client_commands"}]
+    let c=convert_with_hooks([JavaFile{path:"Demo.java",text}],mapping)
+    assert c.kept==0u64 && c.statements==4u64 && c.converted==3u64
+    assert (c.hooks.get_cloned("register_client_commands")??[]).len()==1u64
+    let h=std.text.join((c.hooks.get_cloned("command")??[])[0].lines,"\n")
+    assert h.contains("host.local_player().is_none() { return Flow::Continue; }")&&h.contains("parse::<i32>()")&&h.contains("// TODO (Java): only if .requires")
+    let s=std.text.join((c.sunrise.get_cloned("register_client_commands")??[])[0].lines,"\n")
+    assert s.contains("host.local_player().is_none() { return None; }")&&s.contains("CommandArgumentValue::Integer")
+}
+test "unknown permission requirements remain inactive with library map" {
+    let text=r#"import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback; import net.fabricmc.fabric.api.client.command.v2.ClientCommands; class Demo { void setup(){ClientCommandRegistrationCallback.EVENT.register((dispatcher, access)->dispatcher.register(ClientCommands.literal("admin").requires(source -> allowed()).executes(context -> {return 1;})));}}"#
+    let c=convert_with_hooks([JavaFile{path:"Demo.java",text}],[EventHook{class:"net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback",member:.Some("EVENT"),hook:"register_client_commands"}])
+    assert c.converted==0u64&&!c.hooks.contains("command")&&c.kept==0u64
+    assert (c.hooks.get_cloned("register_client_commands")??[]).len()==1u64
+}
+test "inert nonterminal paused Mixin preserves readable guard without cancellation" {
+    let text=r#"import org.spongepowered.asm.mixin.Mixin; import org.spongepowered.asm.mixin.injection.At; import org.spongepowered.asm.mixin.injection.Inject; import org.spongepowered.asm.mixin.injection.callback.CallbackInfo; import net.minecraft.client.Minecraft; import net.minecraft.client.gui.GuiGraphicsExtractor; @Mixin(net.minecraft.client.gui.Hud.class) class Demo {@Inject(method="extractRenderState",at=@At("HEAD"),cancellable=true) private void demo(GuiGraphicsExtractor graphics, CallbackInfo ci) {if (!Minecraft.getInstance().isPaused()) ci.cancel(); graphics.fill(0,0,10,10,0xFF00FF00);}}"#
+    let c=convert([JavaFile{path:"Demo.java",text}])
+    let h=std.text.join((c.hooks.get_cloned("render_gui_pre")??[])[0].lines,"\n")
+    assert c.converted==1u64&&h.contains("if !host.is_paused() {\n    // TODO (Java): ci.cancel();")&&h.contains("// TODO (Java): graphics.fill")&&!h.contains("return Flow::Cancel")
+}

@@ -1,0 +1,533 @@
+namespace java_ast
+
+// Typed output-phase values for pinned game.rs. The front end supplies actual
+// lowered expressions, never raw untyped Java source masquerading as Rust.
+@derive(std.Json,Eq)
+pub struct IndexedGameExpr {
+    pub code:str,pub ty:OriginalTy,pub tight:u64=20,pub form:str="New",pub literal:bool=false
+}
+@derive(std.Json,Eq)
+pub struct IndexedGameVar {pub rust:str,pub ty:OriginalTy}
+@derive(std.Json,Eq)
+pub struct IndexedGameBind {pub name:str,pub value:str}
+
+pub fn indexed_game_style(name:str)->Option<str>{
+    match name{
+        "BOLD"=>.Some("t.style.bold = Some(true)"),
+        "ITALIC"=>.Some("t.style.italic = Some(true)"),
+        "UNDERLINE"=>.Some("t.style.underlined = Some(true)"),
+        "STRIKETHROUGH"=>.Some("t.style.strikethrough = Some(true)"),
+        "OBFUSCATED"=>.Some("t.style.obfuscated = Some(true)"),
+        "BLACK"|"DARK_BLUE"|"DARK_GREEN"|"DARK_AQUA"|"DARK_RED"|"DARK_PURPLE"|"GOLD"|"GRAY"|"DARK_GRAY"|"BLUE"|"GREEN"|"AQUA"|"RED"|"LIGHT_PURPLE"|"YELLOW"|"WHITE"=>.Some("t.style.color = Some(\"${name.ascii_lower_str()}\".into())"),
+        _=>.None,
+    }
+}
+pub fn indexed_game_styled(code:str,style:str)->str{
+    let start=if code.ends_with("; t }")&&code.starts_with("{ let mut t = "){code[..code.len()-5].clone()}else{"{ let mut t = $code"}
+    "$start; $style; t }"
+}
+priv fn game_at(e:IndexedGameExpr,tight:u64)->str{if e.tight<tight{"(${e.code})"}else{e.code.clone()}}
+priv fn game_object(e:IndexedGameExpr)->str{if e.literal{"(${e.code}_${e.ty.rust})"}else{game_at(e,20)}}
+priv fn game_lent(e:IndexedGameExpr)->str{if e.ty.copy||e.form=="Lent"{e.code.clone()}else{"&${game_at(e,15)}"}}
+priv fn game_typed(e:IndexedGameExpr)->IndexedGameExpr{
+    let out=e.clone()
+    if out.literal&&out.ty.tag!="Int"&&out.ty.tag!="Double"{out.code="${out.code}_${out.ty.rust}"}
+    out.literal=false;out
+}
+priv fn game_kind(e:IndexedGameExpr,kind:str)->bool{e.ty.tag=="Game"&&e.ty.debug=="Game($kind)"}
+pub fn indexed_game_is_id(e:IndexedGameExpr)->bool{game_kind(e,"Id")}
+pub fn indexed_game_with(values:Vec<IndexedGameBind>,code:str)->str{
+    let names:Vec<str>=[];let expressions:Vec<str>=[]
+    for v in values{names.push(v.name.clone());expressions.push(v.value.clone())}
+    let lets=if values.len()==1{"let ${names[0]} = ${expressions[0]};"}else{"let (${std.text.join(names,", ")}) = (${std.text.join(expressions,", ")});"}
+    "{ $lets $code }"
+}
+pub fn indexed_game_each(code:str)->str{"std::array::from_fn::<f64, 3, _>(|i| $code)"}
+priv fn game_expr(code:str,kind:str,tight:u64=20,form:str="New",literal:bool=false)->Option<IndexedGameExpr>{
+    let ty:Option<OriginalTy>=if game_type(kind) is .Some(v){.Some(v)}else if primitive_ty(kind) is .Some(v){.Some(v)}else if kind=="Str"{.Some(string_ty())}else{.None}
+    let .Some(t)=ty else{return .None}
+    .Some(IndexedGameExpr{code:code.clone(),ty:t,tight,form:form.clone(),literal})
+}
+priv fn game_number_rank(tag:str)->u64{
+    match tag{"Byte"=>1,"Short"=>2,"Int"=>3,"Long"=>4,"Float"=>5,"Double"=>6,_=>0}
+}
+priv fn game_cast(e:IndexedGameExpr,ty:OriginalTy)->Option<IndexedGameExpr>{
+    let out=e.clone()
+    if e.literal&&e.ty.whole&&!e.code.contains("x"){
+        let parsed:Option<i64>=try std.num.parse_i64(e.code)
+        let fits=match ty.tag{
+            "Byte"=>if parsed is .Some(n){n>=-128&&n<=127}else{false},
+            "Short"=>if parsed is .Some(n){n>=-32768&&n<=32767}else{false},
+            "Int"=>if parsed is .Some(n){n>=-2147483648&&n<=2147483647}else{false},
+            _=>true,
+        }
+        if fits{out.ty=ty.clone();if !ty.whole{out.code="${e.code}.0"};return .Some(out)}
+    }
+    let code=if e.literal&&e.ty.whole{"${e.code}_${e.ty.rust} as ${ty.rust}"}else{"${game_at(game_typed(e),14)} as ${ty.rust}"}
+    .Some(IndexedGameExpr{code,ty:ty.clone(),tight:14})
+}
+priv fn game_give(e:IndexedGameExpr,ty:OriginalTy,changed_text:Vec<str>=[])->Option<str>{
+    if ty.lent||e.ty.lent{return .None}
+    if e.ty==ty{
+        if ty.copy||e.form=="New"{return .Some(e.code.clone())}
+        if game_kind(e,"Text")&&e.form=="Kept"{
+            for name in changed_text{if name==e.code{return .None}}
+        }
+        if ty.shared{return .None}
+        if (e.form=="Lent"||e.form=="Read")&&ty.tag=="Str"{return .Some("${game_at(e,20)}.to_string()")}
+        return .Some("${game_at(e,20)}.clone()")
+    }
+    if !e.ty.number||!ty.number||game_number_rank(e.ty.tag)>=game_number_rank(ty.tag){return .None}
+    if game_cast(e,ty) is .Some(v){return .Some(v.code.clone())}
+    .None
+}
+priv fn game_given(values:Vec<IndexedGameExpr>,tag:str)->Option<Vec<str>>{
+    let .Some(ty)=primitive_ty(tag) else{return .None}
+    let out:Vec<str>=[]
+    for v in values{let .Some(code)=game_give(v,ty) else{return .None};out.push(code)}
+    .Some(out)
+}
+pub fn indexed_game_fractions(values:Vec<IndexedGameExpr>)->Option<str>{
+    if game_given(values,"double") is .Some(v){return .Some("[${std.text.join(v,", ")}]")}
+    .None
+}
+pub fn indexed_game_numbers(values:Vec<IndexedGameExpr>)->Option<str>{
+    if game_given(values,"int") is .Some(v){return .Some(std.text.join(v,", "))}
+    .None
+}
+priv fn game_first_quote(code:str)->Option<u64>{
+    let skip=false
+    for p in code.char_indices(){
+        let end=!skip&&p.1==34u32
+        skip=!skip&&p.1==92u32
+        if end{return .Some(p.0)}
+    }
+    .None
+}
+pub fn indexed_game_text(e:IndexedGameExpr,changed_text:Vec<str>=[],enum_has_to_string:bool=false)->Option<str>{
+    if game_kind(e,"Text"){return game_give(e,e.ty,changed_text)}
+    if e.ty.tag=="Str"&&e.form=="Lent"{return .Some("mod_api::Text::literal(${e.code})")}
+    if e.ty.tag=="Str"&&e.tight==20&&e.code.starts_with("format!(\"")&&e.code.ends_with(")"){
+        let inside=e.code[9..e.code.len()-1]
+        if game_first_quote(inside) is .Some(end){
+            let format=inside[..end];let args=inside[end+1..]
+            return .Some("mod_api::Text::literal(format!(\"$format\"$args))")
+        }
+    }
+    let shown:Option<str>=match e.ty.tag{
+        "Str"|"Builder"|"Bool"|"Byte"|"Short"|"Int"|"Long"=>.Some(game_typed(e).code),
+        "Enum"=>if !enum_has_to_string{.Some("${game_at(e,20)}.name()")}else{.None},
+        "Maybe"=>if e.ty.debug=="Maybe(Str)"{.Some("${game_at(e,20)}.as_deref().unwrap_or(\"null\")")}else{.None},
+        _=>if indexed_game_is_id(e){.Some(game_typed(e).code)}else{.None},
+    }
+    if shown is .Some(code){return .Some("mod_api::Text::literal(format!(\"{}\", $code))")}
+    .None
+}
+pub fn indexed_game_id(space:IndexedGameExpr,path:IndexedGameExpr)->Option<IndexedGameExpr>{
+    game_expr("mod_api::Identifier::from_parts(${game_lent(space)}, ${game_lent(path)}).unwrap()","Id")
+}
+pub fn indexed_game_constant(kind:str,name:str)->Option<IndexedGameExpr>{
+    if kind=="Pos"&&name=="ZERO"{return game_expr("mod_api::BlockPos::new(0, 0, 0)",kind)}
+    if kind=="Chunk"&&name=="ZERO"{return game_expr("mod_api::ChunkPos::new(0, 0)",kind)}
+    if kind=="Vec"&&name=="ZERO"{return game_expr("[0.0; 3]",kind)}
+    if kind=="Direction"{
+        let rust=class_pascal(name)
+        if name!=rust.ascii_upper_str(){return .None}
+        match rust{
+            "Down"|"Up"|"North"|"South"|"West"|"East"=>{return game_expr("mod_api::Direction::$rust",kind)},
+            _=>{},
+        }
+    }
+    .None
+}
+pub fn indexed_game_new(kind:str,values:Vec<IndexedGameExpr>)->Option<IndexedGameExpr>{
+    if kind=="Pos"&&values.len()==3{
+        if indexed_game_numbers(values) is .Some(v){return game_expr("mod_api::BlockPos::new($v)",kind)}
+    }
+    if kind=="Chunk"{
+        if values.len()==1&&game_kind(values[0],"Pos"){return game_expr("${game_object(values[0])}.chunk()",kind)}
+        if values.len()==2{if indexed_game_numbers(values) is .Some(v){return game_expr("mod_api::ChunkPos::new($v)",kind)}}
+    }
+    if kind=="Vec"&&values.len()==3{if indexed_game_fractions(values) is .Some(v){return game_expr(v,kind)}}
+    if kind=="Id"{
+        if values.len()==2&&values[0].ty.tag=="Str"&&values[1].ty.tag=="Str"{return indexed_game_id(values[0],values[1])}
+        if values.len()==1&&values[0].ty.tag=="Str"{return game_expr("mod_api::Identifier::parse(${game_lent(values[0])}).unwrap()",kind)}
+    }
+    .None
+}
+pub fn indexed_game_writer_styled(of:IndexedGameExpr,args:Vec<str>)->Option<IndexedGameExpr>{
+    if of.form!="New"||args.len()==0{return .None}
+    let code=of.code.clone()
+    for arg in args{
+        if !arg.starts_with("ChatFormatting."){return .None}
+        let .Some(style)=indexed_game_style(arg[15..]) else{return .None}
+        code=indexed_game_styled(code,style)
+    }
+    .Some(IndexedGameExpr{code,ty:of.ty.clone(),tight:0})
+}
+pub fn indexed_game_graphics(vars:Vec<IndexedGameVar>,hook:Option<str>)->Option<str>{
+    let names:Vec<str>=[]
+    for v in vars{if v.ty.tag=="Game"&&v.ty.lent{names.push(v.rust.clone())}}
+    if names.len()>0{names.sort();return .Some(names[0].clone())}
+    hook.clone()
+}
+priv fn game_word_byte(b:u8)->bool{(b>=48u8&&b<=57u8)||(b>=65u8&&b<=90u8)||(b>=97u8&&b<=122u8)||b==95u8}
+priv fn game_find(hay:str,needle:str,start:u64)->Option<u64>{
+    if needle.len()==0||start>hay.len(){return .None}
+    let i=start
+    while i+needle.len()<=hay.len(){
+        let equal=true
+        for j in 0..needle.len(){if hay.byte(i+j)!=needle.byte(j){equal=false;break}}
+        if equal{return .Some(i)}
+        i+=1
+    }
+    .None
+}
+priv fn game_has_word(hay:str,needle:str)->bool{
+    let start=0u64
+    while game_find(hay,needle,start) is .Some(i){
+        let end=i+needle.len()
+        if (i==0||!game_word_byte(hay.byte(i-1)))&&(end==hay.len()||!game_word_byte(hay.byte(end))){return true}
+        start=end
+    }
+    false
+}
+priv fn game_sized(arg:str,graphics:str)->bool{
+    let rest=arg.clone()
+    while game_find(rest,graphics,0) is .Some(i){
+        let end=i+graphics.len();let after=rest[end..]
+        let size=after.starts_with(".width(")||after.starts_with(".gui_width()")||after.starts_with(".gui_height()")||after.starts_with(".contains_point_in_scissor(")
+        if game_has_word(rest[..end],graphics)&&!size{return false}
+        rest=after.clone()
+    }
+    true
+}
+pub fn indexed_game_apart(graphics:str,call:str,args:Vec<str>,sizes:bool)->str{
+    let last:Option<u64>=.None
+    for i in 0..args.len(){
+        let a=args[i]
+        if a!=graphics&&game_has_word(a,graphics)&&!(sizes&&game_sized(a,graphics)){last=.Some(i)}
+    }
+    let .Some(end)=last else{return "$call(${std.text.join(args,", ")})"}
+    let lets="";let out:Vec<str>=[]
+    for i in 0..args.len(){
+        let a=args[i]
+        if i<=end&&a!=graphics&&a.contains("("){lets="${lets}let arg$i = $a; ";out.push("arg$i")}
+        else{out.push(a.clone())}
+    }
+    "{ $lets$call(${std.text.join(out,", ")}) }"
+}
+pub fn indexed_game_field(kind:str,of:IndexedGameExpr,name:str)->Option<IndexedGameExpr>{
+    if kind=="Client"&&name=="font"{return game_expr("super::Font","Font")}
+    if kind=="Font"&&name=="lineHeight"{return game_expr("9","int",20,"New",true)}
+    let at=match name{"x"=>0u64,"y"=>1u64,"z"=>2u64,_=>return .None}
+    if kind=="Vec"{return game_expr("${game_object(of)}[$at]","double")}
+    if kind=="Chunk"&&at!=1{return game_expr("${game_object(of)}.$name","int")}
+    .None
+}
+pub fn indexed_game_same(kind:str,a:IndexedGameExpr,b:IndexedGameExpr)->Option<IndexedGameExpr>{
+    let .Some(ty)=game_type(kind) else{return .None}
+    if kind=="Text"||ty.lent||ty.known{return .None}
+    let code=if kind=="Vec"{"${game_object(a)}.map(f64::to_bits) == ${game_object(b)}.map(f64::to_bits)"}else if ty.copy{"${game_at(a,8)} == ${game_at(b,8)}"}else{"${game_lent(a)} == ${game_lent(b)}"}
+    game_expr(code,"boolean",7)
+}
+
+pub fn indexed_game_static(kind:str,name:str,values:Vec<IndexedGameExpr>,changed_text:Vec<str>=[])->Option<IndexedGameExpr>{
+    let n=values.len()
+    if kind=="Client"&&name=="getInstance"&&n==0{return game_expr("super::Client",kind)}
+    if kind=="Pos"{
+        if name=="of"&&n==1{
+            if game_given(values,"long") is .Some(v){return game_expr("mod_api::BlockPos::unpack(${v[0]})",kind)}
+        }
+        if name=="containing"&&n==3{
+            if game_given(values,"double") is .Some(v){
+                let floors:Vec<str>=[]
+                for q in v{floors.push("f64::floor($q) as i32")}
+                return game_expr("mod_api::BlockPos::new(${std.text.join(floors,", ")})",kind)
+            }
+        }
+        if name=="containing"&&n==1&&game_kind(values[0],"Vec"){
+            return game_expr(indexed_game_with([IndexedGameBind{name:"v",value:values[0].code.clone()}],"mod_api::BlockPos::new(v[0].floor() as i32, v[1].floor() as i32, v[2].floor() as i32)"),kind,0)
+        }
+        if name=="asLong"&&n==3{if indexed_game_numbers(values) is .Some(v){return game_expr("mod_api::BlockPos::new($v).pack()","long")}}
+    }
+    if kind=="Chunk"{
+        if name=="containing"&&n==1&&game_kind(values[0],"Pos"){return game_expr("${game_object(values[0])}.chunk()",kind)}
+        if name=="unpack"&&n==1{if game_given(values,"long") is .Some(v){return game_expr("mod_api::ChunkPos::unpack(${v[0]})",kind)}}
+        if (name=="pack"||name=="asLong")&&n==2{if indexed_game_numbers(values) is .Some(v){return game_expr("mod_api::ChunkPos::new($v).pack()","long")}}
+    }
+    if kind=="Vec"&&n==1&&game_kind(values[0],"Pos"){
+        if name=="atLowerCornerOf"||name=="atCenterOf"||name=="atBottomCenterOf"{
+            let side=if name=="atLowerCornerOf"{""}else{" + 0.5"}
+            let up=if name=="atCenterOf"{" + 0.5"}else{""}
+            return game_expr(indexed_game_with([IndexedGameBind{name:"p",value:values[0].code.clone()}],"[p.x as f64$side, p.y as f64$up, p.z as f64$side]"),kind,0)
+        }
+    }
+    if kind=="Direction"&&name=="values"&&n==0{
+        let .Some(ty)=game_type(kind) else{return .None}
+        return .Some(IndexedGameExpr{code:"mod_api::Direction::ALL",ty:list_type("Array",ty),form:"Kept"})
+    }
+    if kind=="Id"{
+        if name=="fromNamespaceAndPath"&&n==2&&values[0].ty.tag=="Str"&&values[1].ty.tag=="Str"{return indexed_game_id(values[0],values[1])}
+        if name=="withDefaultNamespace"&&n==1&&values[0].ty.tag=="Str"{
+            return indexed_game_id(IndexedGameExpr{code:"\"minecraft\"",ty:string_ty(),form:"Lent"},values[0])
+        }
+        if name=="parse"&&n==1&&values[0].ty.tag=="Str"{return game_expr("mod_api::Identifier::parse(${game_lent(values[0])}).unwrap()",kind)}
+    }
+    if kind=="Text"{
+        if name=="literal"&&n==1&&values[0].ty.tag=="Str"{if indexed_game_text(values[0],changed_text) is .Some(v){return game_expr(v,kind)}}
+        if name=="empty"&&n==0{return game_expr("mod_api::Text::literal(\"\")",kind)}
+        if name=="translatable"&&n>=1&&values[0].ty.tag=="Str"{
+            let texts:Vec<str>=[]
+            for i in 1..n{
+                if values[i].ty.tag=="Array"{return .None}
+                let .Some(v)=indexed_game_text(values[i],changed_text) else{return .None}
+                texts.push(v)
+            }
+            let args=if texts.len()==0{"Vec::new()"}else{"vec![${std.text.join(texts,", ")}]"}
+            return game_expr("mod_api::Text::translate(${game_lent(values[0])}, $args)",kind)
+        }
+    }
+    .None
+}
+priv fn game_draw_call(of:IndexedGameExpr,name:str,args:Vec<str>)->Result<Option<str>,str>{
+    .Ok(.Some(indexed_game_apart(of.code,"${of.code}.$name",args,true)))
+}
+pub fn indexed_game_draw(kind:str,of:IndexedGameExpr,name:str,values:Vec<IndexedGameExpr>,pipeline:Option<str>,changed_text:Vec<str>=[])->Result<Option<str>,str>{
+    if name=="blitSprite"{return .Ok(.None)}
+    let n=values.len()
+    if name=="blit"&&(n>0||pipeline is .Some(_)){
+        if pipeline is .Some(p){if p!="RenderPipelines.GUI_TEXTURED"&&p!="GUI_TEXTURED"{return .Err(".blit()")}}
+        else{return .Err(".blit()")}
+    }
+    if kind=="Pose"{
+        if name=="pushMatrix"&&n==0{return game_draw_call(of,"push",[])}
+        if name=="popMatrix"&&n==0{return game_draw_call(of,"pop",[])}
+        if (name=="translate"||name=="scale")&&n==2{
+            let .Some(args)=game_given(values,"float") else{return .Err("a cast")}
+            return game_draw_call(of,name,args)
+        }
+        if name=="scale"&&n==1&&values[0].literal{
+            let .Some(args)=game_given(values,"float") else{return .Err("a cast")}
+            return game_draw_call(of,name,[args[0].clone(),args[0].clone()])
+        }
+        if name=="rotate"&&n==1{
+            let .Some(args)=game_given(values,"float") else{return .Err("a cast")}
+            return game_draw_call(of,name,args)
+        }
+    }
+    if kind=="Graphics"{
+        if name=="nextStratum"&&n==0{return .Ok(.Some(""))}
+        let rust=match name{
+            "fill"=>if n==5{"fill"}else{""},
+            "fillGradient"=>if n==6{"fill_gradient"}else{""},
+            "horizontalLine"=>if n==4{"horizontal_line"}else{""},
+            "verticalLine"=>if n==4{"vertical_line"}else{""},
+            "outline"=>if n==5{"outline"}else{""},
+            "enableScissor"=>if n==4{"enable_scissor"}else{""},
+            "disableScissor"=>if n==0{"disable_scissor"}else{""},
+            _=>"",
+        }
+        if rust!=""{
+            let .Some(args)=game_given(values,"int") else{return .Err("a cast")}
+            return game_draw_call(of,rust,args)
+        }
+        if (name=="text"||name=="centeredText")&&(n==5||n==6)&&game_kind(values[0],"Font"){
+            if values[1].ty.tag!="Str"&&!game_kind(values[1],"Text"){return .Err(".$name()")}
+            let .Some(t)=indexed_game_text(values[1],changed_text) else{return .Err("a shared text")}
+            let end=if name=="text"&&n==6{5u64}else if n==5{5u64}else{return .Err(".$name()")}
+            let ints=values[2..end].to_vec();let .Some(numbers)=game_given(ints,"int") else{return .Err("a cast")}
+            let args:Vec<str>=[t]
+            for v in numbers{args.push(v.clone())}
+            if name=="text"{
+                if n==5{args.push("true")}
+                else{let .Some(shadow)=game_given([values[5].clone()],"boolean") else{return .Err("a cast")};args.push(shadow[0].clone())}
+            }
+            return game_draw_call(of,if name=="text"{"text"}else{"centered_text"},args)
+        }
+        if name=="blit"&&n>=9&&n<=12&&indexed_game_is_id(values[0]){
+            let offset=if n>10{9u64}else{7u64}
+            let source:Vec<IndexedGameExpr>=if n>10{[values[7].clone(),values[8].clone()]}else{[values[5].clone(),values[6].clone()]}
+            let .Some(at)=indexed_game_numbers([values[1].clone(),values[2].clone(),values[5].clone(),values[6].clone()]) else{return .Err("a cast")}
+            let .Some(src)=indexed_game_numbers(source) else{return .Err("a cast")}
+            let .Some(tex)=indexed_game_numbers([values[offset].clone(),values[offset+1].clone()]) else{return .Err("a cast")}
+            let .Some(uv)=game_given([values[3].clone(),values[4].clone()],"float") else{return .Err("a cast")}
+            let color="-1"
+            if n>offset+2{
+                let .Some(c)=indexed_game_numbers([values[offset+2].clone()]) else{return .Err("a cast")}
+                color=c
+            }
+            return game_draw_call(of,"blit",[game_lent(values[0]),"[$at]","[${std.text.join(uv,", ")}]","[$src]","[$tex]",color])
+        }
+    }
+    .Ok(.None)
+}
+
+priv fn game_numeric_as(e:IndexedGameExpr,kind:str)->Option<IndexedGameExpr>{
+    let .Some(ty)=primitive_ty(kind) else{return .None}
+    if e.ty==ty{return .Some(e.clone())}
+    if !e.ty.number||!ty.number||game_number_rank(e.ty.tag)>=game_number_rank(ty.tag){return .None}
+    game_cast(e,ty)
+}
+priv fn game_member_get(o:str,code:str,kind:str)->Option<IndexedGameExpr>{game_expr("$o$code",kind)}
+priv fn game_bind(name:str,e:IndexedGameExpr)->IndexedGameBind{IndexedGameBind{name:name.clone(),value:e.code.clone()}}
+priv fn game_member_block(values:Vec<IndexedGameBind>,code:str,kind:str)->Option<IndexedGameExpr>{game_expr(indexed_game_with(values,code),kind,0)}
+priv fn game_moved(o:str,x:str,y:str,z:str)->Option<IndexedGameExpr>{game_member_get(o,".offset($x, $y, $z)","Pos")}
+priv fn game_method(e:IndexedGameExpr,name:str,args:str)->str{
+    if e.tight==20{return "${game_object(e)}.$name($args)"}
+    let rest=if args==""{""}else{", $args"}
+    "${e.ty.rust}::$name(${e.code}$rest)"
+}
+// Typed lowering stage for calls on an already proven game value. Bind once
+// when an expression is repeated in the generated Rust.
+pub fn indexed_game_member(kind:str,of:IndexedGameExpr,name:str,given:Vec<IndexedGameExpr>,vars:Vec<IndexedGameVar>=[],hook:Option<str>=.None,changed_text:Vec<str>=[])->Option<IndexedGameExpr>{
+    let o=game_object(of)
+    let n=given.len()
+    if kind=="Pos"{
+        if n==0{
+            match name{
+                "getX"=>{return game_member_get(o,".x","int")},
+                "getY"=>{return game_member_get(o,".y","int")},
+                "getZ"=>{return game_member_get(o,".z","int")},
+                "immutable"=>{return .Some(of.clone())},
+                "toShortString"=>{return game_member_block([game_bind("p",of)],"format!(\"{}, {}, {}\", p.x, p.y, p.z)","Str")},
+                _=>{},
+            }
+        }
+        if n<=1&&(name=="above"||name=="below"||name=="north"||name=="south"||name=="west"||name=="east"){
+            let by=if n==1{game_numeric_as(given[0],"int")}else{game_expr("1","int",20,"New",true)}
+            let .Some(v)=by else{return .None}
+            let back=name=="below"||name=="north"||name=="west"
+            let code=if !back{v.code.clone()}else if v.literal&&!v.code.starts_with("-"){"-${v.code}"}else{game_method(v,"wrapping_neg","")}
+            if name=="above"||name=="below"{return game_moved(o,"0",code,"0")}
+            if name=="north"||name=="south"{return game_moved(o,"0","0",code)}
+            return game_moved(o,code,"0","0")
+        }
+        if name=="offset"&&n==3{
+            let .Some(nums)=game_given(given,"int") else{return .None}
+            return game_moved(o,nums[0],nums[1],nums[2])
+        }
+        if n==1&&game_kind(given[0],"Pos"){
+            let binds:Vec<IndexedGameBind>=[game_bind("p",of),game_bind("q",given[0])]
+            if name=="offset"{return game_member_block(binds,"p.offset(q.x, q.y, q.z)","Pos")}
+            if name=="subtract"{return game_member_block(binds,"p.offset(q.x.wrapping_neg(), q.y.wrapping_neg(), q.z.wrapping_neg())","Pos")}
+            if name=="distManhattan"{return game_member_block(binds,"(p.x - q.x).abs() + (p.y - q.y).abs() + (p.z - q.z).abs()","int")}
+            if name=="distSqr"{return game_member_block(binds,"f64::powi(p.x as f64 - q.x as f64, 2) + f64::powi(p.y as f64 - q.y as f64, 2) + f64::powi(p.z as f64 - q.z as f64, 2)","double")}
+        }
+        if name=="atY"&&n==1{
+            let .Some(y)=game_numeric_as(given[0],"int") else{return .None}
+            return game_member_block([game_bind("p",of),game_bind("y",y)],"mod_api::BlockPos::new(p.x, y, p.z)",kind)
+        }
+        if name=="relative"&&(n==1||n==2)&&game_kind(given[0],"Direction"){
+            let binds:Vec<IndexedGameBind>=[game_bind("p",of),IndexedGameBind{name:"[x, y, z]",value:"${game_object(given[0])}.normal()"}]
+            if n==1{return game_member_block(binds,"p.offset(x, y, z)",kind)}
+            let .Some(by)=game_numeric_as(given[1],"int") else{return .None}
+            binds.push(game_bind("n",game_typed(by)))
+            return game_member_block(binds,"p.offset(x * n, y * n, z * n)",kind)
+        }
+        if name=="closerThan"&&n==2&&game_kind(given[0],"Pos"){
+            let .Some(d)=game_numeric_as(given[1],"double") else{return .None}
+            return game_member_block([game_bind("p",of),game_bind("q",given[0]),game_bind("far",game_typed(d))],"f64::powi(p.x as f64 - q.x as f64, 2) + f64::powi(p.y as f64 - q.y as f64, 2) + f64::powi(p.z as f64 - q.z as f64, 2) < far * far","boolean")
+        }
+    }
+    if (kind=="Pos"||kind=="Chunk")&&n==0&&(name=="asLong"||name=="pack"||name=="toLong"){return game_member_get(o,".pack()","long")}
+    if kind=="Chunk"&&n==0{
+        match name{
+            "x"=>{return game_member_get(o,".x","int")},
+            "z"=>{return game_member_get(o,".z","int")},
+            "getMinBlockX"=>{return game_expr("$o.x * 16","int",13)},
+            "getMinBlockZ"=>{return game_expr("$o.z * 16","int",13)},
+            "getMaxBlockX"=>{return game_expr("$o.x * 16 + 15","int",12)},
+            "getMaxBlockZ"=>{return game_expr("$o.z * 16 + 15","int",12)},
+            _=>{},
+        }
+    }
+    if kind=="Vec"{
+        if n==0{
+            match name{
+                "x"=>{return game_member_get(o,"[0]","double")},
+                "y"=>{return game_member_get(o,"[1]","double")},
+                "z"=>{return game_member_get(o,"[2]","double")},
+                "length"=>{return game_member_block([game_bind("v",of)],"(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()","double")},
+                "lengthSqr"=>{return game_member_block([game_bind("v",of)],"(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])","double")},
+                "horizontalDistance"=>{return game_member_block([game_bind("v",of)],"(v[0] * v[0] + v[2] * v[2]).sqrt()","double")},
+                _=>{},
+            }
+        }
+        if (n==1||n==3)&&(name=="add"||name=="subtract"||name=="multiply"||name=="distanceTo"||name=="distanceToSqr"){
+            let other:Option<IndexedGameExpr>=if n==1&&game_kind(given[0],"Vec"){.Some(given[0].clone())}else if n==3{
+                if indexed_game_fractions(given) is .Some(v){game_expr(v,"Vec")}else{.None}
+            }else{.None}
+            let .Some(w)=other else{return .None}
+            let binds:Vec<IndexedGameBind>=[game_bind("v",of),game_bind("w",w)]
+            match name{
+                "add"=>{return game_member_block(binds,indexed_game_each("v[i] + w[i]"),kind)},
+                "subtract"=>{return game_member_block(binds,indexed_game_each("v[i] - w[i]"),kind)},
+                "multiply"=>{return game_member_block(binds,indexed_game_each("v[i] * w[i]"),kind)},
+                "distanceTo"=>{return game_member_block(binds,"(0..3).map(|i| (v[i] - w[i]) * (v[i] - w[i])).sum::<f64>().sqrt()","double")},
+                _=>{return game_member_block(binds,"(0..3).map(|i| (v[i] - w[i]) * (v[i] - w[i])).sum::<f64>()","double")},
+            }
+        }
+        if name=="scale"&&n==1{
+            let .Some(by)=game_numeric_as(given[0],"double") else{return .None}
+            return game_member_block([game_bind("v",of),game_bind("n",game_typed(by))],indexed_game_each("v[i] * n"),kind)
+        }
+        if name=="dot"&&n==1&&game_kind(given[0],"Vec"){return game_member_block([game_bind("v",of),game_bind("w",given[0])],"v[0] * w[0] + v[1] * w[1] + v[2] * w[2]","double")}
+    }
+    if kind=="Direction"&&n==0{
+        match name{
+            "getOpposite"=>{return game_member_get(o,".opposite()",kind)},
+            "getStepX"=>{return game_member_get(o,".normal()[0]","int")},
+            "getStepY"=>{return game_member_get(o,".normal()[1]","int")},
+            "getStepZ"=>{return game_member_get(o,".normal()[2]","int")},
+            "ordinal"|"get3DDataValue"=>{return game_expr("${game_at(of,14)} as i32","int",14)},
+            _=>{},
+        }
+    }
+    if kind=="Id"{
+        if n==0{
+            if name=="getNamespace"{return game_expr("$o.namespace()","Str",20,"Lent")}
+            if name=="getPath"{return game_expr("$o.path()","Str",20,"Lent")}
+            if name=="toString"{return game_member_get(o,".to_string()","Str")}
+        }
+        if name=="withPath"&&n==1&&given[0].ty.tag=="Str"{
+            let .Some(space)=game_expr("$o.namespace()","Str",20,"Lent") else{return .None}
+            return indexed_game_id(space,given[0])
+        }
+        if name=="toLanguageKey"&&(n==0||(n==1&&given[0].ty.tag=="Str")){
+            let start=if n==1{"{}."}else{""}
+            let first=if n==1{", ${given[0].code}"}else{""}
+            let format="$start{}.{}"
+            return game_expr("format!(\"$format\"$first, $o.namespace(), $o.path())","Str")
+        }
+    }
+    if kind=="Graphics"{
+        if name=="pose"&&n==0{return game_expr(of.code,"Pose",20,"Lent")}
+        if name=="guiWidth"&&n==0{return game_member_get(o,".gui_width()","int")}
+        if name=="guiHeight"&&n==0{return game_member_get(o,".gui_height()","int")}
+        if name=="containsPointInScissor"&&n==2{if indexed_game_numbers(given) is .Some(v){return game_member_get(o,".contains_point_in_scissor($v)","boolean")}}
+    }
+    if kind=="Client"&&name=="getWindow"&&n==0{return game_expr("super::Client","Window")}
+    if kind=="Window"&&n==0&&(name=="getGuiScaledWidth"||name=="getGuiScaledHeight"){
+        let .Some(g)=indexed_game_graphics(vars,hook) else{return .None}
+        return game_member_get(g,if name=="getGuiScaledWidth"{".gui_width()"}else{".gui_height()"},"int")
+    }
+    if kind=="Font"&&name=="width"&&n==1&&(given[0].ty.tag=="Str"||game_kind(given[0],"Text")){
+        let .Some(g)=indexed_game_graphics(vars,hook) else{return .None}
+        let text=game_lent(given[0])
+        if given[0].ty.tag=="Str"{
+            let .Some(v)=indexed_game_text(given[0],changed_text) else{return .None}
+            text="&$v"
+        }
+        return game_member_get(g,".width($text)","int")
+    }
+    if kind=="Text"{
+        if name=="copy"&&n==0{return game_member_get(o,".clone()",kind)}
+        if name=="append"&&n==1&&of.form=="New"{
+            let .Some(more)=indexed_game_text(given[0],changed_text) else{return .None}
+            return game_member_get(o,".append($more)",kind)
+        }
+    }
+    if name=="equals"&&n==1&&of.ty==given[0].ty{return indexed_game_same(kind,of,given[0])}
+    .None
+}

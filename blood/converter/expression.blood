@@ -1,0 +1,676 @@
+namespace converter
+
+// Bounded value translation for hook bodies, independent of the typed class writer.
+// No arbitrary method/cast, reference equality, boxing, Java text blocks, unresolved
+// names or mutable new locals are inferred. A failed expression leaves the statement Java.
+priv struct HookValue {rust:str,kind:str,owned:bool=false,whole:Option<i64>=.None,level:u64=8u64,repeatable:bool=true,text_fresh:bool=false}
+priv struct HookLocal {java:str,rust:str,kind:str,owned:bool,whole:Option<i64>,at:u64,read_again:bool,mutable:bool=false,unique_text:bool=false,nullable_reads:Vec<u64>=[],nullable_checks:Vec<Range>=[]}
+priv fn hvalue(rust:str,kind:str)->HookValue{HookValue{rust:rust.clone(),kind:kind.clone()}}
+priv fn hnumeric(v:HookValue)->bool{v.kind=="int"||v.kind=="long"||v.kind=="double"||v.kind=="float"}
+priv fn hwrap(v:HookValue,level:u64)->str{if v.level<level{"(${v.rust})"}else{v.rust.clone()}}
+priv fn hkind(a:HookValue,b:HookValue)->str{
+    if a.kind=="double"||b.kind=="double"{"double"}else if a.kind=="float"||b.kind=="float"{"float"}else if a.kind=="long"||b.kind=="long"{"long"}else{"int"}
+}
+priv fn hcast(v:HookValue,kind:str)->Option<HookValue>{
+    if v.kind==kind{return .Some(v.clone())}
+    if !hnumeric(v){return .None}
+    if kind=="long"&&v.kind=="int"{
+        let num:Option<i64>=try std.num.parse_i64(v.rust)
+        let code=if num is .Some{"${v.rust}i64"}else if v.level==8u64&&ident(v.rust){"${v.rust} as i64"}else{"(${v.rust}) as i64"}
+        return .Some(HookValue{rust:code,kind:kind.clone(),whole:v.whole,level:7u64,repeatable:v.repeatable})
+    }
+    if kind=="double"&&(v.kind=="int"||v.kind=="long"){
+        let int=if v.kind=="long"&&v.rust.ends_with("i64"){v.rust[..v.rust.len()-3].clone()}else{v.rust.clone()}
+        let num:Option<i64>=try std.num.parse_i64(int)
+        let code=if num is .Some{"$int.0"}else if ident(v.rust){"${v.rust} as f64"}else{"(${v.rust}) as f64"}
+        return .Some(HookValue{rust:code,kind:kind.clone(),level:7u64,repeatable:v.repeatable})
+    }
+    if kind=="double"&&v.kind=="float"{return .Some(HookValue{rust:"(${v.rust}) as f64",kind:kind.clone(),level:7u64,repeatable:v.repeatable})}
+    if kind=="float"&&(v.kind=="int"||v.kind=="long"){return .Some(HookValue{rust:"(${v.rust}) as f32",kind:kind.clone(),level:7u64,repeatable:v.repeatable})}
+    .None
+}
+priv fn hoperand(v:HookValue,kind:str,level:u64)->Option<str>{
+    let value=hcast(v,kind)?
+    if value.level==7u64&&value.rust.contains(" as "){return .Some("(${value.rust})")}
+    .Some(hwrap(value,level))
+}
+priv fn hdecimal(ts:Vec<Token>,r:Range)->Option<HookValue>{
+    if r.a>=r.b||r.b-r.a>8u64{return .None}
+    for i in r.a+1..r.b{if ts[i-1].end!=ts[i].start{return .None}}
+    let s=compact(ts,r.a,r.b)
+    let suffix=s.ends_with("D")||s.ends_with("d")||s.ends_with("F")||s.ends_with("f")
+    let float32=s.ends_with("F")||s.ends_with("f")
+    let bare=if suffix{s[..s.len()-1].clone()}else{s.clone()}
+    if bare==""||(!bare.contains(".")&&!bare.contains("e")&&!bare.contains("E")&&!suffix){return .None}
+    // Integer hexadecimal literals ending in f are not decimal floating literals.
+    if bare.starts_with("0x")||bare.starts_with("0X")||bare.starts_with("+")||bare.starts_with("-"){return .None}
+    let normalized=bare.clone()
+    if normalized.starts_with("."){normalized="0$normalized"}
+    if normalized.ends_with("."){normalized="$normalized.0".replace("..", ".")}
+    if !normalized.contains(".")&&!normalized.contains("e")&&!normalized.contains("E"){normalized="$normalized.0"}
+    let json:Option<std.json.Value>=try std.json.Value.parse(normalized)
+    let value=(json?).as_f64()?
+    if !std.f64.is_finite(value){return .None}
+    if value==0.0f64{let digits_nonzero=false;for c in byte_vec(bare){if c==101u8||c==69u8{break};if c>=49u8&&c<=57u8{digits_nonzero=true}};if digits_nonzero{return .None}}
+    // Keep Java's actual f32 width, including normal rounding, and reject literals
+    // that Java itself rejects as overflow or nonzero values rounding entirely to zero.
+    if float32 {
+        let narrow=value.to_f32()
+        if !std.f32.is_finite(narrow)||value!=0.0f64&&narrow==0.0f32{return .None}
+        return .Some(HookValue{rust:"${normalized}f32",kind:"float"})
+    }
+    .Some(HookValue{rust:normalized,kind:"double"})
+}
+priv fn hstring_literal(ts:Vec<Token>,r:Range)->Option<str>{
+    if r.b!=r.a+1{return .None}
+    let s=t(ts,r.a)
+    if s.len()<2||!s.starts_with("\"")||!s.ends_with("\""){return .None}
+    let b=byte_vec(s);let i=1u64
+    while i+1u64<b.len(){
+        if b[i]<32u8||b[i]==127u8{return .None}
+        if b[i]==92u8{
+            i+=1u64
+            if i+1u64>=b.len()||!(b[i]==110u8||b[i]==116u8||b[i]==114u8||b[i]==92u8||b[i]==34u8||b[i]==39u8){return .None}
+        }
+        i+=1u64
+    }
+    .Some(s)
+}
+priv fn hlocal(ts:Vec<Token>,r:Range,ctx:Context)->Option<HookLocal>{
+    if r.b!=r.a+1{return .None}
+    for local in ctx.hook_locals{if local.java==t(ts,r.a)&&local.at<r.a{return .Some(local.clone())}}
+    .None
+}
+priv fn howned_transfer(ts:Vec<Token>,r:Range,ctx:Context,v:HookValue)->str {
+    if !(v.kind=="String"||v.kind=="Text")||!v.owned{return v.rust.clone()}
+    let inner=r;let wraps:u64=0u64
+    while inner.b>inner.a+2u64&&t(ts,inner.a)=="("&&ts[inner.a].pair==inner.b-1u64{inner.a+=1u64;inner.b-=1u64;wraps+=1u64}
+    if hlocal(ts,inner,ctx) is .Some(l)&&l.owned&&(l.read_again||ctx.loop_depth>0u64){
+        let code="${l.rust}.clone()"
+        for _ in 0u64..wraps{code="($code)"}
+        return code
+    }
+    v.rust.clone()
+}
+priv fn whole_hook_literal(ts:Vec<Token>,r:Range)->Option<HookValue>{
+    if decimal_integer(ts,r) is .Some(v){return .Some(HookValue{rust:v.text.clone(),kind:v.kind.clone(),whole:.Some(v.value)})}
+    if r.a>=r.b{return .None}
+    let neg=t(ts,r.a)=="-"
+    let at=if neg{r.a+1u64}else{r.a}
+    if r.b!=at+1u64{return .None}
+    let word=t(ts,at)
+    let long=word.ends_with("L")||word.ends_with("l")
+    let raw=if long{word[..word.len()-1u64].clone()}else{word.clone()}
+    if raw==""||raw.starts_with("_")||raw.ends_with("_"){return .None}
+    let hex=raw.starts_with("0x")||raw.starts_with("0X")
+    let clean=raw.replace("_","")
+    if hex{
+        if neg||raw.len<3u64||raw.byte(2u64)==95u8||clean.len<=2u64||clean.len>18u64{return .None}
+        let n:u64=0u64
+        for c in byte_vec(clean[2..]){let digit=if c>=48u8&&c<=57u8{c-48u8}else if c>=65u8&&c<=70u8{c-55u8}else if c>=97u8&&c<=102u8{c-87u8}else{return .None};n=(n<<4u64)|digit.to_u64()}
+        if !long&&n>4294967295u64{return .None}
+        let literal="0x${clean[2..]}"
+        if long{
+            let code=if n>9223372036854775807u64{"${literal}u64 as i64"}else{"${literal}i64"}
+            return .Some(HookValue{rust:code,kind:"long",whole:.Some(n.to_i64()),level:if n>9223372036854775807u64{7u64}else{8u64}})
+        }
+        let code=if n>2147483647u64{"${literal}u32 as i32"}else{literal.clone()}
+        return .Some(HookValue{rust:code,kind:"int",whole:.Some(n.to_i32().to_i64()),level:if n>2147483647u64{7u64}else{8u64}})
+    }
+    if !raw.contains("_")||!all_digits(clean)||(clean.len>1u64&&clean.starts_with("0")){return .None}
+    let data=if neg{"-$clean"}else{clean.clone()}
+    let parsed:Option<i64>=try std.num.parse_i64(data)
+    let v=parsed?
+    if !long&&(v< -2147483648i64||v>2147483647i64){return .None}
+    .Some(HookValue{rust:if long{"${v}i64"}else{"$v"},kind:if long{"long"}else{"int"},whole:.Some(v)})
+}
+priv fn hgame(ts:Vec<Token>,r:Range,ctx:Context)->Option<HookValue>{
+    if rich_getter(ts,r,ctx) is .Some(value){return .Some(value)}
+    let x=compact(ts,r.a,r.b)
+    let client=ctx.client.clone()
+    let client_hook=ctx.shape.hook.starts_with("client_")||ctx.shape.hook.starts_with("render_gui_")||ctx.shape.hook.starts_with("gui_layer_")
+    let singleton=ctx.client_singleton.clone()
+    let from_client=client!=""&&x.starts_with("$client.")||singleton!=""&&x.starts_with("$singleton.")
+    let global=ctx.minecraft_known&&ctx.hook_minecraft&&(x.starts_with("Minecraft.getInstance().")||x.starts_with("MinecraftClient.getInstance()."))
+    let is_player=from_client&&(x.starts_with("$client.player.")||singleton!=""&&x.starts_with("$singleton.player."))||global&&(x.starts_with("Minecraft.getInstance().player.")||x.starts_with("MinecraftClient.getInstance().player."))||
+        (for name in role_names(ctx){if role_player(ctx,name)&&x.starts_with("$name."){break true}}else{false})||ctx.shape.mixin_player&&(x.starts_with("player.")||x.starts_with("this.player."))
+    if client_hook&&(from_client||global)&&x.ends_with(".isPaused()"){
+        let head=x[..x.len()-11u64]
+        if head==client||head==singleton||head=="Minecraft.getInstance()"||head=="MinecraftClient.getInstance()"{return .Some(hvalue("host.is_paused()","boolean"))}
+    }
+    if client_hook&&is_player {
+        // Ensure the exact receiver, not merely a prefix on an arbitrary nested field.
+        let known:Vec<str>=["$client.player","$singleton.player","player","this.player","Minecraft.getInstance().player","MinecraftClient.getInstance().player"]
+        for name in role_names(ctx){if role_player(ctx,name){known.push(name.clone())}}
+        for head in known {
+            if head=="" {continue}
+            if x=="$head.isFallFlying()"&&!ctx.sunrise{return .Some(hvalue("host.local_is_fall_flying()","boolean"))}
+            if x=="$head.onGround()"||x=="$head.isOnGround()"{
+                return .Some(hvalue(if ctx.sunrise{"host.local_player().and_then(|p| p.entity().on_ground(host)).unwrap_or(false)"}else{"host.local_is_on_ground()"},"boolean"))
+            }
+            if x=="$head.isSwimming()"{
+                return .Some(hvalue(if ctx.sunrise{"host.local_player().and_then(|p| p.entity().is_swimming(host)).unwrap_or(false)"}else{"host.local_is_swimming()"},"boolean"))
+            }
+        }
+    }
+    if ctx.shape.hook=="render_gui_post"||ctx.shape.hook=="gui_layer_pre"||ctx.shape.hook=="gui_layer_post"{
+        for head in [client.clone(),singleton.clone(),"Minecraft.getInstance()","MinecraftClient.getInstance()"]{
+            if head==""||(!(ctx.minecraft_known&&ctx.hook_minecraft)&&head.contains("getInstance")){continue}
+            if x=="$head.getWindow().getGuiScaledWidth()"{return .Some(hvalue("(event.draw.size()[0] as i32)","int"))}
+            if x=="$head.getWindow().getGuiScaledHeight()"{return .Some(hvalue("(event.draw.size()[1] as i32)","int"))}
+        }
+    }
+    // The current clock is not repeatable: don't duplicate it when emitting fill widths.
+    if (ctx.hook_system&&x=="System.currentTimeMillis()")||ctx.hook_java&&x=="java.lang.System.currentTimeMillis()"{
+        return .Some(HookValue{rust:"std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)",kind:"long",repeatable:false})
+    }
+    if ctx.shape.hook=="client_chat_received"&&((ctx.overlay!=""&&x==ctx.overlay)||(ctx.event!=""&&x=="${ctx.event}.isOverlay()")){return .Some(hvalue("event.overlay","boolean"))}
+    .None
+}
+priv fn hop_level(ts:Vec<Token>,i:u64,b:u64,level:u64)->Option<(str,u64)>{
+    let x=t(ts,i)
+    if level==1u64&&x=="||"||level==2u64&&x=="&&"||level==3u64&&(x=="=="||x=="!="){return .Some((x,1u64))}
+    if level==4u64&&(x=="<"||x==">"){
+        if i+1<b&&t(ts,i+1)=="="{return .Some(("$x=",2u64))}
+        if i+1<b&&(t(ts,i+1)=="<"||t(ts,i+1)==">"){return .None}
+        if i>0&&(t(ts,i-1)=="<"||t(ts,i-1)==">"){return .None}
+        return .Some((x,1u64))
+    }
+    if level==5u64&&(x=="+"||x=="-")||level==6u64&&(x=="*"||x=="/"||x=="%"){
+        if i>0{let unary:Vec<str>=["+","-","*","/","%","<",">","=","?",":","!","&&","||","==","!="];if unary.contains(t(ts,i-1)){return .None}}
+        // Exponent sign in a single decimal literal is not a binary operator.
+        if i>0&&ts[i-1].end==ts[i].start&&(t(ts,i-1).ends_with("e")||t(ts,i-1).ends_with("E"))&&digit(t(ts,i-1).byte(0u64)){return .None}
+        return .Some((x,1u64))
+    }
+    .None
+}
+priv fn hbool_op(a:HookValue,op:str,b:HookValue,level:u64)->Option<HookValue>{
+    if a.kind!="boolean"||b.kind!="boolean"||!(op=="&&"||op=="||"||op=="=="||op=="!="){return .None}
+    let left_level=if op=="=="||op=="!="{level+1u64}else{level}
+    .Some(HookValue{rust:"${hwrap(a,left_level)} $op ${hwrap(b,level+1u64)}",kind:"boolean",level,repeatable:a.repeatable&&b.repeatable})
+}
+priv fn hconcat_parts(ts:Vec<Token>,r:Range,ctx:Context,depth:u64,mut parts:Vec<str>)->bool{
+    if depth>24u64||parts.len()>=32u64||r.a>=r.b{return false}
+    if t(ts,r.a)=="("&&ts[r.a].pair==r.b-1{return hconcat_parts(ts,Range{a:r.a+1,b:r.b-1},ctx,depth+1u64,mut parts)}
+    let v=hook_expression(ts,r,ctx,depth+1u64,false)
+    if v is .Some(value)&&value.kind=="String"&&value.level==5u64{
+        let split=hsplit(ts,r,5u64)
+        if split is .Some((at,op,n))&&op=="+"{
+            return hconcat_parts(ts,Range{a:r.a,b:at},ctx,depth+1u64,mut parts)&&hconcat_parts(ts,Range{a:at+n,b:r.b},ctx,depth+1u64,mut parts)
+        }
+    }
+    let .Some(value)=v else{return false}
+    if value.rust==""||value.kind=="double"||value.kind=="float"||value.kind=="Text"{return false}
+    parts.push(value.rust.clone())
+    true
+}
+priv fn hsplit(ts:Vec<Token>,r:Range,level:u64)->Option<(u64,str,u64)>{
+    let i=r.a;let found:Option<(u64,str,u64)>=.None
+    while i<r.b{
+        let x=t(ts,i)
+        if x=="("||x=="["||x=="{"{if ts[i].pair>=r.b{return .None};i=ts[i].pair+1;continue}
+        if i>r.a&&hop_level(ts,i,r.b,level) is .Some((op,n))&&i+n<r.b{found=.Some((i,op,n));i+=n;continue}
+        i+=1u64
+    }
+    found
+}
+priv fn hint_constant(a:i64,b:i64,kind:str,op:str)->Option<i64>{
+    // Checked constant proof: only bounded i32 operands, or safe division/remainder.
+    if op=="/"||op=="%"{
+        if b==0i64||(a==std.i64.MIN&&b==-1i64){return .None}
+        let n=if op=="/"{a/b}else{a%b}
+        if kind=="int"&&(n< -2147483648i64||n>2147483647i64){return .None}
+        return .Some(n)
+    }
+    if a< -2147483648i64||a>2147483647i64||b< -2147483648i64||b>2147483647i64{return .None}
+    let n=if op=="+"{a+b}else if op=="-"{a-b}else{a*b}
+    if kind=="int"&&(n< -2147483648i64||n>2147483647i64){return .None}
+    .Some(n)
+}
+priv fn hbinary(a:HookValue,op:str,b:HookValue,level:u64)->Option<HookValue>{
+    if a.kind=="boolean"||b.kind=="boolean"{return hbool_op(a,op,b,level)}
+    if !hnumeric(a)||!hnumeric(b){return .None}
+    let kind=hkind(a,b)
+    let comparison=level==3u64||level==4u64
+    if !comparison&&!(op=="+"||op=="-"||op=="*"||op=="/"||op=="%"){return .None}
+    let x=hoperand(a,kind,level)?;let y=hoperand(b,kind,level+1u64)?
+    let whole:Option<i64>=.None
+    if !comparison&&kind!="double"&&kind!="float"{
+        if a.whole is .Some(av)&&b.whole is .Some(bv){whole=hint_constant(av,bv,kind,op)}
+        // Java division by zero throws; Rust panics. A dynamic divisor is not proven safe.
+        // MIN / -1 and integer overflow otherwise require explicit Java wrap semantics.
+        if op=="/"||op=="%"{
+            let .Some(divisor)=b.whole else{return .None}
+            if divisor==0i64{return .None}
+            if divisor==-1i64&&whole is .None{
+                let method=if op=="/"{"wrapping_div"}else{"wrapping_rem"}
+                let ty=if kind=="long"{"i64"}else{"i32"}
+                return .Some(HookValue{rust:"(($x) as $ty).$method($y)",kind,repeatable:a.repeatable&&b.repeatable})
+            }
+        }else if whole is .None{
+            let method=if op=="+"{"wrapping_add"}else if op=="-"{"wrapping_sub"}else{"wrapping_mul"}
+            let ty=if kind=="long"{"i64"}else{"i32"}
+            let literal_num:Option<i64>=try std.num.parse_i64(x)
+            let base=if kind=="int"&&literal_num is .Some{"(${x}_i32)"}else if kind=="long"&&x.ends_with("i64"){"($x)"}else{"(($x) as $ty)"}
+            return .Some(HookValue{rust:"$base.$method($y)",kind,repeatable:a.repeatable&&b.repeatable})
+        }
+    }
+    .Some(HookValue{rust:"$x $op $y",kind:if comparison{"boolean"}else{kind},whole,level,repeatable:a.repeatable&&b.repeatable})
+}
+
+priv fn hcall(ts:Vec<Token>,r:Range,ctx:Context,depth:u64)->Option<HookValue>{
+    if r.b<=r.a+3u64||t(ts,r.b-1)!=")"{return .None}
+    let open=ts[r.b-1].pair
+    if open<=r.a+1u64||t(ts,open-2)!="."{return .None}
+    let method=t(ts,open-1)
+    let receiver=compact(ts,r.a,open-2)
+    let args=split_args(ts,open+1,r.b-1)
+    if rich_factory(ts,receiver,method,args,ctx,depth) is .Some(value){return .Some(value)}
+    if rich_width(ts,receiver,method,args,ctx,depth) is .Some(value){return .Some(value)}
+    if (receiver=="Math"&&ctx.hook_math||receiver=="java.lang.Math"&&ctx.hook_java)&&method=="abs"&&args.len()==1u64{
+        let a=hook_expression(ts,args[0],ctx,depth+1u64,true)?
+        if !hnumeric(a){return .None}
+        let ty=match a.kind{"int"=>"i32","long"=>"i64","float"=>"f32",_=>"f64"}
+        // Java leaves the most negative signed integer unchanged rather than trapping.
+        let op=if a.kind=="int"||a.kind=="long"{"wrapping_abs"}else{"abs"}
+        return .Some(HookValue{rust:"${ty}::$op(${a.rust})",kind:a.kind.clone(),repeatable:a.repeatable})
+    }
+    if (receiver=="Math"&&ctx.hook_math||receiver=="java.lang.Math"&&ctx.hook_java)&&(method=="min"||method=="max")&&args.len()==2u64{
+        let a=hook_expression(ts,args[0],ctx,depth+1u64,true)?
+        let b=hook_expression(ts,args[1],ctx,depth+1u64,true)?
+        if !hnumeric(a)||!hnumeric(b){return .None}
+        let kind=hkind(a,b)
+        let x=hcast(a,kind)?;let y=hcast(b,kind)?
+        if kind=="double"||kind=="float"{
+            let ty=if kind=="double"{"f64"}else{"f32"}
+            let finite=(hdecimal(ts,args[0]) is .Some||decimal_integer(ts,args[0]) is .Some)&&(hdecimal(ts,args[1]) is .Some||decimal_integer(ts,args[1]) is .Some)
+            if finite{return .Some(HookValue{rust:"$ty::$method(${x.rust}, ${y.rust})",kind,repeatable:x.repeatable&&y.repeatable})}
+            // Java Math.min/max propagates NaN and orders signed zero. Rust's bare
+            // float min/max does not guarantee those semantics. Evaluate in order once.
+            let zero=if method=="min"{"a.is_sign_negative() || b.is_sign_negative()"}else{"a.is_sign_negative() && b.is_sign_negative()"}
+            let code="{ let (a, b): ($ty, $ty) = (${x.rust}, ${y.rust}); if a.is_nan() { a } else if b.is_nan() { b } else if a == 0.0 && b == 0.0 { if $zero { -0.0 } else { 0.0 } } else { $ty::$method(a, b) } }"
+            return .Some(HookValue{rust:code,kind,repeatable:x.repeatable&&y.repeatable})
+        }
+        let whole:Option<i64>=if x.whole is .Some(av)&&y.whole is .Some(bv){.Some(if method=="min"{std.num.min<i64>(av,bv)}else{std.num.max<i64>(av,bv)})}else{Option.None}
+        return .Some(HookValue{rust:"std::cmp::$method(${x.rust}, ${y.rust})",kind,whole,repeatable:x.repeatable&&y.repeatable})
+    }
+    if (receiver=="Objects"&&ctx.hook_objects||receiver=="java.util.Objects"&&ctx.hook_java)&&method=="equals"&&args.len()==2u64{
+        let a=hook_expression(ts,args[0],ctx,depth+1u64,true)?;let b=hook_expression(ts,args[1],ctx,depth+1u64,true)?
+        if a.kind!=b.kind||!(a.kind=="String"||a.kind=="boolean"||a.kind=="int"||a.kind=="long"){return .None}
+        return .Some(HookValue{rust:"${hwrap(a,4u64)} == ${hwrap(b,4u64)}",kind:"boolean",level:3u64,repeatable:a.repeatable&&b.repeatable})
+    }
+    if receiver=="InputConstants"&&ctx.hook_input_constants&&method=="isKeyDown"&&args.len()==2u64&&ctx.shape.hook.starts_with("client_"){
+        let window=compact(ts,args[0].a,args[0].b)
+        let key=compact(ts,args[1].a,args[1].b)
+        let client=ctx.client
+        // Vanilla's Window-typed overload is present from 1.21.9+
+        // (Fabric Yarn InputUtil.isKeyPressed(Window,int)); earlier Javas
+        // pass the raw handle. Both forms must be this exact client's
+        // window, and key constants must come from a proved imported type.
+        // Minecraft 26.3 removed GLFW in favor of SDL, while vanilla's
+        // InputConstants key names remain the portable source choice.
+        if client!=""&&(window=="$client.getWindow()"||window=="$client.getWindow().getWindow()"||window=="$client.getWindow().handle()"){
+            if ctx.hook_glfw&&key.starts_with("GLFW.GLFW_KEY_")||key.starts_with("InputConstants.KEY_"){
+                let id=glfw_key_name(key)?
+                return .Some(hvalue("host.is_key_down(\"$id\")","boolean"))
+            }
+        }
+        return .None
+    }
+    let rcv=Range{a:r.a,b:open-2}
+    // Plain message text. The host API signatures differ by target as in the Rust converter.
+    if method=="getString"&&args.len()==0u64&&ctx.shape.hook=="client_chat_received"&&
+        (ctx.message!=""&&receiver==ctx.message||ctx.event!=""&&receiver=="${ctx.event}.getMessage()"){
+        return .Some(HookValue{rust:if ctx.sunrise{"host.text_string(&event.message)"}else{"host.text_string(&event.message).unwrap_or_default()"},kind:"String",owned:true})
+    }
+    let v=hook_expression(ts,rcv,ctx,depth+1u64,true)?
+    if v.kind=="Text"{return rich_text_method(ts,v,method,args,ctx,depth)}
+    if v.kind!="String"{return .None}
+    if hook_java_string_method(ts,v,method,args,ctx,depth) is .Some(value){return .Some(value)}
+    let recv=hwrap(v,8u64)
+    if args.len()==0u64&&method=="isEmpty"{return .Some(hvalue("$recv.is_empty()","boolean"))}
+    // Java no-argument case conversion uses the default Locale. Rust's
+    // Unicode mapping alone is not equivalent for locale-sensitive text.
+    // Only literal ASCII receivers with no Turkish/Azeri I/i or escapes
+    // are proven locale independent. Keep dynamic and other cases Java.
+    if args.len()==0u64&&(method=="toLowerCase"||method=="toUpperCase"){
+        let literal=hstring_literal(ts,rcv)?
+        for c in byte_vec(literal){
+            if c>127u8||c==92u8||method=="toLowerCase"&&c==73u8||method=="toUpperCase"&&c==105u8{return .None}
+        }
+        let rust=if method=="toLowerCase"{"to_lowercase"}else{"to_uppercase"}
+        return .Some(HookValue{rust:"$recv.$rust()",kind:"String",owned:true})
+    }
+    if args.len()!=1u64{return .None}
+    let other=hook_expression(ts,args[0],ctx,depth+1u64,true)?
+    if other.kind!="String"{return .None}
+    if method=="equals"{return .Some(hvalue("(${v.rust} == ${other.rust})","boolean"))}
+    let called=match method{"contains"=>"contains","startsWith"=>"starts_with","endsWith"=>"ends_with",_=>return .None}
+    let arg=if other.owned{"&*${hwrap(other,8u64)}"}else{other.rust.clone()}
+    .Some(hvalue("$recv.$called($arg)","boolean"))
+}
+
+priv fn hook_expression(ts:Vec<Token>,r:Range,ctx:Context,depth:u64=0u64,concat:bool=true)->Option<HookValue>{
+    if r.a>=r.b||r.b>ts.len()||r.b-r.a>192u64||depth>24u64{return .None}
+    if hgame(ts,r,ctx) is .Some(v){return .Some(v.clone())}
+    if nullable_string_condition(ts,r,ctx) is .Some(value){return .Some(value)}
+    if hlocal(ts,r,ctx) is .Some(l){
+        if l.kind=="NullableString"{
+            if !l.nullable_reads.contains(r.a){return .None}
+            return .Some(hvalue("${l.rust}.as_deref().unwrap()","String"))
+        }
+        return .Some(HookValue{rust:l.rust.clone(),kind:l.kind.clone(),owned:l.owned,whole:if l.mutable{.None}else{l.whole}})
+    }
+    if hstring_literal(ts,r) is .Some(s){return .Some(hvalue(s,"String"))}
+    if whole_hook_literal(ts,r) is .Some(v){return .Some(v)}
+    if hdecimal(ts,r) is .Some(v){return .Some(v.clone())}
+    if r.b==r.a+1{
+        let x=t(ts,r.a)
+        if x=="true"||x=="false"{return .Some(hvalue(x,"boolean"))}
+        if ctx.bools.get_cloned(x) is .Some(v){return .Some(hvalue(v,"boolean"))}
+        if ctx.ints.get_cloned(x) is .Some(v){return .Some(hvalue(v,"int"))}
+    }
+    if state_ref(ts,r,ctx) is .Some(f){
+        if f.kind=="boolean"||f.kind=="int"||f.kind=="long"||f.kind=="String"||f.constant&&(f.kind=="float"||f.kind=="double"){return .Some(hvalue(field_read(f),f.kind))}
+    }
+    if collection_num(ts,r,ctx) is .Some(n){return .Some(HookValue{rust:n.text.clone(),kind:n.kind.clone()})}
+    if collection_bool(ts,r,ctx) is .Some(b){return .Some(hvalue(b,"boolean"))}
+    if collection_string(ts,r,ctx) is .Some(s){return .Some(HookValue{rust:s,kind:"String",owned:true})}
+    if t(ts,r.a)=="("&&ts[r.a].pair==r.b-1{
+        let v=hook_expression(ts,Range{a:r.a+1,b:r.b-1},ctx,depth+1u64,concat)?
+        v.rust="(${v.rust})";v.level=8u64;return .Some(v)
+    }
+    // Ternary only for typed primitive/string branches with compatible move form.
+    let q=r.a;let colon=r.a;let nested:u64=0u64;let i=r.a
+    while i<r.b{
+        let x=t(ts,i)
+        if x=="("||x=="["||x=="{"{i=ts[i].pair+1;continue}
+        if x=="?"{
+            if i==r.a{return .None}
+            if q==r.a{q=i}else{nested+=1u64}
+        }else if x==":"{
+            if q==r.a{return .None}
+            // Only the colon paired with the outermost question mark splits
+            // this range. Recursing into each arm preserves right association
+            // and keeps the other arm unevaluated at run time.
+            if nested==0u64{colon=i;break}
+            nested-=1u64
+        }
+        i+=1u64
+    }
+    if q!=r.a{
+        if colon<=q+1u64||colon+1u64>=r.b{return .None}
+        let c=hook_expression(ts,Range{a:r.a,b:q},ctx,depth+1u64,concat)?
+        if c.kind!="boolean"{return .None}
+        let a=hook_expression(ts,Range{a:q+1,b:colon},ctx,depth+1u64,concat)?
+        let b=hook_expression(ts,Range{a:colon+1,b:r.b},ctx,depth+1u64,concat)?
+        let kind=if hnumeric(a)&&hnumeric(b){hkind(a,b)}else{a.kind.clone()}
+        let av=hcast(a,kind)?;let bv=hcast(b,kind)?
+        if av.owned!=bv.owned{return .None}
+        let left=howned_transfer(ts,Range{a:q+1,b:colon},ctx,av)
+        let right=howned_transfer(ts,Range{a:colon+1,b:r.b},ctx,bv)
+        let code=if c.rust=="true"{left.clone()}else if c.rust=="false"{right.clone()}else{"if ${c.rust} { $left } else { $right }"}
+        return .Some(HookValue{rust:code,kind,owned:av.owned,repeatable:c.repeatable&&av.repeatable&&bv.repeatable})
+    }
+    for level in 1u64..7u64{
+        if hsplit(ts,r,level) is .Some((at,op,n)){
+            let left=Range{a:r.a,b:at};let right=Range{a:at+n,b:r.b}
+            let a=hook_expression(ts,left,ctx,depth+1u64,concat)?
+            let b=hook_expression(ts,right,ctx,depth+1u64,concat)?
+            if op=="+"&&(a.kind=="String"||b.kind=="String"){
+                if !concat{return .Some(HookValue{rust:"",kind:"String",owned:true,level:5u64})}
+                let parts:Vec<str>=[]
+                if !hconcat_parts(ts,left,ctx,depth+1u64,mut parts)||!hconcat_parts(ts,right,ctx,depth+1u64,mut parts){return .None}
+                let marks="";for _ in parts {marks.push("{}")}
+                let joined=std.text.join(parts,", ")
+                return .Some(HookValue{rust:"format!(\"$marks\", $joined)",kind:"String",owned:true,level:5u64,repeatable:a.repeatable&&b.repeatable})
+            }
+            return hbinary(a,op,b,level)
+        }
+    }
+    if (t(ts,r.a)=="!"||t(ts,r.a)=="-")&&r.b>r.a+1u64{
+        let op=t(ts,r.a);let v=hook_expression(ts,Range{a:r.a+1,b:r.b},ctx,depth+1u64,concat)?
+        if op=="!"&&v.kind=="boolean"{return .Some(HookValue{rust:"!${hwrap(v,7u64)}",kind:"boolean",level:7u64,repeatable:v.repeatable})}
+        if op=="-"&&(v.kind=="double"||v.kind=="float"){return .Some(HookValue{rust:"-${hwrap(v,7u64)}",kind:v.kind.clone(),level:7u64,repeatable:v.repeatable})}
+        if op=="-"&&(v.kind=="int"||v.kind=="long"){
+            let ty=if v.kind=="int"{"i32"}else{"i64"}
+            // Java MIN_VALUE negates to itself even with overflow checks on.
+            let whole:Option<i64>=.None
+            if v.whole is .Some(n){whole=.Some(if n==std.i64.MIN||v.kind=="int"&&n== -2147483648i64{n}else{-n})}
+            return .Some(HookValue{rust:"${ty}::wrapping_neg(${v.rust})",kind:v.kind.clone(),whole,repeatable:v.repeatable})
+        }
+        return .None
+    }
+    // Explicit Java primitive cast: only exact/widening and Rust's matching saturating
+    // floating -> signed integer conversion; narrowing integer casts wrap as in Java.
+    if t(ts,r.a)=="("&&ts[r.a].pair==r.a+2u64&&r.b>r.a+3u64{
+        let kind=t(ts,r.a+1)
+        let v=hook_expression(ts,Range{a:r.a+3,b:r.b},ctx,depth+1u64,concat)?
+        if !hnumeric(v){return .None}
+        if kind=="int"||kind=="long"{
+            let rust=if kind=="int"{"i32"}else{"i64"}
+            return .Some(HookValue{rust:"${hwrap(v,7u64)} as $rust",kind,level:7u64,repeatable:v.repeatable})
+        }
+        if kind=="double"{return hcast(v,"double")}
+        if kind=="float"{return .Some(HookValue{rust:"${hwrap(v,7u64)} as f32",kind:"float",level:7u64,repeatable:v.repeatable})}
+        return .None
+    }
+    hcall(ts,r,ctx,depth)
+}
+
+priv fn hook_condition(ts:Vec<Token>,a:u64,b:u64,ctx:Context)->Option<str>{
+    let v=hook_expression(ts,Range{a,b},ctx)?
+    if v.kind!="boolean"{return .None}
+    .Some(v.rust)
+}
+priv fn hook_string_arg(ts:Vec<Token>,r:Range,ctx:Context)->Option<str>{
+    let v=hook_expression(ts,r,ctx)?
+    if v.kind!="String"{return .None}
+    .Some(howned_transfer(ts,r,ctx,v))
+}
+priv fn hook_draw_num(ts:Vec<Token>,r:Range,ctx:Context)->Option<str>{
+    if numeric(ts,r) is .Some(n){return .Some(n)}
+    let v=hook_expression(ts,r,ctx)?
+    if v.kind!="int"||!v.repeatable{return .None}
+    .Some(v.rust)
+}
+priv fn hook_draw_color(ts:Vec<Token>,r:Range,ctx:Context)->Option<str>{
+    if color(ts,r) is .Some(c){return .Some(c)}
+    let v=hook_expression(ts,r,ctx)?
+    if v.kind!="int"||!v.repeatable{return .None}
+    .Some("(${v.rust}) as u32")
+}
+priv fn hook_decl_kind(ty:str,v:HookValue)->Option<HookValue>{
+    if ty=="var"{return .Some(v.clone())}
+    if ty=="Component"||ty=="MutableComponent"||ty=="Text"||ty=="MutableText"{if v.kind=="Text"{return .Some(v.clone())};return .None}
+    hcast(v,ty)
+}
+priv fn hook_local_stmt(ts:Vec<Token>,a:u64,b:u64,ctx:Context)->Option<str>{
+    if b<=a+3u64||t(ts,a+2)!="="{return .None}
+    let name=t(ts,a+1)
+    let local:Option<HookLocal>=.None
+    for l in ctx.hook_locals{if l.java==name&&l.at==a+1u64{local=.Some(l.clone());break}}
+    let l=local?
+    if l.kind=="NullableString"{
+        let value=nullable_string_initializer(ts,Range{a:a+3,b},ctx)?
+        return .Some("let ${l.rust}: Option<String> = $value;")
+    }
+    let value=hook_decl_kind(t(ts,a),hook_expression(ts,Range{a:a+3,b},ctx)?)?
+    if value.kind!=l.kind||value.owned!=l.owned&&!(l.mutable&&l.kind=="String"&&l.owned){return .None}
+    // A single proved atomic int field read is already an atomic Rust
+    // operand. Widen this exact source declaration as the original does.
+    if t(ts,a)=="long"&&l.kind=="long"&&ctx.loop_depth==0u64{
+        if state_ref(ts,Range{a:a+3,b},ctx) is .Some(field)&&field.kind=="int"&&!field.constant{
+            return .Some("let ${if l.mutable{"mut "}else{""}}${l.rust} = ${field_read(field)} as i64;")
+        }
+    }
+    // Inferred Rust float literals default to f64. An explicit type is necessary for
+    // non-default long expressions; hcast emits the literal suffix/cast as required.
+    let transferred=if l.mutable&&l.kind=="String"&&!value.owned{"${hwrap(value,8u64)}.to_string()"}else{howned_transfer(ts,Range{a:a+3,b},ctx,value)}
+    .Some("let ${if l.mutable{"mut "}else{""}}${l.rust} = $transferred;")
+}
+priv fn hook_local_candidates(ts:Vec<Token>,l:Listener,ctx:Context)->Vec<HookLocal>{
+    let active=ctx.clone();let locals:Vec<HookLocal>=[]
+    if l.a>=l.b||l.b-l.a>4096u64{return locals}
+    let level=ts[l.a].braces;let i=l.a;let attempts:u64=0u64
+    while i<l.b{
+        if attempts>=128u64||locals.len()>=64u64{break}
+        let e=stmt_end(ts,i,l.b,0u64)
+        if e<=i{break}
+        let ty=t(ts,i);let name=t(ts,i+1)
+        if ts[i].braces!=level||!(ty=="int"||ty=="long"||ty=="double"||ty=="float"||ty=="boolean"||ty=="String"||ty=="var"||text_known_type(ty,ctx))||e<=i+4u64||t(ts,i+2)!="="||t(ts,e-1)!=";"||!ident(name){i=e;continue}
+        attempts+=1u64
+        let rust=variable(name)
+        if name==ctx.client||name==ctx.draw||name==ctx.event||name==ctx.callback||name==ctx.overlay||name==ctx.message||role_player(ctx,name)||role_level(ctx,name){i=e;continue}
+        let bad=false;let uses=0u64;let changed=false;let text_else=false
+        for j in l.a..l.b{
+            if t(ts,j)!=name||j==i+1u64{continue}
+            let prior=if j>0u64{t(ts,j-1)}else{""}
+            let next=t(ts,j+1)
+            if prior=="."{continue}
+            let direct_else=prior=="else"&&next=="."&&(ty=="MutableComponent"||ty=="MutableText")
+            if direct_else{text_else=true}
+            if j<i+1u64||ident(prior)&&prior!="return"&&!direct_else||prior=="++"||prior=="--"{bad=true;break}
+            if next=="="||next=="++"||next=="--"||t(ts,j+2)=="="&&(next=="+"||next=="-"||next=="*"||next=="/"||next=="%"||next=="&"||next=="|"||next=="^"){
+                if !(prior==";"||prior=="{"||prior=="}"){bad=true;break}
+                changed=true
+            }
+            uses+=1u64
+        }
+        for other in locals{if other.java==name||other.rust==rust{bad=true}}
+        for key in ctx.ints.keys_cloned(){if key!=name&&(ctx.ints.get_cloned(key)??"")==rust{bad=true}}
+        for key in ctx.bools.keys_cloned(){if key!=name&&(ctx.bools.get_cloned(key)??"")==rust{bad=true}}
+        if bad||uses==0u64||changed&&(ctx.ints.contains(name)||!(ty=="int"||ty=="long"||ty=="boolean"||ty=="String"||ty=="float"||ty=="double")){i=e;continue}
+        let r=Range{a:i+3,b:e-1}
+        active.hook_locals=locals.clone();active.sunrise=false
+        if ty=="String"&&!changed{
+            if nullable_string_plan(ts,l,name,i,e,active) is .Some(plan)&&nullable_string_initializer(ts,r,active) is .Some(_){
+                active.sunrise=true
+                if nullable_string_initializer(ts,r,active) is .Some(_){
+                    locals.push(HookLocal{java:name.clone(),rust,kind:"NullableString",owned:true,whole:.None,at:i+1u64,read_again:uses>1u64,nullable_reads:plan.reads.clone(),nullable_checks:plan.checks.clone()})
+                    i=e;continue
+                }
+                active.sunrise=false
+            }
+        }
+        if hook_expression(ts,r,active) is .Some(v)&&hook_decl_kind(ty,v) is .Some(value){
+            active.sunrise=true
+            if hook_expression(ts,r,active) is .Some(sv)&&hook_decl_kind(ty,sv) is .Some(sun)&&sun.kind==value.kind&&sun.owned==value.owned{
+                let unique=value.kind=="Text"&&owned_text_local(ts,l,i,e,ty,name,active,value)
+                if text_else&&!unique{i=e;continue}
+                locals.push(HookLocal{java:name.clone(),rust,kind:value.kind.clone(),owned:value.owned||changed&&value.kind=="String",whole:value.whole,at:i+1u64,read_again:uses>1u64&&!unique,mutable:changed||unique,unique_text:unique})
+            }
+        }
+        i=e
+    }
+    locals
+}
+
+priv fn hook_local_mutation(ts:Vec<Token>,a:u64,b:u64,ctx:Context)->Option<str>{
+    if b<=a+1u64{return .None}
+    let local=hlocal(ts,Range{a,b:a+1u64},ctx)?
+    if !local.mutable{return .None}
+    if local.unique_text{return owned_text_mutation(ts,a,b,ctx,local)}
+    let name=local.rust
+    let op=t(ts,a+1u64)
+    if local.kind=="boolean"{
+        if (op=="&"||op=="|"||op=="^")&&t(ts,a+2u64)=="="&&b>a+3u64{return retained_local_compound(ts,Range{a:a+3u64,b},ctx,local,op)}
+        if op!="="||b<=a+2u64{return .None}
+        let v=hook_expression(ts,Range{a:a+2u64,b},ctx)?
+        if v.kind!="boolean"{return .None}
+        return .Some("$name = ${v.rust};")
+    }
+    if local.kind=="String"{
+        if op=="="&&b>a+2u64{
+            let r=Range{a:a+2u64,b};let v=hook_expression(ts,r,ctx)?
+            if v.kind!="String"{return .None}
+            let value=if v.owned{howned_transfer(ts,r,ctx,v)}else{"${hwrap(v,8u64)}.to_string()"}
+            return .Some("$name = $value;")
+        }
+        if op=="+"&&t(ts,a+2u64)=="="&&b>a+3u64{
+            let v=hook_expression(ts,Range{a:a+3u64,b},ctx)?
+            if !(v.kind=="String"||v.kind=="int"||v.kind=="long"||v.kind=="boolean"){return .None}
+            return .Some("$name = format!(\"{}{}\", $name, ${v.rust});")
+        }
+        return .None
+    }
+    if local.kind=="float"||local.kind=="double"{return hook_float_mutation(ts,a,b,ctx,local)}
+    if !(local.kind=="int"||local.kind=="long"){return .None}
+    let ty=if local.kind=="long"{"i64"}else{"i32"}
+    if (op=="++"||op=="--")&&b==a+2u64{
+        let method=if op=="++"{"wrapping_add"}else{"wrapping_sub"}
+        return .Some("$name = ($name as $ty).$method(1);")
+    }
+    if op=="="&&b>a+2u64{
+        let value=hook_decl_kind(local.kind,hook_expression(ts,Range{a:a+2u64,b},ctx)?)?
+        return .Some("$name = ${value.rust};")
+    }
+    if b>a+3u64&&t(ts,a+2u64)=="="&&(op=="+"||op=="-"||op=="*"){
+        let r=Range{a:a+3u64,b}
+        let raw=hook_expression(ts,r,ctx)?
+        if hook_decl_kind(local.kind,raw) is .Some(value){
+            let method=if op=="+"{"wrapping_add"}else if op=="-"{"wrapping_sub"}else{"wrapping_mul"}
+            return .Some("$name = ($name as $ty).$method(${value.rust});")
+        }
+        return retained_local_compound(ts,r,ctx,local,op)
+    }
+    if b>a+3u64&&t(ts,a+2u64)=="="&&(op=="&"||op=="|"||op=="^"){return retained_local_compound(ts,Range{a:a+3u64,b},ctx,local,op)}
+    .None
+}
+// Do not resolve a standard Java type through a conflicting declaration in the source.
+priv fn hook_unshadowed(ts:Vec<Token>,name:str)->bool{
+    for i in 0u64..ts.len(){
+        if t(ts,i)!=name{continue}
+        let before=if i>0u64{t(ts,i-1u64)}else{""}
+        let next=t(ts,i+1u64)
+        if ident(before)&&before!="import"&&before!="static"||next=="="||next=="++"||next=="--"{return false}
+    }
+    true
+}
+
+// JVM String == / != compares identity, not contents. Never emit Rust equality
+// for it. A single mapped read-only chat statement cannot exit the callback or
+// change a translated binding, so its retained TODO need not block a later
+// independently converted contents-expression. All other unknown control stays inert.
+priv fn text_ref_comparison_todo(ts:Vec<Token>,a:u64,b:u64,ctx:Context)->bool{
+    if a>=b||t(ts,a)!="if"||t(ts,a+1u64)!="("{return false}
+    let close=ts[a+1u64].pair
+    if close>=b||close+1u64>=b||t(ts,b-1u64)!=";"{return false}
+    let cond=Range{a:a+2u64,b:close}
+    let .Some((at,op,n))=hsplit(ts,cond,3u64) else{return false}
+    if op!="=="&&op!="!="{return false}
+    for r in [Range{a:cond.a,b:at},Range{a:at+n,b:cond.b}]{
+        if hstring_literal(ts,r) is .Some(_){continue}
+        let .Some(local)=hlocal(ts,r,ctx) else{return false}
+        if local.kind!="String"{return false}
+    }
+    let start=close+1u64
+    if stmt_end(ts,start,b,0u64)!=b||may_leave(ts,start,b){return false}
+    // Exclude compound bodies, arbitrary calls and conditional assignments.
+    if t(ts,start)=="{"||t(ts,start)=="if"{return false}
+    let code=call_stmt(ts,start,b-1u64,ctx)??""
+    code.starts_with("let _ = host.chat_line(Text::literal(")&&code.ends_with("));")
+}
+// Only exact source-indexed TODO lines qualify; don't match arbitrary generated
+// Rust or comments. A later mapped String contents comparison is required so
+// a ref-only callback remains a TODO, not a misleading converted declaration.
+priv fn text_ref_todo_lines(source:str,ts:Vec<Token>,l:Listener,ctx:Context)->Vec<str>{
+    let out:Vec<str>=[]
+    let at=l.a;let eligible=false
+    while at<l.b{
+        let end=stmt_end(ts,at,l.b,0u64)
+        if end<=at{break}
+        if text_ref_comparison_todo(ts,at,end,ctx){
+            for line in raw(source,ts,at,end).lines(){out.push("// TODO (Java): ${line.trim()}")}
+        }else if !out.is_empty()&&t(ts,at)=="if"&&t(ts,at+1u64)=="("{
+            let close=ts[at+1u64].pair
+            if close<end{
+                let r=Range{a:at+2u64,b:close}
+                if compact(ts,r.a,r.b).contains(".equals(")&&hook_condition(ts,r.a,r.b,ctx) is .Some(_){eligible=true}
+            }
+        }
+        at=end
+    }
+    if !eligible{return []}
+    move out
+}

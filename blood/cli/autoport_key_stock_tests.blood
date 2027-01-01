@@ -1,0 +1,28 @@
+namespace hopper.cli
+priv fn example_key_code(p:AutoportPin,id:str,key:str)->str{
+    let prefix=stock_key_prefix(p,id)
+    let control=if p.target=="horizon"{"host.consume_click(ID, \"$key\")"}else{"host.mod_key_mapping(ID, \"$key\").and_then(|k| k.consume_click(host)).unwrap_or(false)"}
+    "$prefix$key\", \"key.keyboard.o\").label(\"key.$id.$key\").category(\"key.category.minecraft.misc\"));\n    }\n\n    fn client_tick_post(&self, host: &mut dyn ClientHost, _event: &mut ClientTickPostEvent) {\n        if host.local_player().is_none() {\n            return;\n        }\n        while $control {\n            let _ = host.chat_line(Text::literal(\"Example\"));\n        }\n    }\n}\n"
+}
+test "autoport key stock grammar: exact registered key and target consume loop only" {
+    for target in ["horizon","sunrise"]{
+        let p=autoport_pin(target)??AutoportPin{target:"",sdk:"",game:"",mixins:"",suffix:""}
+        let code=example_key_code(p,"demo","open")
+        assert stock_key_body_certified(code,p,4u64,"demo")
+        assert !stock_key_body_certified(code,p,3u64,"demo")
+        assert !stock_key_body_certified(code.replace("key.demo.open","key.other.open"),p,4u64,"demo")
+        assert !stock_key_body_certified(code.replace("key.keyboard.o","key.keyboard.1"),p,4u64,"demo")
+        assert !stock_key_body_certified(code.replace("Text::literal","arbitrary_function"),p,4u64,"demo")
+        assert !stock_key_body_certified(code,p,4u64,"other")
+    }
+}
+
+test "autoport key stock grammar: explicit second certificate profile only" {
+    let p=fixture_pin("horizon");let c=fixture_cert(p)
+    c.certification="strict_fabric_guarded_key_literal_chat_v1"
+    assert !certificate_matches(c,p,"jar","mod-url","source","repo-url")
+    c.converter_statements=4u64;c.converter_converted=4u64
+    assert certificate_matches(c,p,"jar","mod-url","source","repo-url")
+    c.certification="not_a_reviewed_profile"
+    assert !certificate_matches(c,p,"jar","mod-url","source","repo-url")
+}

@@ -1,0 +1,45 @@
+namespace converter
+
+priv fn audit_greedy_tree(tree:str)->Converted{
+    let src=ct_cat(["import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback; import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal; import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.argument; import com.mojang.brigadier.arguments.StringArgumentType; import com.mojang.brigadier.arguments.IntegerArgumentType; import net.minecraft.network.chat.Component; class A { void init(){ClientCommandRegistrationCallback.EVENT.register((d,a)->{d.register(",tree.clone(),");});}}"])
+    convert([JavaFile{path:"Test.java",text:src}])
+}
+test "audit greedy ordered terminal siblings reserve literal token even when suffix invalid"{
+    let raw=r#"literal("a").then(argument("rest", StringArgumentType.greedyString()).executes(c->{return 1;})).then(argument("n", IntegerArgumentType.integer()).executes(c->{return 1;})).then(literal("b").executes(c->{return 1;}))"#
+    let c=audit_greedy_tree(raw)
+    assert c.converted==6u64&&c.statements==6u64
+    let lines=(c.hooks.get_cloned("command")??[])[0].lines
+    let names:Vec<str>=[]
+    for l in lines{if l.starts_with("// /"){names.push(l.clone())}}
+    assert names==["// /a b","// /a <rest:text>","// /a <n:integer>"]
+    let code=std.text.join(lines,"\n")
+    assert code.contains("if event.command == \"a b\" {")
+    assert code.contains("event.command.strip_prefix(\"a \")")
+    assert code.contains("_rest.split(' ').next() != Some(\"b\")")
+    assert code.contains("n.split(' ').next() != Some(\"b\")")
+    assert !code.contains("split_whitespace")
+    let sun=(c.sunrise.get_cloned("register_client_commands")??[])[0].lines
+    for l in sun{assert l.starts_with("// TODO")}
+}
+test "audit greedy unknown overlapping branches remain inert and proved deeper literals preserve priority"{
+    let unknown=audit_greedy_tree(r#"literal("a").then(argument("rest", StringArgumentType.greedyString()).executes(c->{unknown(c);return 1;})).then(argument("n",IntegerArgumentType.integer()).executes(c->{return 1;})).then(literal("b").executes(c->{return 1;}))"#)
+    // The unrelated exact literal stays executable; unresolved greedy and
+    // exposed integer fallbacks remain inert, with no whitespace normalization.
+    assert unknown.converted==2u64
+    let lines=std.text.join((unknown.hooks.get_cloned("command")??[])[0].lines,"\n")
+    assert lines.contains("if event.command == \"a b\" {")&&!lines.contains("strip_prefix")&&!lines.contains("split_whitespace")
+    let deep=audit_greedy_tree(r#"literal("a").then(argument("rest",StringArgumentType.greedyString()).executes(c->{return 1;})).then(literal("b").then(literal("c").executes(c->{return 1;})))"#)
+    // Both exact SDK dispatchers' relevant-child selection reserves a matching
+    // literal before arguing with a greedy reader, even when its deeper path
+    // cannot execute. The typed SDK invocation distinguishes these two paths.
+    assert deep.converted==4u64&&deep.statements==4u64
+    let run=std.text.join((deep.hooks.get_cloned("command")??[])[0].lines,"\n")
+    assert run.contains("client_command_invocation(event.command)")&&run.contains("/a <rest:text>")&&run.contains("/a b c")
+    assert run.contains("eq([\"a\", \"b\", \"c\"])")&&run.contains("eq([\"rest\"])")
+    let sun=std.text.join((deep.sunrise.get_cloned("register_client_commands")??[])[0].lines,"\n")
+    assert sun.contains("Command::new(\"a <rest:text>\")")&&sun.contains("Command::new(\"a b c\")")&&!sun.contains("TODO")
+    // Do not expose greedy input if a deeper literal handler itself is
+    // unproved: that exact token still reserves the original dead branch.
+    let missing=audit_greedy_tree(r#"literal("a").then(argument("rest", StringArgumentType.greedyString()).executes(c->{return 1;})).then(literal("b").then(literal("c").executes(c->{unknown(c);return 1;})))"#)
+    assert missing.converted==0u64&&!missing.hooks.contains("command")
+}

@@ -1,0 +1,319 @@
+namespace semantic
+
+// Exact semantic bindings and a bounded forward value proof. The abstract
+// values never become guessed Rust defaults: unknown values cannot serve as a
+// size/index or arithmetic operand. Both control-flow arms are checked.
+pub struct OwnedArrayHookProof{
+    pub file:str,pub hook:str,pub steps:Vec<ClosedClassStep>,pub grouped:Vec<str>
+}
+priv struct ArrayValue{kind:str,known:Option<i64>=.None}
+priv struct ScalarFact{binding:u64,kind:str,value:Option<i64>,fixed:bool=false}
+priv struct ArrayFact{binding:u64,kind:str,values:Vec<Option<i64>>}
+priv struct ArrayProofState{
+    scalars:Vec<ScalarFact>=[],arrays:Vec<ArrayFact>=[],
+    sizes:Vec<java_ast.CWArraySizeProof>=[],uses:u64=0,budget:u64=4096
+}
+priv fn a_scalar(s:ArrayProofState,id:u64)->Option<u64>{for i in 0..s.scalars.len(){if s.scalars[i].binding==id{return .Some(i)}};.None}
+priv fn a_array(s:ArrayProofState,id:u64)->Option<u64>{for i in 0..s.arrays.len(){if s.arrays[i].binding==id{return .Some(i)}};.None}
+priv fn a_bound(g:SemanticGraph,r:Ref)->Option<u64>{
+    if ast_kind(g.files,r)!="identifier"{return .None}
+    visible_binding(g,r,ast_text(g.files,r))
+}
+priv fn a_local(g:SemanticGraph,r:Ref)->Option<Binding>{
+    for b in g.bindings{if b.at==r&&b.kind=="local"{return .Some(b.clone())}}
+    .None
+}
+priv fn a_i32(v:i64)->Option<i64>{if v>=-2147483648i64&&v<=2147483647i64{.Some(v)}else{.None}}
+priv fn a_int(n:i64)->ArrayValue{ArrayValue{kind:"int",known:.Some(n)}}
+priv fn a_bool(n:bool)->ArrayValue{ArrayValue{kind:"boolean",known:.Some(if n{1i64}else{0i64})}}
+priv fn a_arithmetic(a:ArrayValue,op:str,b:ArrayValue)->Option<ArrayValue>{
+    if a.kind!="int"||b.kind!="int"{return .None}
+    let x=a.known?;let y=b.known?
+    let value=match op{
+        "+"=>x+y,"-"=>x-y,"*"=>x*y,
+        "/"=>{if y==0i64{return .None};x/y},
+        "%"=>{if y==0i64{return .None};if x==-2147483648i64&&y==-1i64{return .None};x%y},
+        _=>return .None
+    }
+    // The normal writer can emit ordinary Rust arithmetic. Admit it only
+    // when Java's integer operation cannot overflow on a reachable proof path.
+    .Some(a_int(a_i32(value)?))
+}
+priv fn a_binary(a:ArrayValue,op:str,b:ArrayValue)->Option<ArrayValue>{
+    if one_of(["+","-","*","/","%"],op){return a_arithmetic(a,op,b)}
+    if op=="&&"||op=="||"{
+        if a.kind!="boolean"||b.kind!="boolean"{return .None}
+        if a.known is .Some(x)&&b.known is .Some(y){return .Some(a_bool(if op=="&&"{x==1i64&&y==1i64}else{x==1i64||y==1i64}))}
+        return .Some(ArrayValue{kind:"boolean"})
+    }
+    if a.kind!=b.kind||!(a.kind=="int"||a.kind=="boolean"){return .None}
+    if !one_of(["==","!=","<",">","<=",">="],op)||a.kind=="boolean"&&op!="=="&&op!="!="{return .None}
+    if a.known is .Some(x)&&b.known is .Some(y){return .Some(a_bool(match op{"=="=>x==y,"!="=>x!=y,"<"=>x<y,">"=>x>y,"<="=>x<=y,_=>x>=y}))}
+    .Some(ArrayValue{kind:"boolean"})
+}
+priv fn a_tick(mut s:ArrayProofState,depth:u64)->bool{if s.budget==0||depth>=24u64{return false};s.budget-=1;true}
+priv fn a_slot(g:SemanticGraph,r:Ref,env:EmitEnv,mut s:ArrayProofState,depth:u64)->Option<(u64,u64)>{
+    if !a_tick(mut s,depth)||ast_kind(g.files,r)!="array_access"{return .None}
+    let owner=ast_field(g.files,r,"array")?
+    let id=a_array(s,a_bound(g,owner)?)?
+    let index=a_eval(g,ast_field(g.files,r,"index")?,env,mut s,depth+1u64)?
+    let n=index.known?
+    if index.kind!="int"||n<0i64||n.to_u64()>=s.arrays[id].values.len(){return .None}
+    s.uses+=1
+    .Some((id,n.to_u64()))
+}
+priv fn a_eval(g:SemanticGraph,r:Ref,env:EmitEnv,mut s:ArrayProofState,depth:u64)->Option<ArrayValue>{
+    if !a_tick(mut s,depth){return .None}
+    let k=ast_kind(g.files,r)
+    if one_of(["decimal_integer_literal","hex_integer_literal","octal_integer_literal","binary_integer_literal"],k){
+        if i32_literal(g,r,0u64) is .Some(n){return .Some(a_int(n))}
+        return .None
+    }
+    if k=="true"||k=="false"{return .Some(a_bool(k=="true"))}
+    if k=="parenthesized_expression"{
+        let ns=ast_named(g.files,r);if ns.len()!=1{return .None}
+        return a_eval(g,ns[0],env,mut s,depth+1)
+    }
+    if k=="identifier"{
+        // Array references themselves never become values. Only proven
+        // element and length projections below may expose them.
+        let at=a_scalar(s,a_bound(g,r)?)?
+        return .Some(ArrayValue{kind:s.scalars[at].kind.clone(),known:s.scalars[at].value})
+    }
+    if k=="array_access"{
+        let p=a_slot(g,r,env,mut s,depth+1)?
+        return .Some(ArrayValue{kind:s.arrays[p.0].kind.clone(),known:s.arrays[p.0].values[p.1]})
+    }
+    if k=="field_access"&&named(g,r,"field")=="length"{
+        let at=a_array(s,a_bound(g,ast_field(g.files,r,"object")?)?)?
+        s.uses+=1
+        return .Some(a_int(s.arrays[at].values.len().to_i64()))
+    }
+    if k=="method_invocation"&&named(g,r,"name")=="isPaused"&&args_of(g,r).len()==0u64{
+        if value_of(g,object_of(g,r)?,env,0u64) is .Some(role)&&role.kind=="client"{return .Some(ArrayValue{kind:"boolean"})}
+        return .None
+    }
+    if k=="binary_expression"{
+        let a=a_eval(g,ast_field(g.files,r,"left")?,env,mut s,depth+1)?
+        let b=a_eval(g,ast_field(g.files,r,"right")?,env,mut s,depth+1)?
+        return a_binary(a,named(g,r,"operator"),b)
+    }
+    if k=="unary_expression"{
+        let operand=ast_field(g.files,r,"operand")?
+        let op=named(g,r,"operator")
+        if op=="-"&&ast_kind(g.files,operand)=="decimal_integer_literal"&&ast_text(g.files,operand)=="2147483648"{return .Some(a_int(-2147483648i64))}
+        let a=a_eval(g,operand,env,mut s,depth+1)?
+        if op=="!"&&a.kind=="boolean"{
+            return .Some(ArrayValue{kind:"boolean",known:if a.known is .Some(n){.Some(if n==0i64{1i64}else{0i64})}else{.None}})
+        }
+        if a.kind=="int"&&op=="+"{return .Some(a.clone())}
+        if a.kind=="int"&&op=="-"{return .Some(a_int(a_i32(-a.known?)?))}
+    }
+    .None
+}
+priv fn a_initializer(g:SemanticGraph,r:Ref,kind:str,env:EmitEnv,mut s:ArrayProofState,depth:u64)->Option<Vec<Option<i64>>>{
+    let rows:Vec<Option<i64>>=[]
+    if ast_kind(g.files,r)!="array_initializer"{return .None}
+    for item in ast_named(g.files,r){
+        if rows.len()>=4096{return .None}
+        let x=a_eval(g,item,env,mut s,depth+1)?
+        if x.kind!=kind{return .None}
+        rows.push(x.known)
+    }
+    .Some(rows)
+}
+priv fn a_make(g:SemanticGraph,r:Ref,kind:str,env:EmitEnv,mut s:ArrayProofState,depth:u64)->Option<Vec<Option<i64>>>{
+    let k=ast_kind(g.files,r)
+    if k=="array_initializer"{return a_initializer(g,r,kind,env,mut s,depth)}
+    if k!="array_creation_expression"||named(g,r,"type")!=kind{return .None}
+    let size:Option<Ref>=.None
+    let dims=0u64
+    for c in ast_named(g.files,r){
+        let ck=ast_kind(g.files,c)
+        if ck=="dimensions_expr"{
+            let children=ast_named(g.files,c)
+            if children.len()!=1||size is .Some(_){return .None}
+            size=.Some(children[0])
+        }else if ck=="dimensions"{
+            if java_ast.rust_without_space(ast_text(g.files,c))!="[]"{return .None}
+            dims+=1
+        }
+    }
+    if ast_field(g.files,r,"value") is .Some(init){
+        if dims!=1u64||size is .Some(_){return .None}
+        return a_initializer(g,init,kind,env,mut s,depth+1)
+    }
+    if dims!=0u64{return .None}
+    let item=size?
+    let length=a_eval(g,item,env,mut s,depth+1)?
+    let n=length.known?
+    if length.kind!="int"||n<0i64||n>4096i64{return .None}
+    if ast_kind(g.files,item)!="decimal_integer_literal"{s.sizes.push(java_ast.CWArraySizeProof{node:r.node,length:n.to_u64()})}
+    let result:Vec<Option<i64>>=[]
+    for _ in 0..n.to_u64(){result.push(.Some(0i64))}
+    .Some(result)
+}
+priv fn a_declare(g:SemanticGraph,r:Ref,env:EmitEnv,mut s:ArrayProofState,depth:u64)->bool{
+    let declarations:Vec<Ref>=[]
+    for x in ast_named(g.files,r){if ast_kind(g.files,x)=="variable_declarator"{declarations.push(x)}}
+    if declarations.len()!=1||s.scalars.len()+s.arrays.len()>=32{return false}
+    let d=declarations[0]
+    let .Some(b)=a_local(g,d) else{return false}
+    if !b.ty.primitive||!one_of(["int","boolean"],b.ty.canonical)||b.ty.class_id is .Some(_){return false}
+    if ast_field(g.files,d,"dimensions") is .Some(_){return false}
+    let .Some(v)=ast_field(g.files,d,"value") else{return false}
+    if b.ty.dimensions==0{
+        let .Some(x)=a_eval(g,v,env,mut s,depth+1) else{return false}
+        if x.kind!=b.ty.canonical{return false}
+        s.scalars.push(ScalarFact{binding:b.id,kind:x.kind.clone(),value:x.known,fixed:ast_mod(g.files,r,"final")})
+        return true
+    }
+    if b.ty.dimensions!=1u64||s.arrays.len()>=8u64{return false}
+    let .Some(values)=a_make(g,v,b.ty.canonical,env,mut s,depth+1) else{return false}
+    let total=values.len()
+    for ar in s.arrays{total+=ar.values.len()}
+    if total>8192u64{return false}
+    s.arrays.push(ArrayFact{binding:b.id,kind:b.ty.canonical.clone(),values})
+    true
+}
+priv fn a_change(g:SemanticGraph,r:Ref,env:EmitEnv,mut s:ArrayProofState,depth:u64)->bool{
+    let k=ast_kind(g.files,r)
+    let target:Option<Ref>=.None
+    let value:ArrayValue=ArrayValue{kind:"int"}
+    let op=""
+    if k=="assignment_expression"{
+        target=ast_field(g.files,r,"left")
+        let .Some(rhs)=ast_field(g.files,r,"right") else{return false}
+        let .Some(x)=a_eval(g,rhs,env,mut s,depth+1) else{return false}
+        value=x.clone();op=named(g,r,"operator")
+    }else if k=="update_expression"{
+        let children=ast_named(g.files,r)
+        if children.len()!=1{return false}
+        target=.Some(children[0]);value=a_int(1i64)
+        op=if ast_text(g.files,r).contains("++"){"+="}else{"-="}
+    }else{return false}
+    let .Some(t)=target else{return false}
+    let kind=ast_kind(g.files,t)
+    let at=0u64;let cell=0u64;let is_array=kind=="array_access"
+    let old:ArrayValue=ArrayValue{kind:""}
+    if is_array{
+        let .Some(p)=a_slot(g,t,env,mut s,depth+1) else{return false}
+        at=p.0;cell=p.1
+        old=ArrayValue{kind:s.arrays[at].kind.clone(),known:s.arrays[at].values[cell]}
+    }else{
+        let .Some(id)=a_bound(g,t) else{return false}
+        let .Some(p)=a_scalar(s,id) else{return false}
+        if s.scalars[p].fixed{return false}
+        at=p;old=ArrayValue{kind:s.scalars[p].kind.clone(),known:s.scalars[p].value}
+    }
+    if old.kind!=value.kind{return false}
+    if op!="="{
+        if !one_of(["+=","-=","*=","/=","%="],op){return false}
+        let .Some(v)=a_arithmetic(old,op[..op.len()-1].clone(),value) else{return false}
+        value=v.clone()
+    }
+    if is_array{s.arrays[at].values[cell]=value.known}else{s.scalars[at].value=value.known}
+    true
+}
+priv fn a_trim_scope(mut s:ArrayProofState,scalars:u64,arrays:u64){
+    while s.scalars.len()>scalars{let _=try s.scalars.pop()}
+    while s.arrays.len()>arrays{let _=try s.arrays.pop()}
+}
+priv fn a_merge(mut s:ArrayProofState,yes:ArrayProofState,no:ArrayProofState)->bool{
+    if s.scalars.len()>yes.scalars.len()||s.scalars.len()>no.scalars.len()||s.arrays.len()>yes.arrays.len()||s.arrays.len()>no.arrays.len(){return false}
+    for i in 0..s.scalars.len(){
+        if s.scalars[i].binding!=yes.scalars[i].binding||s.scalars[i].binding!=no.scalars[i].binding{return false}
+        s.scalars[i].value=if yes.scalars[i].value==no.scalars[i].value{yes.scalars[i].value}else{.None}
+    }
+    for i in 0..s.arrays.len(){
+        if s.arrays[i].binding!=yes.arrays[i].binding||s.arrays[i].binding!=no.arrays[i].binding||s.arrays[i].values.len()!=yes.arrays[i].values.len()||s.arrays[i].values.len()!=no.arrays[i].values.len(){return false}
+        for p in 0..s.arrays[i].values.len(){s.arrays[i].values[p]=if yes.arrays[i].values[p]==no.arrays[i].values[p]{yes.arrays[i].values[p]}else{.None}}
+    }
+    // Retain every proven syntactic size even from the branch that does not
+    // run. No path can use facts from a different source node.
+    for branch in [yes.sizes.clone(),no.sizes.clone()]{
+        for fact in branch{
+            let exists=false
+            for prior in s.sizes{
+                if prior.node==fact.node{if prior.length!=fact.length{return false};exists=true;break}
+            }
+            if !exists{s.sizes.push(fact.clone())}
+        }
+    }
+    s.uses=std.num.max(yes.uses,no.uses);s.budget=std.num.min(yes.budget,no.budget)
+    true
+}
+priv fn a_stmt(g:SemanticGraph,r:Ref,env:EmitEnv,mut s:ArrayProofState,depth:u64)->bool{
+    if !a_tick(mut s,depth){return false}
+    let k=ast_kind(g.files,r)
+    if k=="local_variable_declaration"{return a_declare(g,r,env,mut s,depth+1)}
+    if k=="expression_statement"{
+        let ns=ast_named(g.files,r);if ns.len()!=1{return false}
+        return a_change(g,ns[0],env,mut s,depth+1)
+    }
+    if k=="return_statement"{return ast_named(g.files,r).len()==0}
+    if k=="block"{
+        let sc=s.scalars.len();let ar=s.arrays.len()
+        for n in ast_named(g.files,r){if !a_stmt(g,n,env,mut s,depth+1){return false}}
+        a_trim_scope(mut s,sc,ar)
+        return true
+    }
+    if k=="if_statement"{
+        let .Some(condition)=ast_field(g.files,r,"condition") else{return false}
+        let .Some(condition_value)=a_eval(g,condition,env,mut s,depth+1) else{return false}
+        if condition_value.kind!="boolean"{return false}
+        let .Some(con)=ast_field(g.files,r,"consequence") else{return false}
+        let yes=s.clone();let no=s.clone()
+        if !a_stmt(g,con,env,mut yes,depth+1){return false}
+        // Count both branches against one global work budget.
+        no.budget=yes.budget
+        if ast_field(g.files,r,"alternative") is .Some(other){if !a_stmt(g,other,env,mut no,depth+1){return false}}
+        return a_merge(mut s,yes,no)
+    }
+    false
+}
+priv fn a_proof(g:SemanticGraph,route:Route)->Option<OwnedArrayHookProof>{
+    if ast_kind(g.files,route.listener)!="lambda_expression"{return .None}
+    let cb=lambda_listener(g,route)?
+    if ast_kind(g.files,cb.body)!="block"{return .None}
+    let file=g.files[cb.body.file]
+    let s=ArrayProofState{}
+    let roots=ast_named(g.files,cb.body)
+    if roots.len()==0||roots.len()>64u64{return .None}
+    for stmt in roots{if !a_stmt(g,stmt,cb.env,mut s,0u64){return .None}}
+    if s.uses==0{return .None}
+    let bindings:Vec<java_ast.CWBoundCall>=[]
+    for n in java_ast.class_all_nodes(file,cb.body.node){
+        let r=Ref{file:cb.body.file,node:n}
+        if ast_kind(g.files,r)!="method_invocation"{continue}
+        if named(g,r,"name")!="isPaused"||args_of(g,r).len()!=0{return .None}
+        let role=value_of(g,object_of(g,r)?,cb.env,0u64)?
+        if role.kind!="client"{return .None}
+        let method=java_ast.CWSignature{java:"isPaused",rust:"is_paused",node:n,static_:true,constructor:false,params:[],gives:.Some(java_ast.cw_bool())}
+        bindings.push(java_ast.CWBoundCall{node:n,path:"host.is_paused",method,item:std.u64.MAX})
+    }
+    let w=java_ast.cw_array_frame(file,cb.body.node,bindings,s.sizes)
+    let steps:Vec<ClosedClassStep>=[]
+    for stmt in roots{steps.push(closed_step(g,stmt,mut w)?)}
+    // If the portable writer represented the entire rejected body as one
+    // TODO rather than individual statements, match the raw source body.
+    // This value is not interpreted as a Rust program.
+    let raw=ast_text(g.files,cb.body)
+    if !raw.starts_with("{")||!raw.ends_with("}"){return .None}
+    let grouped:Vec<str>=[]
+    for line in raw[1u64..raw.len()-1u64].lines(){if line.trim()!=""{grouped.push("// TODO (Java): ${line.trim()}")}}
+    .Some(OwnedArrayHookProof{file:file.path.clone(),hook:route.hook.clone(),steps,grouped})
+}
+pub fn owned_array_hook_proofs(g:SemanticGraph)->Vec<OwnedArrayHookProof>{
+    let out:Vec<OwnedArrayHookProof>=[]
+    if !g.complete_sources||g.files.len()==0||g.files.len()>4u64{return out}
+    for f in 0..g.files.len(){
+        for i in 0..g.files[f].nodes.len(){
+            let r=Ref{file:f,node:i}
+            if registry_kind(g,r)!="tick"{continue}
+            let .Some(route)=route_of(g,r,"tick") else{continue}
+            if a_proof(g,route) is .Some(proof){out.push(proof)}
+        }
+    }
+    out
+}

@@ -1,0 +1,90 @@
+namespace hopper.native_converter
+
+// The pre-cache orchestration retained as differential-test evidence. Each
+// public augmenter constructs its own source arena/graph, just like the old
+// route; output and admission decisions must remain identical.
+priv fn uncached_pipeline(pure:converter.Converted,request:converter.ParsedRequest)->converter.Converted needs {java_ast.ParserC}{
+    let legacy=augment_native_classes(pure,request.files,request.event_hooks.len()==0&&request.selected_resources.len()==0)
+    legacy.resource_fragments=request.selected_resources.clone()
+    legacy=augment_closed_classes(legacy,request)
+    legacy=augment_retained_nested_lists(legacy,request)
+    if request.event_hooks.len()!=0||request.selected_resources.len()!=0||(request.source_loader!=""&&request.source_loader!="Fabric"&&request.source_loader!="fabric"){return legacy}
+    legacy=augment_nested_values(legacy,request)
+    let todo=false
+    for hook in legacy.hooks.keys_cloned(){for block in legacy.hooks.get_cloned(hook)??[]{if has_todo(block){todo=true}}}
+    if !todo{return legacy}
+    let files:Vec<java_ast.SourceFile>=[]
+    for f in request.files{files.push(java_ast.SourceFile{path:f.path.clone(),text:f.text.clone()})}
+    let parsed=semantic.emit_sources_for_game(files,request.source_game)
+    if parsed is .Ok(graph){
+        let full=augment_direct_java_graph(augment_owned_graph(legacy,graph),graph)
+        return augment_retained_scalar_classes(augment_client_alias_prefixes(full,graph),request)
+    }
+    augment_retained_scalar_classes(legacy,request)
+}
+priv fn cache_request(source:str)->converter.ParsedRequest{
+    converter.ParsedRequest{files:[converter.JavaFile{path:"Test.java",text:source.clone()}]}
+}
+test "Native source cache creates one arena and one graph for repeated requests within a conversion"{
+    provide {java_ast.ParserC}{
+        let files:Vec<converter.JavaFile>=[
+            converter.JavaFile{path:"A.java",text:"class A { static B b; static int read(){ return b.read(); } }"},
+            converter.JavaFile{path:"B.java",text:"final class B { int read(){return 2;} }"}
+        ]
+        let cache=NativeSourceCache{}
+        assert ensure_native_project(mut cache,files)
+        assert ensure_native_project(mut cache,files)
+        assert cache.parse_attempts==1&&cache.graph_attempts==0
+        let .Some(p)=cache.project else{assert false;return}
+        assert p.files.len()==2&&p.files[0].path=="A.java"&&p.files[1].path=="B.java"
+        let original=std.json.encode(p)
+        assert ensure_native_graph(mut cache,files)
+        assert ensure_native_graph(mut cache,files)
+        assert cache.parse_attempts==1&&cache.graph_attempts==1&&cache.project is .None
+        let .Some(g)=cache.graph else{assert false;return}
+        assert std.json.encode(java_ast.AstProject{files:g.files.clone()})==original
+        assert g.classes.len()==2&&g.fields.len()==1&&g.methods.len()==2
+    }
+}
+test "Native source cache remembers duplicate path rejection and does not build a second arena"{
+    provide {java_ast.ParserC}{
+        let files:Vec<converter.JavaFile>=[
+            converter.JavaFile{path:"Same.java",text:"class A {}"},
+            converter.JavaFile{path:"Same.java",text:"class B {}"}
+        ]
+        let cache=NativeSourceCache{}
+        assert !ensure_native_project(mut cache,files)
+        assert !ensure_native_project(mut cache,files)
+        assert !ensure_native_graph(mut cache,files)
+        assert !ensure_native_graph(mut cache,files)
+        assert cache.parse_attempts==1&&cache.graph_attempts==1&&cache.project is .None&&cache.graph is .None
+    }
+}
+test "Native source cache preserves complete and inert cases with exactly one lazy arena at most"{
+    provide {java_ast.ParserC}{
+        let requests:Vec<converter.ParsedRequest>=[
+            converter.ParsedRequest{files:[]},
+            cache_request("enum Day { MON, TUE; }"),
+            cache_request("record Test(int n) { int twice(){return n*2;} }"),
+            cache_request(nested_fixture("Point p = new Point(4); int n=p.twice(); if(n>p.x&&client.isPaused())p=new Point(n);")),
+            cache_request(nested_fixture("Point p = new Point(4); Other.run(p);")),
+            cache_request("import java.util.List; import java.util.ArrayList; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; class Main { static class Names { static final List<String> all = new ArrayList<>(); static void add(String name){all.add(name);} static String last(){return all.get(all.size()-1);} } void init(){ClientTickEvents.END_CLIENT_TICK.register(client -> { Names.add(\"a\"); String last=Names.last(); client.player.sendSystemMessage(Component.literal(last)); });} }"),
+            cache_request("import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; class Main { static int n; void more(){step();} static void step(){n++;} void init(){ClientTickEvents.END_CLIENT_TICK.register(client->{step();});} }"),
+            cache_request("import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; class Main { void init(){ClientTickEvents.END_CLIENT_TICK.register(client->{unknown();});} }"),
+            converter.ParsedRequest{files:[converter.JavaFile{path:"Same.java",text:"class A {}"},converter.JavaFile{path:"Same.java",text:"class B {}"}]},
+            converter.ParsedRequest{files:[converter.JavaFile{path:"Mixed.java",text:"import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; class Mixed { void init(){ClientTickEvents.END_CLIENT_TICK.register(client->{unknown();});} }"},converter.JavaFile{path:"Broken.java",text:"class Broken {int = ;"}]},
+            converter.ParsedRequest{files:[converter.JavaFile{path:"Tick.java",text:"import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; class Tick {void init(){ClientTickEvents.END_CLIENT_TICK.register(client->{if(client.isPaused())return;});}}"}],source_game:"26.4.1",source_loader:"Fabric"},
+            converter.ParsedRequest{files:[converter.JavaFile{path:"Tick.java",text:"import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; class Tick {void init(){ClientTickEvents.END_CLIENT_TICK.register(client->{unknown();});}}"}],source_loader:"Forge"},
+            converter.ParsedRequest{files:[converter.JavaFile{path:"Custom.java",text:"import net.fabricmc.demo.WorldEvents; class Custom {void init(){WorldEvents.STARTED.register(c->run(c));}}"}],event_hooks:[converter.EventHook{class:"net.fabricmc.demo.WorldEvents",member:.Some("STARTED"),hook:"server_started"}]}
+        ]
+        for request in requests{
+            let before=if request.event_hooks.len()==0{converter.convert(request.files)}else{converter.convert_with_hooks(request.files,request.event_hooks)}
+            let cache=NativeSourceCache{}
+            let after=augment_native_selected_cached(before,request,mut cache)
+            assert std.json.encode(after)==std.json.encode(uncached_pipeline(before,request))
+            assert cache.parse_attempts<=1&&cache.graph_attempts<=1
+            if request.files.len()==0||request.source_loader=="Forge"||request.event_hooks.len()!=0{assert cache.parse_attempts==0&&cache.graph_attempts==0}
+            if request.files.len()==1&&request.files[0].text.contains("class Main { static int n;"){assert cache.parse_attempts==1&&cache.graph_attempts==1}
+        }
+    }
+}

@@ -1,0 +1,99 @@
+namespace semantic
+
+// The parser boundary is intentionally a normalized, immutable AST, not Java token heuristics.
+// IDs are per-file preorder indices; source offsets are UTF-8 byte offsets, end-exclusive.
+@derive(std.Json,Copy,Eq)
+pub struct Ref {pub file:u64,pub node:u64}
+
+pub fn boundary(s:str,at:u64)->bool{
+    if at>s.len(){return false}
+    if at==0||at==s.len(){return true}
+    let byte=s.byte(at)
+    byte<128u8||byte>=192u8
+}
+pub fn validate(files:Vec<java_ast.AstFile>)->Option<str>{
+    if files.len()>512{return .Some("AST file limit exceeded")}
+    let total_bytes:u64=0
+    let total_nodes:u64=0
+    let paths=Set.new<str>()
+    for i in 0..files.len(){
+        let f=files[i]
+        if f.path.len()==0||paths.contains(f.path){return .Some("empty or duplicate AST path")}
+        paths.insert(f.path.clone())
+        total_bytes+=f.text.len();total_nodes+=f.nodes.len()
+        if total_bytes>16777216||total_nodes>300000{return .Some("AST source/node limit exceeded")}
+        if f.root!=0||f.nodes.len()==0{return .Some("invalid AST root")}
+        let root=f.nodes[f.root]
+        if root.parent is .Some(_)||root.kind!="program"||root.start>root.end||root.end>f.text.len(){return .Some("invalid AST root range or kind")}
+        let seen=Set.new<u64>()
+        seen.insert(f.root)
+        for n in 0..f.nodes.len(){
+            let x=f.nodes[n]
+            if x.start>x.end||x.end>f.text.len()||!boundary(f.text,x.start)||!boundary(f.text,x.end){return .Some("invalid UTF-8 AST byte range")}
+            if !seen.contains(n){return .Some("unreachable AST node")}
+            let previous=x.start
+            for k in x.children{
+                if k<=n||k>=f.nodes.len()||seen.contains(k){return .Some("invalid or repeated AST child")}
+                let child=f.nodes[k]
+                if child.parent!=.Some(n)||child.start<x.start||child.end>x.end||child.start<previous{return .Some("inconsistent AST parent or child ranges")}
+                previous=child.end
+                seen.insert(k)
+            }
+        }
+    }
+    .None
+}
+pub fn ast_text(files:Vec<java_ast.AstFile>,r:Ref)->str{
+    if r.file>=files.len(){return ""}
+    java_ast.source_text(files[r.file],r.node)
+}
+pub fn ast_kind(files:Vec<java_ast.AstFile>,r:Ref)->str{
+    if r.file>=files.len()||r.node>=files[r.file].nodes.len(){return ""}
+    files[r.file].nodes[r.node].kind.clone()
+}
+pub fn ast_field(files:Vec<java_ast.AstFile>,r:Ref,name:str)->Option<Ref>{
+    if r.file>=files.len(){return .None}
+    .Some(Ref{file:r.file,node:java_ast.child_by_field(files[r.file],r.node,name)?})
+}
+pub fn ast_parent(files:Vec<java_ast.AstFile>,r:Ref)->Option<Ref>{
+    if r.file>=files.len()||r.node>=files[r.file].nodes.len(){return .None}
+    .Some(Ref{file:r.file,node:files[r.file].nodes[r.node].parent?})
+}
+pub fn ast_named(files:Vec<java_ast.AstFile>,r:Ref)->Vec<Ref>{
+    let out:Vec<Ref>=[]
+    if r.file>=files.len(){return out}
+    for id in java_ast.class_children(files[r.file],r.node){out.push(Ref{file:r.file,node:id})}
+    out
+}
+pub fn ast_start(files:Vec<java_ast.AstFile>,r:Ref)->u64{files[r.file].nodes[r.node].start}
+pub fn ast_end(files:Vec<java_ast.AstFile>,r:Ref)->u64{files[r.file].nodes[r.node].end}
+pub fn ast_modifiers(files:Vec<java_ast.AstFile>,r:Ref)->Vec<str>{
+    let out:Vec<str>=[]
+    for child in ast_named(files,r){
+        if ast_kind(files,child)!="modifiers"{continue}
+        for id in files[child.file].nodes[child.node].children{
+            let c=files[child.file].nodes[id]
+            if c.kind=="annotation"||c.kind=="marker_annotation"||c.extra{continue}
+            out.push(c.kind.clone())
+        }
+        break
+    }
+    out
+}
+pub fn ast_annotations(files:Vec<java_ast.AstFile>,r:Ref)->Vec<str>{
+    let out:Vec<str>=[]
+    for child in ast_named(files,r){
+        if ast_kind(files,child)!="modifiers"{continue}
+        for a in ast_named(files,child){
+            if ast_kind(files,a)=="annotation"||ast_kind(files,a)=="marker_annotation"{
+                if ast_field(files,a,"name") is .Some(n){out.push(ast_text(files,n))}
+            }
+        }
+        break
+    }
+    out
+}
+pub fn ast_mod(files:Vec<java_ast.AstFile>,r:Ref,word:str)->bool{
+    for m in ast_modifiers(files,r){if m==word{return true}}
+    false
+}

@@ -1,0 +1,168 @@
+namespace converter
+
+// A same-class command helper is not an arbitrary call translator. The
+// original command context is forwarded unchanged and the closed, nonvirtual
+// method has exactly the direct command-action grammar and terminal success.
+priv struct CommandHelper {listener:Listener,static_method:bool}
+priv fn helper_context_type(ts:Vec<Token>,r:Range)->bool{
+    let start=if t(ts,r.a)=="final"{r.a+1u64}else{r.a}
+    if r.b<=start+3u64||!ident(t(ts,r.b-1u64))||t(ts,r.b-2u64)!=">"{return false}
+    let at=start
+    while at<r.b&&t(ts,at)!="<"{at+=1u64}
+    if at==start||at+1u64>=r.b-2u64{return false}
+    let context=compact(ts,start,at)
+    if !command_class(ts,context,"com.mojang.brigadier.context.CommandContext",false){return false}
+    let source=compact(ts,at+1u64,r.b-2u64)
+    // A raw CommandContext is not enough: getSource() erases to Object.
+    (command_class(ts,source,"net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource",false)&&verified_command_class(ts,"ClientCommandRegistrationCallback","net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback"))||
+    (command_class(ts,source,"net.fabricmc.fabric.api.client.command.v1.FabricClientCommandSource",false)&&verified_command_class(ts,"ClientCommandRegistrationCallback","net.fabricmc.fabric.api.client.command.v1.ClientCommandRegistrationCallback"))
+}
+priv fn helper_owner_final(ts:Vec<Token>,site:ClassSite)->bool{
+    let at=site.a-1u64
+    while at>0u64{
+        if ts[at].braces==0u64&&t(ts,at)=="class"&&t(ts,at+1u64)==site.name{
+            let i=at
+            while i>0u64&&t(ts,i-1u64)!=";"&&t(ts,i-1u64)!="}"&&t(ts,i-1u64)!="{"{
+                i-=1u64;if t(ts,i)=="final"{return true}
+            }
+            return false
+        }
+        at-=1u64
+    }
+    false
+}
+priv fn helper_method(ts:Vec<Token>,site:ClassSite,name:str)->Option<CommandHelper>{
+    if name==site.name{return .None}
+    let declaration:Option<u64>=.None
+    // The complete owner must contain one unambiguous same-name declaration.
+    // Anything looking like another overload, abstract method, or constructor
+    // is refused before the particular arity/type is selected.
+    for i in site.a..site.b{
+        if (t(ts,i)=="class"||t(ts,i)=="interface"||t(ts,i)=="enum"||t(ts,i)=="record")&&t(ts,i-1u64)!="."&&ident(t(ts,i+1u64)){return .None}
+        if ts[i].braces!=1u64||t(ts,i)!=name||t(ts,i+1u64)!="("||t(ts,i-1u64)=="."||t(ts,i-1u64)=="new"||t(ts,i-1u64)=="="{continue}
+        let end=ts[i+1u64].pair
+        let after=t(ts,end+1u64)
+        if after!="{"&&after!=";"&&after!="throws"{continue}
+        if declaration is .Some{return .None}
+        declaration=.Some(i)
+    }
+    let i=declaration?
+    if t(ts,i-1u64)!="int"{return .None}
+    let end=ts[i+1u64].pair
+    if t(ts,end+1u64)!="{"||end+1u64>=site.b||ts[end+1u64].pair>=site.b{return .None}
+    let params=split_args(ts,i+2u64,end)
+    if params.len()!=1u64||!helper_context_type(ts,params[0]){return .None}
+    let param=t(ts,params[0].b-1u64)
+    let start=i-1u64
+    while start>site.a&&t(ts,start-1u64)!=";"&&t(ts,start-1u64)!="{"&&t(ts,start-1u64)!="}"{start-=1u64}
+    let nonvirtual=helper_owner_final(ts,site)
+    let static_method=false
+    for j in start..i-1u64{
+        match t(ts,j){
+            "private"|"final"=>{nonvirtual=true},
+            "static"=>{nonvirtual=true;static_method=true},
+            "public"|"protected"=>{},
+            // No synchronization, native code, method-level generics,
+            // annotations or unknown side effects.
+            _=>return .None
+        }
+    }
+    if !nonvirtual{return .None}
+    .Some(CommandHelper{listener:Listener{params:[param],a:end+2u64,b:ts[end+1u64].pair},static_method})
+}
+priv fn helper_body_types(ts:Vec<Token>,l:Listener)->bool{
+    for i in l.a..l.b{
+        if t(ts,i+1u64)!="."{continue}
+        let name=t(ts,i)
+        let full=match name{
+            "Component"=>"net.minecraft.network.chat.Component",
+            "Text"=>"net.minecraft.text.Text",
+            "Command"=>"com.mojang.brigadier.Command",
+            "StringArgumentType"|"IntegerArgumentType"|"LongArgumentType"|"BoolArgumentType"|"DoubleArgumentType"|"FloatArgumentType"=>"com.mojang.brigadier.arguments.$name",
+            _=>continue,
+        }
+        if !command_class(ts,name,full,false)||receiver_shadowed(ts,name){return false}
+    }
+    true
+}
+priv fn helper_instance_context(ts:Vec<Token>,site:ClassSite,at:u64)->bool{
+    for i in site.a..at{
+        if ts[i].braces!=1u64||t(ts,i)!="{"||ts[i].pair<=at{continue}
+        if t(ts,i-1u64)!=")"{return false}
+        let start=ts[i-1u64].pair
+        if start<=site.a{return false}
+        let j=start-1u64
+        while j>site.a&&t(ts,j-1u64)!=";"&&t(ts,j-1u64)!="{"&&t(ts,j-1u64)!="}"{j-=1u64}
+        for k in j..start{if t(ts,k)=="static"{return false}}
+        return true
+    }
+    false
+}
+priv fn helper_terminal_return(ts:Vec<Token>,l:Listener)->bool{
+    let i=l.a;let prior=l.a
+    while i<l.b{
+        prior=i
+        let end=stmt_end(ts,i,l.b,0u64)
+        if end<=i{return false}
+        i=end
+    }
+    i==l.b&&t(ts,prior)=="return"&&t(ts,l.b-1u64)==";"
+}
+priv fn command_helper_actions(ts:Vec<Token>,u:Usage)->Option<Action>{
+    // Permit only a whole terminal call/expression. No argument computation,
+    // receiver evaluation, extra statements, recursion or arbitrary call graph.
+    if u.exec.params.len()!=1u64||u.exec.a>=u.exec.b{return .None}
+    for p in u.parts{if !p.trusted{return .None}}
+    let block=u.exec.a>0u64&&t(ts,u.exec.a-1u64)=="{"
+    if block&&(t(ts,u.exec.a)!="return"||t(ts,u.exec.b-1u64)!=";"){return .None}
+    if !block&&t(ts,u.exec.a)=="return"{return .None}
+    let start=if block{u.exec.a+1u64}else{u.exec.a}
+    let finish=if block{u.exec.b-1u64}else{u.exec.b}
+    let call=command_call(ts,start,finish)?
+    if ts[call.open].pair!=finish-1u64{return .None}
+    let params=split_args(ts,call.open+1u64,finish-1u64)
+    if params.len()!=1u64||params[0].b!=params[0].a+1u64||t(ts,params[0].a)!=u.exec.params[0]{return .None}
+    let site=enclosing_class(ts,start)?
+    if call.class!=""&&call.class!="this"&&call.class!=site.name{return .None}
+    let method=helper_method(ts,site,call.method)?
+    if call.class==site.name&&(!method.static_method||receiver_shadowed(ts,site.name)){return .None}
+    if call.class=="this"&&method.static_method{return .None}
+    if !method.static_method&&!helper_instance_context(ts,site,start){return .None}
+    if !helper_terminal_return(ts,method.listener)||!helper_body_types(ts,method.listener){return .None}
+    let local=u.clone()
+    local.exec=method.listener.clone()
+    // No recursive call here. Only the preexisting direct feedback/typed
+    // getter/action grammar can translate the helper; an unknown statement
+    // rejects the entire registration, before any generated Rust is emitted.
+    let inner=if actions_direct(ts,local) is .Some(action){action}else{command_rich_actions(ts,local)?}
+    if inner.lines.is_empty()||inner.lines[inner.lines.len()-1u64]!="return Flow::Cancel;"{return .None}
+    let lines:Vec<str>=["// ${compact(ts,start,finish)}:","{"]
+    for i in 0u64..inner.lines.len()-1u64{lines.push("    ${inner.lines[i]}")}
+    lines.push("}");lines.push("return Flow::Cancel;")
+    .Some(Action{lines,used:inner.used.clone(),seen:inner.seen+1u64,typed_route:inner.typed_route})
+}
+
+// A Java method-reference builder has exactly one receiver and a method
+// name. Preserve unknown references as usages, so a missing branch does
+// not expose a sibling. Only a closed, same-owner handler can execute.
+priv fn command_reference_shape(ts:Vec<Token>,r:Range)->bool{
+    r.b==r.a+3u64&&ident(t(ts,r.a))&&t(ts,r.a+1u64)=="::"&&ident(t(ts,r.a+2u64))
+}
+priv fn command_reference_actions(ts:Vec<Token>,u:Usage)->Option<Action>{
+    let r=u.method_ref?
+    if !command_reference_shape(ts,r)||!cmd_alias_authority(ts,u){return .None}
+    let recv=t(ts,r.a);let name=t(ts,r.a+2u64)
+    let site=enclosing_class(ts,r.a)?
+    if recv!="this"&&recv!=site.name{return .None}
+    let made=helper_method(ts,site,name)?
+    if recv=="this"{
+        if made.static_method||!helper_instance_context(ts,site,r.a){return .None}
+    }else if !made.static_method||receiver_shadowed(ts,site.name){return .None}
+    if !helper_terminal_return(ts,made.listener)||!helper_body_types(ts,made.listener){return .None}
+    let local=u.clone();local.exec=made.listener.clone();local.method_ref=.None
+    let inner=if actions_direct(ts,local) is .Some(action){action}else{command_rich_actions(ts,local)?}
+    if inner.lines.is_empty()||inner.lines[inner.lines.len()-1u64]!="return Flow::Cancel;"{return .None}
+    let lines:Vec<str>=["// Java $recv::$name:"]
+    for line in inner.lines{lines.push(line.clone())}
+    .Some(Action{lines,used:inner.used.clone(),seen:inner.seen,typed_route:true})
+}

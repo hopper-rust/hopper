@@ -1,0 +1,132 @@
+namespace converter
+
+// Exact original parent/name trie: command literals precede argument nodes;
+// argument siblings use first discovery order. Stable sorting preserves ties.
+priv struct CommandTried {nodes:std.BTreeMap<(u64,str),u64>=std.BTreeMap.new<(u64,str),u64>()}
+priv fn command_order(mut tried:CommandTried,parts:Vec<CmdPart>)->Vec<u64>{
+    let at=0u64
+    let order:Vec<u64>=[]
+    for part in parts{
+        let key=(at,part.name.clone())
+        let existing=tried.nodes.get_cloned(key)
+        if existing is .Some(n){at=n}
+        else{at=tried.nodes.len()+1u64;tried.nodes.insert(key,at)}
+        order.push(if part.kind==""{0u64}else{at})
+    }
+    order
+}
+priv fn command_has_quoted(parts:Vec<CmdPart>)->bool{
+    for part in parts{if part.kind=="quoted"{return true}}
+    false
+}
+priv fn command_exposed(parts:Vec<CmdPart>,omitted:Vec<CmdPart>)->bool{
+    for i in 0u64..std.num.min(parts.len(),omitted.len()){
+        let a=parts[i];let b=omitted[i]
+        if a.kind==""&&b.kind==""{
+            if a.name!=b.name{return false}
+        }else if a.kind==""&&b.kind!=""{return a.name==b.name}
+        else if a.kind==""||b.kind==""{return true}
+        else if a.name!=b.name||a.kind!=b.kind||a.java_type!=b.java_type||a.lo!=b.lo||a.hi!=b.hi||a.bound_source!=b.bound_source{
+            return true
+        }
+    }
+    parts.len()==omitted.len()
+}
+// Only a terminal choice at one literal parent can use the generated
+// Horizon first-match ordering without guessing Brigadier parser backtracking.
+// Both builders/types must be known imports or fully-qualified APIs, names
+// distinct (no Brigadier tree-node merging), and all predicates/actions covered.
+priv fn ordered_terminal_siblings(a:Usage,b:Usage,ready_a:bool,ready_b:bool)->bool{
+    if !ready_a||!ready_b||a.requires_player is .Some||b.requires_player is .Some{return false}
+    if a.parts.len()!=b.parts.len()||a.parts.len()<2u64{return false}
+    let last=a.parts.len()-1u64
+    for i in 0u64..last{
+        let x=a.parts[i];let y=b.parts[i]
+        if !x.trusted||!y.trusted||x.kind!=""||y.kind!=""||x.name!=y.name{return false}
+    }
+    let x=a.parts[last];let y=b.parts[last]
+    let kinds:Vec<str>=["","word","integer","boolean","text"]
+    x.trusted&&y.trusted&&x.name!=y.name&&kinds.contains(x.kind)&&kinds.contains(y.kind)
+}
+// Original quoted-sibling exposure closure with a strictly admitted subset
+// of executable terminal alternatives. An omitted branch cannot expose a
+// different handler. Sunrise retains overlapping alternatives inert until its
+// dispatch semantics are separately established.
+priv fn command_blocked(ts:Vec<Token>,found:Vec<Usage>,typed:Vec<bool>)->(Vec<bool>,Vec<bool>){
+    let blocked:Vec<bool>=[];let ready:Vec<bool>=[];let sunrise:Vec<bool>=[]
+    for index in 0u64..found.len(){
+        let u=found[index]
+        let text=for p in u.parts{if p.kind=="text"{break true}}else{false}
+        let plain=for p in u.parts{if p.kind!=""&&p.kind!="text"{break false}}else{true}
+        // Rich actions and direct method references depend on an actual
+        // parsed invocation. Never silently expose them via the legacy raw
+        // matcher when their complete root cannot use the typed route.
+        let executable=if actions(ts,u) is .Some(action){!action.typed_route||typed[index]}else{false}
+        ready.push(executable)
+        blocked.push(command_has_quoted(u.parts)||text&&!plain||!executable)
+        sunrise.push(false)
+    }
+    // Original omitted quote paths must block their exposed fallback first;
+    // otherwise a doomed fallback can falsely suppress a distinct literal sibling.
+    command_omission_closure(found,mut blocked)
+    for i in 0u64..found.len(){for j in i+1u64..found.len(){
+        if !overlaps(found[i].parts,found[j].parts){continue}
+        // Preblocked paths are handled by the directional exposure closure.
+        if blocked[i]||blocked[j]{continue}
+        if ordered_terminal_siblings(found[i],found[j],ready[i],ready[j]){
+            sunrise[i]=true;sunrise[j]=true
+        }else{blocked[i]=true;blocked[j]=true}
+    }}
+    // Propagate newly omitted conflicts too.
+    command_omission_closure(found,mut blocked)
+    (blocked,sunrise)
+}
+
+priv fn command_omission_closure(found:Vec<Usage>,mut blocked:Vec<bool>){
+    // Limit passes by finite monotonically growing worklist. Only the same
+    // literal root can expose another dispatch path.
+    let queue:Vec<u64>=[]
+    for i in 0u64..blocked.len(){if blocked[i]{queue.push(i)}}
+    let cursor=0u64
+    while cursor<queue.len(){
+        let omitted=found[queue[cursor]].parts;cursor+=1u64
+        if omitted.is_empty(){continue}
+        for j in 0u64..found.len(){
+            let other=found[j].parts
+            if !blocked[j]&&!other.is_empty()&&omitted[0].name==other[0].name&&command_exposed(other,omitted){
+                blocked[j]=true;queue.push(j)
+            }
+        }
+    }
+
+}
+
+// Every admitted overlap is a complete terminal argument/literal choice under
+// one all-literal parent. A greedy terminal consumes the whole remaining
+// input, so splitting on general whitespace would let a literal branch win
+// with doubled spaces, or expose the greedy branch after an exact literal
+// whose trailing tokens cannot execute. Brigadier's getRelevantNodes reserves
+// an exact next literal even when parse of that literal's branch later fails.
+// Keep the exact raw separator and suppress those argument fallbacks.
+priv fn command_greedy_sibling_literals(found:Vec<Usage>,blocked:Vec<bool>,index:u64)->Option<Vec<str>>{
+    let a=found[index].parts
+    if blocked[index]||a.len()<2{return .None}
+    let last=a.len()-1u64
+    for i in 0..last{if a[i].kind!=""{return .None}}
+    let text=a[last].kind=="text";let count:u64=0
+    let literals:Vec<str>=[]
+    for j in 0..found.len(){
+        // Even an omitted greedy branch reserves its original whitespace-sensitive
+        // domain; a retained literal must not newly execute on doubled spaces.
+        let b=found[j].parts
+        if b.len()!=a.len(){continue}
+        let same=true
+        for i in 0..last{if b[i].kind!=""||b[i].name!=a[i].name{same=false;break}}
+        if !same{continue}
+        count+=1
+        if b[last].kind=="text"{text=true}
+        if b[last].kind==""{literals.push(b[last].name.clone())}
+    }
+    if count<2||!text{return .None}
+    .Some(literals)
+}
