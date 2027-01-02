@@ -61,6 +61,17 @@ priv fn original_hook_text_value(g:SemanticGraph,r:Ref,o:Ref,name:str,args:[Ref]
     // text component getString differs by SDK, so leave that to the existing
     // target-aware converter. Approve string-only methods here.
     if depth>=24u64||!one_of(["isEmpty","toLowerCase","toUpperCase","equals","contains","startsWith","endsWith"],name){return .None}
+    // Java uses the JVM default locale for these no-argument operations.
+    // Only unescaped ASCII literals without the locale-sensitive I/i are
+    // invariant under Turkish, Azerbaijani, Lithuanian and Unicode casing.
+    if name=="toLowerCase"||name=="toUpperCase"{
+        if ast_kind(g.files,o)!="string_literal"||args.len()!=0{return .None}
+        let raw=ast_text(g.files,o)
+        for i in 0..raw.len(){
+            let b=raw.byte(i)
+            if b>=128u8||b==92u8||b=='i'||b=='I'{return .None}
+        }
+    }
     let object=value_of(g,o,env,depth+1u64)?
     if object.kind!="string"{return .None}
     let facts=java_ast.JavaHookFacts{}

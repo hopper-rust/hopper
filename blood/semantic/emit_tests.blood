@@ -67,3 +67,11 @@ test "No erased constructor or static initialization in method-reference receive
         }
     }
 }
+
+test "Review: inherited field shadows a canonical imported class qualifier"{
+    provide {java_ast.ParserC}{
+        let src="import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.network.chat.Component; class Fake { Object literal(String s){return null;} } class Base { static Fake Component; } class Main extends Base {void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{c.player.sendSystemMessage(Component.literal(\"Hi\"));});}}"
+        let .Ok(out)=emit_sources([java_ast.SourceFile{path:"Main.java",text:src}]) else{assert false;return}
+        assert out.emitted==0&&out.gaps.len()==1
+    }
+}

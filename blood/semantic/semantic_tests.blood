@@ -127,3 +127,67 @@ test "Array element writes and receiver effects remain explicit"{
         assert r.effects[0].transitive_unknown
     }
 }
+
+test "Review: postfix dimensions belong to each declaration"{
+    provide {java_ast.ParserC}{
+        let .Some(g)=from_source([java_ast.SourceFile{path:"Main.java",text:"final class Value {int read(){return 7;}} class Main {Value a[], b; void run(Value p[]){Value[] v[] = null; Value x[] = null; a[0].read();p[0].read();v[0][0].read();x[0].read();}}" }]) else{assert false;return}
+        let r=report(g)
+        assert g.fields[0].ty.dimensions==1u64&&g.fields[1].ty.dimensions==0u64
+        assert g.methods[1].params[0].ty.dimensions==1u64
+        for name in ["a[0].read()","p[0].read()","v[0][0].read()","x[0].read()"]{
+            let .Some(call)=call_named(r,name) else{assert false;return}
+            assert call.method==.Some(0u64)
+        }
+    }
+}
+test "Review: same package simple name wins over unnamed package"{
+    provide {java_ast.ParserC}{
+        let .Some(g)=from_source([
+            java_ast.SourceFile{path:"Helper.java",text:"class Helper {static int f(){return 1;}}"},
+            java_ast.SourceFile{path:"demo/Helper.java",text:"package demo; class Helper {static int f(){return 2;}}"},
+            java_ast.SourceFile{path:"demo/Main.java",text:"package demo; class Main {int go(){return Helper.f();}}"},
+            java_ast.SourceFile{path:"other/Other.java",text:"package other; class Other {int go(){return Helper.f();}}"}
+        ]) else{assert false;return}
+        assert resolve_class(g,2,.None,"Helper")==.Some(1u64)
+        assert resolve_class(g,3,.None,"Helper") is .None
+        let r=report(g)
+        assert r.calls[0].method==.Some(1u64)&&r.calls[1].method is .None
+    }
+}
+test "Review: class and method type parameters cannot resolve like source classes"{
+    provide {java_ast.ParserC}{
+        let .Some(g)=from_source([java_ast.SourceFile{path:"Main.java",text:"final class Target {int read(){return 1;}} class Other {int read(){return 2;}} class Main<Target extends Other> {int go(Target h){return h.read();}} class More {<Target extends Other> int run(Target p){Target local=p;return local.read();}}"}]) else{assert false;return}
+        let r=report(g)
+        assert g.methods[2].params[0].ty.class_id is .None&&g.methods[2].params[0].ty.canonical==""
+        assert g.methods[3].params[0].ty.class_id is .None&&g.methods[3].params[0].ty.canonical==""
+        let .Some(a)=call_named(r,"h.read()") else{assert false;return}
+        let .Some(b)=call_named(r,"local.read()") else{assert false;return}
+        assert a.method is .None&&b.method is .None
+    }
+}
+test "Review: inherited overload set is not assumed from subclass methods"{
+    provide {java_ast.ParserC}{
+        let .Some(g)=from_source([java_ast.SourceFile{path:"Main.java",text:"class Base {static void f(String s){}} class Sub extends Base {static void f(Object o){}} class Main {void go(){Sub.f(\"x\");}}"}]) else{assert false;return}
+        let r=report(g)
+        let .Some(a)=call_named(r,"Sub.f(\"x\")") else{assert false;return}
+        assert a.method is .None&&a.reason=="inherited overload set is not proved"
+    }
+}
+test "Review: string literal and inferred var must never resolve shadow source String"{
+    provide {java_ast.ParserC}{
+        let .Some(g)=from_source([java_ast.SourceFile{path:"Main.java",text:"class String {int length(){return 99;}} class Main {int direct(){return \"x\".length();} int viaVar(){var s=\"x\"; return s.length();}}"}]) else{assert false;return}
+        let r=report(g)
+        let .Some(a)=call_named(r,"\"x\".length()") else{assert false;return}
+        let .Some(b)=call_named(r,"s.length()") else{assert false;return}
+        assert a.method is .None&&b.method is .None
+        assert r.bindings[0].ty.canonical=="java.lang.String"&&r.bindings[0].ty.class_id is .None
+    }
+}
+test "Review: implicit and explicit constructors leave initialization effects unknown"{
+    provide {java_ast.ParserC}{
+        let .Some(g)=from_source([java_ast.SourceFile{path:"Main.java",text:"class C {static int count;int n=++count;} class D {static int count;int n=++count;D(){}} class Main {void f(){new C();} void g(){new D();}}"}]) else{assert false;return}
+        let r=report(g)
+        assert r.effects[1].transitive_unknown&&r.effects[2].transitive_unknown
+        assert r.effects[2].calls==[0u64]
+    }
+}

@@ -101,12 +101,22 @@ priv fn parents_of(files:Vec<java_ast.AstFile>,r:Ref)->(str,Vec<str>){
     }
     (superclass,interfaces)
 }
+// Java permits dimensions both on the type and after a particular declarator.
+priv fn trailing_dimensions(files:Vec<java_ast.AstFile>,node:Ref,base:str)->str{
+    let result=base.clone()
+    if ast_field(files,node,"dimensions") is .Some(d){
+        for child in files[d.file].nodes[d.node].children{
+            if files[d.file].nodes[child].kind=="["{result.push("[]")}
+        }
+    }
+    result
+}
 priv fn add_field(mut g:SemanticGraph,owner:u64,decl:Ref,own:Ref,type_text:str,mods:Vec<str>,annotations:Vec<str>,record:bool,enum_:bool){
     let name_node=match ast_field(g.files,own,"name"){.Some(n)=>n,.None=>return}
     let name=ast_text(g.files,name_node)
     let init=ast_field(g.files,own,"value")
     let id=g.fields.len()
-    g.fields.push(FieldInfo{id,owner,at:own,declaration:decl,name,type_text:type_text.clone(),modifiers:mods.clone(),annotations:annotations.clone(),initializer:init,record_component:record,enum_constant:enum_})
+    g.fields.push(FieldInfo{id,owner,at:own,declaration:decl,name,type_text:if record{type_text.clone()}else{trailing_dimensions(g.files,own,type_text)},modifiers:mods.clone(),annotations:annotations.clone(),initializer:init,record_component:record,enum_constant:enum_})
     g.classes[owner].fields.push(id)
 }
 priv fn parameter(files:Vec<java_ast.AstFile>,node:Ref)->Option<ParamInfo>{
@@ -115,7 +125,7 @@ priv fn parameter(files:Vec<java_ast.AstFile>,node:Ref)->Option<ParamInfo>{
     let name_node=ast_field(files,node,"name")
     let type_node=ast_field(files,node,"type")
     if name_node is .None||type_node is .None{return .None}
-    .Some(ParamInfo{at:node,name:ast_text(files,name_node?),type_text:ast_text(files,type_node?),vararg:kind=="spread_parameter"})
+    .Some(ParamInfo{at:node,name:ast_text(files,name_node?),type_text:trailing_dimensions(files,node,ast_text(files,type_node?)),vararg:kind=="spread_parameter"})
 }
 priv fn add_method(mut g:SemanticGraph,owner:u64,node:Ref){
     let kind=ast_kind(g.files,node)
@@ -130,7 +140,7 @@ priv fn add_method(mut g:SemanticGraph,owner:u64,node:Ref){
             else{signature_ok=false}
         }
     }else if kind!="compact_constructor_declaration"{signature_ok=false}
-    let ty=if ast_field(g.files,node,"type") is .Some(t){ast_text(g.files,t)}else{""}
+    let ty=if ast_field(g.files,node,"type") is .Some(t){trailing_dimensions(g.files,node,ast_text(g.files,t))}else{""}
     let id=g.methods.len()
     g.methods.push(MethodInfo{id,owner,at:node,name:ast_text(g.files,name_node),kind,body:ast_field(g.files,node,"body"),return_text:ty,
         params,modifiers:ast_modifiers(g.files,node),annotations:ast_annotations(g.files,node),signature_ok})
@@ -199,9 +209,47 @@ priv fn add_class(mut g:SemanticGraph,node:Ref,parent:Option<u64>)->Option<u64>{
     add_members(mut g,id,body)
     .Some(id)
 }
+priv fn declares_type_parameter(g:SemanticGraph,decl:Ref,name:str)->bool{
+    if ast_field(g.files,decl,"type_parameters") is .Some(params){
+        for p in ast_named(g.files,params){
+            if ast_kind(g.files,p)!="type_parameter"{continue}
+            for child in ast_named(g.files,p){
+                if ast_kind(g.files,child)=="type_identifier"{
+                    if ast_text(g.files,child)==name{return true}
+                    break
+                }
+            }
+        }
+    }
+    false
+}
+priv fn type_first(written:str)->str{
+    let base=no_space(written.split("<")[0])
+    while base.ends_with("[]"){base=base[..base.len()-2].clone()}
+    base.split(".")[0].clone()
+}
+priv fn owner_type_parameter(g:SemanticGraph,owner:Option<u64>,name:str)->bool{
+    let current=owner;let depth:u64=0
+    while current is .Some(id){
+        if depth>=128{return true};depth+=1
+        if declares_type_parameter(g,g.classes[id].at,name){return true}
+        current=g.classes[id].parent
+    }
+    false
+}
+pub fn type_parameter_at(g:SemanticGraph,r:Ref,written:str)->bool{
+    let name=type_first(written)
+    let at:Option<Ref>=.Some(r);let depth:u64=0
+    while at is .Some(n){
+        if depth>=256{return true};depth+=1
+        if declares_type_parameter(g,n,name){return true}
+        at=ast_parent(g.files,n)
+    }
+    false
+}
 pub fn resolve_class(g:SemanticGraph,file:u64,owner:Option<u64>,written:str)->Option<u64>{
     let ty=no_space(written.split("<")[0])
-    if ty==""{return .None}
+    if ty==""||owner_type_parameter(g,owner,type_first(ty)){return .None}
     let current=owner
     let depth:u64=0
     while current is .Some(id){
@@ -225,7 +273,9 @@ pub fn resolve_class(g:SemanticGraph,file:u64,owner:Option<u64>,written:str)->Op
         // An explicit external import must not be replaced by a same-package lookalike.
         return .None
     }
-    for candidate in [ty.clone(),qualify(g.file_infos[file].package_name,ty)]{
+    let candidates:Vec<str>=[qualify(g.file_infos[file].package_name,ty)]
+    if ty.contains(".")&&candidates[0]!=ty{candidates.push(ty.clone())}
+    for candidate in candidates{
         if g.names.get_cloned(candidate) is .Some(matches){if matches.len()==1{return .Some(matches[0])};return .None}
     }
     // Wildcard imports cannot prove external or ambiguous class identity without a complete classpath.
@@ -238,6 +288,7 @@ pub fn resolve_type(g:SemanticGraph,file:u64,owner:Option<u64>,written:str)->Typ
     let erasure=base.split("<")[0].clone()
     let primitive=contains(["byte","short","int","long","float","double","char","boolean","void"],erasure)
     if primitive{return TypeInfo{written:written.clone(),canonical:erasure,primitive:true,dimensions}}
+    if owner_type_parameter(g,owner,type_first(erasure)){return TypeInfo{written:written.clone(),dimensions,reason:"type parameter identity is unproved"}}
     if resolve_class(g,file,owner,erasure) is .Some(id){
         return TypeInfo{written:written.clone(),canonical:g.classes[id].qualified.clone(),class_id:.Some(id),dimensions}
     }
@@ -257,6 +308,14 @@ pub fn resolve_type(g:SemanticGraph,file:u64,owner:Option<u64>,written:str)->Typ
     TypeInfo{written:written.clone(),dimensions,reason:"unresolved or wildcard type"}
 }
 
+pub fn resolve_type_at(g:SemanticGraph,r:Ref,written:str)->TypeInfo{
+    if type_parameter_at(g,r,written){
+        let base=no_space(written);let dimensions:u64=0
+        while base.ends_with("[]"){base=base[..base.len()-2].clone();dimensions+=1}
+        return TypeInfo{written:written.clone(),dimensions,reason:"type parameter identity is unproved"}
+    }
+    resolve_type(g,r.file,context(g,r).class_id,written)
+}
 @derive(std.Json,Copy)
 pub struct Context {pub class_id:Option<u64>=.None,pub method_id:Option<u64>=.None,pub opaque_owner:bool=false}
 pub fn context(g:SemanticGraph,r:Ref)->Context{
@@ -294,15 +353,15 @@ priv fn scope_of(g:SemanticGraph,r:Ref,fallback:Ref)->Ref{
 }
 priv fn binding_type(g:SemanticGraph,owner:u64,raw:str,init:Option<Ref>)->TypeInfo{
     let method=g.methods[owner]
-    if raw!="var"{return resolve_type(g,method.at.file,.Some(method.owner),raw)}
+    if raw!="var"{return resolve_type_at(g,method.at,raw)}
     if init is .Some(n){
         let kind=ast_kind(g.files,n)
         if kind=="object_creation_expression"{
-            if ast_field(g.files,n,"type") is .Some(t){return resolve_type(g,n.file,.Some(method.owner),ast_text(g.files,t))}
+            if ast_field(g.files,n,"type") is .Some(t){return resolve_type_at(g,n,ast_text(g.files,t))}
         }
         if kind=="array_creation_expression"{
             if ast_field(g.files,n,"type") is .Some(t){
-                let ty=resolve_type(g,n.file,.Some(method.owner),ast_text(g.files,t))
+                let ty=resolve_type_at(g,n,ast_text(g.files,t))
                 for child in ast_named(g.files,n){
                     let ck=ast_kind(g.files,child)
                     if ck=="dimensions_expr"{ty.dimensions+=1}
@@ -316,7 +375,8 @@ priv fn binding_type(g:SemanticGraph,owner:u64,raw:str,init:Option<Ref>)->TypeIn
             "decimal_floating_point_literal"|"hex_floating_point_literal"=>if ast_text(g.files,n).ends_with("f")||ast_text(g.files,n).ends_with("F"){"float"}else{"double"},
             "true"|"false"=>"boolean","character_literal"=>"char","string_literal"=>"String",_=>""
         }
-        if primitive!=""{return resolve_type(g,n.file,.Some(method.owner),primitive)}
+        if kind=="string_literal"{return TypeInfo{written:"String",canonical:"java.lang.String",reason:"java.lang type"}}
+        if primitive!=""{return resolve_type_at(g,n,primitive)}
     }
     TypeInfo{written:"var",reason:"initializer type not proved"}
 }
@@ -350,7 +410,7 @@ priv fn collect_bindings(mut g:SemanticGraph,mid:u64){
                     let written=ast_text(g.files,name)
                     let start=ast_start(g.files,name)
                     let init=ast_field(g.files,child,"value")
-                    add_binding(mut g,mid,child,scope,written,ty,if kind=="resource"{"resource"}else{"local"},start,init)
+                    add_binding(mut g,mid,child,scope,written,trailing_dimensions(g.files,child,ty),if kind=="resource"{"resource"}else{"local"},start,init)
                 }
             }
             if kind=="resource"{
@@ -358,12 +418,12 @@ priv fn collect_bindings(mut g:SemanticGraph,mid:u64){
                     let written=ast_text(g.files,name)
                     let start=ast_start(g.files,name)
                     let init=ast_field(g.files,n,"value")
-                    add_binding(mut g,mid,n,scope,written,ty,"resource",start,init)
+                    add_binding(mut g,mid,n,scope,written,trailing_dimensions(g.files,n,ty),"resource",start,init)
                 }
             }
         }else if kind=="enhanced_for_statement"{
             if ast_field(g.files,n,"name") is .Some(name)&&ast_field(g.files,n,"type") is .Some(t)&&ast_field(g.files,n,"body") is .Some(scope){
-                let written=ast_text(g.files,name);let ty=ast_text(g.files,t);let start=ast_start(g.files,scope)
+                let written=ast_text(g.files,name);let ty=trailing_dimensions(g.files,n,ast_text(g.files,t));let start=ast_start(g.files,scope)
                 add_binding(mut g,mid,n,scope,written,ty,"enhanced_for",start,.None)
             }
         }else if kind=="catch_formal_parameter"{
@@ -463,15 +523,15 @@ pub fn build(move batch:java_ast.AstProject)->Option<SemanticGraph>{
     }
     for id in 0..g.fields.len(){
         let f=g.fields[id].clone()
-        let ty=resolve_type(g,f.at.file,.Some(f.owner),f.type_text)
+        let ty=resolve_type_at(g,f.at,f.type_text)
         g.fields[id].ty=ty
     }
     for id in 0..g.methods.len(){
         let m=g.methods[id].clone()
-        let ret=resolve_type(g,m.at.file,.Some(m.owner),m.return_text)
+        let ret=resolve_type_at(g,m.at,m.return_text)
         g.methods[id].return_type=ret
         for k in 0..m.params.len(){
-            let ty=resolve_type(g,m.at.file,.Some(m.owner),m.params[k].type_text)
+            let ty=resolve_type_at(g,m.at,m.params[k].type_text)
             g.methods[id].params[k].ty=ty
         }
     }

@@ -50,10 +50,8 @@ priv fn canonical_qualifier(g:SemanticGraph,r:Ref,expected:str)->bool{
     let kind=ast_kind(g.files,r)
     if kind!="identifier"&&kind!="field_access"&&kind!="scoped_identifier"&&kind!="scoped_type_identifier"{return false}
     let written=ast_text(g.files,r)
-    let first=written.split(".")[0].trim().clone()
-    let ctx=context(g,r)
-    if ctx.opaque_owner||visible_binding(g,r,first) is .Some(_)||resolved_field(g,r) is .Some(_){return false}
-    let ty=resolve_type(g,r.file,ctx.class_id,written)
+    if !qualifier_unshadowed(g,r,written)||resolved_field(g,r) is .Some(_){return false}
+    let ty=resolve_type_at(g,r,written)
     ty.class_id is .None&&ty.canonical==expected
 }
 priv fn field_of_type(g:SemanticGraph,r:Ref,expected:str,name:str)->bool{

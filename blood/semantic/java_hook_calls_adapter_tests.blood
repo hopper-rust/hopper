@@ -28,3 +28,16 @@ test "Direct scoped screen close and string predicate Java hook conversion"{
         assert refused.emitted==0&&refused.gaps.len()==1
     }
 }
+
+test "Review: default-locale casing is emitted only for invariant literal"{
+    provide {java_ast.ParserC}{
+        let prefix="import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; class Main {void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{"
+        let suffix=" c.setScreen(null);});}}"
+        let good=java_ast.SourceFile{path:"Main.java",text:"$prefix if(\"hotel\".toUpperCase().equals(\"HOTEL\"))$suffix"}
+        let .Ok(ok)=emit_sources([good]) else{assert false;return}
+        assert ok.emitted==1&&ok.gaps.len()==0
+        let bad=java_ast.SourceFile{path:"Main.java",text:"$prefix if(\"i\".toUpperCase().equals(\"I\"))$suffix"}
+        let .Ok(no)=emit_sources([bad]) else{assert false;return}
+        assert no.emitted==0&&no.gaps.len()==1
+    }
+}

@@ -133,10 +133,12 @@ priv fn at_of(g:SemanticGraph,r:Ref)->StateAt{StateAt{file:r.file,byte:ast_start
 priv fn range_contains(s:StateRange,at:StateAt)->bool{s.file==at.file&&s.start<=at.byte&&at.byte<s.end}
 priv fn last_component(s:str,sep:str)->str{let parts=s.split(sep);java_ast.rust_trim(parts[parts.len()-1])}
 priv fn add_change(mut table:std.BTreeMap<str,Vec<StateChangeSite>>,name:str,site:StateChangeSite){
-    let v=table.get_cloned(name)??[];v.push(site);table.insert(name.clone(),v)
+    // remove transfers the existing Vec without cloning its accumulated entries.
+    let v=table.remove(name)??[];v.push(site);table.insert(name.clone(),v)
 }
 priv fn add_site(mut table:std.BTreeMap<str,Vec<Ref>>,name:str,site:Ref){
-    let v=table.get_cloned(name)??[];v.push(site);table.insert(name.clone(),v)
+    // remove transfers the existing Vec without cloning its accumulated entries.
+    let v=table.remove(name)??[];v.push(site);table.insert(name.clone(),v)
 }
 pub fn state_check_new(g:SemanticGraph,written:StateWritten,methods:Vec<StateRange>)->StateCheck{
     let c=StateCheck{written:written.clone(),converted:Set.new<StateAt>(),listeners:Set.new<StateAt>(),given:Set.new<StateAt>(),changes:std.BTreeMap.new<str,Vec<StateChangeSite>>(),calls:std.BTreeMap.new<str,Vec<Ref>>(),methods:methods.clone()}

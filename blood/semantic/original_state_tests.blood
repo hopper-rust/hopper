@@ -115,3 +115,29 @@ test "Original state fixpoint consumes successive actual Ready products, does no
         assert done.converged&&done.stale==[1u64]&&done.trace.len()==2&&done.trace[1].converged
     }
 }
+
+test "Review: static imported field dependency cannot disappear from retained projection"{
+    provide {java_ast.ParserC}{
+        let .Some(g)=state_graph([
+            java_ast.SourceFile{path:"p/A.java",text:"package p; public final class A {public static int x=0; static void write(){x++;}}"},
+            java_ast.SourceFile{path:"p/B.java",text:"package p; import static p.A.x; final class B {static int read(){return x;}}"}
+        ]) else{assert false;return}
+        let .Some(ready)=ready_from_graph(g,[1u64],[ReadyFieldPolicy{field_id:0,shared:false,has_shared:false}]) else{assert false;return}
+        assert ready.written[0].needs.len()==1&&ready.written[0].needs[0].kind==1u64
+        assert ready_changing(ready,[method_item(1)]).len()==1
+        assert ready_from_graph(g,[1u64],[]) is .None
+    }
+}
+test "Review: repeated state sites preserve order without cloning previous lists"{
+    provide {java_ast.ParserC}{
+        let body=""
+        for _ in 0..4000{body.push("x++;ping();")}
+        let .Some(g)=state_graph([java_ast.SourceFile{path:"Main.java",text:"class Main {static int x; static void ping(){} static void f(){$body}}"}]) else{assert false;return}
+        let check=state_check_new(g,StateWritten{},[])
+        let changes=check.changes.get_cloned("x")??[]
+        let calls=check.calls.get_cloned("ping")??[]
+        assert changes.len()==4000u64&&calls.len()==4000u64
+        assert ast_start(g.files,changes[0].change)<ast_start(g.files,changes[3999].change)
+        assert ast_start(g.files,calls[0])<ast_start(g.files,calls[3999])
+    }
+}

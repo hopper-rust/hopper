@@ -92,6 +92,10 @@ pub fn ready_field_sites(g:SemanticGraph,policy:ReadyFieldPolicy)->Option<FieldS
 priv fn append_needed(mut items:Vec<StateItem>,value:StateItem){if !items.contains(value){items.push(value)}}
 priv fn ready_needs(g:SemanticGraph,within:Ref,methods:Vec<u64>,policies:Vec<ReadyFieldPolicy>)->Option<Vec<StateItem>>{
     let out:Vec<StateItem>=[]
+    for n in 0..g.files[within.file].nodes.len(){
+        let at=Ref{file:within.file,node:n}
+        if node_inside(g,at,within)&&unproved_field_dependency(g,at){return .None}
+    }
     for call in collect_calls(g){
         if !node_inside(g,call.at,within){continue}
         if call.kind=="object_creation_expression"{return .None}

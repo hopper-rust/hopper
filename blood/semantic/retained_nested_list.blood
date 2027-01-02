@@ -284,7 +284,19 @@ priv fn nested_list_statement(g:SemanticGraph,r:Ref,mut ctx:NestedHookContext,de
 }
 priv fn nested_list_closed_calls(g:SemanticGraph,body:Ref,ctx:NestedHookContext,calls:Vec<CallInfo>)->bool{
     for call in calls{
-        let .Some(id)=call.method else{continue}
+        let .Some(id)=call.method else{
+            // An unresolved same-name invocation/reference outside a used
+            // class can still reach its retained method (e.g. static imports).
+            if call.caller is .Some(caller)&&ctx.used.contains(g.methods[caller].owner){continue}
+            for owner in ctx.used{
+                if call.receiver_class is .Some(other)&&other!=owner{continue}
+                for method in g.classes[owner].methods{
+                    let m=g.methods[method]
+                    if m.name==call.name&&(call.arity is .None||call.arity==.Some(m.params.len())){return false}
+                }
+            }
+            continue
+        }
         let owner=g.methods[id].owner
         if !ctx.used.contains(owner){continue}
         if call.caller is .Some(caller){if g.methods[caller].owner==owner{continue}}
@@ -320,4 +332,20 @@ pub fn retained_nested_hooks(g:SemanticGraph,modules:Vec<NestedListModule>)->Vec
         }
     }
     out
+}
+
+test "Review: retained nested closure refuses unresolved static-import outside writer"{
+    provide {java_ast.ParserC}{
+        let base=java_ast.SourceFile{path:"demo/Main.java",text:"package demo; public class Main {public static class Store {public static void add(String s){}} void tick(){Store.add(\"tick\");}}"}
+        let .Ok(ok_project)=java_ast.parse_project([base.clone()]) else{assert false;return}
+        let .Some(ok)=build(ok_project.clone()) else{assert false;return}
+        let ctx=NestedHookContext{env:EmitEnv{slots:[],hook:""},modules:[],used:[1u64]}
+        let body=ok.methods[0].body??ok.methods[0].at
+        assert nested_list_closed_calls(ok,body,ctx,collect_calls(ok))
+        let outside=java_ast.SourceFile{path:"demo/Outside.java",text:"package demo; import static demo.Main.Store.add; class Outside {void go(){add(\"outside\");}}"}
+        let .Ok(bad_project)=java_ast.parse_project([base,outside]) else{assert false;return}
+        let .Some(bad)=build(bad_project.clone()) else{assert false;return}
+        let bad_body=bad.methods[0].body??bad.methods[0].at
+        assert !nested_list_closed_calls(bad,bad_body,ctx,collect_calls(bad))
+    }
 }
