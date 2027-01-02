@@ -19,15 +19,18 @@ Use the pinned Blood 0.0.29 release, with its bundled std-store and Clang/lld fo
 The package has no external Blood dependencies.
 
 ```sh
-blood check
-blood test --engine vm
-blood test --engine native
-blood lint
+blood --frozen check server-data
+blood --frozen test server-data --engine vm
+blood --frozen test server-data --engine native
+blood --frozen lint server-data
 blood --frozen build hopper.server_data.main --release -o ./hopper-server-data
 ```
 
 Run these from `blood/`. The executable is then `blood/hopper-server-data`; the CLI examples below assume the current directory is `blood/`.
-Keep Blood's cache directory outside the checkout.
+Keep Blood's cache directory outside the checkout. The scoped tests run only this dependency-free package
+(10/10 on both VM and native at this stage), without the workspace's Java parser C service.
+In the foundations stage, the scoped lint reports two unwired-export warnings for
+`library_entry_fields` and `prepare_survey`; the server integration uses both in a later stage.
 
 The CLI exposes JSON diagnostic interfaces; it is not a public web server:
 

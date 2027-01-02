@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Literal original Rust FNV cache trailer vs native Blood, exact bytes."""
 import argparse,hashlib,json,pathlib,random,subprocess,tempfile
+if not __debug__:
+ raise SystemExit("Checksum differential verification requires Python assertions; remove -O/PYTHONOPTIMIZE")
 p=argparse.ArgumentParser();p.add_argument("--binary",required=True,type=pathlib.Path);p.add_argument("--upstream",required=True,type=pathlib.Path);p.add_argument("--rustc",required=True,type=pathlib.Path);p.add_argument("--out",required=True,type=pathlib.Path);a=p.parse_args()
 binary=a.binary.resolve(strict=True)
 source=(a.upstream/"core/src/jars.rs").read_text()
