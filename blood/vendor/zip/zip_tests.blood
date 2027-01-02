@@ -2970,3 +2970,30 @@ test "indexed layout retains exact metadata but reads stored and deflated payloa
     assert index.find("code.class")==.Some(1u64)&&index.find("CODE.CLASS") is .None
     assert (try index.bytes_at(wire[..wire.len()-1u64],0u64,opts)).err()==.Some(.SizeMismatch)
 }
+
+test "offset-only ZIP64 classic descriptor cannot hide entry from embedded EOCD resolver" {
+    let name=make_locator_name()
+    let payload=embedded_eocd_payload(51u32,136u16)
+    let crc=std.hash.crc32(payload)
+    let wire:Vec<u8>=[]
+    append_local_header(mut wire,20u16,FLAG_DESCRIPTOR,0u16,0u16,0u32,0u32,0u32,name)
+    wire.push_bytes(payload)
+    append_desc_signed32(mut wire,crc,23u32,23u32)
+    let cd_at=wire.len()
+    append_cd_header(mut wire,45u16,45u16,FLAG_DESCRIPTOR,0u16,0u16,0u16,crc,23u32,23u32,name,12u16,20u16,ZIP_MAX.to_u32())
+    // The central offset alone is ZIP64. The coincidental locator signature
+    // immediately before the real EOCD forces the coverage resolver to use
+    // the descriptor, whilst the embedded empty EOCD also reaches the EOF.
+    wire.push_u16_le(1u16)
+    wire.push_u16_le(8u16)
+    wire.push_u64_le(0u64)
+    wire.push_u32_le(SIG_ZIP64_LOCATOR)
+    wire.resize_u8(wire.len()+16u64,0u8)
+    finish_classic_eocd(mut wire,1u16,cd_at)
+    assert wire.len()==209u64
+    assert_single_entry(Archive.from_bytes(wire.view_of())?,name,payload)?
+    let indexed=IndexedArchive.from_bytes_with(wire.view_of(),Options.default())?
+    assert indexed.entries().len()==1u64
+    assert indexed.entries()[0u64].path==name
+    assert indexed.bytes_at(wire.view_of(),0u64,Options.default())?.view_of().eq(payload)
+}

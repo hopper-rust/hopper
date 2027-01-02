@@ -6,6 +6,9 @@ p.add_argument("--binary",required=True,type=pathlib.Path)
 p.add_argument("--jdk",required=True,type=pathlib.Path)
 p.add_argument("--out",required=True,type=pathlib.Path)
 a=p.parse_args()
+a.binary=a.binary.resolve(strict=True)
+if not __debug__:
+    raise RuntimeError("differential requires Python assertions (do not use -O)")
 with tempfile.TemporaryDirectory(prefix="hopper-jvm-int-") as td:
     root=pathlib.Path(td)
     fields="".join(f"int n{i}=x+{i};" for i in range(270))
@@ -85,7 +88,9 @@ public final class RunIntFixture {
               {"name":"mix","args":[0,1,2],"budget":1},{"name":"mix","args":[0,1,2],"budget":0},
               {"name":"mix","args":[0,1,2147483648],"budget":100},{"name":"missing","args":[0],"budget":100}]
     res=subprocess.check_output([a.binary],input=json.dumps({"class_hex":raw.hex(),"queries":negative}),text=True,timeout=30)
-    refused=json.loads(res);assert all(not x["ok"] for x in refused),refused
+    refused=json.loads(res)
+    assert len(refused)==len(negative),(len(refused),len(negative))
+    assert all(not x["ok"] for x in refused),refused
     result={"class_sha256":hashlib.sha256(raw).hexdigest(),"source_sha256":hashlib.sha256(fixture.read_bytes()).hexdigest(),
             "jdk":subprocess.check_output([a.jdk/"bin/javac","-version"],text=True).strip(),
             "scope":"authored pure static int methods; bounded differential, not whole-program verification",

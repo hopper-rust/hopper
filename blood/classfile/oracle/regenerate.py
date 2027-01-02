@@ -9,9 +9,14 @@ workspace=tempfile.TemporaryDirectory(prefix='hopper-classfile-oracle-')
 root=pathlib.Path(workspace.name)
 out=args.out
 source=(args.hopper/'core/src/classfile.rs').resolve(strict=True)
-template=pathlib.Path(__file__).with_name('rust_oracle.rs.in').read_text()
+template=pathlib.Path(__file__).with_name('rust_oracle.rs.in').read_text(encoding="utf-8")
 oracle=root/'oracle.rs'
-oracle.write_text(template.replace('__CLASSFILE_PATH__',json.dumps(str(source))))
+def rust_string(value):
+    # Rust does not accept JSON's four-digit Unicode, backspace or form-feed
+    # escapes in string literals. Emit those code points using Rust syntax.
+    escapes = {'"': r'\"', '\\': r'\\', '\n': r'\n', '\r': r'\r', '\t': r'\t'}
+    return '"' + ''.join(escapes.get(c, rf'\u{{{ord(c):x}}}' if ord(c) < 32 or ord(c) == 127 else c) for c in value) + '"'
+oracle.write_text(template.replace('__CLASSFILE_PATH__', rust_string(str(source))), encoding="utf-8")
 env=os.environ.copy()
 flags=[]
 if args.legacy_let_chains:
@@ -92,5 +97,5 @@ raw=build()
 print('fixture len',len(raw));print('\n'.join(get(raw)))
 cases=[('rust parity complete pool mixin and neoforge',raw,536870912),('rust parity exhausted names',raw,600),('rust parity zero names',raw,0),('rust parity near boundary names',raw,67),('rust parity shallow annotation arrays',deep(5),536870912),('rust parity maximum nesting 31',deep(31),536870912),('rust parity excessive nesting 32',deep(32),536870912),('rust parity unknown pool tag',raw[:10]+bytes([2])+raw[11:],536870912),('rust parity wrong magic',b'abcde',536870912),('rust parity truncated attribute',raw[:-1],536870912)]
 for z in (0,1,3,4,7,9,10,11,20,100,500,len(raw)-20):cases.append(('rust parity truncated at '+str(z),raw[:z],536870912))
-out.write_text('namespace hopper.classfile\n\n'+'\n\n'.join(emit(*c) for c in cases)+'\n')
+out.write_text('namespace hopper.classfile\n\n'+'\n\n'.join(emit(*c) for c in cases)+'\n', encoding='utf-8')
 print('generated',len(cases),'differential tests')

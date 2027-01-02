@@ -353,9 +353,18 @@ priv fn entry_descriptor_end(
         || local_has_zip64
         || extra_has_zip64(local_extra)
     match match_data_descriptor(data, entry_end, dir_start, crc32, compressed, plain, desc_zip64) {
-        .Some(desc_len) => .Some(entry_end + desc_len),
-        .None => .None,
+        .Some(desc_len) => return .Some(entry_end + desc_len),
+        .None => (),
     }
+    // Some writers use classic sizes with offset-only ZIP64. Both the
+    // locator's payload coverage proof and the final reader must agree.
+    if !desc_zip64 || (compressed < ZIP_MAX && plain < ZIP_MAX) {
+        match match_data_descriptor(data, entry_end, dir_start, crc32, compressed, plain, !desc_zip64) {
+            .Some(desc_len) => return .Some(entry_end + desc_len),
+            .None => (),
+        }
+    }
+    .None
 }
 
 /// Whether a validated local header deferred at least one nonzero CRC/size field to a trailing
@@ -392,20 +401,10 @@ priv fn entry_record_end(
     compressed: u64,
     plain: u64,
 ) -> u64 fails { Error } {
-    let desc_zip64: bool = central_has_zip64
-        || compressed >= ZIP_MAX || plain >= ZIP_MAX
-        || local_has_zip64
-        || extra_has_zip64(local_extra)
-    match match_data_descriptor(data, entry_end, dir_start, crc32, compressed, plain, desc_zip64) {
-        .Some(desc_len) => return entry_end + desc_len,
-        .None => (),
-    }
-    if !desc_zip64 || (compressed < ZIP_MAX && plain < ZIP_MAX) {
-        match match_data_descriptor(data, entry_end, dir_start, crc32, compressed, plain, !desc_zip64) {
-            .Some(desc_len) => return entry_end + desc_len,
-            .None => (),
-        }
-    }
+    if entry_descriptor_end(
+        data, entry_end, dir_start, local_extra, central_has_zip64, local_has_zip64,
+        crc32, compressed, plain,
+    ) is .Some(end) { return end }
     if local_fields_deferred(data, offset, local_extra, crc32, compressed, plain)? {
         fail Error.Malformed
     }

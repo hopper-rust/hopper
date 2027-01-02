@@ -28,7 +28,8 @@ pub struct ParseError { pub message: str }
 
 // Compact checked constant-pool slots. Each u64 is one tag, a u32 operand
 // (UTF8 raw offset or first u16 index), and a u16 operand (UTF8 length or
-// second index). No string ownership before a name is actually consumed.
+// second index). A used UTF8 slot is rewritten to its normalized arena index;
+// there is still no string ownership before a name is actually consumed.
 priv fn cp_slot(tag:u8,a:u32=0u32,b:u16=0u16)->u64{
     (tag.to_u64()<<48u64)|(a.to_u64()<<16u64)|b.to_u64()
 }
@@ -121,23 +122,60 @@ priv fn pool_read(mut r:Reader,data:[u8])->Vec<u64> fails {ParseError}{
     }
     move pool
 }
-priv fn pool_text(data:[u8],pool:Vec<u64>,i:u16)->Option<str>{
-    if i.to_u64()>=pool.len(){return .None}
-    let slot=pool[i.to_u64()]
+// Internal tags 2 and 3 never occur in pool_read's packed output. A used
+// nonprintable/non-ASCII UTF8 slot is normalized once into an arena (tag 2).
+// A printable ASCII slot is simply marked validated (tag 3): normalization
+// is identity and no arena allocation or copy is needed until a name passes
+// its length/type/usage budgets. All accepted names still pay per-use costs.
+// The arena stores at most the actual UTF8 pool payloads (at most 3x raw
+// bytes after lossy decoding) and one string handle per declared slot.
+priv struct Pool { slots: Vec<u64>, decoded: Vec<str> = [] }
+
+priv fn pool_utf8_slot(data:[u8],mut pool:Pool,i:u16)->Option<u64>{
+    let index=i.to_u64()
+    if index>=pool.slots.len(){return .None}
+    let slot=pool.slots[index]
+    if cp_tag(slot)==2u8||cp_tag(slot)==3u8{return .Some(slot)}
     if cp_tag(slot)!=1u8{return .None}
     let a=cp_a(slot).to_u64()
     let b=a+cp_b(slot).to_u64()
-    .Some(normalized_bytes(data[a..b]))
+    let raw=data[a..b]
+    let cached=if PRINTABLE_ASCII.find_first_not(raw,0u64) is .None{
+        cp_slot(3u8,cp_a(slot),cp_b(slot))
+    }else{
+        let id=pool.decoded.len()
+        pool.decoded.push(normalized_bytes(raw))
+        cp_slot(2u8,id.to_u32())
+    }
+    pool.slots[index]=cached
+    .Some(cached)
 }
-priv fn utf8(data:[u8],pool:Vec<u64>,i:u16,mut l:hopper.limits.Limits)->Option<str>{
-    let .Some(text)=pool_text(data,pool,i) else{return .None}
-    if l.name(text){return .Some(move text)}
+priv fn name_like_ascii(raw:[u8])->bool{
+    if raw.len()<2u64||raw.len()>200u64{return false}
+    for c in raw {
+        if !((c>=48u8&&c<=57u8)||(c>=65u8&&c<=90u8)||(c>=97u8&&c<=122u8)||
+            c==46u8||c==47u8||c==95u8||c==36u8||c==58u8||c==45u8){return false}
+    }
+    true
+}
+priv fn utf8(data:[u8],mut pool:Pool,i:u16,mut l:hopper.limits.Limits,text_only:bool=false)->Option<str>{
+    let .Some(slot)=pool_utf8_slot(data,mut pool,i) else{return .None}
+    let id=cp_a(slot).to_u64()
+    if cp_tag(slot)==3u8{
+        let len=cp_b(slot).to_u64()
+        let raw=data[id..id+len]
+        if text_only&&!name_like_ascii(raw){return .None}
+        if !l.name_length(len){return .None}
+        return .Some(std.bytes.to_str_ascii(raw) catch{_=>normalized_bytes(raw)})
+    }
+    if text_only&&!name_like(pool.decoded[id]){return .None}
+    if l.name(pool.decoded[id]){return .Some(pool.decoded[id].clone())}
     .None
 }
-priv fn class_name(data:[u8],pool:Vec<u64>,i:u16,mut l:hopper.limits.Limits)->Option<str>{
-    if i.to_u64()<pool.len()&&cp_tag(pool[i.to_u64()])==7u8{
-        let n=cp_a(pool[i.to_u64()]).to_u16()
-        if utf8(data,pool,n,mut l) is .Some(s){return .Some(s.replace_ascii_byte(47u8,46u8))}
+priv fn class_name(data:[u8],mut pool:Pool,i:u16,mut l:hopper.limits.Limits)->Option<str>{
+    if i.to_u64()<pool.slots.len()&&cp_tag(pool.slots[i.to_u64()])==7u8{
+        let n=cp_a(pool.slots[i.to_u64()]).to_u16()
+        if utf8(data,mut pool,n,mut l) is .Some(s){return .Some(s.replace_ascii_byte(47u8,46u8))}
     }
     .None
 }
@@ -222,15 +260,15 @@ priv fn classes(a: Annotation, mut out: Vec<str>) {
     }
 }
 
-priv fn element(mut r: Reader, data: [u8], pool: Vec<u64>, mut l: hopper.limits.Limits, depth: u64) -> Value fails { ParseError } {
+priv fn element(mut r: Reader, data: [u8], mut pool: Pool, mut l: hopper.limits.Limits, depth: u64) -> Value fails { ParseError } {
     if depth == 0 { fail ParseError { message: TOO_DEEP } }
     let deeper = depth - 1
     let tag = r.u1(data)?
     let out = Value {}
     match tag {
-        's' => out.flat.push(utf8(data,pool, r.u2(data)?, mut l) ?? "")
+        's' => out.flat.push(utf8(data,mut pool, r.u2(data)?, mut l) ?? "")
         'c' => {
-            let raw = utf8(data,pool, r.u2(data)?, mut l) ?? ""
+            let raw = utf8(data,mut pool, r.u2(data)?, mut l) ?? ""
             let s = trim_arrays(raw)
             if s.starts_with("L") && s.ends_with(";") {
                 let cls: str = s[1..s.len() - 1].clone()
@@ -241,16 +279,16 @@ priv fn element(mut r: Reader, data: [u8], pool: Vec<u64>, mut l: hopper.limits.
         'B' | 'C' | 'D' | 'F' | 'I' | 'J' | 'S' | 'Z' => { let _ = r.u2(data)? }
         'e' => {
             let _ = r.u2(data)?
-            out.flat.push(utf8(data,pool, r.u2(data)?, mut l) ?? "")
+            out.flat.push(utf8(data,mut pool, r.u2(data)?, mut l) ?? "")
         }
         '@' => {
-            let a = annotation(mut r, data, pool, mut l, deeper)?
+            let a = annotation(mut r, data, mut pool, mut l, deeper)?
             classes(a, mut out.classes)
         }
         '[' => {
             let n = r.u2(data)?
             for _ in 0..n.to_u64() {
-                let item = element(mut r, data, pool, mut l, deeper)?
+                let item = element(mut r, data, mut pool, mut l, deeper)?
                 out.flat.append_move(move item.flat)
                 out.classes.append_move(move item.classes)
             }
@@ -260,30 +298,30 @@ priv fn element(mut r: Reader, data: [u8], pool: Vec<u64>, mut l: hopper.limits.
     move out
 }
 
-priv fn annotation(mut r: Reader, data: [u8], pool: Vec<u64>, mut l: hopper.limits.Limits, depth: u64) -> Annotation fails { ParseError } {
-    let ty = utf8(data,pool, r.u2(data)?, mut l) ?? ""
+priv fn annotation(mut r: Reader, data: [u8], mut pool: Pool, mut l: hopper.limits.Limits, depth: u64) -> Annotation fails { ParseError } {
+    let ty = utf8(data,mut pool, r.u2(data)?, mut l) ?? ""
     let count = r.u2(data)?
     let values: Vec<Pair> = []
     for _ in 0..count.to_u64() {
-        let key = utf8(data,pool, r.u2(data)?, mut l) ?? ""
-        let v = element(mut r, data, pool, mut l, depth)?
+        let key = utf8(data,mut pool, r.u2(data)?, mut l) ?? ""
+        let v = element(mut r, data, mut pool, mut l, depth)?
         values.push(Pair { key, value: v })
     }
     Annotation { ty, values }
 }
 
-priv fn attributes(mut r: Reader, data: [u8], pool: Vec<u64>, mut l: hopper.limits.Limits) -> Vec<Annotation> fails { ParseError } {
+priv fn attributes(mut r: Reader, data: [u8], mut pool: Pool, mut l: hopper.limits.Limits) -> Vec<Annotation> fails { ParseError } {
     let out: Vec<Annotation> = []
     let n = r.u2(data)?
     for _ in 0..n.to_u64() {
         let name = r.u2(data)?
         let len = r.u4(data)?
         let body = r.span(len.to_u64())?
-        let ty = utf8(data,pool, name, mut l) ?? ""
+        let ty = utf8(data,mut pool, name, mut l) ?? ""
         if ty == "RuntimeInvisibleAnnotations" || ty == "RuntimeVisibleAnnotations" {
             let a = Reader { at: body.0, end: body.1 }
             let count = a.u2(data)?
-            for _ in 0..count.to_u64() { out.push(annotation(mut a, data, pool, mut l, MAX_NESTING)?) }
+            for _ in 0..count.to_u64() { out.push(annotation(mut a, data, mut pool, mut l, MAX_NESTING)?) }
         }
     }
     move out
@@ -320,31 +358,32 @@ pub fn parse(data: [u8], mut l: hopper.limits.Limits) -> ClassInfo fails { Parse
     if r.u4(data)? != 0xCAFE_BABE { fail ParseError { message: "not a class file" } }
     let _ = r.u2(data)?
     let _ = r.u2(data)?
-    let pool = pool_read(mut r, data)?
+    let pool = Pool { slots: pool_read(mut r, data)? }
     let info = ClassInfo {}
-    for c in pool {
+    for i in 0u64..pool.slots.len() {
+        let c=pool.slots[i]
         match cp_tag(c) {
             7u8 => {
-                if utf8(data,pool,cp_a(c).to_u16(),mut l) is .Some(s){
+                if utf8(data,mut pool,cp_a(c).to_u16(),mut l) is .Some(s){
                     let bare=strip_object(trim_arrays(s))
                     if bare.len()>1{info.refs.push(Ref{class:bare.replace_ascii_byte(47u8,46u8),member:.None})}
                 }
             }
             9u8|10u8|11u8 => {
                 // Owner lookup/charge is first, even if NameAndType is invalid.
-                if class_name(data,pool,cp_a(c).to_u16(),mut l) is .Some(cls){
+                if class_name(data,mut pool,cp_a(c).to_u16(),mut l) is .Some(cls){
                     let nat=cp_b(c).to_u64()
-                    if nat<pool.len()&&cp_tag(pool[nat])==12u8{
-                        let name=cp_a(pool[nat]).to_u16()
-                        if utf8(data,pool,name,mut l) is .Some(s){
+                    if nat<pool.slots.len()&&cp_tag(pool.slots[nat])==12u8{
+                        let name=cp_a(pool.slots[nat]).to_u16()
+                        if utf8(data,mut pool,name,mut l) is .Some(s){
                             info.refs.push(Ref{class:move cls,member:.Some(move s)})
                         }
                     }
                 }
             }
             8u8 => {
-                if pool_text(data,pool,cp_a(c).to_u16()) is .Some(s){
-                    if name_like(s)&&l.name(s){info.texts.push(move s)}
+                if utf8(data,mut pool,cp_a(c).to_u16(),mut l,true) is .Some(s){
+                    info.texts.push(move s)
                 }
             }
             _=>()
@@ -352,7 +391,7 @@ pub fn parse(data: [u8], mut l: hopper.limits.Limits) -> ClassInfo fails { Parse
     }
     let _ = r.u2(data)?
     let this = r.u2(data)?
-    info.name = class_name(data,pool, this, mut l) ?? ""
+    info.name = class_name(data,mut pool, this, mut l) ?? ""
     let _ = r.u2(data)?
     let interfaces = r.u2(data)?
     let _ = r.span(interfaces.to_u64() * 2)?
@@ -364,20 +403,20 @@ pub fn parse(data: [u8], mut l: hopper.limits.Limits) -> ClassInfo fails { Parse
             let _ = r.u2(data)?
             let desc = r.u2(data)?
             if pass == 1 {
-                let p = neoforge_params(utf8(data,pool, desc, mut l) ?? "")
+                let p = neoforge_params(utf8(data,mut pool, desc, mut l) ?? "")
                 for cls in p {
                     if !l.name(cls) { break }
                     info.refs.push(Ref { class: cls.clone(), member: .None })
                 }
             }
-            let attrs = attributes(mut r, data, pool, mut l)?
+            let attrs = attributes(mut r, data, mut pool, mut l)?
             for a in attrs {
                 classes(a, mut info.annotated)
                 if names_target_method(a.ty) { injected.append_move(a.strings("method")) }
             }
         }
     }
-    let attrs = attributes(mut r, data, pool, mut l)?
+    let attrs = attributes(mut r, data, mut pool, mut l)?
     for a in attrs {
         classes(a, mut info.annotated)
         info.started = info.started || is_started(a.ty)
@@ -427,19 +466,84 @@ test "packed UTF8 normalization exactly matches eager one_line" {
 test "packed slots retain repeated charges and malformed wide slot behavior" {
     let data:Vec<u8>=[0u8,4u8,1u8,0u8,3u8,65u8,47u8,66u8,7u8,0u8,1u8,1u8,0u8,2u8,255u8,10u8]
     let cursor=Reader{at:0u64,end:data.len()}
-    let pool=pool_read(mut cursor,data)?
-    assert cursor.at==data.len()&&pool.len()==4u64
+    let pool=Pool{slots:pool_read(mut cursor,data)?}
+    assert cursor.at==data.len()&&pool.slots.len()==4u64
     let limits=hopper.limits.Limits.default()
     let before=limits.class_names
-    assert class_name(data,pool,2u16,mut limits)==.Some("A.B")
+    assert class_name(data,mut pool,2u16,mut limits)==.Some("A.B")
     let once=limits.class_names
-    assert class_name(data,pool,2u16,mut limits)==.Some("A.B")
+    assert class_name(data,mut pool,2u16,mut limits)==.Some("A.B")
     assert once-limits.class_names==before-once
-    assert pool_text(data,pool,3u16)==.Some(one_line(std.text.from_utf8_lossy([255u8,10u8])))
-    assert utf8(data,pool,0u16,mut limits) is .None
+    // Printable ASCII is classified once without an arena allocation.
+    assert pool.decoded.len()==0u64&&cp_tag(pool.slots[1u64])==3u8
+    let slot=pool_utf8_slot(data,mut pool,3u16) ?? 0u64
+    let id=cp_a(slot).to_u64()
+    assert cp_tag(slot)==2u8&&id<pool.decoded.len()&&pool.decoded[id]==one_line(std.text.from_utf8_lossy([255u8,10u8]))
+    assert pool.decoded.len()==1u64
+    assert pool_utf8_slot(data,mut pool,3u16)==.Some(slot)&&pool.decoded.len()==1u64
+    assert utf8(data,mut pool,0u16,mut limits) is .None
     // Old parser accepts final-slot long/double overrun in its pool length.
     let wide:Vec<u8>=[0u8,2u8,5u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8]
     let rc=Reader{at:0u64,end:wide.len()}
     let wp=pool_read(mut rc,wide)?
     assert wp.len()==3u64&&rc.at==wide.len()&&cp_tag(wp[2])==0u8
+}
+
+test "rejected long string references reuse one normalized constant without name charges" {
+    let raw:Vec<u8>=[]
+    raw.resize_u8(65535u64,10u8)
+    let slots:Vec<u64>=[0u64,cp_slot(1u8,0u32,65535u16)]
+    let pool=Pool{slots:move slots}
+    let limits=hopper.limits.Limits.default()
+    let before=limits.class_names
+    for _ in 0u64..65530u64{
+        assert utf8(raw,mut pool,1u16,mut limits,true) is .None
+        let slot=pool_utf8_slot(raw,mut pool,1u16) ?? 0u64
+        assert cp_tag(slot)==2u8&&cp_a(slot)==0u32
+    }
+    assert limits.class_names==before
+    assert pool.decoded.len()==1u64
+    assert pool.decoded[0].len()==65535u64
+    assert pool.decoded[0].byte(0u64)==32u8
+    // Now use the same slot as a name: every accepted use is still charged.
+    assert utf8(raw,mut pool,1u16,mut limits) is .Some
+    assert utf8(raw,mut pool,1u16,mut limits) is .Some
+    assert before-limits.class_names==2u64*(65535u64+64u64)
+    assert pool.decoded.len()==1u64
+}
+
+test "class parser bounds work for a maximum UTF8 slot used by many rejected string constants" {
+    let data:Vec<u8>=[]
+    // Classfile version 61, constant_pool_count = 65506. Slot one is a
+    // 65535-byte control-character UTF8 constant referenced by 65500
+    // CONSTANT_String entries. The six header fields are otherwise ordinary.
+    data.push_bytes(b"\xca\xfe\xba\xbe\x00\x00\x00\x3d\xff\xe2\x01\xff\xff")
+    data.resize_u8(data.len()+65535u64,10u8)
+    data.push_bytes(b"\x01\x00\x0ccontrol/Main\x07\x00\x02")
+    data.push_bytes(b"\x01\x00\x10java/lang/Object\x07\x00\x04")
+    for _ in 0u64..65500u64 { data.push_bytes(b"\x08\x00\x01") }
+    data.push_bytes(b"\x00\x21\x00\x03\x00\x05\x00\x00\x00\x00\x00\x00\x00\x00")
+    let limits=hopper.limits.Limits.default()
+    let info=parse(data,mut limits)?
+    assert info.name=="control.Main" && info.texts.len()==0u64
+    assert info.refs==[Ref{class:"control.Main",member:.None},Ref{class:"java.lang.Object",member:.None}]
+    assert limits.class_names==hopper.limits.MAX_CLASS_NAMES-232u64
+    limits.check()?
+}
+
+test "printable ASCII checked names agree with scalar name_like and rejected long slots allocate no normalized string" {
+    for b in 32u64..127u64 {
+        let raw:Vec<u8>=[65u8,b.to_u8()]
+        assert name_like_ascii(raw)==name_like(normalized_bytes(raw))
+    }
+    let raw:Vec<u8>=[]
+    raw.resize_u8(65535u64,65u8)
+    let pool=Pool{slots:[0u64,cp_slot(1u8,0u32,65535u16)]}
+    let limits=hopper.limits.Limits.default()
+    let before=limits.class_names
+    for _ in 0u64..65530u64{
+        assert utf8(raw,mut pool,1u16,mut limits,true) is .None
+    }
+    assert limits.class_names==before&&pool.decoded.len()==0u64
+    assert cp_tag(pool.slots[1u64])==3u8
 }

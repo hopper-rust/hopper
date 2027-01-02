@@ -81,8 +81,14 @@ priv fn cost(length: u64) -> u64 {
 }
 
 pub fn Limits.name(mut l: Limits, n: str) -> bool {
+    l.name_length(n.len())
+}
+
+/// The checked constant-pool reader can account a validated printable ASCII
+/// name by its exact normalized byte length before copying it.
+pub fn Limits.name_length(mut l: Limits, length: u64) -> bool {
     if l.passed is .Some(_) { return false }
-    let amount = cost(n.len())
+    let amount = cost(length)
     if !count(mut l.class_names, amount) || !count(mut l.names, amount) {
         l.stop("its classes use too many names")
     }

@@ -262,3 +262,55 @@ test "large manifest reads only 64 KiB stored and deflated" {
         l.check()?
     }
 }
+
+test "competing empty EOCD in comment cannot bypass real directory field limits" {
+    let name=""
+    for _ in 0u64..(MAX_FIELD+1u64) { name.push("x") }
+    let ar=zip.Archive.new()
+    ar.put(name,b"data",.Stored)?
+    let wire=ar.to_bytes()
+    let real_end=wire.len()
+    // A dummy empty EOCD at EOF whose offset points to itself. The actual
+    // archive reader prefers the earlier exact non-empty directory.
+    wire[real_end-2u64]=22u8
+    wire[real_end-1u64]=0u8
+    wire.push_bytes(b"PK\x05\x06")
+    wire.push_u64_le(0u64)
+    wire.push_u32_le(0u32)
+    wire.push_u32_le(real_end.to_u32())
+    wire.push_u16_le(0u16)
+    let plain=zip.Archive.from_bytes(wire)?
+    let indexed=zip.IndexedArchive.from_bytes_with(wire,zip.Options.default())?
+    assert plain.entries().len()==1u64 && indexed.entries().len()==1u64
+    assert plain.entries()[0u64].path.len()==MAX_FIELD+1u64
+    assert indexed.entries()[0u64].path.len()==MAX_FIELD+1u64
+    let l=Limits.default()
+    let li=Limits.default()
+    let rejected:Option<zip.Archive>=try open(wire,mut l)
+    let rejected_indexed:Option<zip.IndexedArchive>=try open_indexed(wire,mut li)
+    assert rejected is .None && rejected_indexed is .None
+    // The real record now ends before zero padding, while the fake EOCD's
+    // comment claims to reach the physical EOF. The reader still prefers
+    // the real nonempty padded directory over the exact empty competitor.
+    let padded=wire.clone()
+    padded[padded.len()-2u64]=16u8
+    padded.resize_u8(padded.len()+16u64,0u8)
+    let pp=zip.Archive.from_bytes(padded)?
+    let pi=zip.IndexedArchive.from_bytes_with(padded,zip.Options.default())?
+    assert pp.entries().len()==1u64&&pp.entries()[0u64].path.len()==MAX_FIELD+1u64
+    assert pi.entries().len()==1u64&&pi.entries()[0u64].path.len()==MAX_FIELD+1u64
+    let lp=Limits.default()
+    let lip=Limits.default()
+    let rejected_p:Option<zip.Archive>=try open(padded,mut lp)
+    let rejected_pi:Option<zip.IndexedArchive>=try open_indexed(padded,mut lip)
+    assert rejected_p is .None&&rejected_pi is .None
+    // A single ordinary oversized-field archive is rejected by the budget,
+    // independent of the ambiguity guard.
+    let single=ar.to_bytes()
+    let l2=Limits.default()
+    let li2=Limits.default()
+    let oversized:Option<zip.Archive>=try open(single,mut l2)
+    let oversized_indexed:Option<zip.IndexedArchive>=try open_indexed(single,mut li2)
+    assert oversized is .None && oversized_indexed is .None
+    assert (try l2.check()) is .Err && (try li2.check()) is .Err
+}

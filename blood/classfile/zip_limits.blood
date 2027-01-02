@@ -13,49 +13,58 @@ priv fn preflight(data: [u8], mut l: Limits) fails { LimitError, zip.Error } {
     l.check()?
     if data.len() < 22 { fail zip.Error.Truncated }
     let tail = data.len()
-    // Require an exact EOCD at the archive end, including its comment.
-    // The number of candidates cannot exceed the file length; the archive already has a hard size limit.
-    let pos = tail - 22
-    let earliest = if tail > 65557 { tail - 65557 } else { 0 }
-    let found = false
-    while true {
-        if signature(data, pos, 0x06054b50) {
-            let comment = std.bytes.load_u16_le(data,pos + 20).to_u64()
-            if comment == tail - pos - 22 { found = true; break }
+    // The decoder can choose a padded primary over an empty exact-EOF
+    // record. Search the same full candidate window, and reject ambiguity
+    // before any directory is trusted (including exact/padded competitors).
+    let zero_start = tail
+    while zero_start > 0 && data[zero_start - 1] == 0 {
+        zero_start -= 1
+        if tail - zero_start > l.list {
+            l.stop("its list of files is too long, or missing")
+            l.check()?
         }
-        if pos == earliest { break }
-        pos -= 1
     }
-    if !found {
-        // ZIP allows trailing zeros after the EOCD. Bound the search by the shared directory budget.
-        let zero_start = tail
-        while zero_start > 0 && data[zero_start - 1] == 0 {
-            zero_start -= 1
-            if tail - zero_start > l.list {
-                l.stop("its list of files is too long, or missing")
-                l.check()?
-            }
-        }
-        let _ = l.read(tail - zero_start)
-        l.check()?
-        pos = std.num.min<u64>(tail - 22, zero_start)
-        let lower = if zero_start > 65557 { zero_start - 65557 } else { 0 }
-        let chosen = 0u64
-        while true {
-            if signature(data, pos, 0x06054b50) {
-                let n = std.bytes.load_u16_le(data, pos + 20).to_u64()
-                if n <= tail - pos - 22 && pos + 22 + n >= zero_start {
+    if zero_start < 4u64 { fail malformed() }
+    let lower = if zero_start > 65557u64 { zero_start - 65557u64 } else { 0u64 }
+    let end = std.num.min<u64>(tail - 22u64, zero_start - 4u64) + 1u64
+    let pos = 0u64
+    let found = false
+    // Search in word-sized masks as the decoder does, not one full header
+    // comparison per byte on every ordinary archive.
+    while end - lower >= 64u64 {
+        let base = end - 64u64
+        let hits = std.bytes.mask64(data,base,0x50u8) & std.bytes.mask64(data,base+3u64,0x06u8)
+        while hits != 0u64 {
+            let bit = 63u64 - hits.leading_zeros()
+            hits ^= 1u64 << bit
+            let cur = base + bit
+            if signature(data,cur,0x06054b50) {
+                let n = std.bytes.load_u16_le(data,cur+20u64).to_u64()
+                if n<=tail-cur-22u64 && cur+22u64+n>=zero_start {
                     if found { fail malformed() }
-                    chosen = pos
-                    found = true
+                    pos=cur
+                    found=true
                 }
             }
-            if pos == lower { break }
-            pos -= 1
         }
-        pos = chosen
+        end=base
+    }
+    while end>lower {
+        end-=1u64
+        if signature(data,end,0x06054b50) {
+            let n=std.bytes.load_u16_le(data,end+20u64).to_u64()
+            if n<=tail-end-22u64 && end+22u64+n>=zero_start {
+                if found { fail malformed() }
+                pos=end
+                found=true
+            }
+        }
     }
     if !found { fail malformed() }
+    if pos+22u64+std.bytes.load_u16_le(data,pos+20u64).to_u64()<tail {
+        let _=l.read(tail-zero_start)
+        l.check()?
+    }
     let comment = std.bytes.load_u16_le(data, pos + 20).to_u64()
     let _ = l.check_field(comment)
     l.check()?
@@ -73,6 +82,11 @@ priv fn preflight(data: [u8], mut l: Limits) fails { LimitError, zip.Error } {
         entries = std.bytes.load_u64_le(data,z + 32)
         size = std.bytes.load_u64_le(data,z + 40)
         start = std.bytes.load_u64_le(data,z + 48)
+        // A malformed/coincidental locator can make the decoder use the
+        // classic fields instead. Do not allow such an alternate directory.
+        if std.bytes.load_u32_le(data,pos-16u64)!=0u32 ||
+            std.bytes.load_u32_le(data,pos-4u64)!=1u32 ||
+            start>z || size!=z-start { fail malformed() }
         extra += 20 + 12 + frame_size
     }
     if entries > l.files { l.stop("it has too many files"); l.check()? }
