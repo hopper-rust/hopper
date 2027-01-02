@@ -1,0 +1,28 @@
+namespace java_ast
+
+test "original reason-bearing polymorphic class rejection preserves exact text" {
+    let a:Result<i64,str>=cw_no("unknown class: Ω")
+    let b:Result<Vec<str>,str>=cw_no("")
+    let c:Result<CWMethodEmission,str>=cw_no("nullable / parse recovery")
+    let .Err(x)=a else {assert false;return}
+    let .Err(y)=b else {assert false;return}
+    let .Err(z)=c else {assert false;return}
+    assert x=="unknown class: Ω"&&y==""&&z=="nullable / parse recovery"
+}
+
+test "native class method rejection returns reason through actual writer" {
+    provide {ParserC}{
+        let .Ok(f)=parse_java("Bad.java","class Bad { static String render(){ return null; } }") else {assert false;return}
+        let c=0u64;let m=0u64
+        for i in 0u64..f.nodes.len(){
+            if f.nodes[i].kind=="class_declaration"{c=i}
+            if f.nodes[i].kind=="method_declaration"{m=i}
+        }
+        let signature=CWSignature{java:"render",rust:"render",node:m,static_:true,constructor:false,params:[],gives:.Some(cw_str())}
+        let info=CWClass{name:"Bad"}
+        let .Err(wrong)=cw_method(f,c,info,signature) else{assert false;return}
+        let .Err(nullable)=cw_method(f,m,info,signature) else{assert false;return}
+        assert wrong=="method"&&nullable=="unproved nullable or parse recovery"
+        assert original_core_classes([f]).len()==0u64
+    }
+}

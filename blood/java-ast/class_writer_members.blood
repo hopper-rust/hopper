@@ -1,0 +1,310 @@
+namespace java_ast
+
+// Closed scalar class metadata. No shared Java object is copied into Rust;
+// instances are addressed only through the current receiver in this lane.
+pub struct CWField{pub java:str,pub rust:str,pub ty:CWType,pub static_:bool,pub constant:bool,pub value:Option<u64>}
+pub struct CWSignature{pub java:str,pub rust:str,pub node:u64,pub static_:bool,pub constructor:bool,pub changes:bool=false,pub params:Vec<CWType>,pub gives:Option<CWType>}
+pub struct CWClass{pub name:str="",pub fields:Vec<CWField>=[],pub methods:Vec<CWSignature>=[]}
+pub fn cw_info(w:CWContext)->CWClass{w.info.clone()}
+pub fn cw_changing(mut w:CWContext,names:[str]){for name in names{w.assigned.insert(name.clone())}}
+pub fn cw_path(w:CWContext)->str{if w.info.name==""{""}else{"Self"}}
+pub fn cw_class_named(f:AstFile,e:u64,w:CWContext)->bool{
+    let name=source_text(f,e)
+    w.info.name!=""&&name==w.info.name&&!w.vars.contains(name)&&!cw_has_field(w.info,name,false)&&f.nodes[e].kind=="identifier"
+}
+pub fn cw_read_field(w:CWContext,java:str,static_:Option<bool>)->Result<CWEx,str>{
+    for field in w.info.fields{
+        if field.java!=java{continue}
+        if static_ is .Some(s)&&s!=field.static_{return .Err(java.clone())}
+        if field.static_{
+            if !field.constant{return .Err(java.clone())}
+            return .Ok(cw_ex_form(cw_ex_atom("${cw_path(w)}::${field.rust}",field.ty),.Lent))
+        }
+        if w.receiver==""{return .Err(java.clone())}
+        return .Ok(cw_ex_form(cw_ex_atom("${w.receiver}.${field.rust}",field.ty),.Kept))
+    }
+    .Err(java.clone())
+}
+pub fn cw_name(w:CWContext,name:str)->Result<CWEx,str>{
+    if w.vars.contains(name){return cw_local_name(w,name)}
+    cw_read_field(w,name,.None)
+}
+pub fn cw_member_field(f:AstFile,e:u64,mut w:CWContext)->Result<CWEx,str>{
+    let object=class_part(f,e,"object")?
+    let name=source_text(f,class_part(f,e,"field")?)
+    if f.nodes[object].kind=="this"{return cw_read_field(w,name,.Some(false))}
+    if cw_class_named(f,object,w){return cw_read_field(w,name,.Some(true))}
+    let class=source_text(f,object)
+    if !w.vars.contains(class)&&!cw_has_field(w.info,class,false){
+        let import=original_imports(f).get_cloned(class)
+        if import is .None||import==.Some("java.lang.$class"){
+            match (class,name){
+                ("Math","PI")=>{return .Ok(cw_ex_atom("std::f64::consts::PI",cw_double()))},
+                ("Math","E")=>{return .Ok(cw_ex_atom("std::f64::consts::E",cw_double()))},
+                ("Integer","MAX_VALUE")=>{return .Ok(cw_ex_atom("i32::MAX",cw_int()))},
+                ("Integer","MIN_VALUE")=>{return .Ok(cw_ex_atom("i32::MIN",cw_int()))},
+                ("Long","MAX_VALUE")=>{return .Ok(cw_ex_atom("i64::MAX",cw_long()))},
+                ("Long","MIN_VALUE")=>{return .Ok(cw_ex_atom("i64::MIN",cw_long()))},
+                ("Float","MAX_VALUE")=>{return .Ok(cw_ex_atom("f32::MAX",cw_float()))},
+                ("Double","MAX_VALUE")=>{return .Ok(cw_ex_atom("f64::MAX",cw_double()))},
+                _=>{}
+            }
+        }
+    }
+    let value=cw_expr(f,object,mut w)?
+    if cw_tag(value.ty,"Array")&&name=="length"{return .Ok(cw_ex_new("${cw_ex_at(value,CW_ATOM)}.len() as i32",cw_int(),CW_CAST))}
+    .Err(name)
+}
+pub fn cw_nearest(w:CWContext,name:str)->bool{
+    for method in w.info.methods{if !method.constructor&&method.java==name{return true}}
+    false
+}
+pub fn cw_pick(f:AstFile,mut w:CWContext,name:str,args:[u64],constructor:bool)->Result<CWSignature,str>{
+    let fits:Vec<CWSignature>=[]
+    for method in w.info.methods{
+        if method.constructor==constructor&&method.java==name&&method.params.len()==args.len(){fits.push(method.clone())}
+    }
+    if fits.len()==1{return .Ok(fits[0].clone())}
+    let found:Option<CWSignature>=.None
+    for m in fits{
+        let exact=true
+        for i in 0..args.len(){let value=cw_expr(f,args[i],mut w)?;if !cw_eq(value.ty,m.params[i]){exact=false;break}}
+        if exact{if found is .Some(_){return .Err(name.clone())};found=.Some(m.clone())}
+    }
+    cw_need(found,name)
+}
+pub fn cw_given_parts(f:AstFile,mut w:CWContext,method:CWSignature,args:[u64])->Result<Vec<str>,str>{
+    if method.params.len()!=args.len(){return .Err(method.java.clone())}
+    let out:Vec<str>=[]
+    for i in 0..args.len(){
+        let p=method.params[i]
+        let value=cw_expr(f,args[i],mut w)?
+        if p.desc.copy{out.push(cw_give(w,value,p)?)}
+        else if cw_tag(p,"Str")&&cw_tag(value.ty,"Str"){out.push(cw_ex_lent(value))}
+        else{return .Err("an owned argument")}
+    }
+    .Ok(out)
+}
+pub fn cw_given(f:AstFile,mut w:CWContext,method:CWSignature,args:[u64])->Result<str,str>{.Ok(std.text.join(cw_given_parts(f,mut w,method,args)?,", "))}
+pub fn cw_own_call(f:AstFile,e:u64,mut w:CWContext)->Result<Option<CWEx>,str>{
+    let name=source_text(f,class_part(f,e,"name")?)
+    let by_class=false
+    if child_by_field(f,e,"object") is .Some(object){
+        if f.nodes[object].kind=="this"{if w.receiver==""{return .Err(name)}}
+        else if cw_class_named(f,object,w){by_class=true}
+        else{return .Ok(.None)}
+    }
+    if !cw_nearest(w,name){return .Ok(.None)}
+    let args=cw_arguments(f,e)
+    let m=cw_pick(f,mut w,name,args,false)?
+    if !m.static_&&(by_class||w.receiver==""){return .Err(name.clone())}
+    // The mutable receiver may alter fields while subsequent Java arguments
+    // are evaluated. Do not borrow it in a nested expression.
+    if m.changes&&!m.static_&&w.alone!=.Some((f.nodes[e].start,f.nodes[e].end)){return .Err("a nested mutable receiver call")}
+    let prefix=if m.static_{"${cw_path(w)}::"}else{"${w.receiver}."}
+    let rendered=cw_given(f,mut w,m,args)?
+    let ty=if m.gives is .Some(t){t.clone()}else{cw_leaf(OriginalTy{tag:"Void",debug:"Void",rust:"()",borrowed:"()",copy:true})}
+    .Ok(.Some(cw_ex_atom("$prefix${m.rust}($rendered)",ty)))
+}
+pub fn cw_change_receiver(f:AstFile,m:CWSignature,info:CWClass)->bool{
+    if m.static_||m.constructor{return false}
+    let .Some(body)=child_by_field(f,m.node,"body") else{return false}
+    let locals=std.BTreeSet.new<str>()
+    if child_by_field(f,m.node,"parameters") is .Some(params){
+        for p in class_children(f,params){if child_by_field(f,p,"name") is .Some(n){locals.insert(source_text(f,n))}}
+    }
+    for n in class_all_nodes(f,body){
+        if f.nodes[n].kind=="variable_declarator"&&child_by_field(f,n,"name") is .Some(name){locals.insert(source_text(f,name))}
+    }
+    for n in class_all_nodes(f,body){
+        let k=f.nodes[n].kind
+        let to:Option<u64>=.None
+        if k=="assignment_expression"{to=child_by_field(f,n,"left")}
+        else if k=="update_expression"{let kids=class_children(f,n);if kids.len()>0{to=.Some(kids[0])}}
+        if to is .Some(i){
+            let node=class_inner(f,i)
+            if f.nodes[node].kind=="identifier"{
+                let name=source_text(f,node)
+                if cw_has_field(info,name,true){return true}
+            }else if f.nodes[node].kind=="field_access"&&child_by_field(f,node,"object") is .Some(o)&&f.nodes[o].kind=="this"{return true}
+        }
+        if k=="method_invocation"&&child_by_field(f,n,"name") is .Some(name){
+            let java=source_text(f,name)
+            let own=if child_by_field(f,n,"object") is .Some(o){f.nodes[o].kind=="this"}else{true}
+            if own&&cw_mut_call(info,java){return true}
+        }
+    }
+    false
+}
+pub fn cw_collect_fields(f:AstFile,body:u64)->Result<Vec<CWField>,str>{
+    let out:Vec<CWField>=[]
+    let used=std.BTreeSet.new<str>()
+    for member in class_children(f,body){
+        if f.nodes[member].kind!="field_declaration"{continue}
+        if own_is(f,member,"volatile")||own_is(f,member,"transient"){return .Err("special field")}
+        let ty=cw_type_at(f,class_part(f,member,"type")?)?
+        let static_=own_is(f,member,"static")
+        let constant=static_&&own_is(f,member,"final")
+        if !ty.desc.copy||static_&&!constant{return .Err("unsupported shared field")}
+        for d in class_children(f,member){
+            if f.nodes[d].kind!="variable_declarator"{continue}
+            let java=source_text(f,class_part(f,d,"name")?)
+            let rust=if constant{class_shout(java)}else{class_variable(java)}
+            let value=child_by_field(f,d,"value")
+            if used.contains(rust)||!enum_ident(rust)||child_by_field(f,d,"dimensions") is .Some(_){return .Err(java)}
+            if constant&&value is .None{return .Err(java)}
+            used.insert(rust.clone());out.push(CWField{java,rust,ty:ty.clone(),static_,constant,value})
+        }
+    }
+    .Ok(out)
+}
+pub fn cw_collect_methods(f:AstFile,body:u64)->Result<Vec<CWSignature>,str>{
+    let out:Vec<CWSignature>=[]
+    let used=std.BTreeSet.new<str>()
+    for m in class_children(f,body){
+        let kind=f.nodes[m].kind
+        if kind!="method_declaration"&&kind!="constructor_declaration"{continue}
+        if own_is(f,m,"native")||own_is(f,m,"synchronized")||own_is(f,m,"abstract")||child_by_field(f,m,"type_parameters") is .Some(_){return .Err("special method")}
+        let constructor=kind=="constructor_declaration"
+        let java=source_text(f,class_part(f,m,"name")?)
+        let rust=if constructor{"new"}else{class_variable(java)}
+        if used.contains(rust)||!enum_ident(rust){return .Err(java)}
+        used.insert(rust.clone())
+        let params:Vec<CWType>=[]
+        for p in class_children(f,class_part(f,m,"parameters")?){
+            if f.nodes[p].kind!="formal_parameter"||child_by_field(f,p,"dimensions") is .Some(_){return .Err("parameter")}
+            let ty=cw_type_at(f,class_part(f,p,"type")?)?
+            if ty.desc.shared{return .Err("a shared method parameter")}
+            params.push(ty)
+        }
+        let gives:Option<CWType>=.None
+        if !constructor{
+            let t=class_part(f,m,"type")?
+            if source_text(f,t)!="void"{let ty=cw_type_at(f,t)?;if ty.desc.shared{return .Err("a shared return")};gives=.Some(ty)}
+        }
+        out.push(CWSignature{java,rust,node:m,static_:own_is(f,m,"static"),constructor,params,gives})
+    }
+    .Ok(out)
+}
+pub fn cw_member_info(f:AstFile,node:u64,name:str)->Result<CWClass,str>{
+    let body=class_part(f,node,"body")?
+    let info=CWClass{name:name.clone(),fields:cw_collect_fields(f,body)?,methods:cw_collect_methods(f,body)?}
+    // Fixed-point mutation propagation over actual same-receiver calls.
+    let changed=true
+    while changed{
+        changed=false
+        for i in 0..info.methods.len(){
+            if !info.methods[i].changes&&cw_change_receiver(f,info.methods[i],info){info.methods[i].changes=true;changed=true}
+        }
+    }
+    .Ok(info)
+}
+pub fn cw_field_constant(f:AstFile,field:CWField,info:CWClass)->Result<str,str>{
+    let n=cw_need(field.value,"field initializer")?
+    // Only literal constants here: method calls/other fields may have runtime
+    // initialization semantics and are not silently declared Rust const.
+    let k=f.nodes[class_inner(f,n)].kind
+    if k!="decimal_integer_literal"&&k!="hex_integer_literal"&&k!="decimal_floating_point_literal"&&k!="true"&&k!="false"{return .Err(field.java.clone())}
+    let w=cw_context(false);w.info=info.clone()
+    let a=cw_whole_value(f,n,field.ty,mut w)?
+    .Ok("pub const ${field.rust}: ${field.ty.desc.rust} = ${a.code};")
+}
+pub fn cw_begin(f:AstFile,mut w:CWContext,mut lines:Vec<str>)->Result<(),str>{
+    let parts:Vec<str>=[]
+    for field in w.info.fields{
+        if field.static_{continue}
+        let value=""
+        if field.value is .Some(n){
+            let k=f.nodes[class_inner(f,n)].kind
+            if k!="decimal_integer_literal"&&k!="hex_integer_literal"&&k!="decimal_floating_point_literal"&&k!="true"&&k!="false"{return .Err(field.java.clone())}
+            value=cw_whole_value(f,n,field.ty,mut w)?.code.clone()
+        }else{value=cw_need(field.ty.desc.zero,"no default")?}
+        parts.push("${field.rust}: $value")
+    }
+    lines.push("let mut this = Self { ${std.text.join(parts,", ")} };")
+    w.receiver="this"
+    .Ok(())
+}
+pub fn cw_default_new(f:AstFile,info:CWClass)->Result<str,str>{
+    let w=cw_context(false);w.info=info.clone()
+    let lines:Vec<str>=[]
+    cw_begin(f,mut w,mut lines)?
+    let line=lines[0]
+    .Ok("pub fn new() -> Self {\n    ${line[15u64..line.len()-1u64]}\n}")
+}
+
+priv fn cw_has_field(info:CWClass,name:str,instance:bool)->bool{
+    for x in info.fields{if x.java==name&&(!instance||!x.static_){return true}}
+    false
+}
+priv fn cw_mut_call(info:CWClass,name:str)->bool{
+    for x in info.methods{if x.java==name&&x.changes&&!x.static_{return true}}
+    false
+}
+
+// Java counted loops: first prove the exact ascending range requires no
+// condition re-evaluation, otherwise retain Java's while/update/continue order.
+priv fn cw_field_nodes(f:AstFile,n:u64,name:str)->Vec<u64>{
+    let out:Vec<u64>=[]
+    for c in f.nodes[n].children{if f.nodes[c].named&&!f.nodes[c].extra&&f.nodes[c].field==.Some(name.clone()){out.push(c)}}
+    out
+}
+pub fn cw_range(f:AstFile,init:u64,end:u64,update:u64,body:u64,mut w:CWContext)->Result<Option<(str,str)>,str>{
+    if f.nodes[init].kind!="local_variable_declaration"||f.nodes[end].kind!="binary_expression"||f.nodes[update].kind!="update_expression"{return .Ok(.None)}
+    let t=class_part(f,init,"type")?
+    if source_text(f,t)!="int"{return .Ok(.None)}
+    let decl:Vec<u64>=[]
+    for d in class_children(f,init){if f.nodes[d].kind=="variable_declarator"{decl.push(d)}}
+    if decl.len()!=1{return .Ok(.None)}
+    let name=source_text(f,class_part(f,decl[0],"name")?)
+    if w.vars.contains(name){return .Ok(.None)}
+    let left=class_part(f,end,"left")?;let right=class_part(f,end,"right")?
+    if source_text(f,left)!=name||source_text(f,class_part(f,end,"operator")?)!="<"{return .Ok(.None)}
+    let step=rust_without_space(source_text(f,update))
+    if step!="$name++"&&step!="++$name"{return .Ok(.None)}
+    let writes=cw_written_vars(f,class_all_nodes(f,body))
+    if writes.contains(name){return .Ok(.None)}
+    let k=f.nodes[right].kind
+    if k=="identifier"{
+        let other=source_text(f,right)
+        if other==name||!w.vars.contains(other)||writes.contains(other){return .Ok(.None)}
+    }else if k!="decimal_integer_literal"&&k!="hex_integer_literal"{return .Ok(.None)}
+    let from=cw_expr(f,class_part(f,decl[0],"value")?,mut w)?
+    let to=cw_expr(f,right,mut w)?
+    if !cw_tag(from.ty,"Int")||!cw_tag(to.ty,"Int"){return .Ok(.None)}
+    let first=cw_ex_typed(from)
+    let to=if from.literal&&to.literal{cw_ex_atom("${to.code}_i32",cw_int())}else{to}
+    .Ok(.Some((name,"${cw_ex_at(first,CW_EITHER)}..${cw_ex_at(to,CW_EITHER)}")))
+}
+pub fn cw_counted(f:AstFile,s:u64,mut w:CWContext,mut out:Vec<str>)->Result<(),str>{
+    let init=cw_field_nodes(f,s,"init")
+    let updates=cw_field_nodes(f,s,"update")
+    let condition=child_by_field(f,s,"condition")
+    let body=class_part(f,s,"body")?
+    let vars=w.vars.clone()
+    if init.len()==1&&updates.len()==1&&condition is .Some(c){
+        if cw_range(f,init[0],class_inner(f,c),updates[0],body,mut w)? is .Some(pair){
+            let rust=cw_declare(mut w,pair.0,cw_int(),.Kept)?
+            out.push("for $rust in ${pair.1} {")
+            cw_looped(f,[],body,mut w,mut out)?
+            out.push("}");w.vars=vars
+            return .Ok(())
+        }
+    }
+    let lines:Vec<str>=[]
+    for i in init{
+        if f.nodes[i].kind=="local_variable_declaration"{cw_local(f,i,mut w,mut lines)?}
+        else{cw_done(f,class_inner(f,i),mut w,mut lines)?}
+    }
+    if condition is .Some(c){lines.push("while ${cw_in_condition(cw_truth(f,c,mut w)?)} {")}
+    else{lines.push("loop {")}
+    let next:Vec<str>=[]
+    for u in updates{cw_done(f,class_inner(f,u),mut w,mut next)?}
+    cw_looped(f,next,body,mut w,mut lines)?
+    for line in next{lines.push(cw_indent(line))}
+    lines.push("}");w.vars=vars
+    out.push("{")
+    for line in lines{out.push(cw_indent(line))}
+    out.push("}")
+    .Ok(())
+}

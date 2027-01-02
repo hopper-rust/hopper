@@ -1,0 +1,76 @@
+namespace hopper.checker
+
+@derive(std.Json)
+struct MetaQuery {
+    op: str, fabric: Option<str> = .None, neoforge: Option<str> = .None, forge: Option<str> = .None,
+    manifest: Option<str> = .None, text: str = "", typed: str = "",
+}
+@derive(std.Json)
+struct MetaResult {
+    loader: str, id: str, name: str, version: str, description: str, authors: Vec<str>, environment: str, r#requires: Vec<str>,
+}
+@derive(std.Json)
+struct ParsedMeta { ok: bool, data: Option<MetaResult>, error: Option<str> }
+
+fn project_meta(m: hopper_metadata.meta.Meta) -> MetaResult {
+    MetaResult { loader: m.loader.name().ascii_lower_str(), id:m.id.clone(), name:m.name.clone(), version:m.version.clone(),
+        description:m.description.clone(), authors:m.authors.clone(), environment:m.environment.clone(), r#requires:m.r#requires.clone() }
+}
+
+// Raw metadata policy can be compared independently of parsing, executing or downloading any classes.
+fn metadata_answer(q: MetaQuery) -> str fails { ScanError } {
+    let files = hopper_metadata.meta.Files { fabric:q.fabric.clone(), neoforge:q.neoforge.clone(), forge:q.forge.clone(), manifest:q.manifest.clone() }
+    match q.op {
+        "read" => match hopper_metadata.meta.read(files) {
+            .Ok(m) => std.json.encode(ParsedMeta {ok:true,data:.Some(project_meta(m)),error:.None}),
+            .Err(e) => std.json.encode(ParsedMeta {ok:false,data:.None,error:.Some(e.clone())}),
+        },
+        "licenses" => {
+            let entries: Vec<StatedLicense> = []
+            for s in files.licenses() { entries.push(StatedLicense {file:s.file.clone(),license:s.license.clone()}) }
+            std.json.encode(entries)
+        },
+        "check" => {
+            let x=license_wire(hopper_metadata.license.check(q.text))
+            std.json.encode(ReportLicense {id:x.id.clone(),verdict:x.verdict.clone(),reason:x.reason.clone(),private:true_only(x.private)})
+        },
+        "conflict" => std.json.encode(hopper_metadata.license.conflict(q.text,q.typed)),
+        "closed-text" => std.json.encode(hopper_metadata.license.closed_text(q.text)),
+        _ => fail ScanError {message:"unknown metadata policy operation: ${q.op}"},
+    }
+}
+pub fn run_metadata_policy(path: str) -> u8 needs { std.sys.Fs,std.sys.Stdio } fails { std.sys.IoError,std.json.Bad,ScanError } {
+    let data = std.sys.Fs.read_regular_bounded(path,16u64<<20)?
+    let text = data.to_str() catch { _ => fail ScanError {message:"metadata policy input must be UTF-8"} }
+    let qs = std.json.decode<Vec<MetaQuery>>(text)?
+    let out = std.bytes.Bytes.new()
+    out.push_str("[")
+    for i in 0u64..qs.len() {
+        if i > 0u64 { out.push_str(",") }
+        out.push_str(metadata_answer(qs[i])?)
+    }
+    out.push_str("]\n")
+    std.sys.Stdio.write_out(out.to_str() ?? "")?
+    0u8
+}
+
+// Matches meta::loader_of on bounded valid JARs; checks names only. An unusable
+// directory, unsupported format, or absence of loader metadata yields None.
+pub fn loader_of(data: [u8]) -> Option<hopper_metadata.meta.Loader> {
+    let limits=hopper.limits.Limits.default()
+    let ar: Option<zip.Archive> = try hopper.limits.open(data,mut limits)
+    if ar is .Some(archive) {
+        if archive.find("fabric.mod.json") is .Some { return .Some(.Fabric) }
+        if archive.find("META-INF/neoforge.mods.toml") is .Some { return .Some(.NeoForge) }
+    }
+    .None
+}
+pub fn run_loader(path:str,spdx:str,requested:bool) -> u8 needs {std.sys.Fs,std.sys.Stdio} fails {std.sys.IoError,ScanError} {
+    let l=hopper_metadata.license.check(spdx)
+    if l.verdict is .Stop && !(requested && l.private) { fail ScanError { message:l.reason.clone() } }
+    let data=std.sys.Fs.read_regular_bounded(path,200u64<<20)?
+    let loader=loader_of(data)
+    let label:Option<str> = if loader is .Some(x) { .Some(x.name().ascii_lower_str()) } else { .None }
+    std.sys.Stdio.write_out("${std.json.encode(label)}\n")?
+    0u8
+}

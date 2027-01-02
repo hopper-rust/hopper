@@ -1,0 +1,406 @@
+namespace hopper.limits
+
+/// Check the directory structure before zip.Archive allocates memory for individual entries.
+/// Require one unambiguous EOCD/ZIP64 record at the file end or before zero padding.
+/// Complex competing candidates handled by Rust ZIP are intentionally not emulated.
+priv fn malformed() -> zip.Error { .Malformed }
+
+priv fn signature(data: [u8], at: u64, sig: u32) -> bool {
+    at <= data.len() && data.len() - at >= 4 && std.bytes.load_u32_le(data, at) == sig
+}
+
+priv fn preflight(data: [u8], mut l: Limits) fails { LimitError, zip.Error } {
+    l.check()?
+    if data.len() < 22 { fail zip.Error.Truncated }
+    let tail = data.len()
+    // Require an exact EOCD at the archive end, including its comment.
+    // The number of candidates cannot exceed the file length; the archive already has a hard size limit.
+    let pos = tail - 22
+    let earliest = if tail > 65557 { tail - 65557 } else { 0 }
+    let found = false
+    while true {
+        if signature(data, pos, 0x06054b50) {
+            let comment = std.bytes.load_u16_le(data,pos + 20).to_u64()
+            if comment == tail - pos - 22 { found = true; break }
+        }
+        if pos == earliest { break }
+        pos -= 1
+    }
+    if !found {
+        // ZIP allows trailing zeros after the EOCD. Bound the search by the shared directory budget.
+        let zero_start = tail
+        while zero_start > 0 && data[zero_start - 1] == 0 {
+            zero_start -= 1
+            if tail - zero_start > l.list {
+                l.stop("its list of files is too long, or missing")
+                l.check()?
+            }
+        }
+        let _ = l.read(tail - zero_start)
+        l.check()?
+        pos = std.num.min<u64>(tail - 22, zero_start)
+        let lower = if zero_start > 65557 { zero_start - 65557 } else { 0 }
+        let chosen = 0u64
+        while true {
+            if signature(data, pos, 0x06054b50) {
+                let n = std.bytes.load_u16_le(data, pos + 20).to_u64()
+                if n <= tail - pos - 22 && pos + 22 + n >= zero_start {
+                    if found { fail malformed() }
+                    chosen = pos
+                    found = true
+                }
+            }
+            if pos == lower { break }
+            pos -= 1
+        }
+        pos = chosen
+    }
+    if !found { fail malformed() }
+    let comment = std.bytes.load_u16_le(data, pos + 20).to_u64()
+    let _ = l.check_field(comment)
+    l.check()?
+    let entries = std.bytes.load_u16_le(data, pos + 10).to_u64()
+    let size = std.bytes.load_u32_le(data, pos + 12).to_u64()
+    let start = std.bytes.load_u32_le(data, pos + 16).to_u64()
+    let extra = 22 + comment
+    if pos >= 20 && signature(data, pos - 20, 0x07064b50) {
+        let z = std.bytes.load_u64_le(data,pos - 12)
+        if z > pos - 20 || pos - 20 - z < 56 || !signature(data,z,0x06064b50) { fail malformed() }
+        l.end_record(data[z..z + 56])
+        l.check()?
+        let frame_size = std.bytes.load_u64_le(data,z + 4)
+        if frame_size < 44 || frame_size > pos - 20 - z - 12 { fail malformed() }
+        entries = std.bytes.load_u64_le(data,z + 32)
+        size = std.bytes.load_u64_le(data,z + 40)
+        start = std.bytes.load_u64_le(data,z + 48)
+        extra += 20 + 12 + frame_size
+    }
+    if entries > l.files { l.stop("it has too many files"); l.check()? }
+    if start > pos || size > pos - start { fail malformed() }
+    preflight_directory_fields(data,start,size,entries,extra,mut l)?
+}
+
+
+// Exact central-directory and budget walk shared by the full and certified
+// classic random source, independent of absolute backing offset.
+priv fn preflight_directory_fields(data:[u8],start:u64,size:u64,entries:u64,extra:u64,mut l:Limits) fails {LimitError,zip.Error}{
+    let _ = l.read(extra)
+    let _ = l.read(size)
+    l.check()?
+    let at = start
+    let end = start + size
+    for _ in 0..entries {
+        if at > end || end - at < 46 || !signature(data,at,0x02014b50) { fail malformed() }
+        let name_len = std.bytes.load_u16_le(data,at + 28).to_u64()
+        let extra_len = std.bytes.load_u16_le(data,at + 30).to_u64()
+        let comment_len = std.bytes.load_u16_le(data,at + 32).to_u64()
+        let _ = l.check_field(name_len)
+        let _ = l.check_field(extra_len)
+        let _ = l.check_field(comment_len)
+        l.check()?
+        let n = 46 + name_len + extra_len + comment_len
+        if n > end - at { fail malformed() }
+        at += n
+    }
+    if at != end { fail malformed() }
+}
+
+/// Bound the size and central directory first, then validate the ZIP using the standard library package.
+/// zip.Archive holds the directory and compressed entries in memory; it is not Rust's Read+Seek adapter.
+pub fn open(data: [u8], mut l: Limits) -> zip.Archive fails { LimitError, zip.Error } {
+    l.check()?
+    if data.len() > (256u64 << 20) {
+        l.stop("it unpacks to too much")
+        l.check()?
+    }
+    l.opening_begin()
+    preflight(data, mut l) catch {
+        e => { l.opening_end(); fail e }
+    }
+    l.opening_end()
+    let opts = zip.Options {
+        max_entries: l.files
+        max_archive_bytes: 256u64 << 20
+        max_entry_bytes: std.u64.MAX
+        max_inflated_bytes: std.u64.MAX
+        max_inflate_bytes: l.unpacked
+        validate_paths: false
+    }
+    let ar = zip.Archive.from_bytes_with(data, opts)?
+    let _ = l.finish_open(ar.entries().len())
+    l.check()?
+    move ar
+}
+
+/// The decoder rejects a declared size over the limit before allocating memory.
+/// The Rust adapter read up to the limit plus one byte, even for a malformed entry. This wrapper is stricter:
+/// on a CRC or length error, only the compressed bytes already observed are counted.
+pub fn extract(archive: zip.Archive, index: u64, mut l: Limits, max: u64) -> Vec<u8> fails { LimitError, zip.Error } {
+    l.check()?
+    if index >= archive.entries().len() { fail zip.Error.Missing }
+    let entries = archive.entries()
+    let packed = entries[index].raw_compressed.len()
+    let size = entries[index].uncompressed_size
+    let _ = l.read(packed)
+    l.check()?
+    if size > max { l.stop("one of its files is too long"); l.check()? }
+    if size > packed && size - packed > l.unpacked {
+        l.stop("it unpacks to too much")
+        l.check()?
+    }
+    let opts = zip.Options {
+        max_entry_bytes: max
+        max_inflate_bytes: max
+        validate_paths: false
+    }
+    let bytes = archive.bytes_at(index, opts)?
+    account_unpacked(mut l, bytes.len(), packed, max)?
+    move bytes
+}
+
+/// Read a bounded prefix of a large MANIFEST.MF: only the beginning is relevant to the version.
+/// For DEFLATE, the built-in prefix decoder reports the compressed bytes actually consumed.
+/// The full CRC of the unread signed tail is not checked, as with Read::take in Rust.
+priv fn manifest_prefix(archive: zip.Archive, index: u64, mut l: Limits) -> Vec<u8> fails { LimitError, zip.Error } {
+    let entries = archive.entries()
+    let entry = entries[index]
+    let cap = std.num.min<u64>(l.metadata_ceiling("META-INF/MANIFEST.MF"), l.unpack_ceiling(MAX_METADATA))
+    let allowed_input = l.unpack_ceiling(std.u64.MAX)
+    let packed = std.num.min<u64>(entry.raw_compressed.len(), allowed_input)
+    let out: Vec<u8> = []
+    let consumed = match entry.method {
+        .Stored => {
+            let n = std.num.min<u64>(cap, packed)
+            out.push_bytes(entry.raw_compressed[..n])
+            n
+        }
+        .Deflated => {
+            let status = std.compress.deflate.inflate_prefix_into(
+                entry.raw_compressed[..packed],
+                std.compress.deflate.Options { max_out: cap, size_hint: cap },
+                32768u64, mut out
+            ) catch {
+                _ => { let _ = l.read(packed); l.check()?; fail zip.Error.Malformed }
+            }
+            match status {
+                .PrefixReached { consumed, .. } => consumed
+                .Complete { consumed, .. } => {
+                    if out.len() != entry.uncompressed_size || consumed != entry.raw_compressed.len() {
+                        let _ = l.read(consumed)
+                        account_unpacked(mut l, out.len(), consumed, MAX_METADATA)?
+                        fail zip.Error.SizeMismatch
+                    }
+                    if std.hash.crc32(out) != entry.crc32 {
+                        let _ = l.read(consumed)
+                        account_unpacked(mut l, out.len(), consumed, MAX_METADATA)?
+                        fail zip.Error.CrcMismatch
+                    }
+                    consumed
+                }
+                .NeedInput { consumed, .. } => {
+                    let _ = l.read(consumed)
+                    account_unpacked(mut l, out.len(), consumed, MAX_METADATA)?
+                    if packed < entry.raw_compressed.len() {
+                        l.stop("it unpacks to too much")
+                        l.check()?
+                    }
+                    fail zip.Error.Truncated
+                }
+            }
+        }
+    }
+    let _ = l.read(consumed)
+    account_unpacked(mut l, out.len(), consumed, MAX_METADATA)?
+    if out.len() != cap { fail zip.Error.Truncated }
+    move out
+}
+
+/// Read metadata: take only a bounded prefix for the manifest.
+pub fn extract_metadata(archive: zip.Archive, index: u64, mut l: Limits) -> Vec<u8> fails { LimitError, zip.Error } {
+    l.check()?
+    if index >= archive.entries().len() { fail zip.Error.Missing }
+    let entries = archive.entries()
+    let name = entries[index].path.clone()
+    let declared = entries[index].uncompressed_size
+    let is_manifest = name == "META-INF/MANIFEST.MF"
+    if !is_manifest && declared > MAX_METADATA {
+        l.stop("one of its files is too long")
+        l.check()?
+    }
+    if !is_manifest && declared > l.metadata_left {
+        l.stop("its metadata and that of the jars in it are too long together")
+        l.check()?
+    }
+    let data = if is_manifest && (declared > MAX_METADATA || declared > l.metadata_left) {
+        manifest_prefix(archive, index, mut l)?
+    } else { extract(archive, index, mut l, MAX_METADATA)? }
+    // extract has already charged max(packed, plain); do not count those bytes again.
+    if !count(mut l.metadata_left, data.len()) {
+        l.stop("its metadata and that of the jars in it are too long together")
+        l.check()?
+    }
+    if name.ends_with(".toml") && toml_nesting(data) > MAX_NESTING {
+        l.stop("its metadata nests too deeply")
+        l.check()?
+    }
+    move data
+}
+
+
+// Indexed immutable input uses identical preflight and read/unpack budgets.
+pub fn open_indexed(data: [u8], mut l: Limits) -> zip.IndexedArchive fails { LimitError, zip.Error } {
+    l.check()?
+    if data.len() > (256u64 << 20) {
+        l.stop("it unpacks to too much")
+        l.check()?
+    }
+    l.opening_begin()
+    preflight(data, mut l) catch {
+        e => { l.opening_end(); fail e }
+    }
+    l.opening_end()
+    let opts = zip.Options {
+        max_entries: l.files
+        max_archive_bytes: 256u64 << 20
+        max_entry_bytes: std.u64.MAX
+        max_inflated_bytes: std.u64.MAX
+        max_inflate_bytes: l.unpacked
+        validate_paths: false
+    }
+    let ar = zip.IndexedArchive.from_bytes_with(data, opts)?
+    let _ = l.finish_open(ar.entries().len())
+    l.check()?
+    move ar
+}
+
+pub fn extract_indexed(archive: zip.IndexedArchive, backing:[u8], index: u64, mut l: Limits, max: u64) -> Vec<u8> fails { LimitError, zip.Error } {
+    l.check()?
+    if index >= archive.entries().len() { fail zip.Error.Missing }
+    let entries = archive.entries()
+    let packed = entries[index].compressed_size
+    let size = entries[index].uncompressed_size
+    let _ = l.read(packed)
+    l.check()?
+    if size > max { l.stop("one of its files is too long"); l.check()? }
+    if size > packed && size - packed > l.unpacked {
+        l.stop("it unpacks to too much")
+        l.check()?
+    }
+    let opts = zip.Options {
+        max_entry_bytes: max
+        max_inflate_bytes: max
+        validate_paths: false
+    }
+    let bytes = archive.bytes_at(backing,index,opts)?
+    account_unpacked(mut l, bytes.len(), packed, max)?
+    move bytes
+}
+
+priv fn manifest_prefix_indexed(archive: zip.IndexedArchive, backing:[u8], index: u64, mut l: Limits) -> Vec<u8> fails { LimitError, zip.Error } {
+    let entries = archive.entries()
+    let entry = entries[index]
+    let raw=archive.raw(backing,index)?
+    let cap = std.num.min<u64>(l.metadata_ceiling("META-INF/MANIFEST.MF"), l.unpack_ceiling(MAX_METADATA))
+    let allowed_input = l.unpack_ceiling(std.u64.MAX)
+    let packed = std.num.min<u64>(entry.compressed_size, allowed_input)
+    let out: Vec<u8> = []
+    let consumed = match entry.method {
+        .Stored => {
+            let n = std.num.min<u64>(cap, packed)
+            out.push_bytes(raw[..n])
+            n
+        }
+        .Deflated => {
+            let status = std.compress.deflate.inflate_prefix_into(
+                raw[..packed],
+                std.compress.deflate.Options { max_out: cap, size_hint: cap },
+                32768u64, mut out
+            ) catch {
+                _ => { let _ = l.read(packed); l.check()?; fail zip.Error.Malformed }
+            }
+            match status {
+                .PrefixReached { consumed, .. } => consumed
+                .Complete { consumed, .. } => {
+                    if out.len() != entry.uncompressed_size || consumed != entry.compressed_size {
+                        let _ = l.read(consumed)
+                        account_unpacked(mut l, out.len(), consumed, MAX_METADATA)?
+                        fail zip.Error.SizeMismatch
+                    }
+                    if std.hash.crc32(out) != entry.crc32 {
+                        let _ = l.read(consumed)
+                        account_unpacked(mut l, out.len(), consumed, MAX_METADATA)?
+                        fail zip.Error.CrcMismatch
+                    }
+                    consumed
+                }
+                .NeedInput { consumed, .. } => {
+                    let _ = l.read(consumed)
+                    account_unpacked(mut l, out.len(), consumed, MAX_METADATA)?
+                    if packed < entry.compressed_size {
+                        l.stop("it unpacks to too much")
+                        l.check()?
+                    }
+                    fail zip.Error.Truncated
+                }
+            }
+        }
+    }
+    let _ = l.read(consumed)
+    account_unpacked(mut l, out.len(), consumed, MAX_METADATA)?
+    if out.len() != cap { fail zip.Error.Truncated }
+    move out
+}
+
+pub fn extract_metadata_indexed(archive: zip.IndexedArchive, backing:[u8], index: u64, mut l: Limits) -> Vec<u8> fails { LimitError, zip.Error } {
+    l.check()?
+    if index >= archive.entries().len() { fail zip.Error.Missing }
+    let entries = archive.entries()
+    let name = entries[index].path.clone()
+    let declared = entries[index].uncompressed_size
+    let is_manifest = name == "META-INF/MANIFEST.MF"
+    if !is_manifest && declared > MAX_METADATA {
+        l.stop("one of its files is too long")
+        l.check()?
+    }
+    if !is_manifest && declared > l.metadata_left {
+        l.stop("its metadata and that of the jars in it are too long together")
+        l.check()?
+    }
+    let data = if is_manifest && (declared > MAX_METADATA || declared > l.metadata_left) {
+        manifest_prefix_indexed(archive,backing,index, mut l)?
+    } else { extract_indexed(archive,backing,index, mut l, MAX_METADATA)? }
+    // extract has already charged max(packed, plain); do not count those bytes again.
+    if !count(mut l.metadata_left, data.len()) {
+        l.stop("its metadata and that of the jars in it are too long together")
+        l.check()?
+    }
+    if name.ends_with(".toml") && toml_nesting(data) > MAX_NESTING {
+        l.stop("its metadata nests too deeply")
+        l.check()?
+    }
+    move data
+}
+
+
+/// Native certified ordinary ZIP candidate. Charge the identical original
+/// opening budgets and exact central records; unsupported shape or any
+/// error is handled by caller's original full verified fallback.
+pub fn open_classic_source(length:u64,mut l:Limits)->zip.CertifiedClassic needs {zip.ArchiveSource} fails {LimitError,zip.Error}{
+    l.check()?
+    if length>(256u64<<20){l.stop("it unpacks to too much");l.check()?}
+    l.opening_begin()
+    let d=try {
+        let dir=zip.ClassicDirectory.read(length,std.num.min<u64>(l.list,8u64<<20))?
+        let _=l.check_field(0u64);l.check()?
+        let entries=dir.count()
+        if entries>l.files{l.stop("it has too many files");l.check()?}
+        let cd=dir.bytes()
+        preflight_directory_fields(cd,0u64,cd.len(),entries,22u64,mut l)?
+        move dir
+    }catch{e=>{l.opening_end();fail e}}
+    l.opening_end()
+    let opts=zip.Options{max_entries:l.files,max_archive_bytes:256u64<<20,max_entry_bytes:std.u64.MAX,max_inflated_bytes:std.u64.MAX,max_inflate_bytes:l.unpacked,validate_paths:false}
+    let result=zip.CertifiedClassic.from_directory(d,opts)?
+    let _=l.finish_open(result.entries().len());l.check()?
+    move result
+}

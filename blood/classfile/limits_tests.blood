@@ -1,0 +1,264 @@
+namespace hopper.limits
+
+test "default budgets and sticky first failure" {
+    let l = Limits.default()
+    assert l.list == 16u64 << 20
+    assert l.files == 100000 && l.unpacked == 256u64 << 20
+    assert l.metadata_left == 256u64 << 10 && l.names == 512u64 << 20
+    assert l.report_left == 4u64 << 20 && l.class_names == 16u64 << 20
+    l.stop("first")
+    l.stop("second")
+    let e = try l.check()
+    assert e is .Err
+    let .Err(err) = e else { return }
+    assert err.message == "this jar is more than Hopper reads: first"
+    assert !l.name("a") && !l.report(1) && !l.read(1)
+}
+
+test "file limit and cumulative unpack" {
+    let l = Limits.default()
+    l.unpacked = 25
+    assert l.unpack_ceiling(10) == 11
+    assert l.unpack(b"0123456789", 0, 10)?.len() == 10
+    assert l.unpack(b"0123456789", 0, 10)?.len() == 10
+    assert (try l.unpack(b"0123456789", 0, 10)) is .Err
+    assert (try l.check()) is .Err
+    let l2 = Limits.default()
+    assert (try l2.unpack(b"123", 0, 2)) is .Err
+    assert (try l2.unpack(b"x", 0, 2)) is .Err
+}
+
+test "packed bytes are not counted twice" {
+    let l = Limits.default()
+    l.unpacked = 15
+    assert l.read(6)
+    assert l.unpack(b"1234567890", 6, 11)?.len() == 10
+    assert l.unpacked == 5
+}
+
+test "names count per class as well as jar-wide" {
+    let l = Limits.default()
+    l.names = 136
+    l.class()
+    assert l.name("same")
+    l.class()
+    assert l.name("same") && !l.name("same")
+    assert l.names == 0
+    let l2 = Limits.default()
+    l2.class_names = 66
+    assert l2.name("aa")
+    assert !l2.name("a")
+    l2.class()
+    assert l2.class_names == MAX_CLASS_NAMES && !l2.name("a")
+}
+
+test "report bytes include 64 overhead" {
+    let l = Limits.default()
+    l.report_left = 67
+    assert l.report(3) && l.report_left == 0
+    assert !l.report(0)
+}
+
+test "opening budgets field and file limits" {
+    let l = Limits.default()
+    l.list = 100
+    l.opening_begin()
+    assert l.check_field(4096) && l.read(100)
+    assert l.list == 0
+    l.opening_end()
+    assert l.read(10) && l.unpacked == (256u64 << 20) - 10
+    l.files = 2
+    assert l.finish_open(2)
+    assert !l.finish_open(1)
+    let l2 = Limits.default()
+    l2.opening_begin()
+    assert !l2.check_field(4097)
+}
+
+test "zip64 end record checks fields before allocation" {
+    let l = Limits.default()
+    let rec: Vec<u8> = []
+    rec.push_bytes(b"PK\x06\x06")
+    rec.push_u64_le(44)
+    for _ in 0..20u64 { rec.push(0) }
+    rec.push_u64_le(100001)
+    for _ in 0..16u64 { rec.push(0) }
+    assert rec.len() == 56
+    l.end_record(rec)
+    assert (try l.check()) is .Err
+    let l2 = Limits.default()
+    let e: Vec<u8> = []
+    e.push_bytes(b"PK\x06\x06")
+    e.push_u64_le(44+4097)
+    for _ in 0..44u64 { e.push(0) }
+    l2.end_record(e)
+    assert (try l2.check()) is .Err
+}
+
+test "TOML depth matches Rust fixtures" {
+    assert toml_nesting(b"a=1\nb=2") == 0
+    assert toml_nesting(b"[[dependencies.demo]]\nmodId=\"a.b.c\" # x.y.{[\n[[mods]]\nv='{{{'") == 3
+    assert toml_nesting(b"[a.b]\nc.d={e.f=[[1.5], {}]}\ng=1") == 8
+    assert toml_nesting(b"a=[\n{b=1},\n{c=1},\n{d=1},\n]") == 2
+    assert toml_nesting(b"a='''\n{'''''\nb.c.d=1") == 2
+    assert toml_nesting(b"a=\"\\\"{\"\nb.c.d=1") == 2
+}
+
+test "metadata and manifest caps" {
+    let l = Limits.default()
+    assert l.metadata_ceiling("META-INF/MANIFEST.MF") == MAX_METADATA
+    assert l.metadata_ceiling("other.toml") == MAX_METADATA + 1
+    l.metadata_left = 8
+    assert l.metadata_ceiling("other.toml") == 9
+    assert l.metadata("mods.toml", b"a=1", 0)?.len() == 3
+    assert l.metadata_left == 5
+    assert (try l.metadata("mods.toml", b"abcdef", 0)) is .Err
+    let l2 = Limits.default()
+    assert (try l2.metadata("mods.toml", b"a=[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]", 0)) is .Err
+}
+
+test "raw entry names preserve valid and repair invalid UTF8" {
+    assert entry_name(b"abc") == "abc"
+    assert entry_name(b"a\xffb") == "a�b"
+}
+
+test "archive open and extraction stored and deflated" {
+    let ar = zip.Archive.new()
+    ar.put("mods.toml", b"modid='x'", .Stored)?
+    ar.put("nested.jar", b"abcdefabcdefabcdefabcdef", .Deflated)?
+    let raw = ar.to_bytes()
+    let l = Limits.default()
+    let parsed = open(raw, mut l)?
+    assert parsed.entries().len() == 2
+    assert l.files == 99998 && l.list < (16u64 << 20)
+    let i = parsed.find("mods.toml") ?? 9
+    assert extract_metadata(parsed, i, mut l)? == b"modid='x'"
+    let j = parsed.find("nested.jar") ?? 9
+    assert extract(parsed, j, mut l, 24)? == b"abcdefabcdefabcdefabcdef"
+    l.check()?
+}
+
+test "archive invalid not mistaken for resource limit" {
+    let l = Limits.default()
+    let failed = open(b"not a jar", mut l) catch { zip.Error.Truncated => zip.Archive.new(), _ => ? }
+    assert failed.entries().len() == 0
+    l.check()?
+    assert l.read(1)
+    assert l.list == (16u64 << 20) && l.unpacked == (256u64 << 20) - 1
+}
+
+test "archive rejects excess entries and bounded inflate" {
+    let ar = zip.Archive.new()
+    ar.put("f", b"1234567890", .Stored)?
+    let raw = ar.to_bytes()
+    let too_few = Limits.default()
+    too_few.files = 0
+    let _ = open(raw, mut too_few) catch { LimitError { .. } => zip.Archive.new(), _ => ? }
+    assert (try too_few.check()) is .Err
+    let l = Limits.default()
+    let parsed = open(raw, mut l)?
+    let _ = extract(parsed, 0, mut l, 9) catch { LimitError { .. } => [], _ => ? }
+    assert (try l.check()) is .Err
+}
+
+test "archive rejects excessive central name" {
+    let ar = zip.Archive.new()
+    let long = ""
+    for _ in 0..4097u64 { long.push("x") }
+    ar.put(long, b"", .Stored)?
+    let raw = ar.to_bytes()
+    let l = Limits.default()
+    let _ = open(raw, mut l) catch { LimitError { .. } => zip.Archive.new(), _ => ? }
+    assert (try l.check()) is .Err
+}
+
+namespace hopper.classfile
+
+test "direct text helpers" {
+    assert one_line("a\nb\t") == "a b "
+    assert name_like("é漢")
+    assert !name_like("x") && !name_like("foo bar")
+    assert neoforge_params("(IZ[Lnet/neoforged/bus/api/IEventBus;Ljava/lang/String;Lnet/neoforged/fml/ModContainer;)V") == ["net.neoforged.bus.api.IEventBus","net.neoforged.fml.ModContainer"]
+    assert neoforge_params("(Lnet/minecraft/client/Minecraft;)Lnet/neoforged/X;").len() == 0
+    assert neoforge_params("bad").len() == 0
+}
+
+namespace hopper.limits
+
+priv fn empty_zip64(files: u64, extra: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_bytes(b"PK\x06\x06")
+    out.push_u64_le(44 + extra)
+    out.push_u16_le(45)
+    out.push_u16_le(45)
+    out.push_u32_le(0)
+    out.push_u32_le(0)
+    out.push_u64_le(files)
+    out.push_u64_le(files)
+    out.push_u64_le(0)
+    out.push_u64_le(0)
+    for _ in 0..extra { out.push(0) }
+    out.push_bytes(b"PK\x06\x07")
+    out.push_u32_le(0)
+    out.push_u64_le(0)
+    out.push_u32_le(1)
+    out.push_bytes(b"PK\x05\x06\x00\x00\x00\x00")
+    for _ in 0..12u64 { out.push(255) }
+    out.push_u16_le(0)
+    move out
+}
+
+test "archive ZIP64 empty end and preallocation refusal" {
+    let l = Limits.default()
+    let ar = open(empty_zip64(0, 0), mut l)?
+    assert ar.entries().len() == 0
+    let l2 = Limits.default()
+    let _ = open(empty_zip64(100001, 0), mut l2) catch { LimitError { .. } => zip.Archive.new(), _ => ? }
+    assert (try l2.check()) is .Err
+    let l3 = Limits.default()
+    let _ = open(empty_zip64(0, 4097), mut l3) catch { LimitError { .. } => zip.Archive.new(), _ => ? }
+    assert (try l3.check()) is .Err
+}
+
+test "archive comment preflight before allocations" {
+    let ar = zip.Archive.new()
+    let raw = ar.to_bytes()
+    let end = raw.len()
+    raw[end - 2] = 1
+    raw[end - 1] = 16
+    for _ in 0..4097u64 { raw.push(65) }
+    let l = Limits.default()
+    let _ = open(raw, mut l) catch { LimitError { .. } => zip.Archive.new(), _ => ? }
+    assert (try l.check()) is .Err
+}
+
+test "padded JAR accepts one end record before bounded trailing zeros" {
+    let ar = zip.Archive.new()
+    ar.put("fabric.mod.json", b"{}", .Stored)?
+    let raw = ar.to_bytes()
+    for _ in 0..32u64 { raw.push(0) }
+    let l = Limits.default()
+    let parsed = open(raw, mut l)?
+    assert parsed.entries().len() == 1
+    assert extract(parsed, 0, mut l, 2)? == b"{}"
+    l.check()?
+}
+
+test "large manifest reads only 64 KiB stored and deflated" {
+    let manifest: Vec<u8> = []
+    manifest.push_bytes(b"Manifest-Version: 1.0\nImplementation-Version: 1.5\n\n")
+    for _ in 0..70000u64 { manifest.push(' ') }
+    for method in [zip.Method.Stored, zip.Method.Deflated] {
+        let ar = zip.Archive.new()
+        ar.put("META-INF/MANIFEST.MF", manifest, method)?
+        let l = Limits.default()
+        let parsed = open(ar.to_bytes(), mut l)?
+        let before = l.unpacked
+        let data = extract_metadata(parsed, 0, mut l)?
+        assert data.len() == MAX_METADATA
+        assert data[..17] == b"Manifest-Version:"
+        assert before - l.unpacked == MAX_METADATA
+        assert l.metadata_left == (256u64 << 10) - MAX_METADATA
+        l.check()?
+    }
+}

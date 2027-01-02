@@ -1,0 +1,48 @@
+namespace semantic
+
+// Populate original hook kind facts from actual semantic graph bindings and
+// the existing emitter's approved expression values. A missing render remains
+// missing, so a partial/unresolved operand cannot make executable Rust.
+priv fn original_hook_concat(g:SemanticGraph,r:Ref,env:EmitEnv,depth:u64)->Option<str>{
+    if depth>=24||r.file>=g.files.len(){return .None}
+    let file=g.files[r.file]
+    if java_ast.java_hook_is_code(file,r.node){return .None}
+    let ids=java_ast.original_walk(file,r.node)
+    if ids.len()==0||ids.len()>512{return .None}
+    let facts=java_ast.JavaHookFacts{}
+    for id in ids{
+        let ref=Ref{file:r.file,node:id};let node=file.nodes[id];let k=node.kind
+        if k=="identifier"{
+            if visible_binding(g,ref,ast_text(g.files,ref)) is .Some(binding){
+                for slot in env.slots{if slot.binding==binding{
+                    if slot.value.kind=="string"{facts.fields.insert(id,.String)}
+                    else if slot.value.kind=="text"{facts.message_nodes.insert(id)}
+                    break
+                }}
+            }
+        }
+        if k=="field_access"||k=="identifier"{
+            if resolved_field(g,ref) is .Some(field){
+                if java_ast.java_kind_of_type(g.fields[field].type_text) is .Some(value){facts.fields.insert(id,value)}
+            }
+        }
+        if k=="method_invocation"{
+            let called=resolve_call(g,ref)
+            if called.method is .Some(method){facts.call_types.insert(id,g.methods[method].return_text.clone())}
+        }
+        // Never request the root binary expression back through value_of; the
+        // original concat traversal will descend through string binaries and
+        // parentheses, and only use already approved non-binary leaf values.
+        // Only leaf shapes the existing semantic emitter can approve here.
+        // Do not recursively emit every method invocation encountered while
+        // scanning a string expression (nested concat chains would multiply work).
+        if id==r.node||!(k=="identifier"||k=="string_literal"||k=="decimal_integer_literal"||k=="true"||k=="false"||k=="unary_expression"){continue}
+        if value_of(g,ref,env,depth+1u64) is .Some(value){
+            if value.kind=="string"||value.kind=="int"||value.kind=="bool"{
+                facts.rendered.insert(id,value.code.clone())
+            }
+        }
+    }
+    if java_ast.java_hook_kind(file,r.node,facts)!=.Some(.String){return .None}
+    java_ast.java_hook_kind_text_of(file,r.node,facts)
+}

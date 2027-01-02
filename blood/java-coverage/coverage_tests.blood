@@ -1,0 +1,100 @@
+namespace java_coverage
+
+priv fn example()->str {
+    "package demo; import net.fabricmc.api.ClientModInitializer; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.network.chat.Component; public final class Main implements ClientModInitializer { @Override public void onInitializeClient() { ClientTickEvents.END_CLIENT_TICK.register(client -> { if (client.player == null) return; client.player.sendSystemMessage(Component.literal(\"hi\")); }); } }"
+}
+priv fn files(text:str)->Vec<java_ast.SourceFile> { [java_ast.SourceFile{path:"src/main/java/demo/Main.java",text:text.clone()}] }
+priv fn fingerprints(cert:CoverageCertificate)->Vec<SourceFingerprint>{
+    let out:Vec<SourceFingerprint>=[]
+    for f in cert.files {out.push(SourceFingerprint{path:f.path.clone(),sha256:f.sha256.clone()})}
+    out
+}
+test "strict native certification covers every AST node and every source byte" {
+    provide {java_ast.ParserC} {
+        let input=files(example())
+        let .Ok(c)=certify_fabric(input) else {assert false;return}
+        let .Ok(ast)=java_ast.parse_project(input) else {assert false;return}
+        assert c.class_name=="demo.Main" && c.class_path=="demo/Main"
+        assert c.messages==["hi"]
+        assert c.coverage.source_complete
+        assert c.coverage.files[0].nodes==ast.files[0].nodes.len()
+        assert c.coverage.claims.len()==ast.files[0].nodes.len()
+        assert c.coverage.files[0].leaf_bytes+c.coverage.files[0].whitespace_bytes==input[0].text.len()
+        assert verify_claims(ast,c.coverage.profile,c.coverage.claims,fingerprints(c.coverage)) is .Ok(_)
+    }
+}
+test "trivia comments accounted by separate explicit rule and multiple messages retained" {
+    provide {java_ast.ParserC} {
+        let body=example().replace("package demo;","package /* é 雪 */ demo;").replace("Component.literal(\"hi\"));","Component.literal(\"hi\")); // another\n client.player.sendSystemMessage(Component.literal(\"\"));")
+        let src="/* note */ $body"
+        let .Ok(c)=certify_fabric(files(src)) else {assert false;return}
+        assert c.messages==["hi",""]
+        let count=0u64
+        for claim in c.coverage.claims {if claim.role=="trivia" {assert claim.rule=="java.comment.v1";count+=1}}
+        assert count==3
+    }
+}
+test "extra files and hidden fields methods initializers annotations and imports fail" {
+    provide {java_ast.ParserC} {
+        let src=example()
+        let variants:Vec<str>=[
+            src.replace("public final class","@Deprecated public final class"),
+            src.replace("@Override","private static int i = 5; @Override"),
+            src.replace("@Override","static { System.out.println(\"evil\"); } @Override"),
+            src.replace("@Override","void another(){} @Override"),
+            src.replace("public final class","import java.util.List; public final class"),
+            "${src}class Other{}",
+            src.replace("client.player.sendSystemMessage","System.out.println(\"evil\");client.player.sendSystemMessage"),
+            src.replace("== null","!= null"),
+            src.replace("Component.literal","Component.translatable"),
+            src.replace("public void onInitializeClient()","public void onInitializeClient("),
+            src.replace("package demo;","package demo; /* \\u000a */"),
+            src.replace("client ->","Component ->").replace("client.player","Component.player")
+        ]
+        for v in variants {assert certify_fabric(files(v)) is .Err(_)}
+        let parts=files(src)
+        parts.push(java_ast.SourceFile{path:"src/main/java/demo/Hidden.java",text:"package demo; class Hidden {}"})
+        assert certify_fabric(parts) is .Err(_)
+    }
+}
+test "missing duplicate out-of-order and modified-span claims fail" {
+    provide {java_ast.ParserC} {
+        let input=files(example())
+        let .Ok(c)=certify_fabric(input) else {assert false;return}
+        let .Ok(ast)=java_ast.parse_project(input) else {assert false;return}
+        let expected=fingerprints(c.coverage)
+        let claims=c.coverage.claims.clone()
+        let _=claims.pop()?
+        assert verify_claims(ast,c.coverage.profile,claims,expected) is .Err(_)
+        let dupe=c.coverage.claims.clone()
+        dupe[1]=dupe[0].clone()
+        assert verify_claims(ast,c.coverage.profile,dupe,expected) is .Err(_)
+        let span=c.coverage.claims.clone()
+        span[0].end-=1
+        assert verify_claims(ast,c.coverage.profile,span,expected) is .Err(_)
+        let wrongrole=c.coverage.claims.clone()
+        wrongrole[0].role="trivia"
+        assert verify_claims(ast,c.coverage.profile,wrongrole,expected) is .Err(_)
+        let changed=files(example().replace("\"hi\"","\"no\""))
+        let .Ok(other)=java_ast.parse_project(changed) else {assert false;return}
+        assert other.files[0].nodes.len()==ast.files[0].nodes.len()
+        assert verify_claims(other,c.coverage.profile,c.coverage.claims,expected) is .Err(_)
+    }
+}
+test "forged AST missing non-whitespace bytes or unreachable node is rejected" {
+    provide {java_ast.ParserC} {
+        let input=files(example())
+        let .Ok(c)=certify_fabric(input) else {assert false;return}
+        let .Ok(ast)=java_ast.parse_project(input) else {assert false;return}
+        let changed=ast.clone()
+        let id=changed.files[0].nodes[0].children[0]
+        let kid=changed.files[0].nodes[id].children[0]
+        changed.files[0].nodes[kid].start+=1
+        let claims=c.coverage.claims.clone()
+        claims[kid].start+=1
+        assert verify_claims(changed,c.coverage.profile,claims,fingerprints(c.coverage)) is .Err(_)
+        let unreachable=ast.clone()
+        let _=unreachable.files[0].nodes[0].children.pop()?
+        assert verify_claims(unreachable,c.coverage.profile,c.coverage.claims,fingerprints(c.coverage)) is .Err(_)
+    }
+}

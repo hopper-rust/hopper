@@ -1,0 +1,105 @@
+namespace java_coverage
+
+priv fn tick_entry_text()->str {
+    "package demo; import net.fabricmc.api.ClientModInitializer; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import demo.util.Helper; public final class Main implements ClientModInitializer { @Override public void onInitializeClient(){ClientTickEvents.END_CLIENT_TICK.register(Helper::tick);} }"
+}
+priv fn tick_helper_text()->str {
+    "package demo.util; import net.minecraft.client.Minecraft; import net.minecraft.network.chat.Component; public final class Helper {public static void tick(Minecraft client){if(client.player==null)return; client.player.sendSystemMessage(Component.literal(\"Autoport cross-file\"));}}"
+}
+priv fn tick_files(main:str,helper:str)->Vec<java_ast.SourceFile> {
+    [java_ast.SourceFile{path:"src/main/java/demo/Main.java",text:main.clone()},java_ast.SourceFile{path:"src/main/java/demo/util/Helper.java",text:helper.clone()}]
+}
+test "actual static tick source shape binds the single helper owner and method in both games" {
+    provide {java_ast.ParserC} {
+        for game in ["26.3","26.4.1"] {
+            let files=tick_files(tick_entry_text(),tick_helper_text())
+            let .Ok(c)=certify_fabric_static_tick(files,game) else {assert false;return}
+            assert c.source_game==game && c.callback_arity==1 && c.event=="END_CLIENT_TICK"
+            assert c.class_name=="demo.Main" && c.class_path=="demo/Main"
+            assert c.helper_class_name=="demo.util.Helper" && c.helper_class_path=="demo/util/Helper" && c.helper_method=="tick"
+            assert c.source_path==files[0].path && c.helper_source_path==files[1].path
+            assert c.messages==["Autoport cross-file"]
+            assert c.coverage.source_complete && c.coverage.claims.len()==198 && c.coverage.files.len()==2
+            assert c.coverage.files[0].nodes==99 && c.coverage.files[1].nodes==99
+            let .Ok(reverse)=certify_fabric_static_tick([files[1].clone(),files[0].clone()],game) else {assert false;return}
+            assert reverse.helper_method==c.helper_method && reverse.messages==c.messages
+            assert reverse.coverage.files[0].path==files[1].path
+        }
+    }
+}
+test "renamed imported static helper with multiple literal sends preserves exact target binding" {
+    provide {java_ast.ParserC} {
+        let main=tick_entry_text().replace("demo.util.Helper","demo.logic.Worker").replace("Helper::tick","Worker::handle")
+        let helper=tick_helper_text().replace("package demo.util;","package demo.logic;").replace("class Helper","class Worker").replace("void tick(Minecraft client)","void handle(Minecraft game)").replace("client.player","game.player").replace("Component.literal(\"Autoport cross-file\"));","Component.literal(\"first\")); /* note */ game.player.sendSystemMessage(Component.literal(\"\"));")
+        let files:Vec<java_ast.SourceFile>=[
+            java_ast.SourceFile{path:"src/main/java/demo/Main.java",text:main},
+            java_ast.SourceFile{path:"src/main/java/demo/logic/Worker.java",text:helper}
+        ]
+        let .Ok(c)=certify_fabric_static_tick(files,"26.4.1") else {assert false;return}
+        assert c.helper_class_name=="demo.logic.Worker" && c.helper_method=="handle"
+        assert c.messages==["first",""]
+        let trivia=0u64
+        for claim in c.coverage.claims {if claim.role=="trivia" {trivia+=1}}
+        assert trivia==1
+    }
+}
+test "hidden state and alternate static registration shapes cannot be claimed" {
+    provide {java_ast.ParserC} {
+        let main=tick_entry_text()
+        let helper=tick_helper_text()
+        let main_bad:Vec<str>=[
+            main.replace("demo.util.Helper","other.Helper"),
+            main.replace("Helper::tick","Helper::other"),
+            main.replace("Helper::tick","new Helper()::tick"),
+            main.replace("Helper::tick","client->Helper.tick(client)"),
+            main.replace("END_CLIENT_TICK","START_CLIENT_TICK"),
+            main.replace("Helper::tick);","Helper::tick); ClientTickEvents.END_CLIENT_TICK.register(Helper::tick);"),
+            main.replace("Helper::tick);","Helper::tick); System.out.println(1);"),
+            main.replace("@Override","private static int x=5; @Override"),
+            main.replace("@Override","public Main(){} @Override"),
+            main.replace("import demo.util.Helper;","import demo.util.*;"),
+            main.replace("import demo.util.Helper;","import java.util.List; import demo.util.Helper;")
+        ]
+        for src in main_bad {assert certify_fabric_static_tick(tick_files(src,helper),"26.3") is .Err(_)}
+        let helper_bad:Vec<str>=[
+            helper.replace("public static void tick","public void tick"),
+            helper.replace("public static void tick","private static void tick"),
+            helper.replace("public static void tick","public static int tick"),
+            helper.replace("Minecraft client","Object client"),
+            helper.replace("Minecraft client","Minecraft Component").replace("client.player","Component.player"),
+            helper.replace("net.minecraft.client.Minecraft","other.Minecraft"),
+            helper.replace("net.minecraft.network.chat.Component","other.Component"),
+            helper.replace("public static void tick","private static int x=5; public static void tick"),
+            helper.replace("public static void tick","static{System.out.println(1);} public static void tick"),
+            helper.replace("public static void tick","public static void tick(){} public static void tick"),
+            helper.replace("if(client.player==null)return;",""),
+            helper.replace("client.player==null","client.player!=null"),
+            helper.replace("client.player.sendSystemMessage","System.out.println(1);client.player.sendSystemMessage"),
+            helper.replace("Component.literal","Component.translatable"),
+            helper.replace("Autoport cross-file","with\\nnewline"),
+            helper.replace("Autoport cross-file","雪"),
+            helper.replace("client.player.sendSystemMessage(Component.literal(\"Autoport cross-file\"));","")
+        ]
+        for src in helper_bad {assert certify_fabric_static_tick(tick_files(main,src),"26.3") is .Err(_)}
+        let extra=tick_files(main,helper)
+        extra.push(java_ast.SourceFile{path:"src/main/java/demo/X.java",text:"package demo; class X{}"})
+        assert certify_fabric_static_tick(extra,"26.3") is .Err(_)
+        assert certify_fabric_static_tick(tick_files(main,helper),"26.4") is .Err(_)
+        assert certify_fabric_static_tick(tick_files(main,helper),"") is .Err(_)
+    }
+}
+test "same-geometry changed helper source invalidates an old static tick claim fingerprint" {
+    provide {java_ast.ParserC} {
+        let main=tick_entry_text()
+        let helper=tick_helper_text()
+        let input=tick_files(main,helper)
+        let .Ok(c)=certify_fabric_static_tick(input,"26.3") else {assert false;return}
+        let .Ok(project)=java_ast.parse_project(input) else {assert false;return}
+        let expected=fingerprints(c.coverage)
+        assert verify_claims(project,c.coverage.profile,c.coverage.claims,expected) is .Ok(_)
+        let .Ok(changed)=java_ast.parse_project(tick_files(main,helper.replace("Autoport cross-file","Autoport other-file"))) else {assert false;return}
+        assert changed.files[1].nodes.len()==project.files[1].nodes.len()
+        assert changed.files[1].text.len()==project.files[1].text.len()
+        assert verify_claims(changed,c.coverage.profile,c.coverage.claims,expected) is .Err(_)
+    }
+}

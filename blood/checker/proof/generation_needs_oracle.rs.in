@@ -1,0 +1,36 @@
+// Test-only extension to the unchanged private Rust generator. No simulated implementations.
+#[cfg(test)]
+mod requirement_oracle {
+    use super::*;
+    use serde_json::{json,Value};
+    #[test]fn original_needed_and_said() {
+        let path=std::path::PathBuf::from(std::env::var("HOPPER_NEEDS_INPUT").unwrap());
+        let dir=path.parent().unwrap();let queries:Vec<Value>=serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let lib=Library::load(std::path::Path::new(&std::env::var("HOPPER_NEEDS_LIBRARY").unwrap())).unwrap();
+        let entries:BTreeMap<&str,&Entry>=lib.entries.iter().map(|e|(e.id.as_str(),e)).collect();
+        let mut out=Vec::new();
+        for q in queries{
+            let txt=|k:&str|q[k].as_str().unwrap_or("");let target=Target::parse(txt("target")).unwrap();let b=builds::find(target,txt("build")).unwrap();
+            let mut c=Converted::default();
+            for h in q["converted_for_target"].as_array().into_iter().flatten(){
+                let hook=h["hook"].as_str().unwrap().to_string();
+                let lines=h["lines"].as_array().into_iter().flatten().map(|s|s.as_str().unwrap().to_string()).collect();
+                c.hooks.entry(hook).or_default().push(Block{file:"fixture".into(),lines})
+            }
+            let mut s=if txt("file")!=""{
+                let raw=std::fs::read(dir.join(txt("file"))).unwrap();let slim=crate::mod_page::slim(Cursor::new(raw)).unwrap();
+                let mut s=crate::scan(&lib,&slim).unwrap();if target==Target::Sunrise{(s.mapped,s.unknown_mixins)=crate::sunrise_mixins(&lib,&s)};s
+            }else{Scan::default()};
+            if txt("file")==""{
+                for id in q["ids"].as_array().into_iter().flatten().map(|x|x.as_str().unwrap()){
+                    s.mapped.push(Mapped{entry:id.into(),fabric:"fixture".into(),horizon:"Horizon fallback".into(),status:Status::Partial,minor:false,notes:"Use Horizon fallback host.set_setting()".into(),via:"ref".into(),seen_in:vec![]})
+                }
+            }
+            let needs=needed(&s,&entries,Some(&c),target);
+            let saids=s.mapped.iter().map(|m|{let(shown,notes,status)=said(m,&entries,b);json!({"source":m.fabric,"entry":m.entry,"via":m.via,"shown":shown,"note":notes,"status":status})}).collect::<Vec<_>>();
+            let absent=needs.iter().filter(|v|!b.has(v)).collect::<Vec<_>>();
+            out.push(json!({"required":needs,"rows":saids,"absent":absent,"unknown":s.unknown,"unknown_mixins":s.unknown_mixins,"compat_mixins":s.compat_mixins}));
+        }
+        let p=std::env::var("HOPPER_NEEDS_OUTPUT").unwrap();std::fs::write(p,serde_json::to_vec(&out).unwrap()).unwrap()
+    }
+}

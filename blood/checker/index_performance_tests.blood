@@ -1,0 +1,29 @@
+namespace hopper.checker
+
+test "exact reference index preserves structural names duplicate aliases and input order"{
+    let l=Library.new([
+        entry("class-key","a.B#member",.None,[],.Missing),
+        entry("member-key","a.B",.Some("member"),["a.B#member","a.B#member","a.A#alias","a.A#alias"],.Direct),
+        entry("second","a.B",.Some("member"),[],.Partial),
+        entry("fallback","a.B",.None,[],.Missing)
+    ])
+    assert l.find_indices("a.B#member",.None)==[0u64]
+    assert l.find_indices("a.B",.Some("member"))==[1u64,2u64]
+    assert l.find_indices("a.A",.Some("alias"))==[1u64]
+    assert l.find_indices("a.B",.Some("absent"))==[3u64]
+    assert l.find_indices("a.B",.None)==[3u64]
+    assert l.find_mixin("a.B",.Some("member"),.Horizon).len()==2u64
+    assert l.find_mixin("a.B",.Some("absent"),.Horizon)[0].id=="fallback"
+}
+
+test "indexed classifier preserves first id duplicate and sorted unknown members"{
+    let first=entry("same","net.minecraft.A",.Some("m"),["net.minecraft.A#m"],.Direct)
+    let second=entry("same","net.minecraft.Z",.Some("x"),[],.Partial)
+    second.info.notes="Sunrise receives original last by-id entry"
+    let l=Library.new([first,second])
+    let input=Input{refs:[Ref{class:"net.minecraft.Unknown",member:.Some("z")},Ref{class:"net.minecraft.A",member:.Some("m")},Ref{class:"net.minecraft.Unknown",member:.Some("a")},Ref{class:"net.minecraft.Unknown",member:.Some("z")},Ref{class:"net.minecraft.Unknown"},Ref{class:"net.minecraft.Z",member:.Some("x")},Ref{class:"net.minecraft.Own",member:.Some("skip")},Ref{class:"net.minecraft.A",member:.Some("m")}],own_classes:["net.minecraft.Own","net.minecraft.Own"],mixin_targets:["net.minecraft.A#m","net.minecraft.A#m"]}
+    let c=classify(l,input)
+    assert c.mapped.len()==1u64&&c.mapped[0].entry=="same"&&c.mapped[0].fabric=="net.minecraft.A#m"&&c.mapped[0].via=="call"
+    assert c.sunrise_mapped.len()==1u64&&c.sunrise_mapped[0].notes=="Sunrise receives original last by-id entry"
+    assert c.unknown==[Unknown{class:"net.minecraft.Unknown",members:["a","z"]}]
+}

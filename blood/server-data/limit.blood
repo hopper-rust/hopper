@@ -1,0 +1,39 @@
+namespace hopper.server_data
+
+pub const PER_WINDOW: u64 = 30
+// Monotonic nanoseconds, corresponding to Rust Instant plus Duration.
+pub const WINDOW_NS: u64 = 600000000000
+
+pub struct Limiter { seen: Map<str, std.VecDeque<u64>> }
+
+pub fn Limiter.new() -> Limiter { Limiter { seen: Map.new<str, std.VecDeque<u64>>() } }
+
+fn elapsed(now: u64, then: u64) -> u64 { if now >= then { now - then } else { 0u64 } }
+
+// Only call this with the header value supplied by a trusted ingress proxy, not arbitrary visitors.
+pub fn client(header: Option<str>) -> str {
+    if header is .Some(h) {
+        let t = h.trim()
+        if t != "" { return move t }
+    }
+    "local"
+}
+
+pub fn Limiter.allow_at(mut limiter: Limiter, who: str, now: u64) -> bool {
+    if limiter.seen.len() > 10000u64 {
+        limiter.seen.retain { _, times =>
+            if times.back() is .Some(t) { elapsed(now,t) < WINDOW_NS } else { false }
+        }
+    }
+    let times = limiter.seen.remove(who) ?? std.VecDeque.new<u64>()
+    while times.front() is .Some(t) {
+        if elapsed(now,t) < WINDOW_NS { break }
+        let _ = times.pop_front()
+    }
+    let allowed = times.len() < PER_WINDOW
+    if allowed { times.push_back(now) }
+    limiter.seen.insert(who.clone(),move times)
+    allowed
+}
+
+pub fn Limiter.clients(limiter: Limiter) -> u64 { limiter.seen.len() }

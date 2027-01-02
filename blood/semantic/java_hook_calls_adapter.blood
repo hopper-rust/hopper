@@ -1,0 +1,82 @@
+namespace semantic
+
+// Preserve all prior semantic restrictions: receiver identity is a scoped
+// binding/canonical import, not a Java simple name. Approve only actual
+// available values, and never discard a font expression that can execute code.
+priv fn original_hook_font(g:SemanticGraph,r:Ref,env:EmitEnv)->bool{
+    if ast_kind(g.files,r)!="field_access"||!one_of(["font","textRenderer"],named(g,r,"field")){return false}
+    let .Some(o)=object_of(g,r) else{return false}
+    if value_of(g,o,env,1u64) is .Some(v){return v.kind=="client"}
+    false
+}
+priv fn original_hook_draw(g:SemanticGraph,r:Ref,o:Ref,name:str,args:[Ref],env:EmitEnv)->Option<str>{
+    if !one_of(["fill","drawString","text","drawText","drawTextWithShadow"],name){return .None}
+    if value_of(g,o,env,0u64)?.kind!="draw"{return .None}
+    let file=g.files[r.file]
+    let facts=java_ast.JavaHookFacts{}
+    let ids:Vec<u64>=[]
+    for arg in args{ids.push(arg.node)}
+    if name=="fill"{
+        if args.len()!=5{return .None}
+        for i in 0u64..4u64{
+            let v=value_of(g,args[i],env,0u64)?
+            if v.kind!="int"{return .None}
+            facts.rendered.insert(args[i].node,v.code.clone())
+        }
+    }else{
+        if args.len()!=5&&args.len()!=6{return .None}
+        if !original_hook_font(g,args[0],env)||ast_kind(g.files,args[1])!="string_literal"{return .None}
+        let s=value_of(g,args[1],env,0u64)?
+        if s.kind!="string"{return .None}
+        facts.rendered.insert(args[1].node,s.code.clone())
+        for i in 2u64..4u64{
+            let v=value_of(g,args[i],env,0u64)?
+            if v.kind!="int"{return .None}
+            facts.rendered.insert(args[i].node,v.code.clone())
+        }
+        if args.len()==6{
+            let shadow=value_of(g,args[5],env,0u64)?
+            if shadow.kind!="bool"{return .None}
+            facts.rendered.insert(args[5].node,shadow.code.clone())
+        }
+    }
+    let color=value_of(g,args[4],env,0u64)?
+    if color.kind!="int"&&color.kind!="color"{return .None}
+    facts.rendered.insert(args[4].node,color.code.clone())
+    let code=java_ast.java_hook_draw_call(file,name,ids,facts)?
+    .Some("$code;")
+}
+priv fn original_hook_screen_close(g:SemanticGraph,r:Ref,o:Ref,env:EmitEnv)->Option<str>{
+    let receiver=if gui(g,o,env){object_of(g,o)?}else{o}
+    if value_of(g,receiver,env,0u64)?.kind!="client"{return .None}
+    let file=g.files[r.file];let frame=java_ast.JavaHookFrame{file:r.file,body:r.node,most:32u64}
+    let facts=java_ast.JavaRoleFacts{}
+    let k=ast_kind(g.files,receiver)
+    if k=="identifier"{frame.roles.insert(ast_text(g.files,receiver),.Client)}
+    else if k!="method_invocation"{return .None}
+    java_ast.java_hook_sets_screen(file,r.node,frame,facts,false,true,false)
+}
+priv fn original_hook_text_value(g:SemanticGraph,r:Ref,o:Ref,name:str,args:[Ref],env:EmitEnv,depth:u64)->Option<Value>{
+    // The semantic emitter shares its expression lines across both SDKs;
+    // text component getString differs by SDK, so leave that to the existing
+    // target-aware converter. Approve string-only methods here.
+    if depth>=24u64||!one_of(["isEmpty","toLowerCase","toUpperCase","equals","contains","startsWith","endsWith"],name){return .None}
+    let object=value_of(g,o,env,depth+1u64)?
+    if object.kind!="string"{return .None}
+    let facts=java_ast.JavaHookFacts{}
+    // The exact kind graph knows literals and identifier slots, while the
+    // approved value gate above rejects any unresolved invocation.
+    let file=g.files[r.file]
+    facts.fields.insert(o.node,.String);facts.rendered.insert(o.node,object.code.clone())
+    let ids:Vec<u64>=[]
+    for arg in args{
+        let v=value_of(g,arg,env,depth+1u64)?
+        if v.kind!="string"{return .None}
+        ids.push(arg.node);facts.fields.insert(arg.node,.String);facts.rendered.insert(arg.node,v.code.clone())
+    }
+    // Restrict the Rust pattern input to borrowed literal or known borrowed
+    // slot (avoids method chains incorrectly classified as moved).
+    if args.len()>0&&ast_kind(g.files,args[0])!="string_literal"{return .None}
+    let code=java_ast.java_hook_text_call(file,name,o.node,ids,facts,false)?
+    .Some(Value{kind:if name=="toLowerCase"||name=="toUpperCase"{"string"}else{"bool"},code})
+}

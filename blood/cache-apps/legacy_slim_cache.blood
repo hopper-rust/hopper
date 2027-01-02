@@ -1,0 +1,39 @@
+namespace hopper.cache_apps.legacy_slim_cache
+
+@derive(std.Json)
+struct CacheReceipt{stored:bool,full_bytes:u64,slim_bytes:u64,sha512:str,analysis_only:bool=true}
+
+// Independent native path for a local, operator-selected private cache.
+// Store verifies the actual full JAR digest and embedded license before
+// slimming; check never treats the result as a verified complete JAR.
+pub fn main()->u8 needs {std.sys.Env,std.sys.Fs,std.sys.Stdio,std.os.Libc}{
+    try{
+        let args=std.os.args()
+        if args.len()<7||args.len()>8{
+            std.sys.Stdio.eprintln("legacy cache: store ROOT LIBRARY HORIZON_GAME SUNRISE_GAME SHA512 LICENSE JAR | check ROOT LIBRARY HORIZON_GAME SUNRISE_GAME SHA512 LICENSE");return 1u8
+        }
+        let cmd=args[0]
+        if !hopper.source.legacy_slim.local_public_license(args[6]){std.sys.Stdio.eprintln("License does not allow local slim caching");return 1u8}
+        let jars=hopper.source.legacy_slim.LegacyJars.open(args[1],args[3],args[4])?
+        if jars.path(args[5]) is .None{std.sys.Stdio.eprintln("Invalid SHA-512 cache key");return 1u8}
+        if cmd=="store"&&args.len()==8{
+            let raw=std.sys.Fs.read_regular_bounded_nofollow(args[7],hopper.source.archive.MAX_DOWNLOAD)?
+            let hash=std.enc.hex_str(std.crypto.sha512(raw.view_of()))
+            if hash!=std.text.ascii_lower_str(args[5]){std.sys.Stdio.eprintln("Full local JAR does not match SHA-512");return 1u8}
+            let report=hopper.checker.report_for_bytes(hopper.checker.load_library(args[2])?,raw.view_of(),args[6],false)?
+            if report.scan is .None{std.sys.Stdio.eprintln(report.summary);return 1u8}
+            let slim=hopper.source.archive.slim_for_analysis(raw.view_of(),args[6],false)?
+            jars.put(hash,slim,args[6])?
+            let receipt=CacheReceipt{stored:true,full_bytes:raw.len(),slim_bytes:slim.len(),sha512:hash}
+            std.sys.Stdio.write_out("${std.json.encode(receipt)}\n")?
+            return 0u8
+        }
+        if cmd=="check"&&args.len()==7{
+            let .Some(slim)=jars.get(args[5],args[6]) else{std.sys.Stdio.eprintln("Legacy slim cache miss");return 1u8}
+            let report=hopper.checker.check_for(hopper.checker.load_library(args[2])?,args[6],.Some(slim),false,.AlreadySlimmed)?
+            std.sys.Stdio.write_out("${std.json.encode(report)}\n")?
+            return 0u8
+        }
+        std.sys.Stdio.eprintln("Invalid cache command");1u8
+    }catch{_=>{std.sys.Stdio.eprintln("Legacy cache: analysis or local I/O refused");1u8}}
+}

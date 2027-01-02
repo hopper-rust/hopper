@@ -1,0 +1,7 @@
+# Generator input audit, without copying files
+
+`hopper check-blood --project-inputs MOD.jar SPDX [--private]` reads a local JAR only. For a public license it reports the generator's Fabric/NeoForge metadata, ordered source notice filenames, safe destination names, byte lengths and SHA-512s. It **does not emit the notices, generate a mod, or establish that the stated SPDX license is authoritative**. Supply the correct license; conflicts with embedded notices stop the report. A license refusal does not open the file. A permitted private-only check never returns the notice inventory.
+
+The main notice becomes `LICENSE`. Exact `LICENSE` takes precedence over LICENCE/LICENSE variants, then COPYING variants, then other recognized names. Unsafe characters are replaced, names are capped at 80 characters, and case-insensitive collisions are retained separately rather than silently dropping notices.
+
+`proof/project_inputs.py --out results.json --inspector /path/to/hopper-checker` compiles tiny adapters in an isolated source copy. It calls the real original private Rust functions and native production helpers, comparing their **return values**. It covers encoded license text, nested closed-file discovery, authentic generator metadata/notice mapping, Java source membership and original build/game selection. Invalid Fabric text is rejected by both parsers; their diagnostic wording may differ.

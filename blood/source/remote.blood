@@ -1,0 +1,98 @@
+namespace hopper.source.remote
+
+pub const PART:u64=1<<20
+pub const MAX_PART:u64=4<<20
+
+@derive(Eq, Show, Copy, std.Json)
+pub struct Range {start:u64,end:u64}
+
+@derive(Eq, Show, Copy)
+pub enum Seek {Start(u64),End(i64),Current(i64)}
+
+@derive(Eq, Show)
+pub struct RemoteError {message:str}
+
+/// Pure bounded range-reader state. The transport must obtain exactly the requested half-open range.
+pub struct Remote {
+    size:u64,
+    at:u64,
+    part:Vec<u8>,
+    start:u64,
+    failed:bool,
+}
+pub fn Remote.new(size:u64)->Remote {Remote {size,at:0,part:[],start:0,failed:false}}
+pub fn Remote.position(r:Remote)->u64 {r.at}
+pub fn Remote.size(r:Remote)->u64 {r.size}
+pub fn Remote.failed(r:Remote)->bool {r.failed}
+
+fn checked_offset(base:u64,by:i64)->Option<u64> {
+    if by>=0 {
+        let up=by.to_u64()
+        if up>std.u64.MAX-base {return .None}
+        .Some(base+up)
+    } else {
+        let down=(-(by+1)).to_u64()+1
+        if down>base {return .None}
+        .Some(base-down)
+    }
+}
+
+pub fn Remote.seek(mut r:Remote,to:Seek)->u64 fails {RemoteError} {
+    let next:Option<u64>=match to {
+        .Start(at)=>.Some(at),
+        .End(by)=>checked_offset(r.size,by),
+        .Current(by)=>checked_offset(r.at,by),
+    }
+    if next is .Some(at) {r.at=at;return at}
+    fail RemoteError {message:"before the start of the file"}
+}
+
+fn cached(r:Remote)->bool {
+    // Subtraction avoids overflow in pathological u64 positions.
+    r.at>=r.start && r.at-r.start<r.part.len()
+}
+
+/// Plan a fetch only when not at EOF and the byte at the cursor is not in cache.
+pub fn Remote.request(r:Remote)->Option<Range> {
+    if r.at>=r.size || cached(r) {return .None}
+    let last=r.part.len()
+    let sequential=last>0 && r.at>=r.start && r.at-r.start==last
+    let length=if sequential {std.num.min<u64>(MAX_PART,std.num.max<u64>(PART,2*last))} else {PART}
+    let tail=if r.size>PART {r.size-PART} else {0}
+    let start=std.num.min<u64>(r.at,tail)
+    let end=start+std.num.min<u64>(r.size-start,length)
+    .Some(Range {start,end})
+}
+
+/// Accept the next response; a missing or wrong-sized body is a sticky transport failure.
+/// A mismatched request is rejected as caller misuse rather than accepted into the cache.
+pub fn Remote.supply(mut r:Remote,wanted:Range,move body:Option<Vec<u8>>) fails {RemoteError} {
+    if r.request()!=.Some(wanted) {
+        fail RemoteError {message:"range response does not match the outstanding request"}
+    }
+    match move body {
+        .Some(bytes)=> {
+            if bytes.len()==wanted.end-wanted.start {
+                r.part=move bytes
+                r.start=wanted.start
+                return
+            }
+        },
+        .None=>()
+    }
+    r.failed=true
+    fail RemoteError {message:"a part of the file didn't come"}
+}
+
+/// Copy up to max cached bytes. EOF returns an empty vector. A cache miss is a request
+/// for the transport rather than successful zero-byte read; callers must satisfy request().
+pub fn Remote.read_cached(mut r:Remote,max:u64)->Vec<u8> fails {RemoteError} {
+    if r.at>=r.size {return []}
+    if !cached(r) {fail RemoteError {message:"range body required before read"}}
+    let offset=r.at-r.start
+    let n=std.num.min<u64>(max,r.part.len()-offset)
+    let out:Vec<u8>=[]
+    out.push_bytes(r.part[offset..offset+n])
+    r.at+=n
+    out
+}

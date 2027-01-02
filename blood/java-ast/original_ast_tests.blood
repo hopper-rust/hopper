@@ -1,0 +1,70 @@
+namespace java_ast
+
+test "original traversal distinguishes Java comments from all named nodes"{
+    provide {ParserC}{
+        let .Ok(f)=parse_java("A.java","class A { /* c */ int x; void m(){((x++));} }") else {assert false;return}
+        let n=java_named(f,0)[0]
+        let .Ok(body)=class_part(f,n,"body") else{assert false;return}
+        assert java_named(f,body)==class_children(f,body)
+        assert named_children(f,body).len()==java_named(f,body).len()+1
+        assert original_walk(f,0)==class_all_nodes(f,0)
+        assert original_walk(f,0).len()==f.nodes.len()
+        assert java_is_code(f,0)
+        assert java_height(f,0,0)==1&&java_height(f,0,1)==1&&java_height(f,0,2)==2
+        let inner=false
+        for i in 0..f.nodes.len(){
+            if f.nodes[i].kind=="parenthesized_expression"{
+                assert f.nodes[class_inner(f,i)].kind=="update_expression"
+                inner=true
+            }
+        }
+        assert inner
+        assert class_part(f,n,"absent")==.Err("class declaration")
+    }
+}
+test "Rust trim and names preserve Unicode while ASCII case conversions match original"{
+    assert own_simple(" p. x ")==" x"
+    assert rust_trim("　a ")=="a"
+    assert rust_without_space(" Ａ . X ")=="Ａ.X"
+    assert class_snake("drawHUDLine")=="draw_hud_line"
+    assert class_pascal("IN_THE_MIDDLE")=="InTheMiddle"
+    assert java_variable("host")=="host_"
+    assert class_variable("foo_Bar")=="foo_bar"
+    assert class_snake("名A")=="名_a"
+    assert class_shout("SOME__NAME")=="SOME_NAME"
+}
+test "original code budget charges UTF-8 bytes and permits the final overrun block" {
+    assert code_size(["","é","a"])==6
+    assert code_size([])==0
+    let initial=original_code_room()
+    assert initial.left==4194304&&!room_blocked(initial)
+    assert room_charge(OriginalCodeRoom{left:6},["","é","a"]).left==0
+    assert room_charge(OriginalCodeRoom{left:5},["","é","a"]).left==0
+    assert room_blocked(OriginalCodeRoom{left:0})
+    assert room_charge(OriginalCodeRoom{left:7},["","é","a"]).left==1
+}
+test "original first look preserves reverse class order and rejects enum collisions"{
+    provide {ParserC}{
+        let .Ok(p)=parse_project([SourceFile{path:"A.java",text:"package p; class A{final int h=1; class Inner{} } enum E{ONE,One;} record R(int x){}"}]) else{assert false;return}
+        let layouts=original_layouts(p.files,false)
+        assert layouts.len()==4
+        assert layouts[0].class.name=="p.R"&&layouts[0].layout.shape=="Value"
+        assert layouts[0].layout.components.len()==1
+        assert layouts[1].class.name=="p.E"&&layouts[1].layout.shape=="Statics"
+        assert layouts[2].class.name=="p.A"&&layouts[2].layout.shape=="Value"
+        assert layouts[3].class.name=="p.A.Inner"&&layouts[3].layout.shape=="Object"
+    }
+}
+test "typed shape fixpoint propagates unknown value fields and retains valid static containers"{
+    provide {ParserC}{
+        let text="import net.minecraft.client.gui.GuiGraphicsExtractor; class Bad{ final Unknown x=null;} class Parent{final Bad b=null;} class Good{static Map<Integer,List<String>> m; static GuiGraphicsExtractor g;}"
+        let .Ok(p)=parse_project([SourceFile{path:"A.java",text}]) else{assert false;return}
+        let types=original_typed_classes(p.files,false)
+        assert types.len()==3&&types[2].shape=="Object"&&types[1].shape=="Object"
+        assert types[0].fields[0].ty is .Some(t)&&t.debug=="Map(Int, List(Str))"&&t.has_shared
+        assert types[0].fields[1].error==.Some("GuiGraphicsExtractor")
+        let lent=false
+        for query in types[0].queries{if query.ty is .Some(t)&&t.lent{lent=true;assert !query.kept}}
+        assert lent
+    }
+}

@@ -1,0 +1,62 @@
+namespace hopper.abi_contracts
+
+// Compare only names/IDs selected by the same curated query list. No fuzzy name
+// resolution, JVM dispatch inference, or equivalence assertion is made.
+@derive(std.Json)
+pub struct ClassDrift {
+    pub owner:str,pub state:str,pub old_present:bool,pub new_present:bool,
+    pub declaration_header_changed:bool=false,pub old_major:Option<u16>=.None,pub new_major:Option<u16>=.None,
+    pub removed:Vec<str>=[],pub added:Vec<str>=[]
+}
+@derive(std.Json)
+pub struct JavaDrift {pub kind:str="jvm_selected_declaration_drift",pub old_jar_sha256:str,pub new_jar_sha256:str,pub classes:Vec<ClassDrift>}
+fn keys(c:ClassSignature)->Vec<str>{
+    let out:Vec<str>=[]
+    for f in c.fields{out.push("field:${f.name} ${f.descriptor} flags=${f.access}")}
+    for m in c.methods{out.push("method:${m.name} ${m.descriptor} flags=${m.access}")}
+    out.sort();out
+}
+fn difference(a:Vec<str>,b:Vec<str>)->Vec<str>{let out:Vec<str>=[];for s in a{if !b.contains(s){out.push(s.clone())}};out}
+pub fn java_drift(old:JarReport,new:JarReport)->JavaDrift fails {AbiError}{
+    if old.kind!="jvm_declared_signatures"||new.kind!="jvm_declared_signatures"||old.classes.len()!=new.classes.len(){fail AbiError{message:"Mismatched JVM observation reports"}}
+    let out:Vec<ClassDrift>=[]
+    for i in 0..old.classes.len(){
+        let a=old.classes[i];let b=new.classes[i]
+        if a.owner!=b.owner||a.requested_members!=b.requested_members{fail AbiError{message:"Compared class queries must have identical owners and requested members/order"}}
+        if a.declared is .Some(x){
+            if b.declared is .Some(y){
+                let k=keys(x);let l=keys(y);let header=x.super_name!=y.super_name||x.interfaces!=y.interfaces||x.access!=y.access||x.major!=y.major||x.minor!=y.minor
+                let removed=difference(k,l);let added=difference(l,k);let state=if header||!removed.is_empty()||!added.is_empty(){"declared_abi_changed"}else{"selected_declared_abi_equal"}
+                out.push(ClassDrift{owner:a.owner.clone(),state,old_present:true,new_present:true,declaration_header_changed:header,old_major:.Some(x.major),new_major:.Some(y.major),removed,added})
+            }else{out.push(ClassDrift{owner:a.owner.clone(),state:"class_absent_in_new_queried_jar",old_present:true,new_present:false,old_major:.Some(x.major),removed:keys(x)})}
+        }else if b.declared is .Some(y){out.push(ClassDrift{owner:a.owner.clone(),state:"class_absent_in_old_queried_jar",old_present:false,new_present:true,new_major:.Some(y.major),added:keys(y)})}
+        else{out.push(ClassDrift{owner:a.owner.clone(),state:"class_absent_in_both_queried_jars",old_present:false,new_present:false})}
+    }
+    JavaDrift{old_jar_sha256:old.jar_sha256.clone(),new_jar_sha256:new.jar_sha256.clone(),classes:out}
+}
+@derive(std.Json)
+pub struct SurfaceDriftRow {pub id:str,pub state:str,pub old:SurfaceObservation,pub new:SurfaceObservation}
+@derive(std.Json)
+pub struct SurfaceDrift {pub kind:str="exact_signed_surface_id_drift",pub old_input_sha256:str,pub new_input_sha256:str,pub old_schema:u64,pub new_schema:u64,pub rows:Vec<SurfaceDriftRow>}
+pub fn surface_drift(old:SurfaceReport,new:SurfaceReport)->SurfaceDrift fails {AbiError}{
+    if old.kind!="signed_surface_exact_ids"||new.kind!="signed_surface_exact_ids"||old.observations.len()!=new.observations.len(){fail AbiError{message:"Mismatched signed SDK observation reports"}}
+    let rows:Vec<SurfaceDriftRow>=[]
+    for i in 0..old.observations.len(){
+        let a=old.observations[i];let b=new.observations[i];if a.id!=b.id{fail AbiError{message:"Compared SDK queries must have identical IDs/order"}}
+        let state=if !a.present&&!b.present{"absent_both"}else if !a.present{"absent_old"}else if !b.present{"absent_new"}else if a==b{"observed_contract_equal"}else{"observed_contract_changed"}
+        rows.push(SurfaceDriftRow{id:a.id.clone(),state,old:a.clone(),new:b.clone()})
+    }
+    SurfaceDrift{old_input_sha256:old.input_sha256.clone(),new_input_sha256:new.input_sha256.clone(),old_schema:old.schema,new_schema:new.schema,rows}
+}
+struct CompareRequest {kind:str,left:str,left_sha:str,right:str,right_sha:str}
+fn compare_files(q:CompareRequest)->u8 needs {std.sys.Fs,std.sys.Stdio} fails {AbiError,std.sys.IoError,std.json.Bad}{
+    let a=std.sys.Fs.read_regular_bounded_nofollow(q.left,8u64<<20)?;let b=std.sys.Fs.read_regular_bounded_nofollow(q.right,8u64<<20)?
+    let _=trusted_digest(a.view_of(),q.left_sha)?;let _=trusted_digest(b.view_of(),q.right_sha)?
+    if q.kind=="jar-diff"{
+        let old=std.json.decode_bytes<JarReport>(a.view_of())?;let new=std.json.decode_bytes<JarReport>(b.view_of())?
+        let r=java_drift(old,new)?;std.sys.Stdio.write_out("${std.json.encode(r)}\n")?
+    }else{
+        let old=std.json.decode_bytes<SurfaceReport>(a.view_of())?;let new=std.json.decode_bytes<SurfaceReport>(b.view_of())?
+        let r=surface_drift(old,new)?;std.sys.Stdio.write_out("${std.json.encode(r)}\n")?
+    };0u8
+}

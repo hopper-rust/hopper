@@ -1,0 +1,163 @@
+namespace hopper_metadata.reach
+pub const ENTRY_POINTS: Vec<str> = ["main", "client", "server", "preLaunch", "modmenu"]
+const LOADERS: Vec<str> = ["net.neoforged.", "net.minecraftforge.", "cpw.mods.", "org.spongepowered.asm."]
+const ANNOTATIONS: Vec<str> = ["net.neoforged.neoforgespi.language.ModFileScanData", "net.minecraftforge.forgespi.language.ModFileScanData"]
+const MAX_LINKS: u64 = 1000000
+const MAX_NAMES: u64 = 32 << 20
+
+// Store class names in a BTreeMap, as in the original implementation.
+@derive(Default)
+pub struct Links {
+    ids: std.BTreeMap<str,u32>,
+    names: u64,
+    links: Vec<(u32,u32)>,
+    maybe: Vec<(u32,u32)>,
+    services: Vec<(u32,u32)>,
+    keys: Vec<(u32,u32)>,
+    starts: std.Set<u32>,
+    plugins: std.Set<u32>,
+    read: std.Set<u32>,
+    unsure: bool,
+}
+
+pub fn Links.new() -> Links { std.Default.default() }
+fn Links.id(mut x: Links, name: str) -> Option<u32> {
+    let existing = x.ids.get_cloned(name)
+    if existing is .Some(n) { return .Some(n) }
+    x.names += name.len() + 64
+    if x.names > MAX_NAMES { x.unsure = true; return .None }
+    let n = x.ids.len().to_u32()
+    x.ids.insert(name.clone(), n)
+    .Some(n)
+}
+fn Links.pair(mut x: Links, source: str, target: str) -> Option<(u32,u32)> {
+    if x.links.len() + x.maybe.len() + x.services.len() >= MAX_LINKS { x.unsure = true }
+    if x.unsure { return .None }
+    let .Some(a) = x.id(source) else { return .None }
+    let .Some(b) = x.id(target) else { return .None }
+    .Some((a,b))
+}
+pub fn Links.class(mut x: Links, name: str, uses: [str], maybe: [str], start: bool) {
+    let .Some(id) = x.id(name) else { return }
+    let _ = x.read.insert(id)
+    if start { let _ = x.starts.insert(id) }
+    let refs = uses.to_vec(); refs.sort(); refs.dedup()
+    let speculative = maybe.to_vec(); speculative.sort(); speculative.dedup()
+    for target in refs { if x.pair(name,target) is .Some(p) { x.links.push(p) } }
+    for target in speculative { if x.pair(name,target) is .Some(p) { x.maybe.push(p) } }
+}
+pub fn Links.give_up(mut x: Links) { x.unsure = true }
+pub fn Links.start(mut x: Links, name: str) {
+    if x.id(name) is .Some(id) { let _ = x.starts.insert(id) }
+}
+pub fn Links.plugin(mut x: Links, name: str) {
+    if x.id(name) is .Some(id) { let _ = x.plugins.insert(id) }
+}
+pub fn Links.entry_point(mut x: Links, key: str, class_name: str) {
+    if x.pair(key,class_name) is .Some(p) { x.keys.push(p) }
+}
+pub fn Links.service(mut x: Links, name: str, list: str) {
+    let is_loader = false
+    for prefix in LOADERS { if name.starts_with(prefix) { is_loader = true; break } }
+    for line in list.split("\n") {
+        let class_name = line.split("#")[0].trim()
+        if class_name == "" { continue }
+        if is_loader { x.start(class_name) }
+        let .Some(p) = x.pair(name,class_name) else { return }
+        x.services.push(p)
+    }
+}
+fn follow(next: Map<u32,Vec<u32>>, move known: std.Set<u32>, move todo: Vec<u32>) -> std.Set<u32> {
+    while todo.try_pop() is .Some(id) {
+        if known.insert(id) {
+            if next.get_view(id) is .Some(xs) {
+                for n in xs { if !known.contains(n) { todo.push(n) } }
+            }
+        }
+    }
+    known
+}
+fn read_count(x: Links, seen: std.Set<u32>) -> u64 {
+    let count: u64 = 0
+    for id in x.read.items_view() { if seen.contains(id) { count += 1 } }
+    count
+}
+pub fn Links.only_optional(x: Links, outside: [str], own: [str], library: bool) -> bool {
+    // The original result requires at least one outside name in the graph.
+    // No graph closure or ownership projection can make an empty/unknown
+    // outside list optional. All lookups here are read-only.
+    if x.unsure || outside.is_empty() { return false }
+    let outside_ids:Vec<u32>=[]
+    for name in outside { if x.ids.get_cloned(name) is .Some(n) { outside_ids.push(n) } }
+    if outside_ids.is_empty() { return false }
+    let mine: std.Set<u32> = std.Set.new()
+    for name in own { if x.ids.get_cloned(name) is .Some(n) { let _ = mine.insert(n) } }
+    let keys: std.Set<u32> = std.Set.new()
+    for (a,_) in x.keys { let _ = keys.insert(a) }
+    let next: Map<u32,Vec<u32>> = Map.new()
+    for (a,b) in x.links { next.push_entry(a,b) }
+    for (a,b) in x.maybe { if mine.contains(b) || keys.contains(b) { next.push_entry(a,b) } }
+    for (a,b) in x.services { if mine.contains(a) && mine.contains(b) { next.push_entry(a,b) } }
+    for (a,b) in x.keys { next.push_entry(a,b) }
+    let led_to = follow(next,std.Set.new<u32>(),x.starts.items())
+    if library && !keys.is_subset(led_to) { return false }
+    let count = read_count(x,led_to)
+    let todo = x.plugins.items()
+    for k in keys.items_view() { todo.push(k) }
+    let others = follow(next,led_to.clone(),move todo)
+    let all = x.read.len()
+    let rest = all - (read_count(x,others) - count)
+    let share = count * 100
+    let enough = share >= all * 75 || (share >= rest * 75 && share >= all * 50)
+    if !enough { return false }
+    for n in outside_ids { if led_to.contains(n) { return false } }
+    true
+}
+pub fn reads_annotations(refs: [str]) -> bool {
+    for r in refs { if ANNOTATIONS.contains(r) { return true } }
+    false
+}
+pub fn started_by_mixin(refs: [str], mixin: bool) -> bool {
+    if mixin { return true }
+    for r in refs { if r == "org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin" { return true } }
+    false
+}
+
+test "optional external when four classes are read and plugin only reaches external" {
+    let x = Links.new()
+    x.class("A", ["B","C"], [], true)
+    x.class("B", [], [], false)
+    x.class("C", [], [], false)
+    x.class("D", ["outside"], [], false)
+    x.plugin("D")
+    assert x.only_optional(["outside"], ["A","B","C","D"], false)
+    assert !x.only_optional(["not-named"], ["A","B","C","D"], false)
+    x.start("D")
+    assert !x.only_optional(["outside"], ["A","B","C","D"], false)
+}
+test "maybe edges only count toward own and entry keys" {
+    let x = Links.new()
+    x.class("A", ["B","C"], ["external"], true)
+    x.class("B", [], [], false)
+    x.class("C", [], [], false)
+    x.class("D", ["external"], [], false)
+    assert x.only_optional(["external"],["A","B","C","D"],false)
+    x.entry_point("foreign", "D")
+    assert !x.only_optional(["external"],["A","B","C","D"],true)
+    x.give_up()
+    assert !x.only_optional(["external"],["A","B","C","D"],false)
+}
+test "loader services start implementation and own service links are followed" {
+    let x = Links.new()
+    x.class("A", ["service"], [], false)
+    x.class("service", [], [], false)
+    x.class("impl", ["outside"], [], false)
+    x.service("net.neoforged.Launch", " #ignored\n A # start\n")
+    x.service("service","impl")
+    assert !x.only_optional(["outside"],["A","service","impl"],false)
+    assert reads_annotations(["net.minecraftforge.forgespi.language.ModFileScanData"])
+    assert !reads_annotations(["other"])
+    assert started_by_mixin(["org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin"], false)
+    assert started_by_mixin([], true)
+    assert !started_by_mixin([],false)
+}

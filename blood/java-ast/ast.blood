@@ -1,0 +1,208 @@
+namespace java_ast
+
+pub extern service ParserC {
+    fn parse(source: [u8], mut status: u32) -> u64 = "hopper_java_parse"
+    fn close(handle: u64) = "hopper_java_close"
+    fn count(handle: u64) -> u32 = "hopper_java_count"
+    fn node(handle: u64, index: u32, mut out: [u32], mut kind: [u8], mut field: [u8]) -> bool = "hopper_java_node"
+}
+
+pub const MAX_SOURCE: u64 = 8388608
+pub const MAX_NODES: u64 = 1000000
+pub const MAX_TOTAL_SOURCE: u64 = 33554432
+pub const MAX_TOTAL_NODES: u64 = 1000000
+pub const MAX_FILES: u64 = 4096
+
+@derive(std.Json, Eq)
+pub struct SourceFile {
+    pub path: str
+    pub text: str
+}
+
+@derive(std.Json, Eq)
+pub struct AstNode {
+    pub kind: str
+    pub start: u64
+    pub end: u64
+    pub field: Option<str>
+    pub children: Vec<u64>
+    pub parent: Option<u64>
+    pub named: bool
+    pub extra: bool
+    pub error: bool
+    pub missing: bool
+    pub has_error: bool
+}
+
+@derive(std.Json, Eq)
+pub struct AstFile {
+    pub path: str
+    pub text: str
+    pub root: u64
+    pub nodes: Vec<AstNode>
+}
+
+@derive(std.Json, Eq)
+pub struct AstProject { pub files: Vec<AstFile> }
+
+priv fn opt_index(value: u32) -> Option<u64> {
+    if value == std.u32.MAX { .None } else { .Some(value.to_u64()) }
+}
+
+priv fn parse_error(status: u32) -> str {
+    match status {
+        1 => "Java source exceeds the per-file byte limit",
+        2 => "Java grammar initialization failed or parse exceeded the time limit",
+        3 => "Java AST exceeds the node limit",
+        4 => "Java AST exceeds the depth limit",
+        5 => "Java AST allocation failed",
+        _ => "Java parser returned an invalid status",
+    }
+}
+
+// Numeric IDs are preorder indices, not source positions or C pointers.
+// Every reachable node, including anonymous punctuation and error-recovery
+// nodes, is copied into Blood-owned storage before the C handle is released.
+pub fn parse_java(path: str, text: str) -> Result<AstFile, str> needs { ParserC } {
+    if text.len() > MAX_SOURCE { return .Err("Java source exceeds the per-file byte limit") }
+    let bytes: Vec<u8> = []
+    for i in 0..text.len() { bytes.push(text.byte(i)) }
+    let status = 0u32
+    let handle = ParserC.parse(bytes, mut status)
+    if handle == 0u64 { return .Err(parse_error(status)) }
+    defer ParserC.close(handle)
+    let count = ParserC.count(handle).to_u64()
+    if count == 0 || count > MAX_NODES { return .Err("Invalid Java AST node count") }
+    let nodes: Vec<AstNode> = []
+    let first: Vec<u32> = []
+    let next: Vec<u32> = []
+    let counts: Vec<u32> = []
+    let wire: [u32; 9] = [0,0,0,0,0,0,0,0,0]
+    let kinds: [u8; 128] = [0; 128]
+    let fields: [u8; 128] = [0; 128]
+    for i in 0..count {
+        if !ParserC.node(handle, i.to_u32(), mut wire, mut kinds, mut fields) { return .Err("Invalid Java AST node data") }
+        let a = wire[0].to_u64()
+        let b = wire[1].to_u64()
+        if a > b || b > text.len() || wire[7] == 0u32 || wire[7] > 128u32 || wire[8] > 128u32 || wire[6] > 31u32 {
+            return .Err("Invalid Java AST node bounds")
+        }
+        let kind = try std.text.from_utf8_slice(kinds[..wire[7].to_u64()])
+        let fk = try std.text.from_utf8_slice(fields[..wire[8].to_u64()])
+        let .Ok(k) = kind else { return .Err("Invalid Java AST kind") }
+        let .Ok(f) = fk else { return .Err("Invalid Java AST field") }
+        let flags = wire[6]
+        let parent = opt_index(wire[2])
+        if i == 0 && parent is .Some(_) { return .Err("Invalid Java AST root parent") }
+        if i > 0 {
+            let .Some(p) = parent else { return .Err("Unparented Java AST node") }
+            if p >= i { return .Err("Invalid Java AST parent order") }
+        }
+        first.push(wire[3])
+        next.push(wire[4])
+        counts.push(wire[5])
+        nodes.push(AstNode {
+            kind: k.clone(), start: a, end: b,
+            field: if f.len() == 0 { .None } else { .Some(f.clone()) },
+            children: [], parent,
+            named: (flags & 1) != 0, extra: (flags & 2) != 0,
+            error: (flags & 4) != 0, missing: (flags & 8) != 0,
+            has_error: (flags & 16) != 0
+        })
+    }
+    let seen: Vec<bool> = []
+    for _ in 0..count { seen.push(false) }
+    seen[0] = true
+    if next[0] != std.u32.MAX { return .Err("Invalid Java AST root sibling") }
+    for i in 0..count {
+        let child = opt_index(first[i])
+        let previous = i
+        let children: Vec<u64> = []
+        while child is .Some(c) {
+            if c <= previous || c >= count || seen[c] || nodes[c].parent != .Some(i) {
+                return .Err("Invalid Java AST child link")
+            }
+            if nodes[c].start < nodes[i].start || nodes[c].end > nodes[i].end { return .Err("Invalid Java AST child bounds") }
+            children.push(c)
+            seen[c] = true
+            previous = c
+            child = opt_index(next[c])
+        }
+        if children.len() != counts[i].to_u64() { return .Err("Invalid Java AST child count") }
+        nodes[i].children = move children
+    }
+    for mark in seen { if !mark { return .Err("Unreachable Java AST node") } }
+    .Ok(AstFile { path: path.clone(), text: text.clone(), root: 0, nodes: move nodes })
+}
+
+pub fn parse_project(files: [SourceFile]) -> Result<AstProject, str> needs { ParserC } {
+    if files.len() > MAX_FILES { return .Err("Too many Java source files") }
+    let total_bytes = 0u64
+    let total_nodes = 0u64
+    let parsed: Vec<AstFile> = []
+    let paths = std.BTreeSet.new<str>()
+    for f in files {
+        if paths.contains(f.path) { return .Err("Duplicate Java source path: ${f.path}") }
+        paths.insert(f.path.clone())
+        if f.text.len() > MAX_TOTAL_SOURCE - total_bytes { return .Err("Java source project exceeds the byte limit") }
+        total_bytes += f.text.len()
+        let r = parse_java(f.path, f.text)
+        match move r {
+            .Ok(tree) => {
+                if tree.nodes.len() > MAX_TOTAL_NODES - total_nodes { return .Err("Java source project exceeds the node limit") }
+                total_nodes += tree.nodes.len()
+                parsed.push(move tree)
+            },
+            .Err(e) => { return .Err("${f.path}: $e") }
+        }
+    }
+    .Ok(AstProject { files: move parsed })
+}
+
+pub fn child_by_field(file: AstFile, node: u64, field: str) -> Option<u64> {
+    // Tree-sitter exposes inherited edge labels on ERROR through the cursor,
+    // but its direct child_by_field_name returns no match for an ERROR node.
+    if node >= file.nodes.len() || field == "" || file.nodes[node].error { return .None }
+    for child in file.nodes[node].children {
+        if file.nodes[child].field == .Some(field.clone()) { return .Some(child) }
+    }
+    .None
+}
+
+pub fn named_children(file: AstFile, node: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if node < file.nodes.len() {
+        for child in file.nodes[node].children { if file.nodes[child].named { out.push(child) } }
+    }
+    out
+}
+
+pub fn node_text(file: AstFile, node: u64) -> Option<str> {
+    if node >= file.nodes.len() { return .None }
+    let n = file.nodes[node]
+    if n.start > n.end || n.end > file.text.len() { return .None }
+    let bytes: Vec<u8> = []
+    for i in n.start..n.end { bytes.push(file.text.byte(i)) }
+    match (try std.text.from_utf8_slice(bytes)) {
+        .Ok(s) => .Some(s.clone()),
+        .Err(_) => .None,
+    }
+}
+
+pub fn cli_main() -> u8 needs { std.sys.Stdio, ParserC } {
+    try {
+        let input = std.sys.Stdio.read_all_bytes(67108864)?
+        let request = std.json.decode<Vec<SourceFile>>(std.text.from_utf8_slice(input.view_of())?)?
+        let result = parse_project(request)
+        match result {
+            .Ok(project) => {
+                std.sys.Stdio.write_out(std.json.encode(project))?
+                std.sys.Stdio.write_out("\n")?
+                0u8
+            }
+            .Err(e) => { std.sys.Stdio.eprintln(e); 1u8 }
+        }
+    } catch { _ => { std.sys.Stdio.eprintln("java-ast: invalid JSON input or I/O failed"); 1u8 } }
+}
+
+// Binary entry is provided by the root hopper.apps.java_ast package.

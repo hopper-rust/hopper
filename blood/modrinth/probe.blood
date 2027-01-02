@@ -1,0 +1,106 @@
+namespace hopper.modrinth
+
+// A deterministic fixture runner for comparing captured responses with the original Rust core.
+@derive(std.Json)
+pub struct ProbeResult { ok: bool, value: Option<std.json.Value>, error: Option<str> }
+fn wire<T: std.Json>(v: T) -> std.json.Value fails { Error } { parse_response(std.json.encode(v))? }
+fn field_string(v: std.json.Value, key: str) -> str { text(v,key) ?? "" }
+fn field_number(v: std.json.Value, key: str) -> u64 { child(v,key).as_u64() ?? 0u64 }
+fn field_bool(v: std.json.Value, key: str) -> bool { child(v,key).as_bool() ?? false }
+fn http_fixture(v: std.json.Value) -> HttpAnswer {
+    if text(v,"body") is .Some(body) { .Body(body) }
+    else if child(v,"status").as_u64() is .Some(code) && code <= 65535u64 { .Status(code.to_u16()) }
+    else { .Unreachable }
+}
+fn fixture_project(v: std.json.Value) -> Project fails { Error } {
+    read_project(child(v,"project"),field_string(v,"slug"))?
+}
+pub fn probe(v: std.json.Value) -> std.json.Value fails { Error } {
+    match field_string(v,"op") {
+        "slug" => wire(slug(field_string(v,"text")))?,
+        "game_ok" => wire(game_ok(field_string(v,"text")))?,
+        "github_repo" => wire(github_repo(field_string(v,"text")))?,
+        "project_url" => wire(project_url(field_string(v,"text")))?,
+        "file_url" => wire(file_url(field_string(v,"text")))?,
+        "read_project" => wire(fixture_project(v)?)?,
+        "versions_url" => wire(versions_url(fixture_project(v)?, text(v,"game")))?,
+        "as_listed" => wire(as_listed(list(child(v,"versions"))))?,
+        "settled" => wire(settled(child(v,"project"),list(child(v,"versions"))))?,
+        "plan" => {
+            let p = child(v,"project")
+            let result = plan(p,fixture_project(v)?,child(v,"versions"),text(v,"game"),child(v,"max").as_u64() ?? 209715200u64)?
+            wire(result.version)?
+        },
+        "request" => wire(request(field_string(v,"text"), text(v,"game"))?)?,
+        "project_id" => wire(project_id_of_version(child(v,"version"))?)?,
+        "resolve_project" => {
+            let p = fixture_project(v)?
+            let policy = match field_string(v,"verdict") { "ok" => LicenseVerdict.Ok, "careful" => LicenseVerdict.Careful, _ => LicenseVerdict.Stop }
+            let decision = LicenseDecision { verdict:policy, private_allowed:field_bool(v,"private_allowed"), reason:field_string(v,"reason") }
+            let result = resolve_project(p,text(v,"game"),decision,field_bool(v,"private"))
+            match result {
+                .Stopped(stopped) => parse_response("{\"stopped\":true,\"project\":${std.json.encode(stopped.project)},\"reason\":${std.json.encode(stopped.reason)}}")?,
+                .AwaitVersions { project, url, game, private } =>
+                    parse_response("{\"stopped\":false,\"project\":${std.json.encode(project)},\"url\":${std.json.encode(url)},\"game\":${std.json.encode(game)},\"private\":$private}")?,
+            }
+        },
+        "named_candidates" => wire(named_candidates(field_string(v,"text")))?,
+        "named_project" => wire(named_project(child(v,"project"),field_string(v,"text")))?,
+        "git_upload_pack_url" => {
+            let .Some(repo) = github_repo(field_string(v,"text")) else { fail Error { message:"invalid GitHub URL" } }
+            wire(git_upload_pack_url(repo))?
+        },
+        "source_archive_url" => {
+            let at: Option<Ref> = if text(v,"ref") is .Some(ref_name) { .Some(Ref { name:ref_name,tag:field_bool(v,"tag") }) } else { .None }
+            wire(source_archive_url(field_string(v,"text"),at)?)?
+        },
+        "fetch_mode" => {
+            let version = Version { id:"",number:"",file_name:"",file_url:"",size:field_number(v,"size"),sha512:.None,games:[] }
+            wire(if fetch_mode(version) is .Ranged { "ranged" } else { "whole" })?
+        },
+        "range_header" => wire(range_header(field_number(v,"start"),field_number(v,"end"),field_number(v,"size")))?,
+        "accepts_content_range" => wire(accepts_content_range(text(v,"header"),field_number(v,"start"),field_number(v,"end"),field_number(v,"size"),field_number(v,"bytes_read")))?,
+        "retry_after_range" => {
+            let mode = retry_after_range(field_bool(v,"remote_failed"),field_bool(v,"slow_down"))
+            wire(match mode { .UsePartialResult => "use_partial_result", .DownloadWhole => "download_whole", .RefuseRateLimited => "refuse_rate_limited" })?
+        },
+        "json_answer" => json_answer(http_fixture(v))?,
+        "encode_ref" => wire(encode_ref(field_string(v,"text")))?,
+        "git_refs_request" => wire(git_refs_request())?,
+        "read_refs" => wire(read_refs(field_string(v,"text")))?,
+        "found" => wire(found(http_fixture(v))?)?,
+        _ => fail Error { message: "unsupported fixture operation" },
+    }
+}
+pub fn probe_batch(input: std.json.Value) -> Vec<ProbeResult> {
+    let out: Vec<ProbeResult> = []
+    for v in list(input) {
+        match try probe(v) {
+            .Ok(value) => out.push(ProbeResult { ok:true, value:.Some(value), error:.None }),
+            .Err(e) => out.push(ProbeResult { ok:false, value:.None, error:.Some(e.message.clone()) }),
+        }
+    }
+    out
+}
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
+    cli_main()
+}
+
+// Independently wireable entry logic for the shared root apps package.
+pub fn cli_main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
+    let .Some(path) = std.sys.Env.arg(0u64) else {
+        std.sys.Stdio.eprintln("Usage: hopper-modrinth-probe CASES.json")
+        return 2u8
+    }
+    try {
+        let body = std.sys.Fs.read_text(path)?
+        let value = parse_response(body)?
+        if !value.is_array() { std.sys.Stdio.eprintln("Expected a JSON array of fixture cases"); return 2u8 }
+        let out = probe_batch(value)
+        std.sys.Stdio.write_out("${std.json.encode(out)}\n")?
+        0u8
+    } catch {
+        Error { message } => { std.sys.Stdio.eprintln(message); 1u8 },
+        _ => { std.sys.Stdio.eprintln("Could not read fixture or write result"); 1u8 },
+    }
+}

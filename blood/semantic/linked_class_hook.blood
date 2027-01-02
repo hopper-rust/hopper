@@ -1,0 +1,225 @@
+namespace semantic
+
+// Cross-class paths are values keyed by exact graph class/method IDs. No
+// encoded control-character placeholders or Rust-text rewrites survive a failed
+// writer. Every emitted class module is checked as a closed source dependency.
+pub struct LinkedClassHook {
+    pub file:str,pub hook:str,pub steps:Vec<ClosedClassStep>,
+    pub modules:Vec<(str,str)>,pub methods:u64,pub statements:u64,pub used:Vec<u64>
+}
+priv struct LinkedClass {class:ClassInfo,info:java_ast.CWClass,module:str,name:str}
+priv struct LinkedMethod {id:u64,owner:u64,code:java_ast.CWMethodEmission}
+priv fn linked_by_id(classes:Vec<LinkedClass>,id:u64)->Option<LinkedClass>{
+    for c in classes{if c.class.id==id{return .Some(c.clone())}}
+    .None
+}
+priv fn linked_method_at(methods:Vec<LinkedMethod>,id:u64)->Option<LinkedMethod>{
+    for m in methods{if m.id==id{return .Some(m.clone())}}
+    .None
+}
+priv fn linked_discover(g:SemanticGraph,owner:u64)->Option<Vec<LinkedClass>>{
+    let out:Vec<LinkedClass>=[]
+    let names=Set.new<str>()
+    let modules=std.BTreeMap.new<str,u64>()
+    let omitted=0u64
+    let inventory=java_ast.original_classes(g.files)
+    // Original declaration traversal is reverse nested-class order, not the
+    // semantic arena's source traversal. Keep this order for whole modules.
+    for orig in inventory{
+        let candidate:Option<ClassInfo>=.None
+        for c in g.classes{if c.at.file==orig.file&&c.at.node==orig.node{candidate=.Some(c.clone());break}}
+        let class=candidate?
+        if class.id==owner{omitted+=1;continue}
+        // A namespace-only carrier contributes no Rust item and has no
+        // initializer or runtime state. Its nested static helpers still have
+        // their own independently resolved class identities.
+        if class.methods.len()==0u64&&class.fields.len()==0u64&&class.kind=="class_declaration"&&!class.open&&!class.mixin&&!class.interface_&&class.superclass==""&&class.interfaces.len()==0&&class.annotations.len()==0{
+            let carrier=true;let nested=false
+            for n in ast_named(g.files,class.body){
+                let k=ast_kind(g.files,n)
+                if k=="class_declaration"&&ast_mod(g.files,n,"static"){nested=true}
+                else if k!="line_comment"&&k!="block_comment"{carrier=false;break}
+            }
+            if carrier&&nested{omitted+=1;continue}
+        }
+        if class.kind!="class_declaration"||class.mixin||class.open||class.interface_||class.fields.len()!=0||class.methods.len()==0||class.methods.len()>32||class.superclass!=""||class.interfaces.len()!=0||class.annotations.len()!=0{return .None}
+        if class.parent is .Some(_)&&!class.modifiers.contains("static"){return .None}
+        let file=g.files[class.at.file]
+        for n in ast_named(g.files,class.body){
+            if !one_of(["method_declaration","line_comment","block_comment"],ast_kind(g.files,n)){return .None}
+        }
+        let .Ok(info)=java_ast.cw_member_info(file,class.at.node,class.name) else{return .None}
+        if info.fields.len()!=0||info.methods.len()!=class.methods.len(){return .None}
+        let name=java_ast.cw_original_class_name(class.name)?
+        let module=java_ast.cw_module_name(file.path)?
+        if name=="Math"||name=="Objects"||names.contains(name){return .None}
+        if modules.get_cloned(module) is .Some(f)&&f!=class.at.file{return .None}
+        names.insert(name.clone());modules.insert(module.clone(),class.at.file)
+        let method_names=Set.new<str>()
+        for m in info.methods{
+            if !m.static_||m.constructor||m.changes||method_names.contains(m.rust){return .None}
+            method_names.insert(m.rust.clone())
+        }
+        for id in class.methods{
+            let m=g.methods[id]
+            if !m.signature_ok||m.annotations.len()!=0||!closed_scalar(m.return_type)||!m.modifiers.contains("static")||m.modifiers.contains("synchronized")||m.modifiers.contains("native"){return .None}
+            for p in m.params{if !closed_scalar(p.ty)||p.vararg{return .None}}
+            let _=closed_signature(info,m.at.node)?
+        }
+        out.push(LinkedClass{class:class.clone(),info,module,name})
+    }
+    if out.len()<2u64||out.len()+omitted!=g.classes.len(){return .None}
+    .Some(out)
+}
+priv fn linked_forbidden(k:str)->bool{
+    one_of(["field_access","object_creation_expression","array_creation_expression","lambda_expression",
+        "method_reference","array_access","throw_statement","synchronized_statement","try_statement",
+        "switch_expression","switch_statement","for_statement","enhanced_for_statement","while_statement",
+        "do_statement","break_statement","continue_statement","null_literal","class_body"],k)
+}
+priv fn linked_bind(g:SemanticGraph,r:Ref,classes:Vec<LinkedClass>,caller:Option<u64>)->Option<java_ast.CWBoundCall>{
+    let call=resolve_call(g,r)
+    if call.proof!="static method"{return .None}
+    let id=call.method?
+    let m=g.methods[id]
+    let c=linked_by_id(classes,m.owner)?
+    if call.receiver_kind!="class"{
+        // A known unqualified static call from its own class needs no
+        // evaluated receiver. Java's instance-qualified static calls do.
+        if caller!=.Some(m.owner)||call.receiver_kind!="static context"{return .None}
+    }
+    let method=closed_signature(c.info,m.at.node)?
+    let path=if caller is .Some(from){
+        if from==m.owner{"Self::${method.rust}"}else{"${c.name}::${method.rust}"}
+    }else{"classes::${c.module}::${c.name}::${method.rust}"}
+    .Some(java_ast.CWBoundCall{node:r.node,path,method,item:id})
+}
+priv fn linked_write(g:SemanticGraph,classes:Vec<LinkedClass>)->Option<Vec<LinkedMethod>>{
+    let out:Vec<LinkedMethod>=[]
+    for c in classes{
+        for m in c.info.methods{
+            let id:Option<u64>=.None
+            for n in c.class.methods{if g.methods[n].at.node==m.node{id=.Some(n);break}}
+            let mid=id?
+            let body=g.methods[mid].body?
+            let f=g.files[body.file]
+            let bindings:Vec<java_ast.CWBoundCall>=[]
+            for i in java_ast.class_all_nodes(f,body.node){
+                let r=Ref{file:body.file,node:i}
+                let kind=ast_kind(g.files,r)
+                if linked_forbidden(kind)||kind=="local_variable_declaration"&&!closed_type_name(named(g,r,"type")){return .None}
+                if kind=="method_invocation"{bindings.push(linked_bind(g,r,classes,.Some(c.class.id))?)}
+            }
+            if bindings.len()>128u64{return .None}
+            let .Ok(code)=java_ast.cw_method(f,m.node,c.info,m,.Some(bindings.clone())) else{return .None}
+            for b in bindings{if !code.used.contains(b.item){return .None}}
+            out.push(LinkedMethod{id:mid,owner:c.class.id,code})
+        }
+    }
+    .Some(out)
+}
+priv fn linked_modules(g:SemanticGraph,classes:Vec<LinkedClass>,methods:Vec<LinkedMethod>,wanted:Set<u64>)->Option<(Vec<(str,str)>,u64,u64)>{
+    let modules:Vec<(str,str)>=[]
+    let method_count=0u64;let statements=0u64;let bytes=0u64
+    for f in 0..g.files.len(){
+        let classes_code:Vec<str>=[]
+        let imports=Set.new<str>()
+        let module=""
+        for c in classes{
+            if c.class.at.file!=f||!wanted.contains(c.class.id){continue}
+            module=c.module.clone()
+            let rendered:Vec<str>=[]
+            for method in methods{
+                if method.owner!=c.class.id{continue}
+                for used in method.code.used{
+                    let target=linked_method_at(methods,used)?
+                    let dest=linked_by_id(classes,target.owner)?
+                    if !wanted.contains(dest.class.id){return .None}
+                    if dest.class.at.file!=f{imports.insert("use super::${dest.module}::${dest.name};")}
+                }
+                rendered.push(java_ast.cw_indent(method.code.code))
+                method_count+=1;statements+=method.code.statements
+            }
+            if rendered.len()!=c.class.methods.len(){return .None}
+            classes_code.push("#[derive(Debug, Clone)]\npub struct ${c.name} {}\n\nimpl ${c.name} {\n${std.text.join(rendered,"\n\n")}\n}\n")
+        }
+        if classes_code.len()==0{continue}
+        let uses:Vec<str>=[]
+        for line in imports.items_view(){uses.push(line.clone())}
+        uses.sort()
+        let prefix=if uses.len()!=0{"${std.text.join(uses,"\n")}\n\n"}else{""}
+        let body="$prefix${std.text.join(classes_code,"\n")}"
+        if body.len()>java_ast.ORIGINAL_MAX_CODE-bytes{return .None}
+        bytes+=body.len()
+        modules.push((module.clone(),"//! Converted from ${g.files[f].path} by Hopper's rules: check it.\n\n$body"))
+    }
+    .Some((modules,method_count,statements))
+}
+priv fn linked_proof(g:SemanticGraph,route:Route,owner:u64)->Option<LinkedClassHook>{
+    if ast_kind(g.files,route.listener)!="lambda_expression"{return .None}
+    let cb=lambda_listener(g,route)?
+    if ast_kind(g.files,cb.body)!="block"{return .None}
+    let rf=g.files[cb.body.file]
+    let classes=linked_discover(g,owner)?
+    let methods=linked_write(g,classes)?
+    let bindings:Vec<java_ast.CWBoundCall>=[]
+    let host=std.u64.MAX
+    for i in java_ast.class_all_nodes(rf,cb.body.node){
+        let r=Ref{file:cb.body.file,node:i}
+        let k=ast_kind(g.files,r)
+        if linked_forbidden(k)||k=="local_variable_declaration"&&!closed_type_name(named(g,r,"type")){return .None}
+        if k!="method_invocation"{continue}
+        if object_of(g,r) is .Some(o)&&named(g,r,"name")=="isPaused"&&args_of(g,r).len()==0&&value_of(g,o,cb.env,0u64) is .Some(v)&&v.kind=="client"{
+            let method=java_ast.CWSignature{java:"isPaused",rust:"is_paused",node:i,static_:true,constructor:false,params:[],gives:.Some(java_ast.cw_bool())}
+            bindings.push(java_ast.CWBoundCall{node:i,path:"host.is_paused",method,item:host})
+        }else{bindings.push(linked_bind(g,r,classes,.None)?)}
+    }
+    if bindings.len()==0||bindings.len()>128u64{return .None}
+    let w=java_ast.cw_hook_frame(rf,cb.body.node,bindings.clone())
+    let steps:Vec<ClosedClassStep>=[]
+    for s in ast_named(g.files,cb.body){
+        if steps.len()>=64u64{return .None}
+        steps.push(closed_step(g,s,mut w)?)
+    }
+    for b in bindings{if !w.hook_used.contains(b.item){return .None}}
+    let queued:Vec<u64>=[]
+    for item in w.hook_used{if item!=host&&!queued.contains(item){queued.push(item)}}
+    let used=Set.new<u64>()
+    let wanted=Set.new<u64>()
+    let at=0u64
+    // Close reachable methods, and every complete method of each wanted
+    // class. That class's transitive dependencies may add another class.
+    while at<queued.len(){
+        let id=queued[at];at+=1
+        if used.contains(id){continue}
+        let method=linked_method_at(methods,id)?
+        used.insert(id)
+        if wanted.insert(method.owner){
+            for sibling in methods{if sibling.owner==method.owner&&!queued.contains(sibling.id){queued.push(sibling.id)}}
+        }
+        for dep in method.code.used{if !queued.contains(dep){queued.push(dep)}}
+    }
+    // Do not omit an otherwise independently useful class from the original
+    // writer; initial scope requires all candidate classes to be reached.
+    if wanted.len()<2u64||wanted.len()!=classes.len(){return .None}
+    let result=linked_modules(g,classes,methods,wanted)?
+    let ids:Vec<u64>=[]
+    for id in used.items_view(){ids.push(id)}
+    ids.sort()
+    .Some(LinkedClassHook{file:rf.path.clone(),hook:route.hook.clone(),steps,modules:result.0,methods:result.1,statements:result.2,used:ids})
+}
+
+pub fn linked_class_hook_proofs(g:SemanticGraph)->Vec<LinkedClassHook>{
+    let out:Vec<LinkedClassHook>=[]
+    if !g.complete_sources||g.classes.len()<3u64||g.classes.len()>9u64||g.files.len()==0||g.files.len()>4u64{return out}
+    for f in 0..g.files.len(){
+        for i in 0..g.files[f].nodes.len(){
+            let r=Ref{file:f,node:i}
+            if registry_kind(g,r)!="tick"{continue}
+            let .Some(route)=route_of(g,r,"tick") else{continue}
+            let .Some(owner)=context(g,r).class_id else{continue}
+            if linked_proof(g,route,owner) is .Some(proof){out.push(proof)}
+        }
+    }
+    out
+}

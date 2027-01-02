@@ -1,0 +1,20 @@
+namespace java_ast
+
+test "Frame forget clears all eight binding categories while preserving analysis facts"{
+    provide {ParserC}{
+        let .Ok(f)=parse_java("Main.java","class Main {void tick(){int n=1; n++;}}") else{assert false;return}
+        let body:u64=0u64
+        for i in 0u64..f.nodes.len(){if f.nodes[i].kind=="method_declaration"{body=child_by_field(f,i,"body")??0u64}}
+        let frame=java_frame_new(f,0u64,.Some(0u64),body,["n"],["n"],64u64)
+        let .Some(ty)=primitive_ty("int") else{assert false;return}
+        frame.types.insert("n",JavaFrameVar{rust:"n",ty})
+        frame.roles.insert("n",.Player);frame.keys.insert("n","key");frame.configs.insert("n",0u64)
+        frame.wide.insert("n",true)
+        java_frame_declare(mut frame,"n","n",.Some(.String),true)
+        java_frame_forget(mut frame,"n")
+        assert !frame.types.contains("n")&&!frame.roles.contains("n")&&!frame.keys.contains("n")&&!frame.configs.contains("n")&& !frame.locals.contains("n")&&!frame.kinds.contains("n")&&!frame.moved.contains("n")&&!frame.wide.contains("n")
+        assert frame.variables.contains("n")&&frame.declared.contains("n")&&frame.reassigned.contains("n")
+        java_frame_declare(mut frame,"n","n",.None,false)
+        assert frame.locals.get_cloned("n")==.Some("n")&&!frame.kinds.contains("n")&&!frame.moved.contains("n")&&!frame.wide.contains("n")
+    }
+}

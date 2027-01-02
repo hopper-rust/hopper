@@ -1,0 +1,32 @@
+namespace hopper.abi_contracts
+
+test "descriptor syntax" {
+    assert descriptor_valid("(Lnet/minecraft/client/Minecraft;)V",true)
+    assert descriptor_valid("([I[[Ljava/lang/String;)Ljava/lang/Object;",true)
+    assert descriptor_valid("Lnet/minecraft/client/player/LocalPlayer;",false)
+    assert !descriptor_valid("V",false)
+    assert !descriptor_valid("(V)V",true)
+    assert !descriptor_valid("(Ljava/lang/String)V",true)
+    assert !descriptor_valid("(I)Vjunk",true)
+    assert !descriptor_valid("[V",false)
+}
+test "truncation refused" {
+    assert (try class_signature([])) is .Err
+    assert (try class_signature([0xcau8,0xfeu8,0xbau8,0xbeu8,0u8,0u8,0u8,69u8])) is .Err
+}
+
+test "declaration-only parser skips arbitrary Code attribute and unused modified UTF-8" {
+    let raw:Vec<u8> = [202,254,186,190,0,0,0,69,0,11,1,0,6,100,101,109,111,47,65,7,0,1,1,0,16,106,97,118,97,47,108,97,110,103,47,79,98,106,101,99,116,7,0,3,1,0,7,99,111,117,110,116,101,114,1,0,1,73,1,0,4,116,105,99,107,1,0,4,40,73,41,86,1,0,4,67,111,100,101,1,0,2,192,128,0,33,0,2,0,4,0,0,0,1,0,10,0,5,0,6,0,0,0,1,0,9,0,7,0,8,0,1,0,9,0,0,0,5,255,254,253,252,251,0,0]
+    let .Ok(c)=try class_signature(raw) else {assert false;return}
+    assert c.owner=="demo/A"
+    assert c.super_name==.Some("java/lang/Object")
+    assert c.major==69u16
+    assert c.fields==[MemberSignature{name:"counter",descriptor:"I",access:10u16}]
+    assert c.methods==[MemberSignature{name:"tick",descriptor:"(I)V",access:9u16}]
+    assert (try class_signature(raw[..raw.len()-1])) is .Err
+}
+
+test "duplicate declared member refused" {
+    let raw:Vec<u8> = [202,254,186,190,0,0,0,69,0,11,1,0,6,100,101,109,111,47,65,7,0,1,1,0,16,106,97,118,97,47,108,97,110,103,47,79,98,106,101,99,116,7,0,3,1,0,7,99,111,117,110,116,101,114,1,0,1,73,1,0,4,116,105,99,107,1,0,4,40,73,41,86,1,0,4,67,111,100,101,1,0,2,192,128,0,33,0,2,0,4,0,0,0,2,0,10,0,5,0,6,0,0,0,10,0,5,0,6,0,0,0,1,0,9,0,7,0,8,0,1,0,9,0,0,0,5,255,254,253,252,251,0,0]
+    assert (try class_signature(raw)) is .Err
+}

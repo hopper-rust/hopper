@@ -1,0 +1,96 @@
+namespace java_ast
+
+// Native nested immutable scalar class: same AST writer as a closed ordinary
+// class, but the semantic caller also proves every used receiver is a freshly
+// constructed local of this exact class identity.
+pub struct NestedValueClass {pub emission:EnumClassEmission,pub info:CWClass}
+pub fn original_nested_value_class(f:AstFile,node:u64)->Option<NestedValueClass>{
+    if f.nodes[node].kind!="class_declaration"||!own_is(f,node,"static")||f.nodes[node].has_error||child_by_field(f,node,"superclass") is .Some(_)||child_by_field(f,node,"interfaces") is .Some(_){return .None}
+    let parent=f.nodes[node].parent?
+    if f.nodes[parent].kind!="class_body"{return .None}
+    let body=child_by_field(f,node,"body")?
+    let name=source_text(f,child_by_field(f,node,"name")?)
+    let class_name=class_pascal(name)
+    let module=enum_module(f.path)?
+    if !enum_ident(class_name){return .None}
+    let .Ok(info)=cw_member_info(f,node,name) else{return .None}
+    if info.fields.len()==0||info.fields.len()>32||info.methods.len()==0||info.methods.len()>32{return .None}
+    for member in class_children(f,body){
+        let kind=f.nodes[member].kind
+        if kind=="field_declaration"{
+            if !own_is(f,member,"final")||own_is(f,member,"static"){return .None}
+        }else if kind!="method_declaration"&&kind!="constructor_declaration"&&kind!="line_comment"&&kind!="block_comment"{return .None}
+    }
+    let fields:Vec<str>=[]
+    for field in info.fields{
+        if field.static_||!field.ty.desc.copy||field.value is .Some(_)||!(field.ty.desc.tag=="Int"||field.ty.desc.tag=="Bool"){return .None}
+        fields.push("    pub ${field.rust}: ${field.ty.desc.rust},")
+    }
+    let ctor=0u64
+    let methods:Vec<str>=[]
+    let statements=0u64;let works=false
+    for m in info.methods{
+        if m.static_||m.changes{return .None}
+        for p in m.params{if p.desc.tag!="Int"&&p.desc.tag!="Bool"{return .None}}
+        if m.gives is .Some(t){if t.desc.tag!="Int"&&t.desc.tag!="Bool"{return .None}}
+        let direct:Option<str>=.None
+        if m.constructor{
+            ctor+=1
+            let constructor_body=child_by_field(f,m.node,"body")?
+            let assigned=std.BTreeSet.new<str>()
+            let params=std.BTreeSet.new<str>()
+            let param_types=std.BTreeMap.new<str,CWType>()
+            let signature:Vec<str>=[]
+            let param_nodes=class_children(f,child_by_field(f,m.node,"parameters")?)
+            if param_nodes.len()!=m.params.len(){return .None}
+            for i in 0..param_nodes.len(){
+                let java=source_text(f,child_by_field(f,param_nodes[i],"name")?)
+                params.insert(java.clone());param_types.insert(java.clone(),m.params[i].clone())
+                signature.push("${class_variable(java)}: ${m.params[i].desc.rust}")
+            }
+            let direct_fields=std.BTreeMap.new<str,str>()
+            let simple=true
+            // Blank Java final fields initialized exactly once by direct this
+            // assignments. No receiver reads or calls during construction.
+            for s in class_children(f,constructor_body){
+                if f.nodes[s].kind!="expression_statement"{return .None}
+                let exprs=class_children(f,s)
+                if exprs.len()!=1||f.nodes[exprs[0]].kind!="assignment_expression"{return .None}
+                let e=exprs[0]
+                if source_text(f,child_by_field(f,e,"operator")?)!="="{return .None}
+                let left=child_by_field(f,e,"left")?
+                if f.nodes[left].kind!="field_access"||f.nodes[child_by_field(f,left,"object")?].kind!="this"{return .None}
+                let field=source_text(f,child_by_field(f,left,"field")?)
+                let known=false;for own in info.fields{if own.java==field{known=true;break}}
+                if !known||assigned.contains(field){return .None};assigned.insert(field.clone())
+                let right=child_by_field(f,e,"right")?
+                let raw=source_text(f,right)
+                let target:Option<CWType>=.None
+                for own in info.fields{if own.java==field{target=.Some(own.ty.clone());break}}
+                if f.nodes[right].kind=="identifier"&&param_types.get_cloned(raw) is .Some(a)&&target is .Some(b)&&a.desc.debug==b.desc.debug{
+                    direct_fields.insert(field.clone(),class_variable(raw))
+                }else{simple=false}
+                for n in class_all_nodes(f,right){
+                    let k=f.nodes[n].kind
+                    if k=="identifier"&&!params.contains(source_text(f,n)){return .None}
+                    if k=="this"||k=="method_invocation"||k=="field_access"||k=="object_creation_expression"||k=="assignment_expression"||k=="update_expression"{return .None}
+                }
+            }
+            if assigned.len()!=info.fields.len(){return .None}
+            if simple&&direct_fields.keys_cloned().len()==info.fields.len(){
+                let parts:Vec<str>=[]
+                for field in info.fields{
+                    let arg=direct_fields.get_cloned(field.java)?
+                    parts.push(if arg==field.rust{arg}else{"${field.rust}: $arg"})
+                }
+                direct=.Some("pub fn new(${std.text.join(signature,", ")}) -> Self {\n    Self { ${std.text.join(parts,", ")} }\n}")
+            }
+        }
+        let .Ok(written)=cw_method(f,m.node,info,m) else{return .None}
+        methods.push(cw_indent(direct??written.code));statements+=written.statements;works=works||written.works
+    }
+    if ctor!=1||!works{return .None}
+    let code="#[derive(Debug, Clone)]\npub struct $class_name {\n${std.text.join(fields,"\n")}\n}\n\nimpl $class_name {\n${std.text.join(methods,"\n\n")}\n}\n"
+    if code.len()>=ORIGINAL_MAX_CODE{return .None}
+    .Some(NestedValueClass{emission:EnumClassEmission{file:0,class_node:node,class_name,module,code,methods:methods.len(),statements},info})
+}

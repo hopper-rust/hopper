@@ -1,0 +1,522 @@
+namespace java_ast
+
+@derive(Copy,Eq,Show)
+pub enum JavaHookRole {Client,Player,Level,Draw,Message,Overlay,Command,Event,Layer,Callback,Other}
+@derive(Eq)
+pub struct JavaFrameVar {rust:str,ty:OriginalTy}
+pub struct JavaHookFrame {
+    file:u64,class:Option<u64>=.None,body:u64,most:u64,
+    variables:Set<str>=Set.new<str>(),declared:Set<str>=Set.new<str>(),
+    roles:std.BTreeMap<str,JavaHookRole>=std.BTreeMap.new<str,JavaHookRole>(),
+    shadowed:std.BTreeMap<str,JavaHookRole>=std.BTreeMap.new<str,JavaHookRole>(),
+    keys:std.BTreeMap<str,str>=std.BTreeMap.new<str,str>(),configs:std.BTreeMap<str,u64>=std.BTreeMap.new<str,u64>(),
+    locals:std.BTreeMap<str,str>=std.BTreeMap.new<str,str>(),reassigned:Set<str>=Set.new<str>(),
+    kinds:std.BTreeMap<str,JavaKind>=std.BTreeMap.new<str,JavaKind>(),moved:Set<str>=Set.new<str>(),read_again:Set<str>=Set.new<str>(),
+    wide:std.BTreeMap<str,bool>=std.BTreeMap.new<str,bool>(),lets:Vec<(str,Option<str>)>=[],
+    types:std.BTreeMap<str,JavaFrameVar>=std.BTreeMap.new<str,JavaFrameVar>(),lost:Set<str>=Set.new<str>(),
+}
+pub fn java_frame_new(source:AstFile,file:u64,class:Option<u64>,body:u64,variables:[str],declared:[str],most:u64)->JavaHookFrame{
+    let frame=JavaHookFrame{file,class,body,most}
+    for v in variables{frame.variables.insert(v.clone())}
+    let names=std.BTreeMap.new<str,str>()
+    for v in declared{
+        frame.declared.insert(v.clone())
+        let rust=java_variable(v)
+        if names.get_cloned(rust) is .Some(other){if other!=v{frame.lost.insert(other);frame.lost.insert(v.clone())}}
+        names.insert(rust,v.clone())
+    }
+    let nodes=original_walk(source,body)
+    for v in java_reassigned(source,nodes){frame.reassigned.insert(v.clone())}
+    for v in java_read_again(source,nodes){frame.read_again.insert(v.clone())}
+    frame
+}
+pub fn java_frame_declare(mut frame:JavaHookFrame,name:str,rust:str,kind:Option<JavaKind>,moved:bool){
+    frame.locals.insert(name.clone(),rust.clone())
+    if kind is .Some(v){frame.kinds.insert(name.clone(),v)}
+    if moved{let _=frame.moved.insert(name.clone())}
+}
+pub fn java_frame_forget(mut frame:JavaHookFrame,name:str){
+    let _=frame.types.remove(name);let _=frame.roles.remove(name);let _=frame.keys.remove(name)
+    let _=frame.configs.remove(name);let _=frame.locals.remove(name);let _=frame.kinds.remove(name)
+    let _=frame.moved.remove(name);let _=frame.wide.remove(name)
+}
+pub fn java_hook_names_in(file:AstFile,node:u64)->Vec<str>{
+    let out:Vec<str>=[]
+    for n in java_named(file,node){if child_by_field(file,n,"name") is .Some(v){out.push(source_text(file,v))}}
+    out
+}
+pub fn java_hook_count(file:AstFile,node:u64)->u64{
+    let count=0u64
+    for n in original_walk(file,node){let k=file.nodes[n].kind;if k.ends_with("_statement")||k=="local_variable_declaration"{count+=1u64}}
+    std.num.max(count,1u64)
+}
+pub fn java_hook_next_code(file:AstFile,node:u64)->Option<u64>{
+    if node>=file.nodes.len(){return .None}
+    let parent=file.nodes[node].parent?;let found=false
+    for n in file.nodes[parent].children{
+        if n==node{found=true;continue}
+        if found&&file.nodes[n].named&&!file.nodes[n].kind.ends_with("comment"){return .Some(n)}
+    }
+    .None
+}
+pub fn java_hook_at_end(file:AstFile,node:u64,body:u64)->bool{
+    if node>=file.nodes.len(){return false}
+    let n=node
+    while file.nodes[n].parent is .Some(p){
+        match file.nodes[p].kind{
+            "block"=>{if java_hook_next_code(file,n) is .Some{return false};if p==body{return true}},
+            "if_statement"=>{},_=>return false,
+        };n=p
+    }
+    false
+}
+pub fn java_hook_arg_nodes(file:AstFile,node:u64)->Vec<u64>{if child_by_field(file,node,"arguments") is .Some(a){java_named(file,a)}else{[]}}
+pub fn java_hook_args(file:AstFile,node:u64,facts:JavaHookFacts)->Option<Vec<str>>{
+    let args=child_by_field(file,node,"arguments")?;let out:Vec<str>=[]
+    for n in java_named(file,args){out.push(facts.rendered.get_cloned(n)?)}
+    .Some(out)
+}
+pub fn java_hook_is_kept_text(file:AstFile,node:u64,frame:JavaHookFrame,depth:u64=0u64)->bool{
+    if node>=file.nodes.len()||depth>=64{return false}
+    if file.nodes[node].kind=="identifier"{return frame.read_again.contains(source_text(file,node))}
+    if file.nodes[node].kind=="method_invocation"&&child_by_field(file,node,"name") is .Some(id){
+        let n=source_text(file,id)
+        if n=="append"||n=="withStyle"||n=="formatted"{if child_by_field(file,node,"object") is .Some(o){return java_hook_is_kept_text(file,o,frame,depth+1u64)}}
+    }
+    false
+}
+pub fn java_hook_graphics(frame:JavaHookFrame)->Option<str>{
+    let draws=false
+    for key in frame.roles.keys_cloned(){if frame.roles.get_cloned(key)==.Some(.Draw){draws=true;break}}
+    if !draws{return .None}
+    for key in frame.locals.keys_cloned(){if frame.locals.get_cloned(key)==.Some("graphics"){return .None}}
+    for key in frame.types.keys_cloned(){if frame.types.get_cloned(key) is .Some(value)&&value.rust=="graphics"{return .None}}
+    .Some("graphics")
+}
+// Resolved own declarations/getters from the caller's real symbol graph.
+pub struct JavaRoleFacts {
+    declarations:std.BTreeMap<u64,str>=std.BTreeMap.new<u64,str>(),
+    full_types:std.BTreeMap<u64,str>=std.BTreeMap.new<u64,str>(),
+    getters:std.BTreeMap<str,JavaHookRole>=std.BTreeMap.new<str,JavaHookRole>(),
+}
+priv fn jrf_text(file:AstFile,node:u64,name:str)->str{if child_by_field(file,node,name) is .Some(n){source_text(file,n)}else{""}}
+pub fn java_hook_is_client(file:AstFile,node:u64,frame:JavaHookFrame,facts:JavaRoleFacts,depth:u64=0u64)->bool{
+    if node>=file.nodes.len()||depth>=64{return false}
+    let k=file.nodes[node].kind
+    if k=="identifier"&&frame.roles.contains(source_text(file,node)){return java_hook_role(file,node,frame,facts,depth+1u64)==.Some(.Client)}
+    if k=="identifier"||k=="field_access"{
+        if facts.declarations.get_cloned(node) is .Some(t){let s=own_simple(t);return s=="Minecraft"||s=="MinecraftClient"};return false
+    }
+    if k=="method_invocation"{let o=jrf_text(file,node,"object");return jrf_text(file,node,"name")=="getInstance"&&(o=="Minecraft"||o=="MinecraftClient")}
+    if k=="cast_expression"{let t=own_simple(jrf_text(file,node,"type"));return t=="Minecraft"||t=="MinecraftClient"}
+    if k=="parenthesized_expression"{let n=java_named(file,node);if n.len()>0{return java_hook_is_client(file,n[0],frame,facts,depth+1u64)}}
+    false
+}
+pub fn java_hook_role(file:AstFile,node:u64,frame:JavaHookFrame,facts:JavaRoleFacts,depth:u64=0u64)->Option<JavaHookRole>{
+    if node>=file.nodes.len()||depth>=64{return .None}
+    let k=file.nodes[node].kind
+    if k=="identifier"{
+        let n=source_text(file,node);if frame.roles.get_cloned(n) is .Some(r){return .Some(r)}
+        if !frame.variables.contains(n){return frame.shadowed.get_cloned(n)};return .None
+    }
+    if k=="field_access"{
+        let object=child_by_field(file,node,"object")?;let field=jrf_text(file,node,"field")
+        if file.nodes[object].kind=="this"{return frame.shadowed.get_cloned(field)}
+        if java_hook_is_client(file,object,frame,facts,depth+1u64){return match field{"player"=>.Some(.Player),"level"|"world"=>.Some(.Level),_=>.None}}
+    }
+    if k=="method_invocation"&&java_hook_arg_nodes(file,node).len()==0{
+        if java_hook_role(file,child_by_field(file,node,"object")?,frame,facts,depth+1u64)==.Some(.Event){return facts.getters.get_cloned(jrf_text(file,node,"name"))}
+    }
+    .None
+}
+pub fn java_hook_is_player(file:AstFile,node:u64,frame:JavaHookFrame,facts:JavaRoleFacts)->bool{java_hook_role(file,node,frame,facts)==.Some(.Player)}
+pub fn java_hook_is_cancel(file:AstFile,node:u64,frame:JavaHookFrame,facts:JavaRoleFacts)->bool{
+    if node>=file.nodes.len()||file.nodes[node].kind!="method_invocation"{return false}
+    let .Some(object)=child_by_field(file,node,"object") else{return false}
+    let role=java_hook_role(file,object,frame,facts)
+    if source_text(file,node).ends_with("cancel()")&&role==.Some(.Callback){return true}
+    let args=java_hook_arg_nodes(file,node)
+    jrf_text(file,node,"name")=="setCanceled"&&role==.Some(.Event)&&args.len()==1&&source_text(file,args[0])=="true"
+}
+pub fn java_hook_client_execute(file:AstFile,node:u64,frame:JavaHookFrame,facts:JavaRoleFacts)->Option<u64>{
+    if node>=file.nodes.len()||file.nodes[node].kind!="method_invocation"||jrf_text(file,node,"name")!="execute"{return .None}
+    if !java_hook_is_client(file,child_by_field(file,node,"object")?,frame,facts){return .None}
+    let args=java_hook_arg_nodes(file,node);if args.len()!=1{return .None}
+    let lambda=args[0];if file.nodes[lambda].kind!="lambda_expression"{return .None}
+    if java_named(file,child_by_field(file,lambda,"parameters")?).len()!=0{return .None}
+    child_by_field(file,lambda,"body")
+}
+pub fn java_hook_is_screen(file:AstFile,node:u64,frame:JavaHookFrame,facts:JavaRoleFacts)->bool{
+    if node>=file.nodes.len(){return false}
+    let kind=file.nodes[node].kind
+    if kind!="field_access"&&(kind!="method_invocation"||java_hook_arg_nodes(file,node).len()!=0){return false}
+    let name=jrf_text(file,node,if kind=="field_access"{"field"}else{"name"});if name!="screen"&&name!="currentScreen"{return false}
+    let .Some(o)=child_by_field(file,node,"object") else{return false}
+    if java_hook_is_client(file,o,frame,facts){return true}
+    if file.nodes[o].kind=="field_access"&&jrf_text(file,o,"field")=="gui"{if child_by_field(file,o,"object") is .Some(c){return java_hook_is_client(file,c,frame,facts)}}
+    false
+}
+pub fn java_hook_is_hud(file:AstFile,node:u64,frame:JavaHookFrame,facts:JavaRoleFacts,depth:u64=0u64)->bool{
+    if node>=file.nodes.len()||depth>=64{return false}
+    let .Some(o)=child_by_field(file,node,"object") else{return false}
+    let name=jrf_text(file,node,"field")
+    if name=="gui"||name=="inGameHud"{return java_hook_is_client(file,o,frame,facts)}
+    name=="hud"&&java_hook_is_hud(file,o,frame,facts,depth+1u64)&&jrf_text(file,o,"field")=="gui"
+}
+pub fn java_hook_is_connection(file:AstFile,node:u64,frame:JavaHookFrame,facts:JavaRoleFacts)->bool{
+    if node>=file.nodes.len(){return false}
+    let .Some(o)=child_by_field(file,node,"object") else{return false}
+    if file.nodes[node].kind=="field_access"{let n=jrf_text(file,node,"field");return (n=="networkHandler"||n=="connection")&&java_hook_is_player(file,o,frame,facts)}
+    if file.nodes[node].kind=="method_invocation"{let n=jrf_text(file,node,"name");return (n=="getConnection"||n=="getNetworkHandler")&&java_hook_is_client(file,o,frame,facts)}
+    false
+}
+pub fn java_hook_is_logger(node:u64,facts:JavaRoleFacts)->bool{
+    let full=facts.full_types.get_cloned(node)??""
+    full=="org.slf4j.Logger"||full=="org.apache.logging.log4j.Logger"
+}
+
+// The original key table stores a registration's lang key per file. ID
+// allocation is already performed by the real converter; use its complete
+// resolved lang->id map rather than inventing a fallback on collision.
+pub struct JavaHookKeys {
+    by_name:std.BTreeMap<str,std.BTreeMap<u64,str>>=std.BTreeMap.new<str,std.BTreeMap<u64,str>>(),
+    ids:std.BTreeMap<str,str>=std.BTreeMap.new<str,str>(),
+    object_files:std.BTreeMap<u64,u64>=std.BTreeMap.new<u64,u64>(),
+}
+pub fn java_hook_mod_key(keys:JavaHookKeys,name:str,file:u64)->Option<str>{
+    let kept=keys.by_name.get_cloned(name)?
+    let files=kept.keys_cloned();if files.len()==0{return .None}
+    let lang=kept.get_cloned(file)
+    if lang is .Some(value){return keys.ids.get_cloned(value)}
+    let first=kept.get_cloned(files[0])?
+    for f in files{if kept.get_cloned(f)!=.Some(first.clone()){return .None}}
+    keys.ids.get_cloned(first)
+}
+pub fn java_hook_key_var(file:AstFile,node:u64,frame:JavaHookFrame,keys:JavaHookKeys,depth:u64=0u64)->Option<str>{
+    if node>=file.nodes.len()||depth>=64{return .None}
+    let kind=file.nodes[node].kind
+    if kind=="identifier"{let name=source_text(file,node);if frame.declared.contains(name){return frame.keys.get_cloned(name)};return java_hook_mod_key(keys,name,frame.file)}
+    if kind=="field_access"{let from=child_by_field(file,node,"object")?;let name=jrf_text(file,node,"field");return java_hook_mod_key(keys,name,keys.object_files.get_cloned(from)??frame.file)}
+    if kind=="method_invocation"&&jrf_text(file,node,"name")=="get"&&java_hook_arg_nodes(file,node).len()==0{return java_hook_key_var(file,child_by_field(file,node,"object")?,frame,keys,depth+1u64)}
+    .None
+}
+// Proven owner IDs are project-local identities, not a receiver's spelling.
+// Writes are admitted only once their field and receiver have been resolved.
+pub struct JavaConfigFacts {
+    write_owners:std.BTreeMap<u64,u64>=std.BTreeMap.new<u64,u64>(),
+    save_owners:std.BTreeMap<u64,u64>=std.BTreeMap.new<u64,u64>(),
+}
+pub fn java_hook_saves_config(file:AstFile,node:u64,sunrise:bool,facts:JavaConfigFacts)->bool{
+    if sunrise||node>=file.nodes.len()||file.nodes[node].kind!="method_invocation"||java_hook_arg_nodes(file,node).len()!=0{return false}
+    let name=jrf_text(file,node,"name");if name!="save"&&name!="saveConfig"&&name!="write"{return false}
+    let .Some(owner)=facts.save_owners.get_cloned(node) else{return false}
+    let .Some(statement)=file.nodes[node].parent else{return false}
+    if file.nodes[statement].kind!="expression_statement"{return false}
+    let .Some(block)=file.nodes[statement].parent else{return false}
+    if file.nodes[block].kind!="block"{return false}
+    let statements=java_named(file,block)
+    for i in 1u64..statements.len(){
+        if statements[i]!=statement||file.nodes[statements[i-1u64]].kind!="expression_statement"{continue}
+        let prev=java_named(file,statements[i-1u64])
+        if prev.len()==1&&facts.write_owners.get_cloned(prev[0])==.Some(owner){return true}
+    }
+    false
+}
+// One actual AST pair; the emitter must still verify that the write was
+// rendered to the corresponding, admitted Horizon setting before dropping
+// the redundant Java save. This is not a claim of Java callback equivalence.
+pub struct ConfigPersistencePair {pub file:str,pub hook:str,pub owner:str,pub field:str,pub value:str,pub write_java:str,pub save_java:str}
+priv fn cp_text(file:AstFile,node:u64)->str{rust_without_space(source_text(file,node))}
+priv fn cp_imported(file:AstFile,name:str,full:str)->bool{
+    let count=0u64
+    for n in java_named(file,file.root){
+        if file.nodes[n].kind!="import_declaration"{continue}
+        let s=cp_text(file,n)
+        if s.ends_with(".$name;"){
+            if s!="import$full;"{return false};count+=1u64
+        }
+        if s.ends_with(".*;"){return false}
+    }
+    count==1u64
+}
+priv fn cp_pkg(file:AstFile)->str{
+    for n in java_named(file,file.root){if file.nodes[n].kind=="package_declaration"{let s=cp_text(file,n);return s[7u64..s.len()-1u64].clone()}}
+    ""
+}
+priv fn cp_static_method(file:AstFile,owner:OriginalClass,name:str,want_type:str,want_body:str)->bool{
+    let .Some(body)=child_by_field(file,owner.node,"body") else{return false}
+    let count=0u64
+    for m in java_named(file,body){
+        if file.nodes[m].kind!="method_declaration"||jrf_text(file,m,"name")!=name{continue}
+        if !own_is(file,m,"public")||!own_is(file,m,"static")||own_is(file,m,"synchronized")||
+            jrf_text(file,m,"type")!=want_type||rust_without_space(jrf_text(file,m,"parameters"))!="()"||
+            rust_without_space(jrf_text(file,m,"body"))!=want_body{return false}
+        // A save wrapper with modifiers/annotations other than public/static
+        // may be instrumented; only the exact ordinary declaration is admitted.
+        let mods=file.nodes[m].children[0]
+        if file.nodes[mods].kind!="modifiers"||file.nodes[mods].children.len()!=2u64{return false}
+        count+=1u64
+    }
+    count==1u64
+}
+priv fn cp_shadowed(file:AstFile,name:str)->bool{
+    for n in 0u64..file.nodes.len(){
+        let kind=file.nodes[n].kind
+        if kind=="variable_declarator"||kind=="formal_parameter"||kind=="spread_parameter"||kind=="catch_formal_parameter"||kind=="method_declaration"{
+            if jrf_text(file,n,"name")==name{return true}
+        }
+        if kind=="lambda_expression"{
+            let params=jrf_text(file,n,"parameters")
+            if params==name||params=="($name)"{return true}
+            if params.contains(name){return true}
+        }
+    }
+    false
+}
+priv fn cp_field(file:AstFile,owner:OriginalClass,name:str)->bool{
+    let count=0u64
+    for field in owner.declared{
+        if field.java!=name{continue}
+        if source_text(file,field.ty)!="boolean"||!own_is(file,field.declaration,"public")||own_is(file,field.declaration,"static")||
+            own_is(file,field.declaration,"final")||own_is(file,field.declaration,"transient"){return false}
+        let mods=file.nodes[field.declaration].children[0]
+        if file.nodes[mods].kind!="modifiers"||file.nodes[mods].children.len()!=1u64{return false}
+        count+=1u64
+    }
+    count==1u64
+}
+priv fn cp_tick(file:AstFile,block:u64)->Option<str>{
+    let l=file.nodes[block].parent?
+    if file.nodes[l].kind!="lambda_expression"||child_by_field(file,l,"body")!=.Some(block){return .None}
+    let args=file.nodes[l].parent?;let register=file.nodes[args].parent?
+    if file.nodes[register].kind!="method_invocation"||jrf_text(file,register,"name")!="register"||java_hook_arg_nodes(file,register)!=[l]{return .None}
+    if !cp_imported(file,"ClientTickEvents","net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents"){return .None}
+    let object=child_by_field(file,register,"object")?
+    match cp_text(file,object){
+        "ClientTickEvents.END_CLIENT_TICK"=>.Some("client_tick_post"),
+        "ClientTickEvents.START_CLIENT_TICK"=>.Some("client_tick_pre"),
+        _=>.None,
+    }
+}
+pub fn java_config_persistence_pairs(project:AstProject)->Vec<ConfigPersistencePair>{
+    let pairs:Vec<ConfigPersistencePair>=[]
+    if project.files.len()>128u64{return pairs}
+    let total=0u64
+    for file in project.files{
+        if file.nodes[file.root].has_error{return []}
+        total+=file.nodes.len()
+        if total>100000u64{return []}
+        // External save callbacks have their own effects. Do not erase their
+        // dispatch or user-defined lookalike API classes.
+        for node in 0u64..file.nodes.len(){
+            let n=file.nodes[node]
+            if n.kind=="method_invocation"||n.kind=="method_declaration"{
+                let name=jrf_text(file,node,"name")
+                if name=="registerSaveListener"||name=="registerLoadListener"||name=="validatePostLoad"{return []}
+                if name=="register"&&rust_without_space(jrf_text(file,node,"object"))=="AutoConfig"{
+                    let args=java_hook_arg_nodes(file,node)
+                    if args.len()!=2u64||!cp_imported(file,"AutoConfig","me.shedaniel.autoconfig.AutoConfig"){return []}
+                    let ordinary=false
+                    for serializer in ["GsonConfigSerializer","JanksonConfigSerializer","Toml4jConfigSerializer"]{
+                        if cp_text(file,args[1])=="$serializer::new"&&cp_imported(file,serializer,"me.shedaniel.autoconfig.serializer.$serializer")&&!cp_shadowed(file,serializer){ordinary=true}
+                    }
+                    if !ordinary{return []}
+                }
+            }
+        }
+    }
+    let classes=original_classes(project.files)
+    for c in classes{if c.written=="AutoConfig"||c.written=="ConfigData"||c.written=="ClientTickEvents"||c.written=="GsonConfigSerializer"||c.written=="JanksonConfigSerializer"||c.written=="Toml4jConfigSerializer"{return []}}
+    for owner_id in 0u64..classes.len(){
+        let owner=classes[owner_id]
+        if owner.outer is .Some||owner.interface||owner.extends||owner.open{continue}
+        let src=project.files[owner.file];let name=owner.written
+        let duplicates=0u64
+        for c in classes{if c.written==name{duplicates+=1u64}}
+        if duplicates!=1u64||!own_is(src,owner.node,"public")||rust_without_space(jrf_text(src,owner.node,"interfaces"))!="implementsConfigData"||
+            !cp_imported(src,"ConfigData","me.shedaniel.autoconfig.ConfigData")||!cp_imported(src,"AutoConfig","me.shedaniel.autoconfig.AutoConfig")||
+            cp_shadowed(src,"AutoConfig"){continue}
+        let holder="AutoConfig.getConfigHolder($name.class)"
+        if !cp_static_method(src,owner,"get",name,"{return$holder.getConfig();}"){continue}
+        let wrapper=cp_static_method(src,owner,"save","void","{$holder.save();}")
+        for file in project.files{
+            // Require the same package or an unambiguous explicit type import.
+            if (cp_pkg(file)!=cp_pkg(src)&&!cp_imported(file,name,owner.name))||cp_shadowed(file,name)||cp_shadowed(file,"AutoConfig")||cp_shadowed(file,"ClientTickEvents"){continue}
+            if cp_pkg(file)==cp_pkg(src)&&original_imports(file).get_cloned(name) is .Some(other)&&other!=owner.name{continue}
+            for block in 0u64..file.nodes.len(){
+                if file.nodes[block].kind!="block"{continue}
+                let .Some(hook)=cp_tick(file,block) else{continue}
+                let stmts=java_named(file,block)
+                // Only a closed two-statement tick block. Avoid matching a
+                // repeated spelling in a different or conditional branch.
+                if stmts.len()!=2u64||file.nodes[stmts[0]].kind!="expression_statement"||file.nodes[stmts[1]].kind!="expression_statement"{continue}
+                let lhs=java_named(file,stmts[0]);let rhs=java_named(file,stmts[1])
+                if lhs.len()!=1u64||rhs.len()!=1u64{continue}
+                let write=lhs[0];let save=rhs[0]
+                if file.nodes[write].kind!="assignment_expression"||file.nodes[save].kind!="method_invocation"{continue}
+                let .Some(left)=child_by_field(file,write,"left") else{continue}
+                let .Some(value)=child_by_field(file,write,"right") else{continue}
+                if file.nodes[left].kind!="field_access"||!(source_text(file,value)=="true"||source_text(file,value)=="false"){continue}
+                let field=jrf_text(file,left,"field");let v=source_text(file,value)
+                if rust_without_space(jrf_text(file,left,"object"))!="$name.get()"||cp_text(file,write)!="$name.get().$field=$v"||!cp_field(src,owner,field){continue}
+                let saving=cp_text(file,save)
+                if !(wrapper&&saving=="$name.save()")&&!(saving=="$holder.save()"&&cp_imported(file,"AutoConfig","me.shedaniel.autoconfig.AutoConfig")){continue}
+                let facts=JavaConfigFacts{}
+                facts.write_owners.insert(write,owner_id);facts.save_owners.insert(save,owner_id)
+                if !java_hook_saves_config(file,save,false,facts){continue}
+                pairs.push(ConfigPersistencePair{file:file.path.clone(),hook,owner:name.clone(),field,value:v,write_java:source_text(file,stmts[0]),save_java:source_text(file,stmts[1])})
+                if pairs.len()>64u64{return []}
+            }
+        }
+    }
+    pairs
+}
+pub fn java_hook_condition(file:AstFile,node:u64,facts:JavaHookFacts)->Option<str>{
+    if node>=file.nodes.len(){return .None}
+    let n=node
+    if file.nodes[node].kind=="parenthesized_expression"{let inner=java_named(file,node);if inner.len()==0{return .None};n=inner[0]}
+    facts.rendered.get_cloned(n)
+}
+pub fn java_hook_log_line(file:AstFile,level:str,args:[u64],facts:JavaHookFacts)->Option<str>{
+    if args.len()==0||args[0]>=file.nodes.len(){return .None}
+    let first=args[0];let parts:Vec<str>=[]
+    for k in 1u64..args.len(){let node=args[k];let kind=java_hook_kind(file,node,facts);if kind==.Some(.Fraction)||kind==.Some(.Text){return .None};parts.push(java_hook_kind_looked_at(file,node,facts)?)}
+    let text=facts.rendered.get_cloned(first)?
+    if file.nodes[first].kind!="string_literal"{
+        if java_hook_kind(file,first,facts)!=.Some(.String)||parts.len()!=0{return .None}
+        return .Some("log::$level!(\"{}\", $text)")
+    }
+    let around=text.replace("{}","");if text.split("{}").len()-1u64!=parts.len()||around.contains("{")||around.contains("}")||around.contains("\\\\"){return .None}
+    let all:Vec<str>=[text];for part in parts{all.push(part.clone())}
+    .Some("log::$level!(${std.text.join(all,", ")})")
+}
+
+// Closed sibling lexical blocks of a direct client tick. This reuses the
+// source-backed hook Frame rather than sharing a name-keyed local cache
+// between two Java blocks. The emitter still has to prove every rendered
+// statement with the existing typed hook converter.
+pub struct JavaSiblingScope {pub source:str,pub statements:Vec<str>}
+pub struct JavaSiblingPlan {pub file:str,pub hook:str,pub body_start:u64,pub body_end:u64,pub scopes:Vec<JavaSiblingScope>}
+priv fn sibling_value(file:AstFile,node:u64,frame:JavaHookFrame,depth:u64)->bool{
+    if depth>=24u64||node>=file.nodes.len(){return false}
+    let k=file.nodes[node].kind
+    if k=="identifier"{return frame.locals.contains(source_text(file,node))}
+    if k=="decimal_integer_literal"||k=="hex_integer_literal"||k=="decimal_floating_point_literal"||k=="string_literal"||k=="true"||k=="false"{return true}
+    let inner=java_named(file,node)
+    if k=="parenthesized_expression"{return inner.len()==1u64&&sibling_value(file,inner[0],frame,depth+1u64)}
+    if k=="binary_expression"{
+        let op=jrf_text(file,node,"operator")
+        if op!="+"&&op!="-"&&op!="*"{return false}
+        return inner.len()==2u64&&sibling_value(file,inner[0],frame,depth+1u64)&&sibling_value(file,inner[1],frame,depth+1u64)
+    }
+    if k=="unary_expression"&&(jrf_text(file,node,"operator")=="-"||jrf_text(file,node,"operator")=="!"){
+        return inner.len()==1u64&&sibling_value(file,inner[0],frame,depth+1u64)
+    }
+    false
+}
+priv fn sibling_chat(file:AstFile,node:u64,client:str,frame:JavaHookFrame)->bool{
+    if file.nodes[node].kind!="method_invocation"||rust_without_space(jrf_text(file,node,"object"))!="$client.player"||jrf_text(file,node,"name")!="sendSystemMessage"{return false}
+    let args=java_hook_arg_nodes(file,node)
+    if args.len()!=1u64{return false}
+    let literal=args[0]
+    if file.nodes[literal].kind!="method_invocation"||jrf_text(file,literal,"object")!="Component"||jrf_text(file,literal,"name")!="literal"||
+        !cp_imported(file,"Component","net.minecraft.network.chat.Component"){return false}
+    let value=java_hook_arg_nodes(file,literal)
+    value.len()==1u64&&sibling_value(file,value[0],frame,0u64)
+}
+priv fn sibling_statements(file:AstFile,body:u64,client:str,mut frame:JavaHookFrame,mut names:std.BTreeMap<str,str>)->Option<JavaSiblingScope>{
+    let statements=java_named(file,body)
+    if statements.len()==0u64||statements.len()>32u64{return .None}
+    let scope_names:Vec<str>=[]
+    let sources:Vec<str>=[]
+    for statement in statements{
+        let text=source_text(file,statement)
+        if text.contains("\n")||text.len()>2048u64{return .None}
+        let kind=file.nodes[statement].kind
+        if kind=="local_variable_declaration"{
+            let ty=jrf_text(file,statement,"type")
+            if !(ty=="int"||ty=="long"||ty=="boolean"||ty=="String"||ty=="float"||ty=="double"){return .None}
+            let children=java_named(file,statement)
+            if children.len()!=2u64||file.nodes[children[1]].kind!="variable_declarator"{return .None}
+            let declaration=children[1]
+            let name=jrf_text(file,declaration,"name")
+            let value=child_by_field(file,declaration,"value")?
+            if name==""||name==client||name=="Component"||name=="String"||scope_names.contains(name)||frame.locals.contains(name){return .None}
+            // The prior scope's field/type/local/move binding is gone before
+            // the new declaration is admitted. Never bind its initializer to
+            // a stale local of the same spelling.
+            java_frame_forget(mut frame,name)
+            if !sibling_value(file,value,frame,0u64){return .None}
+            let rust=java_variable(name)
+            if names.get_cloned(rust) is .Some(other)&&other!=name{return .None}
+            names.insert(rust.clone(),name.clone())
+            scope_names.push(name.clone())
+            java_frame_declare(mut frame,name.clone(),rust,java_kind_of_type(ty),ty=="String")
+            if ty=="long"||ty=="int"{frame.wide.insert(name,ty=="long")}
+        }else if kind=="expression_statement"{
+            let children=java_named(file,statement)
+            if children.len()!=1u64{return .None}
+            let e=children[0]
+            if file.nodes[e].kind=="assignment_expression"{
+                let left=child_by_field(file,e,"left")?
+                if file.nodes[left].kind!="identifier"||!frame.locals.contains(source_text(file,left)){return .None}
+                let op=jrf_text(file,e,"operator")
+                if op!="="&&op!="+="&&op!="-="&&op!="*="{return .None}
+                if !sibling_value(file,child_by_field(file,e,"right")?,frame,0u64){return .None}
+            }else if !sibling_chat(file,e,client,frame){return .None}
+        }else{return .None}
+        sources.push(text)
+    }
+    if scope_names.len()==0u64{return .None}
+    // Original frame forgets all binding categories when a name is reused.
+    // Each scope is statically noncapturing, so no moved/typed/local binding
+    // can leak into its sibling through a frame name map.
+    for name in scope_names{
+        java_frame_forget(mut frame,name)
+        if frame.locals.contains(name)||frame.types.contains(name)||frame.kinds.contains(name)||frame.moved.contains(name)||frame.wide.contains(name)||
+            frame.roles.contains(name)||frame.keys.contains(name)||frame.configs.contains(name){return .None}
+    }
+    let node=file.nodes[body]
+    .Some(JavaSiblingScope{source:file.text[node.start+1u64..node.end-1u64].clone(),statements:sources})
+}
+pub fn java_sibling_scope_plan(file:AstFile)->Option<JavaSiblingPlan>{
+    if file.nodes.len()>16000u64||file.nodes[file.root].has_error{return .None}
+    // A single top-level class, a single method, and a direct registration:
+    // do not synthesize a new source view of omitted or shared helper state.
+    let classes=original_classes([file.clone()])
+    if classes.len()!=1u64||classes[0].declared.len()!=0u64||classes[0].extends||classes[0].interface||classes[0].mixin{return .None}
+    if classes[0].written=="Component"||classes[0].written=="String"||classes[0].written=="ClientTickEvents"{return .None}
+    let clazz=classes[0]
+    let body=child_by_field(file,clazz.node,"body")?
+    let members=java_named(file,body)
+    if members.len()!=1u64||file.nodes[members[0]].kind!="method_declaration"{return .None}
+    if rust_without_space(jrf_text(file,members[0],"parameters"))!="()"{return .None}
+    if original_imports(file).get_cloned("String") is .Some(full)&&full!="java.lang.String"{return .None}
+    let method=child_by_field(file,members[0],"body")?
+    let outer=java_named(file,method)
+    if outer.len()!=1u64||file.nodes[outer[0]].kind!="expression_statement"{return .None}
+    let call=java_named(file,outer[0])
+    if call.len()!=1u64||file.nodes[call[0]].kind!="method_invocation"{return .None}
+    let args=java_hook_arg_nodes(file,call[0])
+    if args.len()!=1u64||file.nodes[args[0]].kind!="lambda_expression"{return .None}
+    let lambda=args[0]
+    let params=child_by_field(file,lambda,"parameters")?
+    if file.nodes[params].kind!="identifier"{return .None}
+    let client=source_text(file,params)
+    if client=="Component"||client=="String"||client=="ClientTickEvents"{return .None}
+    let scope_body=child_by_field(file,lambda,"body")?
+    if file.nodes[scope_body].kind!="block"{return .None}
+    let hook=cp_tick(file,scope_body)?
+    let blocks=java_named(file,scope_body)
+    if blocks.len()<2u64||blocks.len()>8u64{return .None}
+    let frame=java_frame_new(file,0u64,.Some(0u64),scope_body,[client.clone()],[],64u64)
+    let names=std.BTreeMap.new<str,str>()
+    let complete:Vec<JavaSiblingScope>=[]
+    for block in blocks{
+        if file.nodes[block].kind!="block"{return .None}
+        let plan=sibling_statements(file,block,client,mut frame,mut names)?
+        complete.push(plan)
+    }
+    let n=file.nodes[scope_body]
+    .Some(JavaSiblingPlan{file:file.path.clone(),hook,body_start:n.start+1u64,body_end:n.end-1u64,scopes:complete})
+}

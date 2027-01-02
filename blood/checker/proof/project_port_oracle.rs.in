@@ -1,0 +1,28 @@
+// Temporary hook in the actual original port module, no production implementation substituted.
+#[cfg(test)]
+mod project_private_oracle {
+    use super::*;
+    use serde_json::{json,Value};
+    #[test]fn port_project_original_private_functions() {
+        let inputs=std::env::var("HOPPER_HELPER_INPUT").unwrap();let output=std::env::var("HOPPER_HELPER_OUTPUT").unwrap();
+        let dir=std::path::PathBuf::from(&inputs);let root=dir.parent().unwrap();
+        let qs:Vec<Value>=serde_json::from_slice(&std::fs::read(inputs).unwrap()).unwrap();let mut out=Vec::new();
+        for q in qs{
+            let s=|k:&str|q[k].as_str().unwrap_or("");
+            let v=|k:&str|q[k].as_array().into_iter().flatten().map(|x|x.as_str().unwrap().to_string()).collect::<Vec<_>>();
+            let val=match s("op"){
+                "text"=>{let z=s("hex");let bytes=(0..z.len()).step_by(2).map(|i|u8::from_str_radix(&z[i..i+2],16).unwrap()).collect::<Vec<_>>();json!(text(&bytes))},
+                "in-jar"=>json!(in_jar(&v("classes").into_iter().collect(),s("path"))),
+                "source-game"=>{let b=crate::builds::find(crate::builds::Target::parse(s("target")).unwrap(),s("build")).unwrap();json!(source_game(&v("games"),b))},
+                op=>{let bytes=std::fs::read(root.join(s("file"))).unwrap();
+                  match op{
+                    "metadata"|"notices"=>crate::generate::project_inputs_proof(op,&bytes),
+                    "closed-in"=>{let l=Limits::default();let z=l.open(Cursor::new(&bytes));match z.and_then(|mut zip|closed_in(&mut zip,&l)){Ok(file)=>json!(file),Err(e)=>json!({"error":e.to_string()})}},
+                    "closed-owned"=>{let scan=crate::scan(&Library::default(),&bytes).map_err(|e|e.0);match scan.and_then(|s|closed_license_file(&bytes,&s)){Ok(file)=>json!(file),Err(e)=>json!({"error":e})}},
+                    x=>panic!("unknown op {x}"),
+                  }}
+            };out.push(val);
+        }
+        std::fs::write(output,serde_json::to_vec(&out).unwrap()).unwrap();
+    }
+}

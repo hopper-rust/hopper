@@ -1,0 +1,94 @@
+namespace hopper.server_data
+
+// Wire-compatible subset of upstream /api/library/full. Unknown mapping fields
+// are ignored by the decoder; only names, aliases and Horizon status matter here.
+@derive(std.Json)
+pub struct LibraryFrom {
+    class: str,
+    member: Option<str> = .None,
+    aliases: Vec<str> = []
+}
+@derive(std.Json)
+pub struct LibraryInfo { status: str }
+@derive(std.Json)
+pub struct LibraryEntry { id: str, from: LibraryFrom, info: LibraryInfo }
+
+pub struct LibraryIndex {
+    class_keys: Set<str>,
+    named_keys: Set<str>,
+    missing_classes: Set<str>,
+    missing_ids: Set<str>,
+}
+
+fn add_key(mut index: LibraryIndex, class: str, member: Option<str>, missing: bool) {
+    if member is .Some(m) {
+        let _ = index.named_keys.insert("${class}#${m}")
+    } else {
+        let _ = index.class_keys.insert(class.clone())
+        if missing { let _ = index.missing_classes.insert(class.clone()) }
+    }
+}
+
+pub fn LibraryIndex.new(entries: [LibraryEntry]) -> LibraryIndex {
+    let out = LibraryIndex { class_keys: Set.new<str>(), named_keys: Set.new<str>(), missing_classes: Set.new<str>(), missing_ids: Set.new<str>() }
+    for e in entries {
+        let missing = e.info.status == "missing"
+        if missing { let _ = out.missing_ids.insert(e.id.clone()) }
+        add_key(mut out, e.from.class, e.from.member, missing)
+        for alias in e.from.aliases {
+            match (try std.text.split_once(alias,"#")) {
+                .Ok(p) => { add_key(mut out, p.before, .Some(p.after.clone()), missing) },
+                .Err(_) => { add_key(mut out, alias, .None, missing) }
+            }
+        }
+    }
+    move out
+}
+
+pub fn LibraryIndex.known(index: LibraryIndex, name: str, mixin: bool) -> bool {
+    match (try std.text.split_once(name,"#")) {
+        .Err(_) => index.class_keys.contains_str(name),
+        .Ok(p) => {
+            if index.named_keys.contains_str(name) { return true }
+            if mixin { index.missing_classes.contains_str(p.before) } else { index.class_keys.contains_str(p.before) }
+        }
+    }
+}
+
+pub fn LibraryIndex.for_survey(index: LibraryIndex, s: Survey) -> Known {
+    let known = Known { members: Set.new<str>(), mixins: Set.new<str>(), missing_ids: index.missing_ids.clone() }
+    for pair in s.unknown_members { if index.known(pair.0,false) { let _ = known.members.insert(pair.0.clone()) } }
+    for pair in s.unknown_mixins { if index.known(pair.0,true) { let _ = known.mixins.insert(pair.0.clone()) } }
+    move known
+}
+
+pub fn page_data_library(survey_text: str, library_text: str) -> str fails { std.json.Bad } {
+    let s = std.json.decode<Survey>(survey_text) catch { std.json.Bad { .. } => { return "{}" } }
+    let entries = std.json.decode<Vec<LibraryEntry>>(library_text)?
+    let index = LibraryIndex.new(entries)
+    page_from(s,index.for_survey(s))
+}
+
+// Typed view of the mapping rows from the already loaded native library. Keep
+// the legacy wire-input API above for callers that genuinely receive JSON.
+pub fn library_entry_fields(id:str,class:str,member:Option<str>,aliases:[str],status:str)->LibraryEntry {
+    LibraryEntry{id:id.clone(),from:LibraryFrom{class:class.clone(),member:member.clone(),aliases:aliases.to_vec()},info:LibraryInfo{status:status.clone()}}
+}
+fn verdict_count(v:std.json.Value)->u64 {
+    let values=std.json.decode<Map<str,u64>>(v.encode())??Map.new<str,u64>()
+    let total:u64=0u64
+    for value in values.values_view(){total+=value}
+    total
+}
+pub fn prepare_survey(survey_text:str,entries:[LibraryEntry])->(Finder,str,u64) {
+    let s=std.json.decode<Survey>(survey_text) catch {std.json.Bad{..}=>{
+        // Preserve the previous independently computed count on a malformed
+        // typed survey that still has readable generic verdict counts.
+        let parsed=std.json.Value.parse(survey_text)??.Null
+        return (Finder.empty(),"{}",verdict_count(parsed.get("verdicts")??.Null))
+    }}
+    let index=LibraryIndex.new(entries)
+    let page=page_from(s,index.for_survey(s))
+    let count=verdict_count(s.verdicts)
+    (Finder.from_survey(s),move page,count)
+}

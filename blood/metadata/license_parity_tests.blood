@@ -1,0 +1,632 @@
+// Generated from the Rust reference license.rs (same snapshot, 43 x 13 cases).
+namespace hopper_metadata.license
+test "Rust oracle: exact verdict id privacy reason matrix" {
+    let c=check(""); assert c.id=="" && c.verdict==.Stop && c.private==false && c.reason=="This mod has no license, so it can't be ported. You can still write your own mod with the same idea from scratch, without its code or assets, and credit it as \"inspired by\"."
+    let c=check("MIT"); assert c.id=="MIT" && c.verdict==.Ok && c.private==false && c.reason=="An open license: a port may copy and change the mod, crediting it."
+    let c=check("mit"); assert c.id=="mit" && c.verdict==.Ok && c.private==false && c.reason=="An open license: a port may copy and change the mod, crediting it."
+    let c=check("Apache-2.0"); assert c.id=="Apache-2.0" && c.verdict==.Ok && c.private==false && c.reason=="An open license: a port may copy and change the mod, crediting it."
+    let c=check("MIT AND Apache-2.0"); assert c.id=="MIT AND Apache-2.0" && c.verdict==.Ok && c.private==false && c.reason=="These open licenses allow copying and changing the mod: keep all their terms and credits."
+    let c=check("MIT AND"); assert c.id=="MIT AND" && c.verdict==.Stop && c.private==false && c.reason=="Hopper doesn't read this license expression, so it can't decide whether a port is allowed. Read the licenses yourself."
+    let c=check("MIT OR Unlicense"); assert c.id=="MIT OR Unlicense" && c.verdict==.Stop && c.private==false && c.reason=="Hopper doesn't read this license expression, so it can't decide whether a port is allowed. Read the licenses yourself."
+    let c=check("GPL-3.0-only"); assert c.id=="GPL-3.0-only" && c.verdict==.Careful && c.private==false && c.reason=="A copyleft license: a port that reuses the mod's code must keep this license and credit the mod."
+    let c=check("GPL-3.0-or-later"); assert c.id=="GPL-3.0-or-later" && c.verdict==.Careful && c.private==false && c.reason=="A copyleft license: a port that reuses the mod's code must keep this license and credit the mod."
+    let c=check("GNU LGPLv3"); assert c.id=="GNU LGPLv3" && c.verdict==.Stop && c.private==true && c.reason=="Hopper doesn't know the license GNU LGPLv3, so it can't be ported. You can still write your own mod with the same idea from scratch, without its code or assets, and credit it as \"inspired by\". If its license allows it, you can also make a private port, for your own use only: read the license first."
+    let c=check("All Rights Reserved"); assert c.id=="All Rights Reserved" && c.verdict==.Stop && c.private==false && c.reason=="This mod is all rights reserved, so it can't be ported. You can still write your own mod with the same idea from scratch, without its code or assets, and credit it as \"inspired by\"."
+    let c=check("ARR"); assert c.id=="ARR" && c.verdict==.Stop && c.private==false && c.reason=="This mod is all rights reserved, so it can't be ported. You can still write your own mod with the same idea from scratch, without its code or assets, and credit it as \"inspired by\"."
+    let c=check("LicenseRef-ARR"); assert c.id=="LicenseRef-ARR" && c.verdict==.Stop && c.private==false && c.reason=="This mod is all rights reserved, so it can't be ported. You can still write your own mod with the same idea from scratch, without its code or assets, and credit it as \"inspired by\"."
+    let c=check("LicenseRef-Custom"); assert c.id=="LicenseRef-Custom" && c.verdict==.Stop && c.private==true && c.reason=="This mod has a custom license, so it can't be ported. You can still write your own mod with the same idea from scratch, without its code or assets, and credit it as \"inspired by\". If its license allows it, you can also make a private port, for your own use only: read the license first."
+    let c=check("CC-BY-NC-4.0"); assert c.id=="CC-BY-NC-4.0" && c.verdict==.Stop && c.private==false && c.reason=="This license forbids commercial use or changes, so a port isn't allowed without asking the author."
+    let c=check("CC-BY-SA-4.0"); assert c.id=="CC-BY-SA-4.0" && c.verdict==.Careful && c.private==false && c.reason=="A copyleft license: a port that reuses the mod's code must keep this license and credit the mod."
+    let c=check("MIT, CC0"); assert c.id=="MIT, CC0" && c.verdict==.Stop && c.private==true && c.reason=="Hopper doesn't know the license MIT, CC0, so it can't be ported. You can still write your own mod with the same idea from scratch, without its code or assets, and credit it as \"inspired by\". If its license allows it, you can also make a private port, for your own use only: read the license first."
+    let c=check("MIT (see LICENSE)"); assert c.id=="MIT (see LICENSE)" && c.verdict==.Stop && c.private==true && c.reason=="Hopper doesn't know the license MIT (see LICENSE), so it can't be ported. You can still write your own mod with the same idea from scratch, without its code or assets, and credit it as \"inspired by\". If its license allows it, you can also make a private port, for your own use only: read the license first."
+    let c=check("MIT (see LICENSE for terms)"); assert c.id=="MIT (see LICENSE for terms)" && c.verdict==.Stop && c.private==true && c.reason=="Hopper doesn't know the license MIT (see LICENSE for terms), so it can't be ported. You can still write your own mod with the same idea from scratch, without its code or assets, and credit it as \"inspired by\". If its license allows it, you can also make a private port, for your own use only: read the license first."
+    let c=check("MIT 禁止転載"); assert c.id=="MIT 禁止転載" && c.verdict==.Stop && c.private==true && c.reason=="Hopper doesn't know the license MIT 禁止転載, so it can't be ported. You can still write your own mod with the same idea from scratch, without its code or assets, and credit it as \"inspired by\". If its license allows it, you can also make a private port, for your own use only: read the license first."
+    let c=check("版权所有"); assert c.id=="版权所有" && c.verdict==.Stop && c.private==true && c.reason=="Hopper doesn't know the license 版权所有, so it can't be ported. You can still write your own mod with the same idea from scratch, without its code or assets, and credit it as \"inspired by\". If its license allows it, you can also make a private port, for your own use only: read the license first."
+    let c=check("Все права защищены"); assert c.id=="Все права защищены" && c.verdict==.Stop && c.private==true && c.reason=="Hopper doesn't know the license Все права защищены, so it can't be ported. You can still write your own mod with the same idea from scratch, without its code or assets, and credit it as \"inspired by\". If its license allows it, you can also make a private port, for your own use only: read the license first."
+    let c=check("ＡＲＲ"); assert c.id=="ＡＲＲ" && c.verdict==.Stop && c.private==true && c.reason=="Hopper doesn't know the license ＡＲＲ, so it can't be ported. You can still write your own mod with the same idea from scratch, without its code or assets, and credit it as \"inspired by\". If its license allows it, you can also make a private port, for your own use only: read the license first."
+    let c=check("?"); assert c.id=="?" && c.verdict==.Stop && c.private==true && c.reason=="Hopper doesn't know the license ?, so it can't be ported. You can still write your own mod with the same idea from scratch, without its code or assets, and credit it as \"inspired by\". If its license allows it, you can also make a private port, for your own use only: read the license first."
+    let c=check("GNU Affero General Public License 3.0"); assert c.id=="GNU Affero General Public License 3.0" && c.verdict==.Stop && c.private==true && c.reason=="Hopper doesn't know the license GNU Affero General Public License 3.0, so it can't be ported. You can still write your own mod with the same idea from scratch, without its code or assets, and credit it as \"inspired by\". If its license allows it, you can also make a private port, for your own use only: read the license first."
+    let c=check("CC0"); assert c.id=="CC0" && c.verdict==.Stop && c.private==true && c.reason=="Hopper doesn't know the license CC0, so it can't be ported. You can still write your own mod with the same idea from scratch, without its code or assets, and credit it as \"inspired by\". If its license allows it, you can also make a private port, for your own use only: read the license first."
+    let c=check("GPL-2.0+"); assert c.id=="GPL-2.0+" && c.verdict==.Careful && c.private==false && c.reason=="A copyleft license: a port that reuses the mod's code must keep this license and credit the mod."
+    let c=check("Apache License, Version 2.0"); assert c.id=="Apache License, Version 2.0" && c.verdict==.Stop && c.private==true && c.reason=="Hopper doesn't know the license Apache License, Version 2.0, so it can't be ported. You can still write your own mod with the same idea from scratch, without its code or assets, and credit it as \"inspired by\". If its license allows it, you can also make a private port, for your own use only: read the license first."
+    let c=check("BSD-3-Clause"); assert c.id=="BSD-3-Clause" && c.verdict==.Ok && c.private==false && c.reason=="An open license: a port may copy and change the mod, crediting it."
+    let c=check("NoNe"); assert c.id=="NoNe" && c.verdict==.Stop && c.private==false && c.reason=="This mod has no license, so it can't be ported. You can still write your own mod with the same idea from scratch, without its code or assets, and credit it as \"inspired by\"."
+    let c=check("MIT　AND Apache-2.0"); assert c.id=="MIT　AND Apache-2.0" && c.verdict==.Stop && c.private==false && c.reason=="Hopper doesn't read this license expression, so it can't decide whether a port is allowed. Read the licenses yourself."
+    let c=check("MIT, Proprietary"); assert c.id=="MIT, Proprietary" && c.verdict==.Stop && c.private==true && c.reason=="Hopper doesn't know the license MIT, Proprietary, so it can't be ported. You can still write your own mod with the same idea from scratch, without its code or assets, and credit it as \"inspired by\". If its license allows it, you can also make a private port, for your own use only: read the license first."
+    let c=check("MPL-2.0-no-copyleft-exception"); assert c.id=="MPL-2.0-no-copyleft-exception" && c.verdict==.Careful && c.private==false && c.reason=="A copyleft license: a port that reuses the mod's code must keep this license and credit the mod."
+    let c=check("Zlib"); assert c.id=="Zlib" && c.verdict==.Ok && c.private==false && c.reason=="An open license: a port may copy and change the mod, crediting it."
+    let c=check("WTFPL"); assert c.id=="WTFPL" && c.verdict==.Ok && c.private==false && c.reason=="An open license: a port may copy and change the mod, crediting it."
+    let c=check("Custom terms"); assert c.id=="Custom terms" && c.verdict==.Stop && c.private==true && c.reason=="Hopper doesn't know the license Custom terms, so it can't be ported. You can still write your own mod with the same idea from scratch, without its code or assets, and credit it as \"inspired by\". If its license allows it, you can also make a private port, for your own use only: read the license first."
+    let c=check("some other"); assert c.id=="some other" && c.verdict==.Stop && c.private==true && c.reason=="Hopper doesn't know the license some other, so it can't be ported. You can still write your own mod with the same idea from scratch, without its code or assets, and credit it as \"inspired by\". If its license allows it, you can also make a private port, for your own use only: read the license first."
+    let c=check(" GPL-3.0-only "); assert c.id=="GPL-3.0-only" && c.verdict==.Careful && c.private==false && c.reason=="A copyleft license: a port that reuses the mod's code must keep this license and credit the mod."
+    let c=check("MIT\nAND Apache-2.0"); assert c.id=="MIT\nAND Apache-2.0" && c.verdict==.Stop && c.private==false && c.reason=="Hopper doesn't read this license expression, so it can't decide whether a port is allowed. Read the licenses yourself."
+    let c=check("GPLv3"); assert c.id=="GPLv3" && c.verdict==.Stop && c.private==true && c.reason=="Hopper doesn't know the license GPLv3, so it can't be ported. You can still write your own mod with the same idea from scratch, without its code or assets, and credit it as \"inspired by\". If its license allows it, you can also make a private port, for your own use only: read the license first."
+    let c=check("GPLV3+"); assert c.id=="GPLV3+" && c.verdict==.Stop && c.private==true && c.reason=="Hopper doesn't know the license GPLV3+, so it can't be ported. You can still write your own mod with the same idea from scratch, without its code or assets, and credit it as \"inspired by\". If its license allows it, you can also make a private port, for your own use only: read the license first."
+    let c=check("CC-BY-4.0"); assert c.id=="CC-BY-4.0" && c.verdict==.Ok && c.private==false && c.reason=="An open license: a port may copy and change the mod, crediting it."
+    let c=check("LicenseRef-Free-and-Open"); assert c.id=="LicenseRef-Free-and-Open" && c.verdict==.Stop && c.private==true && c.reason=="This mod has a custom license, so it can't be ported. You can still write your own mod with the same idea from scratch, without its code or assets, and credit it as \"inspired by\". If its license allows it, you can also make a private port, for your own use only: read the license first."
+}
+test "Rust oracle: exact conflict matrix 1" {
+    assert conflict("","MIT") == .None
+    assert conflict("","Apache-2.0") == .None
+    assert conflict("","MIT AND Apache-2.0") == .None
+    assert conflict("","GPL-3.0-only") == .None
+    assert conflict("","GPL-3.0-or-later") == .None
+    assert conflict("","LGPL-3.0-only") == .None
+    assert conflict("","LicenseRef-Custom") == .None
+    assert conflict("","CC-BY-SA-4.0") == .None
+    assert conflict("","BSD-3-Clause") == .None
+    assert conflict("","CC0-1.0") == .None
+    assert conflict("","Zlib") == .None
+    assert conflict("","WTFPL") == .None
+    assert conflict("","") == .None
+    assert conflict("MIT","MIT") == .None
+    assert conflict("MIT","Apache-2.0") == .Some("its license is \"MIT\", not Apache-2.0: give the license the jar states")
+    assert conflict("MIT","MIT AND Apache-2.0") == .Some("its license is \"MIT\", not MIT AND Apache-2.0: give the license the jar states")
+    assert conflict("MIT","GPL-3.0-only") == .Some("its license is \"MIT\", not GPL-3.0-only: give the license the jar states")
+    assert conflict("MIT","GPL-3.0-or-later") == .Some("its license is \"MIT\", not GPL-3.0-or-later: give the license the jar states")
+    assert conflict("MIT","LGPL-3.0-only") == .Some("its license is \"MIT\", not LGPL-3.0-only: give the license the jar states")
+    assert conflict("MIT","LicenseRef-Custom") == .None
+    assert conflict("MIT","CC-BY-SA-4.0") == .Some("its license is \"MIT\", not CC-BY-SA-4.0: give the license the jar states")
+    assert conflict("MIT","BSD-3-Clause") == .Some("its license is \"MIT\", not BSD-3-Clause: give the license the jar states")
+    assert conflict("MIT","CC0-1.0") == .Some("its license is \"MIT\", not CC0-1.0: give the license the jar states")
+    assert conflict("MIT","Zlib") == .Some("its license is \"MIT\", not Zlib: give the license the jar states")
+    assert conflict("MIT","WTFPL") == .Some("its license is \"MIT\", not WTFPL: give the license the jar states")
+    assert conflict("MIT","") == .Some("its license is \"MIT\", not : give the license the jar states")
+    assert conflict("mit","MIT") == .None
+    assert conflict("mit","Apache-2.0") == .Some("its license is \"mit\", not Apache-2.0: give the license the jar states")
+    assert conflict("mit","MIT AND Apache-2.0") == .Some("its license is \"mit\", not MIT AND Apache-2.0: give the license the jar states")
+    assert conflict("mit","GPL-3.0-only") == .Some("its license is \"mit\", not GPL-3.0-only: give the license the jar states")
+    assert conflict("mit","GPL-3.0-or-later") == .Some("its license is \"mit\", not GPL-3.0-or-later: give the license the jar states")
+    assert conflict("mit","LGPL-3.0-only") == .Some("its license is \"mit\", not LGPL-3.0-only: give the license the jar states")
+    assert conflict("mit","LicenseRef-Custom") == .None
+    assert conflict("mit","CC-BY-SA-4.0") == .Some("its license is \"mit\", not CC-BY-SA-4.0: give the license the jar states")
+    assert conflict("mit","BSD-3-Clause") == .Some("its license is \"mit\", not BSD-3-Clause: give the license the jar states")
+    assert conflict("mit","CC0-1.0") == .Some("its license is \"mit\", not CC0-1.0: give the license the jar states")
+    assert conflict("mit","Zlib") == .Some("its license is \"mit\", not Zlib: give the license the jar states")
+    assert conflict("mit","WTFPL") == .Some("its license is \"mit\", not WTFPL: give the license the jar states")
+    assert conflict("mit","") == .Some("its license is \"mit\", not : give the license the jar states")
+    assert conflict("Apache-2.0","MIT") == .Some("its license is \"Apache-2.0\", not MIT: give the license the jar states")
+    assert conflict("Apache-2.0","Apache-2.0") == .None
+    assert conflict("Apache-2.0","MIT AND Apache-2.0") == .Some("its license is \"Apache-2.0\", not MIT AND Apache-2.0: give the license the jar states")
+    assert conflict("Apache-2.0","GPL-3.0-only") == .Some("its license is \"Apache-2.0\", not GPL-3.0-only: give the license the jar states")
+}
+test "Rust oracle: exact conflict matrix 2" {
+    assert conflict("Apache-2.0","GPL-3.0-or-later") == .Some("its license is \"Apache-2.0\", not GPL-3.0-or-later: give the license the jar states")
+    assert conflict("Apache-2.0","LGPL-3.0-only") == .Some("its license is \"Apache-2.0\", not LGPL-3.0-only: give the license the jar states")
+    assert conflict("Apache-2.0","LicenseRef-Custom") == .None
+    assert conflict("Apache-2.0","CC-BY-SA-4.0") == .Some("its license is \"Apache-2.0\", not CC-BY-SA-4.0: give the license the jar states")
+    assert conflict("Apache-2.0","BSD-3-Clause") == .Some("its license is \"Apache-2.0\", not BSD-3-Clause: give the license the jar states")
+    assert conflict("Apache-2.0","CC0-1.0") == .Some("its license is \"Apache-2.0\", not CC0-1.0: give the license the jar states")
+    assert conflict("Apache-2.0","Zlib") == .Some("its license is \"Apache-2.0\", not Zlib: give the license the jar states")
+    assert conflict("Apache-2.0","WTFPL") == .Some("its license is \"Apache-2.0\", not WTFPL: give the license the jar states")
+    assert conflict("Apache-2.0","") == .Some("its license is \"Apache-2.0\", not : give the license the jar states")
+    assert conflict("MIT AND Apache-2.0","MIT") == .None
+    assert conflict("MIT AND Apache-2.0","Apache-2.0") == .None
+    assert conflict("MIT AND Apache-2.0","MIT AND Apache-2.0") == .None
+    assert conflict("MIT AND Apache-2.0","GPL-3.0-only") == .Some("its license is \"MIT AND Apache-2.0\", not GPL-3.0-only: give the license the jar states")
+    assert conflict("MIT AND Apache-2.0","GPL-3.0-or-later") == .Some("its license is \"MIT AND Apache-2.0\", not GPL-3.0-or-later: give the license the jar states")
+    assert conflict("MIT AND Apache-2.0","LGPL-3.0-only") == .Some("its license is \"MIT AND Apache-2.0\", not LGPL-3.0-only: give the license the jar states")
+    assert conflict("MIT AND Apache-2.0","LicenseRef-Custom") == .None
+    assert conflict("MIT AND Apache-2.0","CC-BY-SA-4.0") == .Some("its license is \"MIT AND Apache-2.0\", not CC-BY-SA-4.0: give the license the jar states")
+    assert conflict("MIT AND Apache-2.0","BSD-3-Clause") == .Some("its license is \"MIT AND Apache-2.0\", not BSD-3-Clause: give the license the jar states")
+    assert conflict("MIT AND Apache-2.0","CC0-1.0") == .Some("its license is \"MIT AND Apache-2.0\", not CC0-1.0: give the license the jar states")
+    assert conflict("MIT AND Apache-2.0","Zlib") == .Some("its license is \"MIT AND Apache-2.0\", not Zlib: give the license the jar states")
+    assert conflict("MIT AND Apache-2.0","WTFPL") == .Some("its license is \"MIT AND Apache-2.0\", not WTFPL: give the license the jar states")
+    assert conflict("MIT AND Apache-2.0","") == .Some("its license is \"MIT AND Apache-2.0\", not : give the license the jar states")
+    assert conflict("MIT AND","MIT") == .Some("its license is \"MIT AND\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT AND","Apache-2.0") == .Some("its license is \"MIT AND\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT AND","MIT AND Apache-2.0") == .Some("its license is \"MIT AND\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT AND","GPL-3.0-only") == .Some("its license is \"MIT AND\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT AND","GPL-3.0-or-later") == .Some("its license is \"MIT AND\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT AND","LGPL-3.0-only") == .Some("its license is \"MIT AND\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT AND","LicenseRef-Custom") == .None
+    assert conflict("MIT AND","CC-BY-SA-4.0") == .Some("its license is \"MIT AND\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT AND","BSD-3-Clause") == .Some("its license is \"MIT AND\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT AND","CC0-1.0") == .Some("its license is \"MIT AND\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT AND","Zlib") == .Some("its license is \"MIT AND\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT AND","WTFPL") == .Some("its license is \"MIT AND\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT AND","") == .Some("its license is \"MIT AND\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT OR Unlicense","MIT") == .None
+    assert conflict("MIT OR Unlicense","Apache-2.0") == .Some("its license is \"MIT OR Unlicense\", not Apache-2.0: give the license the jar states")
+    assert conflict("MIT OR Unlicense","MIT AND Apache-2.0") == .Some("its license is \"MIT OR Unlicense\", not MIT AND Apache-2.0: give the license the jar states")
+    assert conflict("MIT OR Unlicense","GPL-3.0-only") == .Some("its license is \"MIT OR Unlicense\", not GPL-3.0-only: give the license the jar states")
+    assert conflict("MIT OR Unlicense","GPL-3.0-or-later") == .Some("its license is \"MIT OR Unlicense\", not GPL-3.0-or-later: give the license the jar states")
+    assert conflict("MIT OR Unlicense","LGPL-3.0-only") == .Some("its license is \"MIT OR Unlicense\", not LGPL-3.0-only: give the license the jar states")
+    assert conflict("MIT OR Unlicense","LicenseRef-Custom") == .None
+    assert conflict("MIT OR Unlicense","CC-BY-SA-4.0") == .Some("its license is \"MIT OR Unlicense\", not CC-BY-SA-4.0: give the license the jar states")
+}
+test "Rust oracle: exact conflict matrix 3" {
+    assert conflict("MIT OR Unlicense","BSD-3-Clause") == .Some("its license is \"MIT OR Unlicense\", not BSD-3-Clause: give the license the jar states")
+    assert conflict("MIT OR Unlicense","CC0-1.0") == .Some("its license is \"MIT OR Unlicense\", not CC0-1.0: give the license the jar states")
+    assert conflict("MIT OR Unlicense","Zlib") == .Some("its license is \"MIT OR Unlicense\", not Zlib: give the license the jar states")
+    assert conflict("MIT OR Unlicense","WTFPL") == .Some("its license is \"MIT OR Unlicense\", not WTFPL: give the license the jar states")
+    assert conflict("MIT OR Unlicense","") == .Some("its license is \"MIT OR Unlicense\", not : give the license the jar states")
+    assert conflict("GPL-3.0-only","MIT") == .Some("its license is \"GPL-3.0-only\", not MIT: give the license the jar states")
+    assert conflict("GPL-3.0-only","Apache-2.0") == .Some("its license is \"GPL-3.0-only\", not Apache-2.0: give the license the jar states")
+    assert conflict("GPL-3.0-only","MIT AND Apache-2.0") == .Some("its license is \"GPL-3.0-only\", not MIT AND Apache-2.0: give the license the jar states")
+    assert conflict("GPL-3.0-only","GPL-3.0-only") == .None
+    assert conflict("GPL-3.0-only","GPL-3.0-or-later") == .Some("its license is \"GPL-3.0-only\", not GPL-3.0-or-later: give the license the jar states")
+    assert conflict("GPL-3.0-only","LGPL-3.0-only") == .Some("its license is \"GPL-3.0-only\", not LGPL-3.0-only: give the license the jar states")
+    assert conflict("GPL-3.0-only","LicenseRef-Custom") == .None
+    assert conflict("GPL-3.0-only","CC-BY-SA-4.0") == .Some("its license is \"GPL-3.0-only\", not CC-BY-SA-4.0: give the license the jar states")
+    assert conflict("GPL-3.0-only","BSD-3-Clause") == .Some("its license is \"GPL-3.0-only\", not BSD-3-Clause: give the license the jar states")
+    assert conflict("GPL-3.0-only","CC0-1.0") == .Some("its license is \"GPL-3.0-only\", not CC0-1.0: give the license the jar states")
+    assert conflict("GPL-3.0-only","Zlib") == .Some("its license is \"GPL-3.0-only\", not Zlib: give the license the jar states")
+    assert conflict("GPL-3.0-only","WTFPL") == .Some("its license is \"GPL-3.0-only\", not WTFPL: give the license the jar states")
+    assert conflict("GPL-3.0-only","") == .Some("its license is \"GPL-3.0-only\", not : give the license the jar states")
+    assert conflict("GPL-3.0-or-later","MIT") == .Some("its license is \"GPL-3.0-or-later\", not MIT: give the license the jar states")
+    assert conflict("GPL-3.0-or-later","Apache-2.0") == .Some("its license is \"GPL-3.0-or-later\", not Apache-2.0: give the license the jar states")
+    assert conflict("GPL-3.0-or-later","MIT AND Apache-2.0") == .Some("its license is \"GPL-3.0-or-later\", not MIT AND Apache-2.0: give the license the jar states")
+    assert conflict("GPL-3.0-or-later","GPL-3.0-only") == .Some("its license is \"GPL-3.0-or-later\", not GPL-3.0-only: give the license the jar states")
+    assert conflict("GPL-3.0-or-later","GPL-3.0-or-later") == .None
+    assert conflict("GPL-3.0-or-later","LGPL-3.0-only") == .Some("its license is \"GPL-3.0-or-later\", not LGPL-3.0-only: give the license the jar states")
+    assert conflict("GPL-3.0-or-later","LicenseRef-Custom") == .None
+    assert conflict("GPL-3.0-or-later","CC-BY-SA-4.0") == .Some("its license is \"GPL-3.0-or-later\", not CC-BY-SA-4.0: give the license the jar states")
+    assert conflict("GPL-3.0-or-later","BSD-3-Clause") == .Some("its license is \"GPL-3.0-or-later\", not BSD-3-Clause: give the license the jar states")
+    assert conflict("GPL-3.0-or-later","CC0-1.0") == .Some("its license is \"GPL-3.0-or-later\", not CC0-1.0: give the license the jar states")
+    assert conflict("GPL-3.0-or-later","Zlib") == .Some("its license is \"GPL-3.0-or-later\", not Zlib: give the license the jar states")
+    assert conflict("GPL-3.0-or-later","WTFPL") == .Some("its license is \"GPL-3.0-or-later\", not WTFPL: give the license the jar states")
+    assert conflict("GPL-3.0-or-later","") == .Some("its license is \"GPL-3.0-or-later\", not : give the license the jar states")
+    assert conflict("GNU LGPLv3","MIT") == .Some("its license is \"GNU LGPLv3\", not MIT: give the license the jar states")
+    assert conflict("GNU LGPLv3","Apache-2.0") == .Some("its license is \"GNU LGPLv3\", not Apache-2.0: give the license the jar states")
+    assert conflict("GNU LGPLv3","MIT AND Apache-2.0") == .Some("its license is \"GNU LGPLv3\", not MIT AND Apache-2.0: give the license the jar states")
+    assert conflict("GNU LGPLv3","GPL-3.0-only") == .Some("its license is \"GNU LGPLv3\", not GPL-3.0-only: give the license the jar states")
+    assert conflict("GNU LGPLv3","GPL-3.0-or-later") == .Some("its license is \"GNU LGPLv3\", not GPL-3.0-or-later: give the license the jar states")
+    assert conflict("GNU LGPLv3","LGPL-3.0-only") == .None
+    assert conflict("GNU LGPLv3","LicenseRef-Custom") == .None
+    assert conflict("GNU LGPLv3","CC-BY-SA-4.0") == .Some("its license is \"GNU LGPLv3\", not CC-BY-SA-4.0: give the license the jar states")
+    assert conflict("GNU LGPLv3","BSD-3-Clause") == .Some("its license is \"GNU LGPLv3\", not BSD-3-Clause: give the license the jar states")
+    assert conflict("GNU LGPLv3","CC0-1.0") == .Some("its license is \"GNU LGPLv3\", not CC0-1.0: give the license the jar states")
+    assert conflict("GNU LGPLv3","Zlib") == .Some("its license is \"GNU LGPLv3\", not Zlib: give the license the jar states")
+    assert conflict("GNU LGPLv3","WTFPL") == .Some("its license is \"GNU LGPLv3\", not WTFPL: give the license the jar states")
+}
+test "Rust oracle: exact conflict matrix 4" {
+    assert conflict("GNU LGPLv3","") == .Some("its license is \"GNU LGPLv3\", not : give the license the jar states")
+    assert conflict("All Rights Reserved","MIT") == .Some("its license is \"All Rights Reserved\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("All Rights Reserved","Apache-2.0") == .Some("its license is \"All Rights Reserved\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("All Rights Reserved","MIT AND Apache-2.0") == .Some("its license is \"All Rights Reserved\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("All Rights Reserved","GPL-3.0-only") == .Some("its license is \"All Rights Reserved\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("All Rights Reserved","GPL-3.0-or-later") == .Some("its license is \"All Rights Reserved\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("All Rights Reserved","LGPL-3.0-only") == .Some("its license is \"All Rights Reserved\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("All Rights Reserved","LicenseRef-Custom") == .Some("its license is \"All Rights Reserved\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("All Rights Reserved","CC-BY-SA-4.0") == .Some("its license is \"All Rights Reserved\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("All Rights Reserved","BSD-3-Clause") == .Some("its license is \"All Rights Reserved\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("All Rights Reserved","CC0-1.0") == .Some("its license is \"All Rights Reserved\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("All Rights Reserved","Zlib") == .Some("its license is \"All Rights Reserved\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("All Rights Reserved","WTFPL") == .Some("its license is \"All Rights Reserved\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("All Rights Reserved","") == .Some("its license is \"All Rights Reserved\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("ARR","MIT") == .Some("its license is \"ARR\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("ARR","Apache-2.0") == .Some("its license is \"ARR\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("ARR","MIT AND Apache-2.0") == .Some("its license is \"ARR\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("ARR","GPL-3.0-only") == .Some("its license is \"ARR\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("ARR","GPL-3.0-or-later") == .Some("its license is \"ARR\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("ARR","LGPL-3.0-only") == .Some("its license is \"ARR\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("ARR","LicenseRef-Custom") == .Some("its license is \"ARR\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("ARR","CC-BY-SA-4.0") == .Some("its license is \"ARR\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("ARR","BSD-3-Clause") == .Some("its license is \"ARR\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("ARR","CC0-1.0") == .Some("its license is \"ARR\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("ARR","Zlib") == .Some("its license is \"ARR\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("ARR","WTFPL") == .Some("its license is \"ARR\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("ARR","") == .Some("its license is \"ARR\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("LicenseRef-ARR","MIT") == .Some("its license is \"LicenseRef-ARR\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("LicenseRef-ARR","Apache-2.0") == .Some("its license is \"LicenseRef-ARR\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("LicenseRef-ARR","MIT AND Apache-2.0") == .Some("its license is \"LicenseRef-ARR\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("LicenseRef-ARR","GPL-3.0-only") == .Some("its license is \"LicenseRef-ARR\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("LicenseRef-ARR","GPL-3.0-or-later") == .Some("its license is \"LicenseRef-ARR\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("LicenseRef-ARR","LGPL-3.0-only") == .Some("its license is \"LicenseRef-ARR\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("LicenseRef-ARR","LicenseRef-Custom") == .Some("its license is \"LicenseRef-ARR\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("LicenseRef-ARR","CC-BY-SA-4.0") == .Some("its license is \"LicenseRef-ARR\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("LicenseRef-ARR","BSD-3-Clause") == .Some("its license is \"LicenseRef-ARR\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("LicenseRef-ARR","CC0-1.0") == .Some("its license is \"LicenseRef-ARR\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("LicenseRef-ARR","Zlib") == .Some("its license is \"LicenseRef-ARR\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("LicenseRef-ARR","WTFPL") == .Some("its license is \"LicenseRef-ARR\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("LicenseRef-ARR","") == .Some("its license is \"LicenseRef-ARR\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("LicenseRef-Custom","MIT") == .Some("its license is \"LicenseRef-Custom\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("LicenseRef-Custom","Apache-2.0") == .Some("its license is \"LicenseRef-Custom\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("LicenseRef-Custom","MIT AND Apache-2.0") == .Some("its license is \"LicenseRef-Custom\", so Hopper doesn't port it, whatever --license says")
+}
+test "Rust oracle: exact conflict matrix 5" {
+    assert conflict("LicenseRef-Custom","GPL-3.0-only") == .Some("its license is \"LicenseRef-Custom\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("LicenseRef-Custom","GPL-3.0-or-later") == .Some("its license is \"LicenseRef-Custom\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("LicenseRef-Custom","LGPL-3.0-only") == .Some("its license is \"LicenseRef-Custom\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("LicenseRef-Custom","LicenseRef-Custom") == .None
+    assert conflict("LicenseRef-Custom","CC-BY-SA-4.0") == .Some("its license is \"LicenseRef-Custom\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("LicenseRef-Custom","BSD-3-Clause") == .Some("its license is \"LicenseRef-Custom\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("LicenseRef-Custom","CC0-1.0") == .Some("its license is \"LicenseRef-Custom\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("LicenseRef-Custom","Zlib") == .Some("its license is \"LicenseRef-Custom\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("LicenseRef-Custom","WTFPL") == .Some("its license is \"LicenseRef-Custom\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("LicenseRef-Custom","") == .Some("its license is \"LicenseRef-Custom\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("CC-BY-NC-4.0","MIT") == .Some("its license is \"CC-BY-NC-4.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("CC-BY-NC-4.0","Apache-2.0") == .Some("its license is \"CC-BY-NC-4.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("CC-BY-NC-4.0","MIT AND Apache-2.0") == .Some("its license is \"CC-BY-NC-4.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("CC-BY-NC-4.0","GPL-3.0-only") == .Some("its license is \"CC-BY-NC-4.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("CC-BY-NC-4.0","GPL-3.0-or-later") == .Some("its license is \"CC-BY-NC-4.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("CC-BY-NC-4.0","LGPL-3.0-only") == .Some("its license is \"CC-BY-NC-4.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("CC-BY-NC-4.0","LicenseRef-Custom") == .Some("its license is \"CC-BY-NC-4.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("CC-BY-NC-4.0","CC-BY-SA-4.0") == .Some("its license is \"CC-BY-NC-4.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("CC-BY-NC-4.0","BSD-3-Clause") == .Some("its license is \"CC-BY-NC-4.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("CC-BY-NC-4.0","CC0-1.0") == .Some("its license is \"CC-BY-NC-4.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("CC-BY-NC-4.0","Zlib") == .Some("its license is \"CC-BY-NC-4.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("CC-BY-NC-4.0","WTFPL") == .Some("its license is \"CC-BY-NC-4.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("CC-BY-NC-4.0","") == .Some("its license is \"CC-BY-NC-4.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("CC-BY-SA-4.0","MIT") == .Some("its license is \"CC-BY-SA-4.0\", not MIT: give the license the jar states")
+    assert conflict("CC-BY-SA-4.0","Apache-2.0") == .Some("its license is \"CC-BY-SA-4.0\", not Apache-2.0: give the license the jar states")
+    assert conflict("CC-BY-SA-4.0","MIT AND Apache-2.0") == .Some("its license is \"CC-BY-SA-4.0\", not MIT AND Apache-2.0: give the license the jar states")
+    assert conflict("CC-BY-SA-4.0","GPL-3.0-only") == .Some("its license is \"CC-BY-SA-4.0\", not GPL-3.0-only: give the license the jar states")
+    assert conflict("CC-BY-SA-4.0","GPL-3.0-or-later") == .Some("its license is \"CC-BY-SA-4.0\", not GPL-3.0-or-later: give the license the jar states")
+    assert conflict("CC-BY-SA-4.0","LGPL-3.0-only") == .Some("its license is \"CC-BY-SA-4.0\", not LGPL-3.0-only: give the license the jar states")
+    assert conflict("CC-BY-SA-4.0","LicenseRef-Custom") == .None
+    assert conflict("CC-BY-SA-4.0","CC-BY-SA-4.0") == .None
+    assert conflict("CC-BY-SA-4.0","BSD-3-Clause") == .Some("its license is \"CC-BY-SA-4.0\", not BSD-3-Clause: give the license the jar states")
+    assert conflict("CC-BY-SA-4.0","CC0-1.0") == .Some("its license is \"CC-BY-SA-4.0\", not CC0-1.0: give the license the jar states")
+    assert conflict("CC-BY-SA-4.0","Zlib") == .Some("its license is \"CC-BY-SA-4.0\", not Zlib: give the license the jar states")
+    assert conflict("CC-BY-SA-4.0","WTFPL") == .Some("its license is \"CC-BY-SA-4.0\", not WTFPL: give the license the jar states")
+    assert conflict("CC-BY-SA-4.0","") == .Some("its license is \"CC-BY-SA-4.0\", not : give the license the jar states")
+    assert conflict("MIT, CC0","MIT") == .None
+    assert conflict("MIT, CC0","Apache-2.0") == .Some("its license is \"MIT, CC0\", not Apache-2.0: give the license the jar states")
+    assert conflict("MIT, CC0","MIT AND Apache-2.0") == .Some("its license is \"MIT, CC0\", not MIT AND Apache-2.0: give the license the jar states")
+    assert conflict("MIT, CC0","GPL-3.0-only") == .Some("its license is \"MIT, CC0\", not GPL-3.0-only: give the license the jar states")
+    assert conflict("MIT, CC0","GPL-3.0-or-later") == .Some("its license is \"MIT, CC0\", not GPL-3.0-or-later: give the license the jar states")
+    assert conflict("MIT, CC0","LGPL-3.0-only") == .Some("its license is \"MIT, CC0\", not LGPL-3.0-only: give the license the jar states")
+    assert conflict("MIT, CC0","LicenseRef-Custom") == .None
+}
+test "Rust oracle: exact conflict matrix 6" {
+    assert conflict("MIT, CC0","CC-BY-SA-4.0") == .Some("its license is \"MIT, CC0\", not CC-BY-SA-4.0: give the license the jar states")
+    assert conflict("MIT, CC0","BSD-3-Clause") == .Some("its license is \"MIT, CC0\", not BSD-3-Clause: give the license the jar states")
+    assert conflict("MIT, CC0","CC0-1.0") == .None
+    assert conflict("MIT, CC0","Zlib") == .Some("its license is \"MIT, CC0\", not Zlib: give the license the jar states")
+    assert conflict("MIT, CC0","WTFPL") == .Some("its license is \"MIT, CC0\", not WTFPL: give the license the jar states")
+    assert conflict("MIT, CC0","") == .Some("its license is \"MIT, CC0\", not : give the license the jar states")
+    assert conflict("MIT (see LICENSE)","MIT") == .None
+    assert conflict("MIT (see LICENSE)","Apache-2.0") == .Some("its license is \"MIT (see LICENSE)\", not Apache-2.0: give the license the jar states")
+    assert conflict("MIT (see LICENSE)","MIT AND Apache-2.0") == .Some("its license is \"MIT (see LICENSE)\", not MIT AND Apache-2.0: give the license the jar states")
+    assert conflict("MIT (see LICENSE)","GPL-3.0-only") == .Some("its license is \"MIT (see LICENSE)\", not GPL-3.0-only: give the license the jar states")
+    assert conflict("MIT (see LICENSE)","GPL-3.0-or-later") == .Some("its license is \"MIT (see LICENSE)\", not GPL-3.0-or-later: give the license the jar states")
+    assert conflict("MIT (see LICENSE)","LGPL-3.0-only") == .Some("its license is \"MIT (see LICENSE)\", not LGPL-3.0-only: give the license the jar states")
+    assert conflict("MIT (see LICENSE)","LicenseRef-Custom") == .None
+    assert conflict("MIT (see LICENSE)","CC-BY-SA-4.0") == .Some("its license is \"MIT (see LICENSE)\", not CC-BY-SA-4.0: give the license the jar states")
+    assert conflict("MIT (see LICENSE)","BSD-3-Clause") == .Some("its license is \"MIT (see LICENSE)\", not BSD-3-Clause: give the license the jar states")
+    assert conflict("MIT (see LICENSE)","CC0-1.0") == .Some("its license is \"MIT (see LICENSE)\", not CC0-1.0: give the license the jar states")
+    assert conflict("MIT (see LICENSE)","Zlib") == .Some("its license is \"MIT (see LICENSE)\", not Zlib: give the license the jar states")
+    assert conflict("MIT (see LICENSE)","WTFPL") == .Some("its license is \"MIT (see LICENSE)\", not WTFPL: give the license the jar states")
+    assert conflict("MIT (see LICENSE)","") == .Some("its license is \"MIT (see LICENSE)\", not : give the license the jar states")
+    assert conflict("MIT (see LICENSE for terms)","MIT") == .Some("its license is \"MIT (see LICENSE for terms)\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT (see LICENSE for terms)","Apache-2.0") == .Some("its license is \"MIT (see LICENSE for terms)\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT (see LICENSE for terms)","MIT AND Apache-2.0") == .Some("its license is \"MIT (see LICENSE for terms)\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT (see LICENSE for terms)","GPL-3.0-only") == .Some("its license is \"MIT (see LICENSE for terms)\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT (see LICENSE for terms)","GPL-3.0-or-later") == .Some("its license is \"MIT (see LICENSE for terms)\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT (see LICENSE for terms)","LGPL-3.0-only") == .Some("its license is \"MIT (see LICENSE for terms)\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT (see LICENSE for terms)","LicenseRef-Custom") == .None
+    assert conflict("MIT (see LICENSE for terms)","CC-BY-SA-4.0") == .Some("its license is \"MIT (see LICENSE for terms)\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT (see LICENSE for terms)","BSD-3-Clause") == .Some("its license is \"MIT (see LICENSE for terms)\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT (see LICENSE for terms)","CC0-1.0") == .Some("its license is \"MIT (see LICENSE for terms)\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT (see LICENSE for terms)","Zlib") == .Some("its license is \"MIT (see LICENSE for terms)\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT (see LICENSE for terms)","WTFPL") == .Some("its license is \"MIT (see LICENSE for terms)\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT (see LICENSE for terms)","") == .Some("its license is \"MIT (see LICENSE for terms)\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT 禁止転載","MIT") == .Some("its license is \"MIT 禁止転載\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT 禁止転載","Apache-2.0") == .Some("its license is \"MIT 禁止転載\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT 禁止転載","MIT AND Apache-2.0") == .Some("its license is \"MIT 禁止転載\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT 禁止転載","GPL-3.0-only") == .Some("its license is \"MIT 禁止転載\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT 禁止転載","GPL-3.0-or-later") == .Some("its license is \"MIT 禁止転載\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT 禁止転載","LGPL-3.0-only") == .Some("its license is \"MIT 禁止転載\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT 禁止転載","LicenseRef-Custom") == .None
+    assert conflict("MIT 禁止転載","CC-BY-SA-4.0") == .Some("its license is \"MIT 禁止転載\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT 禁止転載","BSD-3-Clause") == .Some("its license is \"MIT 禁止転載\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT 禁止転載","CC0-1.0") == .Some("its license is \"MIT 禁止転載\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT 禁止転載","Zlib") == .Some("its license is \"MIT 禁止転載\", so Hopper doesn't port it, whatever --license says")
+}
+test "Rust oracle: exact conflict matrix 7" {
+    assert conflict("MIT 禁止転載","WTFPL") == .Some("its license is \"MIT 禁止転載\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT 禁止転載","") == .Some("its license is \"MIT 禁止転載\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("版权所有","MIT") == .Some("its license is \"版权所有\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("版权所有","Apache-2.0") == .Some("its license is \"版权所有\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("版权所有","MIT AND Apache-2.0") == .Some("its license is \"版权所有\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("版权所有","GPL-3.0-only") == .Some("its license is \"版权所有\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("版权所有","GPL-3.0-or-later") == .Some("its license is \"版权所有\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("版权所有","LGPL-3.0-only") == .Some("its license is \"版权所有\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("版权所有","LicenseRef-Custom") == .None
+    assert conflict("版权所有","CC-BY-SA-4.0") == .Some("its license is \"版权所有\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("版权所有","BSD-3-Clause") == .Some("its license is \"版权所有\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("版权所有","CC0-1.0") == .Some("its license is \"版权所有\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("版权所有","Zlib") == .Some("its license is \"版权所有\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("版权所有","WTFPL") == .Some("its license is \"版权所有\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("版权所有","") == .Some("its license is \"版权所有\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("Все права защищены","MIT") == .Some("its license is \"Все права защищены\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("Все права защищены","Apache-2.0") == .Some("its license is \"Все права защищены\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("Все права защищены","MIT AND Apache-2.0") == .Some("its license is \"Все права защищены\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("Все права защищены","GPL-3.0-only") == .Some("its license is \"Все права защищены\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("Все права защищены","GPL-3.0-or-later") == .Some("its license is \"Все права защищены\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("Все права защищены","LGPL-3.0-only") == .Some("its license is \"Все права защищены\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("Все права защищены","LicenseRef-Custom") == .None
+    assert conflict("Все права защищены","CC-BY-SA-4.0") == .Some("its license is \"Все права защищены\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("Все права защищены","BSD-3-Clause") == .Some("its license is \"Все права защищены\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("Все права защищены","CC0-1.0") == .Some("its license is \"Все права защищены\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("Все права защищены","Zlib") == .Some("its license is \"Все права защищены\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("Все права защищены","WTFPL") == .Some("its license is \"Все права защищены\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("Все права защищены","") == .Some("its license is \"Все права защищены\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("ＡＲＲ","MIT") == .Some("its license is \"ＡＲＲ\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("ＡＲＲ","Apache-2.0") == .Some("its license is \"ＡＲＲ\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("ＡＲＲ","MIT AND Apache-2.0") == .Some("its license is \"ＡＲＲ\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("ＡＲＲ","GPL-3.0-only") == .Some("its license is \"ＡＲＲ\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("ＡＲＲ","GPL-3.0-or-later") == .Some("its license is \"ＡＲＲ\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("ＡＲＲ","LGPL-3.0-only") == .Some("its license is \"ＡＲＲ\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("ＡＲＲ","LicenseRef-Custom") == .None
+    assert conflict("ＡＲＲ","CC-BY-SA-4.0") == .Some("its license is \"ＡＲＲ\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("ＡＲＲ","BSD-3-Clause") == .Some("its license is \"ＡＲＲ\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("ＡＲＲ","CC0-1.0") == .Some("its license is \"ＡＲＲ\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("ＡＲＲ","Zlib") == .Some("its license is \"ＡＲＲ\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("ＡＲＲ","WTFPL") == .Some("its license is \"ＡＲＲ\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("ＡＲＲ","") == .Some("its license is \"ＡＲＲ\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("?","MIT") == .Some("its license is \"?\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("?","Apache-2.0") == .Some("its license is \"?\", so Hopper doesn't port it, whatever --license says")
+}
+test "Rust oracle: exact conflict matrix 8" {
+    assert conflict("?","MIT AND Apache-2.0") == .Some("its license is \"?\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("?","GPL-3.0-only") == .Some("its license is \"?\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("?","GPL-3.0-or-later") == .Some("its license is \"?\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("?","LGPL-3.0-only") == .Some("its license is \"?\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("?","LicenseRef-Custom") == .None
+    assert conflict("?","CC-BY-SA-4.0") == .Some("its license is \"?\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("?","BSD-3-Clause") == .Some("its license is \"?\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("?","CC0-1.0") == .Some("its license is \"?\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("?","Zlib") == .Some("its license is \"?\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("?","WTFPL") == .Some("its license is \"?\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("?","") == .Some("its license is \"?\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("GNU Affero General Public License 3.0","MIT") == .Some("its license is \"GNU Affero General Public License 3.0\", not MIT: give the license the jar states")
+    assert conflict("GNU Affero General Public License 3.0","Apache-2.0") == .Some("its license is \"GNU Affero General Public License 3.0\", not Apache-2.0: give the license the jar states")
+    assert conflict("GNU Affero General Public License 3.0","MIT AND Apache-2.0") == .Some("its license is \"GNU Affero General Public License 3.0\", not MIT AND Apache-2.0: give the license the jar states")
+    assert conflict("GNU Affero General Public License 3.0","GPL-3.0-only") == .Some("its license is \"GNU Affero General Public License 3.0\", not GPL-3.0-only: give the license the jar states")
+    assert conflict("GNU Affero General Public License 3.0","GPL-3.0-or-later") == .Some("its license is \"GNU Affero General Public License 3.0\", not GPL-3.0-or-later: give the license the jar states")
+    assert conflict("GNU Affero General Public License 3.0","LGPL-3.0-only") == .Some("its license is \"GNU Affero General Public License 3.0\", not LGPL-3.0-only: give the license the jar states")
+    assert conflict("GNU Affero General Public License 3.0","LicenseRef-Custom") == .None
+    assert conflict("GNU Affero General Public License 3.0","CC-BY-SA-4.0") == .Some("its license is \"GNU Affero General Public License 3.0\", not CC-BY-SA-4.0: give the license the jar states")
+    assert conflict("GNU Affero General Public License 3.0","BSD-3-Clause") == .Some("its license is \"GNU Affero General Public License 3.0\", not BSD-3-Clause: give the license the jar states")
+    assert conflict("GNU Affero General Public License 3.0","CC0-1.0") == .Some("its license is \"GNU Affero General Public License 3.0\", not CC0-1.0: give the license the jar states")
+    assert conflict("GNU Affero General Public License 3.0","Zlib") == .Some("its license is \"GNU Affero General Public License 3.0\", not Zlib: give the license the jar states")
+    assert conflict("GNU Affero General Public License 3.0","WTFPL") == .Some("its license is \"GNU Affero General Public License 3.0\", not WTFPL: give the license the jar states")
+    assert conflict("GNU Affero General Public License 3.0","") == .Some("its license is \"GNU Affero General Public License 3.0\", not : give the license the jar states")
+    assert conflict("CC0","MIT") == .Some("its license is \"CC0\", not MIT: give the license the jar states")
+    assert conflict("CC0","Apache-2.0") == .Some("its license is \"CC0\", not Apache-2.0: give the license the jar states")
+    assert conflict("CC0","MIT AND Apache-2.0") == .Some("its license is \"CC0\", not MIT AND Apache-2.0: give the license the jar states")
+    assert conflict("CC0","GPL-3.0-only") == .Some("its license is \"CC0\", not GPL-3.0-only: give the license the jar states")
+    assert conflict("CC0","GPL-3.0-or-later") == .Some("its license is \"CC0\", not GPL-3.0-or-later: give the license the jar states")
+    assert conflict("CC0","LGPL-3.0-only") == .Some("its license is \"CC0\", not LGPL-3.0-only: give the license the jar states")
+    assert conflict("CC0","LicenseRef-Custom") == .None
+    assert conflict("CC0","CC-BY-SA-4.0") == .Some("its license is \"CC0\", not CC-BY-SA-4.0: give the license the jar states")
+    assert conflict("CC0","BSD-3-Clause") == .Some("its license is \"CC0\", not BSD-3-Clause: give the license the jar states")
+    assert conflict("CC0","CC0-1.0") == .None
+    assert conflict("CC0","Zlib") == .Some("its license is \"CC0\", not Zlib: give the license the jar states")
+    assert conflict("CC0","WTFPL") == .Some("its license is \"CC0\", not WTFPL: give the license the jar states")
+    assert conflict("CC0","") == .Some("its license is \"CC0\", not : give the license the jar states")
+    assert conflict("GPL-2.0+","MIT") == .Some("its license is \"GPL-2.0+\", not MIT: give the license the jar states")
+    assert conflict("GPL-2.0+","Apache-2.0") == .Some("its license is \"GPL-2.0+\", not Apache-2.0: give the license the jar states")
+    assert conflict("GPL-2.0+","MIT AND Apache-2.0") == .Some("its license is \"GPL-2.0+\", not MIT AND Apache-2.0: give the license the jar states")
+    assert conflict("GPL-2.0+","GPL-3.0-only") == .Some("its license is \"GPL-2.0+\", not GPL-3.0-only: give the license the jar states")
+    assert conflict("GPL-2.0+","GPL-3.0-or-later") == .Some("its license is \"GPL-2.0+\", not GPL-3.0-or-later: give the license the jar states")
+    assert conflict("GPL-2.0+","LGPL-3.0-only") == .Some("its license is \"GPL-2.0+\", not LGPL-3.0-only: give the license the jar states")
+}
+test "Rust oracle: exact conflict matrix 9" {
+    assert conflict("GPL-2.0+","LicenseRef-Custom") == .None
+    assert conflict("GPL-2.0+","CC-BY-SA-4.0") == .Some("its license is \"GPL-2.0+\", not CC-BY-SA-4.0: give the license the jar states")
+    assert conflict("GPL-2.0+","BSD-3-Clause") == .Some("its license is \"GPL-2.0+\", not BSD-3-Clause: give the license the jar states")
+    assert conflict("GPL-2.0+","CC0-1.0") == .Some("its license is \"GPL-2.0+\", not CC0-1.0: give the license the jar states")
+    assert conflict("GPL-2.0+","Zlib") == .Some("its license is \"GPL-2.0+\", not Zlib: give the license the jar states")
+    assert conflict("GPL-2.0+","WTFPL") == .Some("its license is \"GPL-2.0+\", not WTFPL: give the license the jar states")
+    assert conflict("GPL-2.0+","") == .Some("its license is \"GPL-2.0+\", not : give the license the jar states")
+    assert conflict("Apache License, Version 2.0","MIT") == .Some("its license is \"Apache License, Version 2.0\", not MIT: give the license the jar states")
+    assert conflict("Apache License, Version 2.0","Apache-2.0") == .None
+    assert conflict("Apache License, Version 2.0","MIT AND Apache-2.0") == .Some("its license is \"Apache License, Version 2.0\", not MIT AND Apache-2.0: give the license the jar states")
+    assert conflict("Apache License, Version 2.0","GPL-3.0-only") == .Some("its license is \"Apache License, Version 2.0\", not GPL-3.0-only: give the license the jar states")
+    assert conflict("Apache License, Version 2.0","GPL-3.0-or-later") == .Some("its license is \"Apache License, Version 2.0\", not GPL-3.0-or-later: give the license the jar states")
+    assert conflict("Apache License, Version 2.0","LGPL-3.0-only") == .Some("its license is \"Apache License, Version 2.0\", not LGPL-3.0-only: give the license the jar states")
+    assert conflict("Apache License, Version 2.0","LicenseRef-Custom") == .None
+    assert conflict("Apache License, Version 2.0","CC-BY-SA-4.0") == .Some("its license is \"Apache License, Version 2.0\", not CC-BY-SA-4.0: give the license the jar states")
+    assert conflict("Apache License, Version 2.0","BSD-3-Clause") == .Some("its license is \"Apache License, Version 2.0\", not BSD-3-Clause: give the license the jar states")
+    assert conflict("Apache License, Version 2.0","CC0-1.0") == .Some("its license is \"Apache License, Version 2.0\", not CC0-1.0: give the license the jar states")
+    assert conflict("Apache License, Version 2.0","Zlib") == .Some("its license is \"Apache License, Version 2.0\", not Zlib: give the license the jar states")
+    assert conflict("Apache License, Version 2.0","WTFPL") == .Some("its license is \"Apache License, Version 2.0\", not WTFPL: give the license the jar states")
+    assert conflict("Apache License, Version 2.0","") == .Some("its license is \"Apache License, Version 2.0\", not : give the license the jar states")
+    assert conflict("BSD-3-Clause","MIT") == .Some("its license is \"BSD-3-Clause\", not MIT: give the license the jar states")
+    assert conflict("BSD-3-Clause","Apache-2.0") == .Some("its license is \"BSD-3-Clause\", not Apache-2.0: give the license the jar states")
+    assert conflict("BSD-3-Clause","MIT AND Apache-2.0") == .Some("its license is \"BSD-3-Clause\", not MIT AND Apache-2.0: give the license the jar states")
+    assert conflict("BSD-3-Clause","GPL-3.0-only") == .Some("its license is \"BSD-3-Clause\", not GPL-3.0-only: give the license the jar states")
+    assert conflict("BSD-3-Clause","GPL-3.0-or-later") == .Some("its license is \"BSD-3-Clause\", not GPL-3.0-or-later: give the license the jar states")
+    assert conflict("BSD-3-Clause","LGPL-3.0-only") == .Some("its license is \"BSD-3-Clause\", not LGPL-3.0-only: give the license the jar states")
+    assert conflict("BSD-3-Clause","LicenseRef-Custom") == .None
+    assert conflict("BSD-3-Clause","CC-BY-SA-4.0") == .Some("its license is \"BSD-3-Clause\", not CC-BY-SA-4.0: give the license the jar states")
+    assert conflict("BSD-3-Clause","BSD-3-Clause") == .None
+    assert conflict("BSD-3-Clause","CC0-1.0") == .Some("its license is \"BSD-3-Clause\", not CC0-1.0: give the license the jar states")
+    assert conflict("BSD-3-Clause","Zlib") == .Some("its license is \"BSD-3-Clause\", not Zlib: give the license the jar states")
+    assert conflict("BSD-3-Clause","WTFPL") == .Some("its license is \"BSD-3-Clause\", not WTFPL: give the license the jar states")
+    assert conflict("BSD-3-Clause","") == .Some("its license is \"BSD-3-Clause\", not : give the license the jar states")
+    assert conflict("NoNe","MIT") == .Some("its license is \"NoNe\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("NoNe","Apache-2.0") == .Some("its license is \"NoNe\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("NoNe","MIT AND Apache-2.0") == .Some("its license is \"NoNe\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("NoNe","GPL-3.0-only") == .Some("its license is \"NoNe\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("NoNe","GPL-3.0-or-later") == .Some("its license is \"NoNe\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("NoNe","LGPL-3.0-only") == .Some("its license is \"NoNe\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("NoNe","LicenseRef-Custom") == .None
+    assert conflict("NoNe","CC-BY-SA-4.0") == .Some("its license is \"NoNe\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("NoNe","BSD-3-Clause") == .Some("its license is \"NoNe\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("NoNe","CC0-1.0") == .Some("its license is \"NoNe\", so Hopper doesn't port it, whatever --license says")
+}
+test "Rust oracle: exact conflict matrix 10" {
+    assert conflict("NoNe","Zlib") == .Some("its license is \"NoNe\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("NoNe","WTFPL") == .Some("its license is \"NoNe\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("NoNe","") == .Some("its license is \"NoNe\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT　AND Apache-2.0","MIT") == .Some("its license is \"MIT　AND Apache-2.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT　AND Apache-2.0","Apache-2.0") == .Some("its license is \"MIT　AND Apache-2.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT　AND Apache-2.0","MIT AND Apache-2.0") == .Some("its license is \"MIT　AND Apache-2.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT　AND Apache-2.0","GPL-3.0-only") == .Some("its license is \"MIT　AND Apache-2.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT　AND Apache-2.0","GPL-3.0-or-later") == .Some("its license is \"MIT　AND Apache-2.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT　AND Apache-2.0","LGPL-3.0-only") == .Some("its license is \"MIT　AND Apache-2.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT　AND Apache-2.0","LicenseRef-Custom") == .None
+    assert conflict("MIT　AND Apache-2.0","CC-BY-SA-4.0") == .Some("its license is \"MIT　AND Apache-2.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT　AND Apache-2.0","BSD-3-Clause") == .Some("its license is \"MIT　AND Apache-2.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT　AND Apache-2.0","CC0-1.0") == .Some("its license is \"MIT　AND Apache-2.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT　AND Apache-2.0","Zlib") == .Some("its license is \"MIT　AND Apache-2.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT　AND Apache-2.0","WTFPL") == .Some("its license is \"MIT　AND Apache-2.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT　AND Apache-2.0","") == .Some("its license is \"MIT　AND Apache-2.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT, Proprietary","MIT") == .Some("its license is \"MIT, Proprietary\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT, Proprietary","Apache-2.0") == .Some("its license is \"MIT, Proprietary\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT, Proprietary","MIT AND Apache-2.0") == .Some("its license is \"MIT, Proprietary\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT, Proprietary","GPL-3.0-only") == .Some("its license is \"MIT, Proprietary\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT, Proprietary","GPL-3.0-or-later") == .Some("its license is \"MIT, Proprietary\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT, Proprietary","LGPL-3.0-only") == .Some("its license is \"MIT, Proprietary\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT, Proprietary","LicenseRef-Custom") == .Some("its license is \"MIT, Proprietary\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT, Proprietary","CC-BY-SA-4.0") == .Some("its license is \"MIT, Proprietary\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT, Proprietary","BSD-3-Clause") == .Some("its license is \"MIT, Proprietary\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT, Proprietary","CC0-1.0") == .Some("its license is \"MIT, Proprietary\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT, Proprietary","Zlib") == .Some("its license is \"MIT, Proprietary\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT, Proprietary","WTFPL") == .Some("its license is \"MIT, Proprietary\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT, Proprietary","") == .Some("its license is \"MIT, Proprietary\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MPL-2.0-no-copyleft-exception","MIT") == .Some("its license is \"MPL-2.0-no-copyleft-exception\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MPL-2.0-no-copyleft-exception","Apache-2.0") == .Some("its license is \"MPL-2.0-no-copyleft-exception\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MPL-2.0-no-copyleft-exception","MIT AND Apache-2.0") == .Some("its license is \"MPL-2.0-no-copyleft-exception\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MPL-2.0-no-copyleft-exception","GPL-3.0-only") == .Some("its license is \"MPL-2.0-no-copyleft-exception\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MPL-2.0-no-copyleft-exception","GPL-3.0-or-later") == .Some("its license is \"MPL-2.0-no-copyleft-exception\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MPL-2.0-no-copyleft-exception","LGPL-3.0-only") == .Some("its license is \"MPL-2.0-no-copyleft-exception\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MPL-2.0-no-copyleft-exception","LicenseRef-Custom") == .None
+    assert conflict("MPL-2.0-no-copyleft-exception","CC-BY-SA-4.0") == .Some("its license is \"MPL-2.0-no-copyleft-exception\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MPL-2.0-no-copyleft-exception","BSD-3-Clause") == .Some("its license is \"MPL-2.0-no-copyleft-exception\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MPL-2.0-no-copyleft-exception","CC0-1.0") == .Some("its license is \"MPL-2.0-no-copyleft-exception\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MPL-2.0-no-copyleft-exception","Zlib") == .Some("its license is \"MPL-2.0-no-copyleft-exception\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MPL-2.0-no-copyleft-exception","WTFPL") == .Some("its license is \"MPL-2.0-no-copyleft-exception\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MPL-2.0-no-copyleft-exception","") == .Some("its license is \"MPL-2.0-no-copyleft-exception\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("Zlib","MIT") == .Some("its license is \"Zlib\", not MIT: give the license the jar states")
+}
+test "Rust oracle: exact conflict matrix 11" {
+    assert conflict("Zlib","Apache-2.0") == .Some("its license is \"Zlib\", not Apache-2.0: give the license the jar states")
+    assert conflict("Zlib","MIT AND Apache-2.0") == .Some("its license is \"Zlib\", not MIT AND Apache-2.0: give the license the jar states")
+    assert conflict("Zlib","GPL-3.0-only") == .Some("its license is \"Zlib\", not GPL-3.0-only: give the license the jar states")
+    assert conflict("Zlib","GPL-3.0-or-later") == .Some("its license is \"Zlib\", not GPL-3.0-or-later: give the license the jar states")
+    assert conflict("Zlib","LGPL-3.0-only") == .Some("its license is \"Zlib\", not LGPL-3.0-only: give the license the jar states")
+    assert conflict("Zlib","LicenseRef-Custom") == .None
+    assert conflict("Zlib","CC-BY-SA-4.0") == .Some("its license is \"Zlib\", not CC-BY-SA-4.0: give the license the jar states")
+    assert conflict("Zlib","BSD-3-Clause") == .Some("its license is \"Zlib\", not BSD-3-Clause: give the license the jar states")
+    assert conflict("Zlib","CC0-1.0") == .Some("its license is \"Zlib\", not CC0-1.0: give the license the jar states")
+    assert conflict("Zlib","Zlib") == .None
+    assert conflict("Zlib","WTFPL") == .Some("its license is \"Zlib\", not WTFPL: give the license the jar states")
+    assert conflict("Zlib","") == .Some("its license is \"Zlib\", not : give the license the jar states")
+    assert conflict("WTFPL","MIT") == .Some("its license is \"WTFPL\", not MIT: give the license the jar states")
+    assert conflict("WTFPL","Apache-2.0") == .Some("its license is \"WTFPL\", not Apache-2.0: give the license the jar states")
+    assert conflict("WTFPL","MIT AND Apache-2.0") == .Some("its license is \"WTFPL\", not MIT AND Apache-2.0: give the license the jar states")
+    assert conflict("WTFPL","GPL-3.0-only") == .Some("its license is \"WTFPL\", not GPL-3.0-only: give the license the jar states")
+    assert conflict("WTFPL","GPL-3.0-or-later") == .Some("its license is \"WTFPL\", not GPL-3.0-or-later: give the license the jar states")
+    assert conflict("WTFPL","LGPL-3.0-only") == .Some("its license is \"WTFPL\", not LGPL-3.0-only: give the license the jar states")
+    assert conflict("WTFPL","LicenseRef-Custom") == .None
+    assert conflict("WTFPL","CC-BY-SA-4.0") == .Some("its license is \"WTFPL\", not CC-BY-SA-4.0: give the license the jar states")
+    assert conflict("WTFPL","BSD-3-Clause") == .Some("its license is \"WTFPL\", not BSD-3-Clause: give the license the jar states")
+    assert conflict("WTFPL","CC0-1.0") == .Some("its license is \"WTFPL\", not CC0-1.0: give the license the jar states")
+    assert conflict("WTFPL","Zlib") == .Some("its license is \"WTFPL\", not Zlib: give the license the jar states")
+    assert conflict("WTFPL","WTFPL") == .None
+    assert conflict("WTFPL","") == .Some("its license is \"WTFPL\", not : give the license the jar states")
+    assert conflict("Custom terms","MIT") == .Some("its license is \"Custom terms\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("Custom terms","Apache-2.0") == .Some("its license is \"Custom terms\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("Custom terms","MIT AND Apache-2.0") == .Some("its license is \"Custom terms\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("Custom terms","GPL-3.0-only") == .Some("its license is \"Custom terms\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("Custom terms","GPL-3.0-or-later") == .Some("its license is \"Custom terms\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("Custom terms","LGPL-3.0-only") == .Some("its license is \"Custom terms\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("Custom terms","LicenseRef-Custom") == .None
+    assert conflict("Custom terms","CC-BY-SA-4.0") == .Some("its license is \"Custom terms\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("Custom terms","BSD-3-Clause") == .Some("its license is \"Custom terms\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("Custom terms","CC0-1.0") == .Some("its license is \"Custom terms\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("Custom terms","Zlib") == .Some("its license is \"Custom terms\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("Custom terms","WTFPL") == .Some("its license is \"Custom terms\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("Custom terms","") == .Some("its license is \"Custom terms\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("some other","MIT") == .Some("its license is \"some other\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("some other","Apache-2.0") == .Some("its license is \"some other\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("some other","MIT AND Apache-2.0") == .Some("its license is \"some other\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("some other","GPL-3.0-only") == .Some("its license is \"some other\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("some other","GPL-3.0-or-later") == .Some("its license is \"some other\", so Hopper doesn't port it, whatever --license says")
+}
+test "Rust oracle: exact conflict matrix 12" {
+    assert conflict("some other","LGPL-3.0-only") == .Some("its license is \"some other\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("some other","LicenseRef-Custom") == .None
+    assert conflict("some other","CC-BY-SA-4.0") == .Some("its license is \"some other\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("some other","BSD-3-Clause") == .Some("its license is \"some other\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("some other","CC0-1.0") == .Some("its license is \"some other\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("some other","Zlib") == .Some("its license is \"some other\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("some other","WTFPL") == .Some("its license is \"some other\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("some other","") == .Some("its license is \"some other\", so Hopper doesn't port it, whatever --license says")
+    assert conflict(" GPL-3.0-only ","MIT") == .Some("its license is \" GPL-3.0-only \", not MIT: give the license the jar states")
+    assert conflict(" GPL-3.0-only ","Apache-2.0") == .Some("its license is \" GPL-3.0-only \", not Apache-2.0: give the license the jar states")
+    assert conflict(" GPL-3.0-only ","MIT AND Apache-2.0") == .Some("its license is \" GPL-3.0-only \", not MIT AND Apache-2.0: give the license the jar states")
+    assert conflict(" GPL-3.0-only ","GPL-3.0-only") == .None
+    assert conflict(" GPL-3.0-only ","GPL-3.0-or-later") == .Some("its license is \" GPL-3.0-only \", not GPL-3.0-or-later: give the license the jar states")
+    assert conflict(" GPL-3.0-only ","LGPL-3.0-only") == .Some("its license is \" GPL-3.0-only \", not LGPL-3.0-only: give the license the jar states")
+    assert conflict(" GPL-3.0-only ","LicenseRef-Custom") == .None
+    assert conflict(" GPL-3.0-only ","CC-BY-SA-4.0") == .Some("its license is \" GPL-3.0-only \", not CC-BY-SA-4.0: give the license the jar states")
+    assert conflict(" GPL-3.0-only ","BSD-3-Clause") == .Some("its license is \" GPL-3.0-only \", not BSD-3-Clause: give the license the jar states")
+    assert conflict(" GPL-3.0-only ","CC0-1.0") == .Some("its license is \" GPL-3.0-only \", not CC0-1.0: give the license the jar states")
+    assert conflict(" GPL-3.0-only ","Zlib") == .Some("its license is \" GPL-3.0-only \", not Zlib: give the license the jar states")
+    assert conflict(" GPL-3.0-only ","WTFPL") == .Some("its license is \" GPL-3.0-only \", not WTFPL: give the license the jar states")
+    assert conflict(" GPL-3.0-only ","") == .Some("its license is \" GPL-3.0-only \", not : give the license the jar states")
+    assert conflict("MIT\nAND Apache-2.0","MIT") == .Some("its license is \"MIT\nAND Apache-2.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT\nAND Apache-2.0","Apache-2.0") == .Some("its license is \"MIT\nAND Apache-2.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT\nAND Apache-2.0","MIT AND Apache-2.0") == .Some("its license is \"MIT\nAND Apache-2.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT\nAND Apache-2.0","GPL-3.0-only") == .Some("its license is \"MIT\nAND Apache-2.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT\nAND Apache-2.0","GPL-3.0-or-later") == .Some("its license is \"MIT\nAND Apache-2.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT\nAND Apache-2.0","LGPL-3.0-only") == .Some("its license is \"MIT\nAND Apache-2.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT\nAND Apache-2.0","LicenseRef-Custom") == .None
+    assert conflict("MIT\nAND Apache-2.0","CC-BY-SA-4.0") == .Some("its license is \"MIT\nAND Apache-2.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT\nAND Apache-2.0","BSD-3-Clause") == .Some("its license is \"MIT\nAND Apache-2.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT\nAND Apache-2.0","CC0-1.0") == .Some("its license is \"MIT\nAND Apache-2.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT\nAND Apache-2.0","Zlib") == .Some("its license is \"MIT\nAND Apache-2.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT\nAND Apache-2.0","WTFPL") == .Some("its license is \"MIT\nAND Apache-2.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("MIT\nAND Apache-2.0","") == .Some("its license is \"MIT\nAND Apache-2.0\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("GPLv3","MIT") == .Some("its license is \"GPLv3\", not MIT: give the license the jar states")
+    assert conflict("GPLv3","Apache-2.0") == .Some("its license is \"GPLv3\", not Apache-2.0: give the license the jar states")
+    assert conflict("GPLv3","MIT AND Apache-2.0") == .Some("its license is \"GPLv3\", not MIT AND Apache-2.0: give the license the jar states")
+    assert conflict("GPLv3","GPL-3.0-only") == .None
+    assert conflict("GPLv3","GPL-3.0-or-later") == .None
+    assert conflict("GPLv3","LGPL-3.0-only") == .Some("its license is \"GPLv3\", not LGPL-3.0-only: give the license the jar states")
+    assert conflict("GPLv3","LicenseRef-Custom") == .None
+    assert conflict("GPLv3","CC-BY-SA-4.0") == .Some("its license is \"GPLv3\", not CC-BY-SA-4.0: give the license the jar states")
+    assert conflict("GPLv3","BSD-3-Clause") == .Some("its license is \"GPLv3\", not BSD-3-Clause: give the license the jar states")
+}
+test "Rust oracle: exact conflict matrix 13" {
+    assert conflict("GPLv3","CC0-1.0") == .Some("its license is \"GPLv3\", not CC0-1.0: give the license the jar states")
+    assert conflict("GPLv3","Zlib") == .Some("its license is \"GPLv3\", not Zlib: give the license the jar states")
+    assert conflict("GPLv3","WTFPL") == .Some("its license is \"GPLv3\", not WTFPL: give the license the jar states")
+    assert conflict("GPLv3","") == .Some("its license is \"GPLv3\", not : give the license the jar states")
+    assert conflict("GPLV3+","MIT") == .Some("its license is \"GPLV3+\", not MIT: give the license the jar states")
+    assert conflict("GPLV3+","Apache-2.0") == .Some("its license is \"GPLV3+\", not Apache-2.0: give the license the jar states")
+    assert conflict("GPLV3+","MIT AND Apache-2.0") == .Some("its license is \"GPLV3+\", not MIT AND Apache-2.0: give the license the jar states")
+    assert conflict("GPLV3+","GPL-3.0-only") == .Some("its license is \"GPLV3+\", not GPL-3.0-only: give the license the jar states")
+    assert conflict("GPLV3+","GPL-3.0-or-later") == .None
+    assert conflict("GPLV3+","LGPL-3.0-only") == .Some("its license is \"GPLV3+\", not LGPL-3.0-only: give the license the jar states")
+    assert conflict("GPLV3+","LicenseRef-Custom") == .None
+    assert conflict("GPLV3+","CC-BY-SA-4.0") == .Some("its license is \"GPLV3+\", not CC-BY-SA-4.0: give the license the jar states")
+    assert conflict("GPLV3+","BSD-3-Clause") == .Some("its license is \"GPLV3+\", not BSD-3-Clause: give the license the jar states")
+    assert conflict("GPLV3+","CC0-1.0") == .Some("its license is \"GPLV3+\", not CC0-1.0: give the license the jar states")
+    assert conflict("GPLV3+","Zlib") == .Some("its license is \"GPLV3+\", not Zlib: give the license the jar states")
+    assert conflict("GPLV3+","WTFPL") == .Some("its license is \"GPLV3+\", not WTFPL: give the license the jar states")
+    assert conflict("GPLV3+","") == .Some("its license is \"GPLV3+\", not : give the license the jar states")
+    assert conflict("CC-BY-4.0","MIT") == .Some("its license is \"CC-BY-4.0\", not MIT: give the license the jar states")
+    assert conflict("CC-BY-4.0","Apache-2.0") == .Some("its license is \"CC-BY-4.0\", not Apache-2.0: give the license the jar states")
+    assert conflict("CC-BY-4.0","MIT AND Apache-2.0") == .Some("its license is \"CC-BY-4.0\", not MIT AND Apache-2.0: give the license the jar states")
+    assert conflict("CC-BY-4.0","GPL-3.0-only") == .Some("its license is \"CC-BY-4.0\", not GPL-3.0-only: give the license the jar states")
+    assert conflict("CC-BY-4.0","GPL-3.0-or-later") == .Some("its license is \"CC-BY-4.0\", not GPL-3.0-or-later: give the license the jar states")
+    assert conflict("CC-BY-4.0","LGPL-3.0-only") == .Some("its license is \"CC-BY-4.0\", not LGPL-3.0-only: give the license the jar states")
+    assert conflict("CC-BY-4.0","LicenseRef-Custom") == .None
+    assert conflict("CC-BY-4.0","CC-BY-SA-4.0") == .Some("its license is \"CC-BY-4.0\", not CC-BY-SA-4.0: give the license the jar states")
+    assert conflict("CC-BY-4.0","BSD-3-Clause") == .Some("its license is \"CC-BY-4.0\", not BSD-3-Clause: give the license the jar states")
+    assert conflict("CC-BY-4.0","CC0-1.0") == .Some("its license is \"CC-BY-4.0\", not CC0-1.0: give the license the jar states")
+    assert conflict("CC-BY-4.0","Zlib") == .Some("its license is \"CC-BY-4.0\", not Zlib: give the license the jar states")
+    assert conflict("CC-BY-4.0","WTFPL") == .Some("its license is \"CC-BY-4.0\", not WTFPL: give the license the jar states")
+    assert conflict("CC-BY-4.0","") == .Some("its license is \"CC-BY-4.0\", not : give the license the jar states")
+    assert conflict("LicenseRef-Free-and-Open","MIT") == .Some("its license is \"LicenseRef-Free-and-Open\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("LicenseRef-Free-and-Open","Apache-2.0") == .Some("its license is \"LicenseRef-Free-and-Open\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("LicenseRef-Free-and-Open","MIT AND Apache-2.0") == .Some("its license is \"LicenseRef-Free-and-Open\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("LicenseRef-Free-and-Open","GPL-3.0-only") == .Some("its license is \"LicenseRef-Free-and-Open\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("LicenseRef-Free-and-Open","GPL-3.0-or-later") == .Some("its license is \"LicenseRef-Free-and-Open\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("LicenseRef-Free-and-Open","LGPL-3.0-only") == .Some("its license is \"LicenseRef-Free-and-Open\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("LicenseRef-Free-and-Open","LicenseRef-Custom") == .None
+    assert conflict("LicenseRef-Free-and-Open","CC-BY-SA-4.0") == .Some("its license is \"LicenseRef-Free-and-Open\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("LicenseRef-Free-and-Open","BSD-3-Clause") == .Some("its license is \"LicenseRef-Free-and-Open\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("LicenseRef-Free-and-Open","CC0-1.0") == .Some("its license is \"LicenseRef-Free-and-Open\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("LicenseRef-Free-and-Open","Zlib") == .Some("its license is \"LicenseRef-Free-and-Open\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("LicenseRef-Free-and-Open","WTFPL") == .Some("its license is \"LicenseRef-Free-and-Open\", so Hopper doesn't port it, whatever --license says")
+    assert conflict("LicenseRef-Free-and-Open","") == .Some("its license is \"LicenseRef-Free-and-Open\", so Hopper doesn't port it, whatever --license says")
+}

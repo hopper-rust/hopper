@@ -1,0 +1,53 @@
+namespace java_ast
+@derive(std.Json)
+struct OriginalProbeInput{files:Vec<SourceFile>,skip:bool,probes:bool,lines:Vec<str>,names:Vec<str>,most:Vec<u64>}
+@derive(std.Json)
+struct PartProbe{field:str,node:Option<u64>,error:Option<str>}
+@derive(std.Json)
+struct NodeProbe{node:u64,text:str,java_named:Vec<u64>,own_children:Vec<u64>,class_children:Vec<u64>,walk:Vec<u64>,all_nodes:Vec<u64>,inner:u64,heights:Vec<u64>,is_code:bool,parts:Vec<PartProbe>,modifiers:Vec<bool>}
+@derive(std.Json)
+struct NameProbe{input:str,simple:str,java_snake:str,java_variable:str,class_pascal:str,class_snake:str,class_shout:str,class_variable:str}
+@derive(std.Json)
+struct Output{typed_classes:Vec<TypedOriginalClass>,classes:Vec<ClassLayout>,extended:Vec<str>,nodes:Vec<Vec<NodeProbe>>,names:Vec<NameProbe>,code_size:u64,room:Vec<u64>}
+pub fn original_cli_main()->u8 needs {std.sys.Stdio,ParserC}{
+    try{
+        let bytes=std.sys.Stdio.read_all_bytes(67108864)?
+        let input=std.json.decode<OriginalProbeInput>(std.text.from_utf8_slice(bytes.view_of())?)?
+        let project=match parse_project(input.files){.Ok(p)=>p,.Err(e)=>{std.sys.Stdio.eprintln(e);return 1u8}}
+        let files=project.files
+        let nodes:Vec<Vec<NodeProbe>>=[]
+        if input.probes{
+            for f in files{
+                // Diagnostic output is quadratic; production callers use individual utilities.
+                if f.nodes.len()>2000{std.sys.Stdio.eprintln("probe node limit");return 1u8}
+                let list:Vec<NodeProbe>=[]
+                for n in 0..f.nodes.len(){
+                    let heights:Vec<u64>=[]
+                    for m in input.most{heights.push(java_height(f,n,m))}
+                    let parts:Vec<PartProbe>=[]
+                    for field in ["name","body","value","type","parameters","arguments","superclass","interfaces","object","field","condition","label","missing"]{
+                        let probe=match class_part(f,n,field){
+                            .Ok(id)=>PartProbe{field:field.clone(),node:.Some(id),error:.None},
+                            .Err(e)=>PartProbe{field:field.clone(),node:.None,error:.Some(e)},
+                        }
+                        parts.push(probe)
+                    }
+                    let modifiers:Vec<bool>=[]
+                    for word in ["abstract","public","static","private","final","synchronized","native"]{modifiers.push(own_is(f,n,word))}
+                    list.push(NodeProbe{node:n,text:source_text(f,n),java_named:java_named(f,n),own_children:named_children(f,n),class_children:class_children(f,n),walk:original_walk(f,n),all_nodes:class_all_nodes(f,n),inner:class_inner(f,n),heights,is_code:java_is_code(f,n),parts,modifiers})
+                }
+                nodes.push(move list)
+            }
+        }
+        let names:Vec<NameProbe>=[]
+        for s in input.names{names.push(NameProbe{input:s.clone(),simple:own_simple(s),java_snake:java_snake(s),java_variable:java_variable(s),class_pascal:class_pascal(s),class_snake:class_snake(s),class_shout:class_shout(s),class_variable:class_variable(s)})}
+        let room:Vec<u64>=[]
+        for start in [0u64,1u64,ORIGINAL_MAX_CODE-1,ORIGINAL_MAX_CODE]{
+            let r=OriginalCodeRoom{left:start}
+            room.push(room_charge(r,input.lines).left)
+        }
+        std.sys.Stdio.write_out(std.json.encode(Output{typed_classes:original_typed_classes(files,input.skip),classes:original_layouts(files,input.skip),extended:original_extended(files),nodes,names,code_size:code_size(input.lines),room}))?
+        std.sys.Stdio.write_out("\n")?
+        0u8
+    }catch{_=>{std.sys.Stdio.eprintln("original AST probe: invalid input");1u8}}
+}

@@ -1,0 +1,31 @@
+namespace hopper.bytecode_layout
+test "pure JVM integer wrapping and signed arithmetic" {
+    let add=[0x1au8,0x1b,0x60,0xac]
+    assert evaluate_int_code(add,[2147483647i64,1],2,2,20)?.result== -2147483648i64
+    assert evaluate_int_code([0x1au8,0x1b,0x68,0xac],[2147483647i64,2],2,2,20)?.result== -2
+    assert evaluate_int_code([0x1au8,0x1b,0x6c,0xac],[-2147483648i64,-1],2,2,20)?.result== -2147483648i64
+    assert evaluate_int_code([0x1au8,0x1b,0x70,0xac],[-7i64,3],2,2,20)?.result== -1
+    assert (try evaluate_int_code([0x1au8,0x03,0x6c,0xac],[7i64],2,1,20)) is .Err
+}
+test "pure JVM masked shifts and bitwise semantics" {
+    assert evaluate_int_code([0x1au8,0x1b,0x7c,0xac],[-1i64,33],2,2,20)?.result==2147483647
+    assert evaluate_int_code([0x1au8,0x1b,0x7c,0xac],[-1i64,0],2,2,20)?.result== -1
+    assert evaluate_int_code([0x1au8,0x1b,0x7a,0xac],[-3i64,1],2,2,20)?.result== -2
+    assert evaluate_int_code([0x1au8,0x1b,0x78,0xac],[1i64,-1],2,2,20)?.result== -2147483648
+}
+test "pure JVM branches, loop and budget" {
+    let branch=[0x1au8,0x9b,0,5,4,0xac,2,0xac]
+    assert evaluate_int_code(branch,[1i64],1,1,20)?.result==1
+    assert evaluate_int_code(branch,[-1i64],1,1,20)?.result== -1
+    let loop_code=[0x1au8,0x99,0,9,0x84,0,255,0xa7,255,249,3,0xac]
+    assert evaluate_int_code(loop_code,[4i64],1,1,30)?.steps==20
+    assert (try evaluate_int_code(loop_code,[4i64],1,1,10)) is .Err
+}
+test "pure JVM invalid operand and hidden effect fail closed" {
+    assert (try evaluate_int_code([0x1au8,0xac],[],1,1,20)) is .Err
+    assert (try evaluate_int_code([0x03u8,0xac],[],0,0,20)) is .Err
+    assert (try evaluate_int_code([0x60u8,0xac],[],2,0,20)) is .Err
+    assert (try evaluate_int_code([0x12u8,1,0xac],[],1,0,20)) is .Err
+    assert (try evaluate_int_code([0xa7u8,0,6,0xb2,0,1,3,0xac],[],1,0,20)) is .Err
+    assert (try evaluate_int_code([0x1au8,0xac],[2147483648i64],1,1,20)) is .Err
+}

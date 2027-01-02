@@ -1,0 +1,14 @@
+use hopper_core::library::Library;
+use std::{env,fs,path::Path};
+fn result(v:Result<Library,String>)->serde_json::Value {
+    match v {
+        Ok(l)=>serde_json::json!({"ok":true,"entries":l.entries,"known_classes":l.known_classes()}),
+        Err(e)=>serde_json::json!({"ok":false,"error":e}),
+    }
+}
+fn main(){
+    let a:Vec<String>=env::args().collect();
+    if a[1]=="--load" {println!("{}",result(Library::load(Path::new(&a[2]))));return}
+    let q:Vec<String>=serde_json::from_slice(&fs::read(&a[1]).unwrap()).unwrap();
+    println!("{}",serde_json::json!(q.iter().map(|s|result(Library::from_json(s))).collect::<Vec<_>>()));
+}

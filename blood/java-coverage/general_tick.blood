@@ -1,0 +1,830 @@
+namespace java_coverage
+
+// Reusable, source-only semantic classification over exact parser ASTs.
+// Every reference is an actual native AST NodeId. Arena IDs are local to
+// one callback and independent of either AST IDs or graph IR arena IDs.
+@derive(std.Json, Eq, Copy)
+pub struct GeneralScope {
+    pub id:u64
+    pub parent:Option<u64>
+    pub at:SourceNode
+    pub block:bool
+}
+@derive(std.Json, Eq)
+pub struct GeneralLocal {
+    pub id:u64
+    pub scope:u64
+    pub declaration:SourceNode
+    pub statement:SourceNode
+    pub name:str
+    pub ty:str
+    pub initializer:u64
+}
+@derive(std.Json, Eq)
+pub struct GeneralExpr {
+    pub id:u64
+    pub at:SourceNode
+    pub ty:str
+    pub op:str
+    pub args:Vec<u64>=[]
+    pub field_id:Option<u64>=.None
+    pub local_id:Option<u64>=.None
+    pub integer:Option<i64>=.None
+    pub boolean:Option<bool>=.None
+    pub text:Option<str>=.None
+}
+@derive(std.Json, Eq)
+pub struct GeneralStmt {
+    pub id:u64
+    pub at:SourceNode
+    pub scope:u64
+    pub op:str
+    pub expr:Option<u64>=.None
+    pub field_id:Option<u64>=.None
+    pub local_id:Option<u64>=.None
+    pub target:Option<SourceNode>=.None
+    pub operator:str=""
+    pub body:Vec<u64>=[]
+    pub otherwise:Vec<u64>=[]
+    pub has_else:bool=false
+    pub may_return:bool=false
+    pub always_returns:bool=false
+}
+@derive(std.Json, Eq)
+pub struct EffectGuard {
+    pub statement:Option<u64>=.None
+    pub expression:Option<u64>=.None
+    pub condition:str
+}
+@derive(std.Json, Eq)
+pub struct GeneralFieldEffect {
+    pub field_id:u64
+    pub at:SourceNode
+    pub access:str
+    pub statement:u64
+    pub expression:Option<u64>=.None
+    pub guards:Vec<EffectGuard>=[]
+}
+@derive(std.Json, Eq)
+pub struct GeneralCallback {
+    pub id:u64
+    pub event:str
+    pub hook:str
+    pub registration:SourceNode
+    pub body:SourceNode
+    pub parameter:SourceNode
+    pub parameter_name:str
+    pub scopes:Vec<GeneralScope>
+    pub locals:Vec<GeneralLocal>
+    pub expressions:Vec<GeneralExpr>
+    pub statements:Vec<GeneralStmt>
+    pub roots:Vec<u64>
+    pub state_fields:Vec<u64>
+    pub effects:Vec<GeneralFieldEffect>
+}
+@derive(std.Json, Eq)
+pub struct GeneralTypedTickCertificate {
+    pub source_game:str
+    pub class_name:str
+    pub class_path:str
+    pub source_path:str
+    pub fields:Vec<TypedField>
+    pub callbacks:Vec<GeneralCallback>
+    pub coverage:CoverageCertificate
+    // Classification only, never a whole target SDK or JVM admission.
+    pub target_admitted:bool=false
+}
+struct GeneralContext {
+    fields:Vec<TypedField>
+    client:str
+    component_import:bool
+    scopes:Vec<GeneralScope>=[]
+    locals:Vec<GeneralLocal>=[]
+    expressions:Vec<GeneralExpr>=[]
+    statements:Vec<GeneralStmt>=[]
+}
+@derive(std.Json)
+struct GeneralRequest {files:Vec<java_ast.SourceFile>,source_game:str,mode:str="classify"}
+
+priv fn sr(node:u64)->SourceNode {SourceNode{file:0,node}}
+priv fn in_scope(c:GeneralContext,active:u64,want:u64)->bool {
+    let at:Option<u64>=.Some(active)
+    while at is .Some(i) {
+        if i==want{return true}
+        if i>=c.scopes.len(){return false}
+        at=c.scopes[i].parent
+    }
+    false
+}
+priv fn local_id(c:GeneralContext,scope:u64,name:str)->Option<u64> {
+    for k in 0..c.locals.len() {
+        let i=c.locals.len()-1-k
+        if c.locals[i].name==name&&in_scope(c,scope,c.locals[i].scope){return .Some(i)}
+    }
+    .None
+}
+struct GeneralTarget {ty:str,field_id:Option<u64>=.None,local_id:Option<u64>=.None}
+priv fn general_target(f:java_ast.AstFile,mut slots:Vec<Slot>,node:u64,edge:Option<str>,c:GeneralContext,scope:u64,pending:Option<str>,rule:str)->GeneralTarget fails {CoverageError} {
+    let name=ident(f,mut slots,node,"identifier",edge,.None,"reference",rule)?
+    if pending==.Some(name.clone()){fail node_error(f,node,"Local initializer reads its own uninitialized binding")}
+    if name==c.client {fail node_error(f,node,"Minecraft callback parameter is not a local int/bool value")}
+    if local_id(c,scope,name) is .Some(i) {
+        return GeneralTarget{ty:c.locals[i].ty.clone(),local_id:.Some(i)}
+    }
+    for field in c.fields {
+        if field.name==name && field.type_name=="int" && field.is_static {return GeneralTarget{ty:"i32",field_id:.Some(field.id)}}
+    }
+    fail node_error(f,node,"Unknown or out-of-scope typed source binding")
+}
+priv fn gen_expr(mut c:GeneralContext,n:u64,ty:str,op:str,args:Vec<u64>)->u64 fails {CoverageError} {
+    if c.expressions.len()>=512{fail source_error("","General typed expression arena exceeds 512 entries")}
+    let id=c.expressions.len()
+    c.expressions.push(GeneralExpr{id,at:sr(n),ty:ty.clone(),op:op.clone(),args:args.clone()})
+    id
+}
+priv fn gen_stmt(mut c:GeneralContext,n:u64,scope:u64,op:str)->u64 fails {CoverageError} {
+    if c.statements.len()>=256{fail source_error("","General typed statement arena exceeds 256 entries")}
+    let id=c.statements.len()
+    c.statements.push(GeneralStmt{id,at:sr(n),scope,op:op.clone()})
+    id
+}
+priv fn gen_scope(mut c:GeneralContext,n:u64,parent:Option<u64>,is_block:bool)->u64 fails {CoverageError} {
+    if c.scopes.len()>=128{fail source_error("","General typed lexical scope arena exceeds 128 entries")}
+    let id=c.scopes.len()
+    c.scopes.push(GeneralScope{id,parent,at:sr(n),block:is_block})
+    id
+}
+
+priv fn decimal_value(f:java_ast.AstFile,id:u64,limit:u64)->Option<u64> {
+    if id>=f.nodes.len()||f.nodes[id].kind!="decimal_integer_literal"{return .None}
+    let text=java_ast.node_text(f,id)??""
+    if text.len()==0||text.len()>10||(text.len()>1&&text.starts_with("0")){return .None}
+    let n=0u64
+    for b in std.bytes.of_str(text){if b<'0'||b>'9'{return .None};n=n*10u64+(b-'0').to_u64()}
+    if n>limit{.None}else{.Some(n)}
+}
+priv fn integer_tree(f:java_ast.AstFile,id:u64,depth:u64)->Option<i64> {
+    if depth>=24||id>=f.nodes.len(){return .None}
+    let kind=f.nodes[id].kind
+    if kind=="decimal_integer_literal"{let n=decimal_value(f,id,2147483647)?;return .Some(n.to_i64())}
+    let cs=visible_children(f,id)
+    if kind=="parenthesized_expression"&&cs.len()==3&&f.nodes[cs[0]].kind=="("&&f.nodes[cs[2]].kind==")" {
+        return integer_tree(f,cs[1],depth+1)
+    }
+    if kind=="unary_expression"&&cs.len()==2&&f.nodes[cs[0]].kind=="-"{
+        if decimal_value(f,cs[1],2147483648)==.Some(2147483648u64) {return .Some(-2147483648i64)}
+        let n=integer_tree(f,cs[1],depth+1)?
+        return .Some(if n== -2147483648i64{-2147483648i64}else{0i64-n})
+    }
+    .None
+}
+priv fn claim_int_tree(f:java_ast.AstFile,mut slots:Vec<Slot>,id:u64,edge:Option<str>,allow_min_magnitude:bool,depth:u64) fails {CoverageError} {
+    if depth>=24{fail node_error(f,id,"Integer literal nesting exceeds classifier budget")}
+    let r="java.typed-i32-literal.v2"
+    let kind=f.nodes[id].kind
+    if kind=="decimal_integer_literal" {
+        let _=unsigned_decimal(f,mut slots,id,edge,if allow_min_magnitude{2147483648}else{2147483647},r)?
+    }else if kind=="parenthesized_expression"{
+        let a=shape(f,mut slots,id,kind,edge,"expression",r)?
+        arity(f,id,a,3)?
+        token(f,mut slots,a[0],"(",.None,r)?
+        claim_int_tree(f,mut slots,a[1],.None,false,depth+1)?
+        token(f,mut slots,a[2],")",.None,r)?
+    }else if kind=="unary_expression"{
+        let a=shape(f,mut slots,id,kind,edge,"expression",r)?
+        arity(f,id,a,2)?
+        token(f,mut slots,a[0],"-",.Some("operator"),r)?
+        claim_int_tree(f,mut slots,a[1],.Some("operand"),true,depth+1)?
+    }else{fail node_error(f,id,"Unsupported integer literal tree")}
+}
+priv fn matches_player(f:java_ast.AstFile,id:u64,client:str)->bool {
+    if id>=f.nodes.len()||f.nodes[id].kind!="field_access"{return false}
+    let c=visible_children(f,id)
+    c.len()==3&&f.nodes[c[0]].kind=="identifier"&&java_ast.node_text(f,c[0])==.Some(client.clone())&&
+       f.nodes[c[1]].kind=="."&&f.nodes[c[2]].kind=="identifier"&&java_ast.node_text(f,c[2])==.Some("player")
+}
+priv fn general_text_literal(f:java_ast.AstFile,mut slots:Vec<Slot>,id:u64,edge:Option<str>,c:GeneralContext)->str fails {CoverageError} {
+    if !c.component_import{fail node_error(f,id,"Literal chat requires exact imported Minecraft Component type")}
+    let r="fabric.typed-text-literal.v2"
+    let call=shape(f,mut slots,id,"method_invocation",edge,"invocation",r)?
+    arity(f,id,call,4)?
+    let _=ident(f,mut slots,call[0],"identifier",.Some("object"),.Some("Component"),"reference",r)?
+    token(f,mut slots,call[1],".",.None,r)?
+    let _=ident(f,mut slots,call[2],"identifier",.Some("name"),.Some("literal"),"reference",r)?
+    let args=shape(f,mut slots,call[3],"argument_list",.Some("arguments"),"invocation",r)?
+    arity(f,call[3],args,3)?
+    token(f,mut slots,args[0],"(",.None,r)?
+    let msg=literal(f,mut slots,args[1],r)?
+    token(f,mut slots,args[2],")",.None,r)?
+    msg
+}
+priv fn general_expression(f:java_ast.AstFile,mut slots:Vec<Slot>,mut c:GeneralContext,node:u64,edge:Option<str>,scope:u64,pending:Option<str>,depth:u64)->u64 fails {CoverageError} {
+    if depth>=24{fail node_error(f,node,"General typed expression exceeds recursion budget")}
+    let kind=f.nodes[node].kind
+    if integer_tree(f,node,0) is .Some(n){
+        claim_int_tree(f,mut slots,node,edge,false,0)?
+        let i=gen_expr(mut c,node,"i32","int_literal",[])?
+        c.expressions[i].integer=.Some(n)
+        return i
+    }
+    let r="java.typed-expression.v2"
+    if kind=="true"||kind=="false"{
+        let _=leaf(f,mut slots,node,kind,edge,.Some(kind.clone()),"literal",r,true)?
+        let i=gen_expr(mut c,node,"bool","bool_literal",[])?
+        c.expressions[i].boolean=.Some(kind=="true")
+        return i
+    }
+    if kind=="parenthesized_expression"{
+        let a=shape(f,mut slots,node,kind,edge,"expression",r)?
+        arity(f,node,a,3)?
+        token(f,mut slots,a[0],"(",.None,r)?
+        let i=general_expression(f,mut slots,mut c,a[1],.None,scope,pending,depth+1)?
+        token(f,mut slots,a[2],")",.None,r)?
+        return i
+    }
+    if kind=="identifier"{
+        let t=general_target(f,mut slots,node,edge,c,scope,pending,r)?
+        let i=gen_expr(mut c,node,t.ty,if t.field_id is .Some(_){"field_read"}else{"local_read"},[])?
+        c.expressions[i].field_id=t.field_id
+        c.expressions[i].local_id=t.local_id
+        return i
+    }
+    if kind=="binary_expression"{
+        let a=shape(f,mut slots,node,kind,edge,"expression",r)?
+        arity(f,node,a,3)?
+        let operator=f.nodes[a[1]].kind
+        let left_player=matches_player(f,a[0],c.client)
+        let right_player=matches_player(f,a[2],c.client)
+        if (operator=="=="||operator=="!=")&&((left_player&&f.nodes[a[2]].kind=="null_literal")||(right_player&&f.nodes[a[0]].kind=="null_literal")){
+            if left_player{
+                member(f,mut slots,a[0],.Some("left"),c.client,"player",r)?
+                let _=leaf(f,mut slots,a[2],"null_literal",.Some("right"),.Some("null"),"literal",r,true)?
+            }else{
+                let _=leaf(f,mut slots,a[0],"null_literal",.Some("left"),.Some("null"),"literal",r,true)?
+                member(f,mut slots,a[2],.Some("right"),c.client,"player",r)?
+            }
+            token(f,mut slots,a[1],operator,.Some("operator"),r)?
+            return gen_expr(mut c,node,"bool",if operator=="=="{"player_absent"}else{"player_present"},[])?
+        }
+        if !(operator=="+"||operator=="-"||operator=="*"||operator=="=="||operator=="!="||
+            operator=="<"||operator=="<="||operator==">"||operator==">="||operator=="&&"||operator=="||") {
+            fail node_error(f,a[1],"Unsupported typed binary operator")
+        }
+        let left=general_expression(f,mut slots,mut c,a[0],.Some("left"),scope,pending,depth+1)?
+        token(f,mut slots,a[1],operator,.Some("operator"),r)?
+        let right=general_expression(f,mut slots,mut c,a[2],.Some("right"),scope,pending,depth+1)?
+        let ty=c.expressions[left].ty
+        if ty!=c.expressions[right].ty {fail node_error(f,node,"Typed binary operands have different types")}
+        let out=if operator=="+"||operator=="-"||operator=="*"{
+            if ty!="i32"{fail node_error(f,node,"Arithmetic requires two int32 operands")};"i32"
+        }else if operator=="&&"||operator=="||" {
+            if ty!="bool"{fail node_error(f,node,"Short-circuit operation requires boolean operands")};"bool"
+        }else if operator=="=="||operator=="!=" {
+            if ty!="bool"&&ty!="i32"{fail node_error(f,node,"Only int32 or boolean equality is classified")};"bool"
+        }else{
+            if ty!="i32"{fail node_error(f,node,"Ordered comparison requires signed int32 operands")};"bool"
+        }
+        let op=match operator {
+            "+"=>"add","-"=>"sub","*"=>"mul","=="=>"eq","!="=>"ne","<"=>"lt","<="=>"le",">"=>"gt",">="=>"ge","&&"=>"and","||"=>"or",
+            _=>fail node_error(f,node,"Unknown typed binary operator")
+        }
+        return gen_expr(mut c,node,out,op,[left,right])?
+    }
+    if kind=="unary_expression"{
+        let a=shape(f,mut slots,node,kind,edge,"expression",r)?
+        arity(f,node,a,2)?
+        let operator=f.nodes[a[0]].kind
+        if operator!="-"&&operator!="!"{fail node_error(f,a[0],"Unsupported typed unary operator")}
+        token(f,mut slots,a[0],operator,.Some("operator"),r)?
+        let child=general_expression(f,mut slots,mut c,a[1],.Some("operand"),scope,pending,depth+1)?
+        if operator=="-"&&c.expressions[child].ty=="i32"{return gen_expr(mut c,node,"i32","neg",[child])?}
+        if operator=="!"&&c.expressions[child].ty=="bool"{return gen_expr(mut c,node,"bool","not",[child])?}
+        fail node_error(f,node,"Invalid unary operand type")
+    }
+    if kind=="ternary_expression"{
+        let a=shape(f,mut slots,node,kind,edge,"expression",r)?
+        arity(f,node,a,5)?
+        let cond=general_expression(f,mut slots,mut c,a[0],.Some("condition"),scope,pending,depth+1)?
+        if c.expressions[cond].ty!="bool"{fail node_error(f,node,"Conditional expression requires boolean condition")}
+        token(f,mut slots,a[1],"?",.None,r)?
+        let yes=general_expression(f,mut slots,mut c,a[2],.Some("consequence"),scope,pending,depth+1)?
+        token(f,mut slots,a[3],":",.None,r)?
+        let no=general_expression(f,mut slots,mut c,a[4],.Some("alternative"),scope,pending,depth+1)?
+        let ty=c.expressions[yes].ty.clone()
+        if ty!=c.expressions[no].ty||!(ty=="i32"||ty=="bool"){fail node_error(f,node,"Conditional expression branches must have equal int32/boolean types")}
+        return gen_expr(mut c,node,ty,"select",[cond,yes,no])?
+    }
+    if kind=="method_invocation"{
+        let msg=general_text_literal(f,mut slots,node,edge,c)?
+        let i=gen_expr(mut c,node,"text","text_literal",[])?
+        c.expressions[i].text=.Some(msg)
+        return i
+    }
+    fail node_error(f,node,"Unsupported reusable typed Java expression")
+}
+
+struct GeneralBranches {roots:Vec<u64>,may_return:bool=false,always_returns:bool=false}
+priv fn general_block(f:java_ast.AstFile,mut slots:Vec<Slot>,mut c:GeneralContext,node:u64,edge:Option<str>,parent:Option<u64>,depth:u64)->GeneralBranches fails {CoverageError} {
+    if depth>=24{fail node_error(f,node,"General typed block exceeds recursion budget")}
+    let r="java.typed-lexical-block.v2"
+    let children=shape(f,mut slots,node,"block",edge,"structure",r)?
+    if children.len()<2{fail node_error(f,node,"Invalid typed lexical block")}
+    token(f,mut slots,children[0],"{",.None,r)?
+    let scope=gen_scope(mut c,node,parent,true)?
+    let out=GeneralBranches{roots:[]}
+    for j in 1..children.len()-1 {
+        if out.always_returns{fail node_error(f,children[j],"Unreachable statement after unconditional return")}
+        let stmt=general_statement(f,mut slots,mut c,children[j],.None,scope,depth+1)?
+        out.roots.push(stmt)
+        out.may_return=out.may_return||c.statements[stmt].may_return
+        out.always_returns=c.statements[stmt].always_returns
+    }
+    token(f,mut slots,children[children.len()-1],"}",.None,r)?
+    out
+}
+priv fn general_branch(f:java_ast.AstFile,mut slots:Vec<Slot>,mut c:GeneralContext,node:u64,edge:Option<str>,scope:u64,depth:u64)->GeneralBranches fails {CoverageError} {
+    if f.nodes[node].kind=="block"{return general_block(f,mut slots,mut c,node,edge,.Some(scope),depth+1)?}
+    if f.nodes[node].kind=="local_variable_declaration"{fail node_error(f,node,"A local declaration requires a lexical block")}
+    let branch_scope=gen_scope(mut c,node,.Some(scope),false)?
+    let stmt=general_statement(f,mut slots,mut c,node,edge,branch_scope,depth+1)?
+    GeneralBranches{roots:[stmt],may_return:c.statements[stmt].may_return,always_returns:c.statements[stmt].always_returns}
+}
+priv fn general_local_decl(f:java_ast.AstFile,mut slots:Vec<Slot>,mut c:GeneralContext,node:u64,edge:Option<str>,scope:u64)->u64 fails {CoverageError} {
+    if !c.scopes[scope].block{fail node_error(f,node,"Local declaration requires a lexical block")}
+    let r="java.typed-local-declaration.v2"
+    let a=shape(f,mut slots,node,"local_variable_declaration",edge,"declaration",r)?
+    arity(f,node,a,3)?
+    let ty=if f.nodes[a[0]].kind=="integral_type"{
+        let k=shape(f,mut slots,a[0],"integral_type",.Some("type"),"type",r)?
+        arity(f,a[0],k,1)?
+        token(f,mut slots,k[0],"int",.None,r)?
+        "i32"
+    }else{
+        let _=leaf(f,mut slots,a[0],"boolean_type",.Some("type"),.Some("boolean"),"type",r,true)?
+        "bool"
+    }
+    let d=shape(f,mut slots,a[1],"variable_declarator",.Some("declarator"),"declaration",r)?
+    arity(f,a[1],d,3)?
+    let name=ident(f,mut slots,d[0],"identifier",.Some("name"),.None,"binding",r)?
+    if name==c.client||typed_api_name(name)||local_id(c,scope,name) is .Some(_){fail node_error(f,d[0],"Local shadows an active callback/API/local binding")}
+    token(f,mut slots,d[1],"=",.None,r)?
+    let value=general_expression(f,mut slots,mut c,d[2],.Some("value"),scope,.Some(name.clone()),0)?
+    if c.expressions[value].ty!=ty{fail node_error(f,d[2],"Local initializer type differs from declaration")}
+    token(f,mut slots,a[2],";",.None,r)?
+    if c.locals.len()>=128{fail node_error(f,node,"General local binding budget exceeded")}
+    let local=c.locals.len()
+    c.locals.push(GeneralLocal{id:local,scope,declaration:sr(a[1]),statement:sr(node),name,ty,initializer:value})
+    let s=gen_stmt(mut c,node,scope,"local_decl")?
+    c.statements[s].local_id=.Some(local)
+    c.statements[s].expr=.Some(value)
+    s
+}
+priv fn general_mutation(f:java_ast.AstFile,mut slots:Vec<Slot>,mut c:GeneralContext,node:u64,edge:Option<str>,scope:u64)->u64 fails {CoverageError} {
+    let r="java.typed-mutation.v2"
+    let a=shape(f,mut slots,node,"expression_statement",edge,"mutation",r)?
+    arity(f,node,a,2)?
+    token(f,mut slots,a[1],";",.None,r)?
+    let ex=a[0]
+    let kind=f.nodes[ex].kind
+    let target_node=0u64
+    let op=""
+    let source_operator=""
+    let target=GeneralTarget{ty:""}
+    let expr=0u64
+    if kind=="update_expression"{
+        let b=shape(f,mut slots,ex,kind,.None,"mutation",r)?
+        arity(f,ex,b,2)?
+        let prefix=!f.nodes[b[0]].named
+        let operator=if prefix {b[0]}else{b[1]}
+        target_node=if prefix {b[1]}else{b[0]}
+        let literal=f.nodes[operator].kind
+        if literal!="++"&&literal!="--"{fail node_error(f,operator,"Unsupported typed update operator")}
+        token(f,mut slots,operator,literal,.None,r)?
+        target=general_target(f,mut slots,target_node,.None,c,scope,.None,r)?
+        if target.ty!="i32"{fail node_error(f,target_node,"Update requires int32 binding")}
+        expr=gen_expr(mut c,ex,"i32","int_literal",[])?
+        c.expressions[expr].integer=.Some(1)
+        op=if literal=="++"{"add"}else{"sub"}
+        source_operator=if prefix{"${literal}pre"}else{"${literal}post"}
+    }else if kind=="assignment_expression"{
+        let b=shape(f,mut slots,ex,kind,.None,"mutation",r)?
+        arity(f,ex,b,3)?
+        target_node=b[0]
+        target=general_target(f,mut slots,target_node,.Some("left"),c,scope,.None,r)?
+        let operator=f.nodes[b[1]].kind
+        if !(operator=="="||operator=="+="||operator=="-="||operator=="*="){fail node_error(f,b[1],"Unsupported typed assignment operator")}
+        if operator!="="&&target.ty!="i32"{fail node_error(f,b[1],"Compound mutation requires int32 target")}
+        if target.field_id is .Some(_) && operator=="*="{fail node_error(f,b[1],"Static field multiply assignment outside this atomic-compatible grammar")}
+        token(f,mut slots,b[1],operator,.Some("operator"),r)?
+        expr=general_expression(f,mut slots,mut c,b[2],.Some("right"),scope,.None,0)?
+        if c.expressions[expr].ty!=target.ty{fail node_error(f,b[2],"Assignment value type differs from target")}
+        op=match operator{"="=>"store","+="=>"add","-="=>"sub","*="=>"mul",_=>fail node_error(f,b[1],"Unrecognized typed assignment")}
+        source_operator=operator.clone()
+    }else{fail node_error(f,ex,"Unsupported typed expression statement")}
+    let prefix=if target.field_id is .Some(_){"field"}else{"local"}
+    let s=gen_stmt(mut c,node,scope,"${prefix}_$op")?
+    c.statements[s].field_id=target.field_id
+    c.statements[s].local_id=target.local_id
+    c.statements[s].target=.Some(sr(target_node))
+    c.statements[s].operator=source_operator
+    c.statements[s].expr=.Some(expr)
+    s
+}
+priv fn general_chat(f:java_ast.AstFile,mut slots:Vec<Slot>,mut c:GeneralContext,node:u64,edge:Option<str>,scope:u64)->u64 fails {CoverageError} {
+    let r="fabric.typed-system-chat.v2"
+    let a=shape(f,mut slots,node,"expression_statement",edge,"invocation",r)?
+    arity(f,node,a,2)?
+    token(f,mut slots,a[1],";",.None,r)?
+    let call=shape(f,mut slots,a[0],"method_invocation",.None,"invocation",r)?
+    arity(f,a[0],call,4)?
+    member(f,mut slots,call[0],.Some("object"),c.client,"player",r)?
+    token(f,mut slots,call[1],".",.None,r)?
+    let _=ident(f,mut slots,call[2],"identifier",.Some("name"),.Some("sendSystemMessage"),"reference",r)?
+    let args=shape(f,mut slots,call[3],"argument_list",.Some("arguments"),"invocation",r)?
+    arity(f,call[3],args,3)?
+    token(f,mut slots,args[0],"(",.None,r)?
+    let value=general_expression(f,mut slots,mut c,args[1],.None,scope,.None,0)?
+    if c.expressions[value].ty!="text"{fail node_error(f,args[1],"System message requires exact literal Component")}
+    token(f,mut slots,args[2],")",.None,r)?
+    let s=gen_stmt(mut c,node,scope,"chat")?
+    c.statements[s].expr=.Some(value)
+    s
+}
+priv fn general_statement(f:java_ast.AstFile,mut slots:Vec<Slot>,mut c:GeneralContext,node:u64,edge:Option<str>,scope:u64,depth:u64)->u64 fails {CoverageError} {
+    if depth>=24{fail node_error(f,node,"General typed statements exceed recursion budget")}
+    let kind=f.nodes[node].kind
+    if kind=="block"{
+        let b=general_block(f,mut slots,mut c,node,edge,.Some(scope),depth+1)?
+        let s=gen_stmt(mut c,node,scope,"block")?
+        c.statements[s].body=b.roots.clone()
+        c.statements[s].may_return=b.may_return
+        c.statements[s].always_returns=b.always_returns
+        return s
+    }
+    if kind=="return_statement"{
+        let r="java.typed-return.v2"
+        let a=shape(f,mut slots,node,kind,edge,"control",r)?
+        arity(f,node,a,2)?
+        token(f,mut slots,a[0],"return",.None,r)?
+        token(f,mut slots,a[1],";",.None,r)?
+        let s=gen_stmt(mut c,node,scope,"return")?
+        c.statements[s].may_return=true
+        c.statements[s].always_returns=true
+        return s
+    }
+    if kind=="if_statement"{
+        let r="java.typed-if-else.v2"
+        let a=shape(f,mut slots,node,kind,edge,"control",r)?
+        if a.len()!=3&&a.len()!=5{fail node_error(f,node,"Unsupported typed if/else shape")}
+        token(f,mut slots,a[0],"if",.None,r)?
+        let condition=general_expression(f,mut slots,mut c,a[1],.Some("condition"),scope,.None,0)?
+        if c.expressions[condition].ty!="bool"{fail node_error(f,a[1],"Typed if condition is not boolean")}
+        let yes=general_branch(f,mut slots,mut c,a[2],.Some("consequence"),scope,depth+1)?
+        let no=GeneralBranches{roots:[]}
+        if a.len()==5{
+            token(f,mut slots,a[3],"else",.None,r)?
+            no=general_branch(f,mut slots,mut c,a[4],.Some("alternative"),scope,depth+1)?
+        }
+        let s=gen_stmt(mut c,node,scope,"if")?
+        c.statements[s].expr=.Some(condition)
+        c.statements[s].body=yes.roots.clone()
+        c.statements[s].otherwise=no.roots.clone()
+        c.statements[s].has_else=a.len()==5
+        c.statements[s].may_return=yes.may_return||no.may_return
+        c.statements[s].always_returns=a.len()==5&&yes.always_returns&&no.always_returns
+        return s
+    }
+    if kind=="local_variable_declaration"{return general_local_decl(f,mut slots,mut c,node,edge,scope)?}
+    if kind=="expression_statement"{
+        let a=visible_children(f,node)
+        arity(f,node,a,2)?
+        if f.nodes[a[0]].kind=="method_invocation"{return general_chat(f,mut slots,mut c,node,edge,scope)?}
+        return general_mutation(f,mut slots,mut c,node,edge,scope)?
+    }
+    fail node_error(f,node,"Unsupported reusable typed Java statement")
+}
+
+// Enumerate potential effect sites in language evaluation order. Branch
+// guards and normal-continuation dependencies are explicit, so site lists
+// never assert that both alternative branches or short-circuit RHS execute.
+priv fn effect_expr(c:GeneralContext,mut out:Vec<GeneralFieldEffect>,id:u64,stmt:u64,guards:[EffectGuard]) fails {CoverageError} {
+    if out.len()>2048{fail source_error("","Typed field effect budget exceeded")}
+    let e=c.expressions[id]
+    if e.op=="field_read"{
+        let .Some(field)=e.field_id else {fail source_error("","Typed field-read expression missing binding")}
+        out.push(GeneralFieldEffect{field_id:field,at:e.at,access:"read",statement:stmt,expression:.Some(id),guards:guards.to_vec()})
+    }
+    for j in 0..e.args.len(){
+        let next=guards.to_vec()
+        if j==1&&e.op=="and"{next.push(EffectGuard{expression:.Some(id),condition:"rhs_if_lhs_true"})}
+        if j==1&&e.op=="or"{next.push(EffectGuard{expression:.Some(id),condition:"rhs_if_lhs_false"})}
+        if e.op=="select"&&j==1{next.push(EffectGuard{expression:.Some(id),condition:"selected_true"})}
+        if e.op=="select"&&j==2{next.push(EffectGuard{expression:.Some(id),condition:"selected_false"})}
+        effect_expr(c,mut out,e.args[j],stmt,next)?
+    }
+}
+priv fn effect_statement(c:GeneralContext,mut out:Vec<GeneralFieldEffect>,id:u64,guards:[EffectGuard]) fails {CoverageError} {
+    let s=c.statements[id]
+    if s.field_id is .Some(field){
+        let .Some(at)=s.target else {fail source_error("","Typed field mutation lacks AST target")}
+        if s.op=="field_add"||s.op=="field_sub"{
+            out.push(GeneralFieldEffect{field_id:field,at,access:"read",statement:id,guards:guards.to_vec()})
+        }
+    }
+    if s.expr is .Some(expr){effect_expr(c,mut out,expr,id,guards)?}
+    if s.field_id is .Some(field){
+        let .Some(at)=s.target else {fail source_error("","Typed field mutation lacks AST target")}
+        out.push(GeneralFieldEffect{field_id:field,at,access:"write",statement:id,guards:guards.to_vec()})
+    }
+    if s.op=="if"{
+        let yes=guards.to_vec()
+        yes.push(EffectGuard{statement:.Some(id),condition:"then"})
+        effect_roots(c,mut out,s.body,yes)?
+        if s.has_else{
+            let no=guards.to_vec()
+            no.push(EffectGuard{statement:.Some(id),condition:"else"})
+            effect_roots(c,mut out,s.otherwise,no)?
+        }
+    }else if s.op=="block"{effect_roots(c,mut out,s.body,guards)?}
+    if out.len()>2048{fail source_error("","Typed field effect budget exceeded")}
+}
+priv fn effect_roots(c:GeneralContext,mut out:Vec<GeneralFieldEffect>,roots:[u64],guards:[EffectGuard]) fails {CoverageError} {
+    let active=guards.to_vec()
+    for id in roots{
+        effect_statement(c,mut out,id,active)?
+        if c.statements[id].may_return&&!c.statements[id].always_returns{
+            active.push(EffectGuard{statement:.Some(id),condition:"normal_continuation"})
+        }
+    }
+}
+
+// Validate operation/lexical binding arena independently of the rule
+// recognizer. Expression/statement arrays are postorder, source claims
+// continue to use native AST preorder IDs.
+priv fn check_ref(f:java_ast.AstFile,at:SourceNode,start:u64,end:u64) fails {CoverageError} {
+    if at.file!=0||at.node>=f.nodes.len()||f.nodes[at.node].start<start||f.nodes[at.node].end>end {
+        fail source_error(f.path,"General typed operation AST reference lies outside owned source span")
+    }
+}
+priv fn verify_expr(f:java_ast.AstFile,c:GeneralContext,mut seen:Vec<bool>,id:u64,scope:u64,start:u64,end:u64) fails {CoverageError} {
+    if id>=c.expressions.len()||seen[id] {fail source_error(f.path,"Missing or duplicate typed expression arena link")}
+    seen[id]=true
+    let e=c.expressions[id]
+    if e.id!=id{fail source_error(f.path,"Invalid typed expression ID")}
+    check_ref(f,e.at,start,end)?
+    let n=f.nodes[e.at.node]
+    if e.local_id is .Some(local){
+        if local>=c.locals.len()||!in_scope(c,scope,c.locals[local].scope)||
+           java_ast.node_text(f,e.at.node)!=.Some(c.locals[local].name.clone())||e.ty!=c.locals[local].ty||
+           f.nodes[c.locals[local].statement.node].start>=n.start {
+            fail node_error(f,e.at.node,"Typed local expression has incorrect scope, order or declaration")
+        }
+    }
+    if e.field_id is .Some(field){
+        if field>=c.fields.len()||java_ast.node_text(f,e.at.node)!=.Some(c.fields[field].name.clone())||e.ty!="i32" {
+            fail node_error(f,e.at.node,"Typed field expression differs from bound static field")
+        }
+        if local_id(c,scope,c.fields[field].name) is .Some(local){
+            if f.nodes[c.locals[local].statement.node].start<n.start {
+                fail node_error(f,e.at.node,"Typed field read bypasses an active lexical local")
+            }
+        }
+    }
+    for child in e.args{
+        if child>=id{fail node_error(f,e.at.node,"Typed expression child not in postorder")}
+        verify_expr(f,c,mut seen,child,scope,n.start,n.end)?
+    }
+}
+priv fn verify_stmt(f:java_ast.AstFile,c:GeneralContext,mut seen:Vec<bool>,mut expr_seen:Vec<bool>,mut nodes:std.BTreeSet<u64>,id:u64,start:u64,end:u64) fails {CoverageError} {
+    if id>=c.statements.len()||seen[id]{fail source_error(f.path,"Missing or duplicate typed statement arena link")}
+    seen[id]=true
+    let s=c.statements[id]
+    if s.id!=id||s.scope>=c.scopes.len()||nodes.contains(s.at.node){fail source_error(f.path,"Invalid or duplicate typed statement source identity")}
+    check_ref(f,s.at,start,end)?
+    nodes.insert(s.at.node)
+    let n=f.nodes[s.at.node]
+    let scope_ref=c.scopes[s.scope].at
+    check_ref(f,s.at,f.nodes[scope_ref.node].start,f.nodes[scope_ref.node].end)?
+    if s.expr is .Some(expr){verify_expr(f,c,mut expr_seen,expr,s.scope,n.start,n.end)?}
+    if s.op=="local_decl"{
+        let .Some(local)=s.local_id else{fail node_error(f,s.at.node,"Typed local declaration missing binding")}
+        if local>=c.locals.len()||c.locals[local].statement!=s.at||c.locals[local].scope!=s.scope||s.expr!=.Some(c.locals[local].initializer){
+            fail node_error(f,s.at.node,"Typed local declaration binding differs from source")
+        }
+    }else if s.local_id is .Some(local){
+        let .Some(at)=s.target else{fail node_error(f,s.at.node,"Typed local mutation missing target")}
+        check_ref(f,at,n.start,n.end)?
+        if local>=c.locals.len()||!in_scope(c,s.scope,c.locals[local].scope)||
+            java_ast.node_text(f,at.node)!=.Some(c.locals[local].name.clone())||
+            f.nodes[c.locals[local].statement.node].start>=f.nodes[at.node].start {
+            fail node_error(f,at.node,"Typed local mutation has wrong lexical binding")
+        }
+    }
+    if s.field_id is .Some(field){
+        let .Some(at)=s.target else{fail node_error(f,s.at.node,"Typed field mutation missing target")}
+        check_ref(f,at,n.start,n.end)?
+        if field>=c.fields.len()||java_ast.node_text(f,at.node)!=.Some(c.fields[field].name.clone()){
+            fail node_error(f,at.node,"Typed field mutation differs from bound static field")
+        }
+        if local_id(c,s.scope,c.fields[field].name) is .Some(local){
+            if f.nodes[c.locals[local].statement.node].start<f.nodes[at.node].start{
+                fail node_error(f,at.node,"Typed field mutation bypasses active lexical local")
+            }
+        }
+    }
+    for child in s.body {
+        if child>=id{fail node_error(f,s.at.node,"Typed branch statement not in postorder")}
+        verify_stmt(f,c,mut seen,mut expr_seen,mut nodes,child,n.start,n.end)?
+    }
+    for child in s.otherwise {
+        if child>=id{fail node_error(f,s.at.node,"Typed else statement not in postorder")}
+        verify_stmt(f,c,mut seen,mut expr_seen,mut nodes,child,n.start,n.end)?
+    }
+}
+priv fn verify_general_arena(f:java_ast.AstFile,c:GeneralContext,body:u64,roots:[u64]) fails {CoverageError} {
+    let n=f.nodes[body]
+    if c.scopes.len()==0||c.scopes[0].at!=sr(body)||c.scopes[0].parent!=.None {fail node_error(f,body,"Missing root callback lexical scope")}
+    for i in 0..c.scopes.len(){
+        let s=c.scopes[i]
+        if s.id!=i{fail node_error(f,body,"Invalid general typed scope ID")}
+        check_ref(f,s.at,n.start,n.end)?
+        if s.parent is .Some(p){
+            if p>=i{fail node_error(f,s.at.node,"Invalid lexical scope nesting")}
+            let parent=c.scopes[p].at
+            check_ref(f,s.at,f.nodes[parent.node].start,f.nodes[parent.node].end)?
+        }else if i!=0{fail node_error(f,s.at.node,"Detached lexical scope")}
+    }
+    for i in 0..c.locals.len(){
+        let b=c.locals[i]
+        if b.id!=i||b.scope>=c.scopes.len()||b.initializer>=c.expressions.len(){fail node_error(f,body,"Invalid typed local binding table")}
+        check_ref(f,b.declaration,n.start,n.end)?
+        check_ref(f,b.statement,n.start,n.end)?
+        if java_ast.child_by_field(f,b.statement.node,"declarator")!=.Some(b.declaration.node){fail node_error(f,b.statement.node,"Local declaration AST identity mismatch")}
+        let .Some(name)=java_ast.child_by_field(f,b.declaration.node,"name") else{fail node_error(f,b.declaration.node,"Local name absent")}
+        if java_ast.node_text(f,name)!=.Some(b.name.clone())||c.expressions[b.initializer].ty!=b.ty{fail node_error(f,b.declaration.node,"Typed local declaration mismatch")}
+    }
+    let seen:Vec<bool>=[]
+    let expr_seen:Vec<bool>=[]
+    let nodes=std.BTreeSet.new<u64>()
+    for _ in 0..c.statements.len(){seen.push(false)}
+    for _ in 0..c.expressions.len(){expr_seen.push(false)}
+    for root in roots{verify_stmt(f,c,mut seen,mut expr_seen,mut nodes,root,n.start,n.end)?}
+    for value in seen{if !value{fail node_error(f,body,"Unreachable typed statement")}}
+    for value in expr_seen{if !value{fail node_error(f,body,"Unreachable typed expression")}}
+    for i in body+1..f.nodes.len(){
+        let item=f.nodes[i]
+        if item.start>=n.end{break}
+        if item.end<=n.end&&(item.kind=="local_variable_declaration"||item.kind=="if_statement"||item.kind=="expression_statement"||item.kind=="return_statement")&&!nodes.contains(i){
+            fail node_error(f,i,"Executable statement absent from general typed source arena")
+        }
+    }
+}
+priv fn general_registration(f:java_ast.AstFile,mut slots:Vec<Slot>,node:u64,fields:[TypedField],component_import:bool,cb_id:u64)->GeneralCallback fails {CoverageError} {
+    let r="fabric.tick.typed-multi-registration.v2"
+    let a=shape(f,mut slots,node,"expression_statement",.None,"invocation",r)?
+    arity(f,node,a,2)?
+    token(f,mut slots,a[1],";",.None,r)?
+    let call=shape(f,mut slots,a[0],"method_invocation",.None,"invocation",r)?
+    arity(f,a[0],call,4)?
+    let ev=shape(f,mut slots,call[0],"field_access",.Some("object"),"reference",r)?
+    arity(f,call[0],ev,3)?
+    let _=ident(f,mut slots,ev[0],"identifier",.Some("object"),.Some("ClientTickEvents"),"reference",r)?
+    token(f,mut slots,ev[1],".",.None,r)?
+    let event=ident(f,mut slots,ev[2],"identifier",.Some("field"),.None,"reference",r)?
+    let hook=if event=="START_CLIENT_TICK"{"client_tick_pre"}else if event=="END_CLIENT_TICK"{"client_tick_post"}else{fail node_error(f,ev[2],"Unknown direct Fabric client tick event")}
+    token(f,mut slots,call[1],".",.None,r)?
+    let _=ident(f,mut slots,call[2],"identifier",.Some("name"),.Some("register"),"reference",r)?
+    let args=shape(f,mut slots,call[3],"argument_list",.Some("arguments"),"invocation",r)?
+    arity(f,call[3],args,3)?
+    token(f,mut slots,args[0],"(",.None,r)?
+    let lam=shape(f,mut slots,args[1],"lambda_expression",.None,"declaration",r)?
+    arity(f,args[1],lam,3)?
+    let client=ident(f,mut slots,lam[0],"identifier",.Some("parameters"),.None,"binding",r)?
+    if typed_api_name(client){fail node_error(f,lam[0],"Callback parameter shadows certified API")}
+    for field in fields{if field.name==client{fail node_error(f,lam[0],"Callback parameter shadows static field")}}
+    token(f,mut slots,lam[1],"->",.None,r)?
+    let ctx=GeneralContext{fields:fields.to_vec(),client:client.clone(),component_import}
+    let body=general_block(f,mut slots,mut ctx,lam[2],.Some("body"),.None,0)?
+    if body.roots.len()==0{fail node_error(f,lam[2],"Empty callback outside active typed grammar")}
+    token(f,mut slots,args[2],")",.None,r)?
+    verify_general_arena(f,ctx,lam[2],body.roots)?
+    let effects:Vec<GeneralFieldEffect>=[]
+    effect_roots(ctx,mut effects,body.roots,[])?
+    let state_fields:Vec<u64>=[]
+    for effect in effects{if !state_fields.contains(effect.field_id){state_fields.push(effect.field_id)}}
+    GeneralCallback{id:cb_id,event,hook,registration:sr(a[0]),body:sr(lam[2]),parameter:sr(lam[0]),parameter_name:client,
+        scopes:ctx.scopes.clone(),locals:ctx.locals.clone(),expressions:ctx.expressions.clone(),statements:ctx.statements.clone(),
+        roots:body.roots.clone(),state_fields,effects:move effects}
+}
+priv fn general_initializer(f:java_ast.AstFile,mut slots:Vec<Slot>,node:u64,fields:[TypedField],component_import:bool)->Vec<GeneralCallback> fails {CoverageError} {
+    let r="fabric.tick.typed-multi-initializer.v2"
+    let a=shape(f,mut slots,node,"method_declaration",.None,"declaration",r)?
+    arity(f,node,a,5)?
+    let m=shape(f,mut slots,a[0],"modifiers",.None,"declaration",r)?
+    arity(f,a[0],m,2)?
+    let ann=shape(f,mut slots,m[0],"marker_annotation",.None,"annotation","java.override.v1")?
+    arity(f,m[0],ann,2)?
+    token(f,mut slots,ann[0],"@",.None,"java.override.v1")?
+    let _=ident(f,mut slots,ann[1],"identifier",.Some("name"),.Some("Override"),"annotation","java.override.v1")?
+    token(f,mut slots,m[1],"public",.None,r)?
+    let _=leaf(f,mut slots,a[1],"void_type",.Some("type"),.Some("void"),"type",r,true)?
+    let _=ident(f,mut slots,a[2],"identifier",.Some("name"),.Some("onInitializeClient"),"binding",r)?
+    let p=shape(f,mut slots,a[3],"formal_parameters",.Some("parameters"),"declaration",r)?
+    arity(f,a[3],p,2)?
+    token(f,mut slots,p[0],"(",.None,r)?
+    token(f,mut slots,p[1],")",.None,r)?
+    let b=shape(f,mut slots,a[4],"block",.Some("body"),"structure",r)?
+    if b.len()<3||b.len()>10{fail node_error(f,a[4],"General tick initializer requires 1..8 direct callback registrations")}
+    token(f,mut slots,b[0],"{",.None,r)?
+    let callbacks:Vec<GeneralCallback>=[]
+    for j in 1..b.len()-1 {callbacks.push(general_registration(f,mut slots,b[j],fields,component_import,callbacks.len())?)}
+    token(f,mut slots,b[b.len()-1],"}",.None,r)?
+    callbacks
+}
+struct GeneralClass {name:str,class_path:str,fields:Vec<TypedField>,callbacks:Vec<GeneralCallback>}
+priv fn general_class(f:java_ast.AstFile,mut slots:Vec<Slot>,node:u64,package:str,component_import:bool)->GeneralClass fails {CoverageError} {
+    let r="fabric.tick.general-final-client-class.v2"
+    let a=shape(f,mut slots,node,"class_declaration",.None,"declaration",r)?
+    arity(f,node,a,5)?
+    tick_final(f,mut slots,a[0],r)?
+    token(f,mut slots,a[1],"class",.None,r)?
+    let simple=ident(f,mut slots,a[2],"identifier",.Some("name"),.None,"binding",r)?
+    if typed_api_name(simple){fail node_error(f,a[2],"General typed class shadows certified API")}
+    let name="$package.$simple"
+    let class_path="${package.replace(".","/")}/$simple"
+    let sup=shape(f,mut slots,a[3],"super_interfaces",.Some("interfaces"),"type",r)?
+    arity(f,a[3],sup,2)?
+    token(f,mut slots,sup[0],"implements",.None,r)?
+    let tys=shape(f,mut slots,sup[1],"type_list",.None,"type",r)?
+    arity(f,sup[1],tys,1)?
+    let _=ident(f,mut slots,tys[0],"type_identifier",.None,.Some("ClientModInitializer"),"type",r)?
+    let b=shape(f,mut slots,a[4],"class_body",.Some("body"),"structure",r)?
+    if b.len()<3||b.len()>11{fail node_error(f,a[4],"General typed class requires 0..8 explicit static int fields followed by sole initializer")}
+    token(f,mut slots,b[0],"{",.None,r)?
+    let fields:Vec<TypedField>=[]
+    let names=std.BTreeSet.new<str>()
+    for j in 1..b.len()-2{
+        let field=typed_field(f,mut slots,b[j],fields.len(),name,simple)?
+        if names.contains(field.name){fail node_error(f,b[j],"Duplicate declared static field")}
+        names.insert(field.name.clone())
+        fields.push(move field)
+    }
+    let callbacks=general_initializer(f,mut slots,b[b.len()-2],fields,component_import)?
+    token(f,mut slots,b[b.len()-1],"}",.None,r)?
+    GeneralClass{name,class_path,fields:move fields,callbacks}
+}
+priv fn general_tick_ast(project:java_ast.AstProject,source_game:str)->GeneralTypedTickCertificate fails {CoverageError} {
+    if source_game!="26.3"&&source_game!="26.4.1"{fail source_error("","General typed tick source game must be 26.3 or 26.4.1")}
+    if project.files.len()!=1{fail source_error("","General typed tick classifier requires exactly one source file")}
+    let f=project.files[0]
+    if f.text.len()>32768||f.nodes.len()>16384{fail source_error(f.path,"General typed tick source exceeds classifier budget")}
+    let slots=start_slots(f)?
+    let profile="fabric.general-typed-tick.classification.$source_game.v2"
+    let top=shape(f,mut slots,0,"program",.None,"structure",profile)?
+    if top.len()!=4&&top.len()!=5{fail node_error(f,0,"General typed tick source requires exact two API imports plus optional Component")}
+    let package=package_name(f,mut slots,top[0])?
+    let seen=std.BTreeSet.new<str>()
+    for j in 1..top.len()-1{
+        let imp=import_name(f,mut slots,top[j])?
+        if seen.contains(imp)||!(imp=="net.fabricmc.api.ClientModInitializer"||imp=="net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents"||imp=="net.minecraft.network.chat.Component"){
+            fail node_error(f,top[j],"Unknown or duplicate general typed tick import")
+        }
+        seen.insert(imp.clone())
+    }
+    if !seen.contains("net.fabricmc.api.ClientModInitializer")||!seen.contains("net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents"){fail node_error(f,0,"Missing mandatory Fabric imports")}
+    let cls=general_class(f,mut slots,top[top.len()-1],package,seen.contains("net.minecraft.network.chat.Component"))?
+    if f.path!="src/main/java/${cls.class_path}.java"{fail source_error(f.path,"General typed tick source path differs from declared Java class")}
+    let claims=output_claims(f,slots,0)?
+    let fp=SourceFingerprint{path:f.path.clone(),sha256:std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(f.text)))}
+    let checked=verify_claims(project,profile,claims,[fp])
+    let coverage=match move checked{.Ok(v)=>v,.Err(e)=>fail e}
+    GeneralTypedTickCertificate{source_game:source_game.clone(),class_name:cls.name.clone(),class_path:cls.class_path.clone(),source_path:f.path.clone(),
+        fields:cls.fields.clone(),callbacks:cls.callbacks.clone(),coverage}
+}
+
+pub fn classify_fabric_general_tick_ast(project:java_ast.AstProject,source_game:str)->Result<GeneralTypedTickCertificate,CoverageError> {
+    try general_tick_ast(project,source_game)
+}
+pub fn classify_fabric_general_tick(files:[java_ast.SourceFile],source_game:str)->Result<GeneralTypedTickCertificate,CoverageError> needs {java_ast.ParserC} {
+    match java_ast.parse_project(files){
+        .Ok(project)=>classify_fabric_general_tick_ast(project,source_game),
+        .Err(err)=>.Err(source_error("",err))
+    }
+}
+pub fn general_tick_cli_main()->u8 needs {std.sys.Stdio,java_ast.ParserC}{
+    try{
+        let input=std.sys.Stdio.read_all_bytes(67108864)?
+        let request=std.json.decode<GeneralRequest>(std.text.from_utf8_slice(input.view_of())?)?
+        if request.mode=="window"{
+            match certify_fabric_window_tick(request.files,request.source_game){
+                .Ok(cert)=>{std.sys.Stdio.write_out(std.json.encode(cert))?;std.sys.Stdio.write_out("\n")?;0u8},
+                .Err(err)=>{std.sys.Stdio.eprintln(std.json.encode(err));1u8},
+            }
+        }else if request.mode=="classify"{
+            match classify_fabric_general_tick(request.files,request.source_game){
+                .Ok(cert)=>{std.sys.Stdio.write_out(std.json.encode(cert))?;std.sys.Stdio.write_out("\n")?;0u8},
+                .Err(err)=>{std.sys.Stdio.eprintln(std.json.encode(err));1u8},
+            }
+        }else{std.sys.Stdio.eprintln("java-general-tick: unknown mode");1u8}
+    }catch {_=>{std.sys.Stdio.eprintln("java-general-tick: invalid JSON or I/O");1u8}}
+}

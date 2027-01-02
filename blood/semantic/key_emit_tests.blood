@@ -1,0 +1,78 @@
+namespace semantic
+
+priv fn key_source(body:str,registration:str,field:str="private static final KeyMapping OPEN = new KeyMapping(\"key.demo.open\",InputConstants.Type.KEYBOARD,InputConstants.KEY_O,KeyMapping.Category.MISC);")->Vec<java_ast.SourceFile>{
+    let imports="package demo; import net.fabricmc.api.ClientModInitializer; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper; import net.minecraft.client.KeyMapping; import com.mojang.blaze3d.platform.InputConstants; import net.minecraft.network.chat.Component;"
+    [java_ast.SourceFile{path:"src/main/java/demo/Main.java",text:"$imports public final class Main implements ClientModInitializer {$field @Override public void onInitializeClient(){$registration ClientTickEvents.END_CLIENT_TICK.register(client->{$body});}}"}]
+}
+test "Modern key graph proves exact owner field identity, SDL O, registration and both SDKs"{
+    provide {java_ast.ParserC}{
+        let files=key_source("if(client.player==null)return;while(OPEN.consumeClick()){client.player.sendSystemMessage(Component.literal(\"Hi\"));}","KeyMappingHelper.registerKeyMapping(OPEN);")
+        for version in ["26.3","26.4.1"]{
+            let .Ok(e)=emit_sources_for_game(files,version) else{assert false;return}
+            assert e.emitted==1&&e.recognized==1&&e.gaps.len()==0&&e.statements==4&&e.converted==4
+            assert e.key_bindings.len()==1&&e.keys==["key.demo.open"]
+            let k=e.key_bindings[0]
+            assert k.owner=="demo.Main"&&k.field_name=="OPEN"&&k.field_id==0&&k.declaration!=k.registration
+            assert k.sdl_scancode==18&&k.category=="MISC"&&k.default_key=="key.keyboard.o"&&k.id=="open"
+            let h=e.hooks.get_cloned("client_tick_post")??[]
+            let s=e.sunrise.get_cloned("client_tick_post")??[]
+            assert h.len()==1&&s.len()==1
+            assert h[0].lines==["if host.local_player().is_none() {","    return;","}","while host.consume_click(ID, \"open\") {","    let _ = host.chat_line(Text::literal(\"Hi\"));","}"]
+            assert s[0].lines[3]=="while host.mod_key_mapping(ID, \"open\").and_then(|k| k.consume_click(host)).unwrap_or(false) {"
+        }
+    }
+}
+test "Graph key field resolution accepts exact class-qualified fields, not alias receivers"{
+    provide {java_ast.ParserC}{
+        let files=key_source("if(client.player==null)return;while(Main.OPEN.consumeClick()){client.player.sendSystemMessage(Component.literal(\"Hi\"));}","KeyMappingHelper.registerKeyMapping(Main.OPEN);")
+        let .Ok(e)=emit_sources_for_game(files,"26.4.1") else{assert false;return}
+        assert e.emitted==1&&e.key_bindings.len()==1
+        let bad=key_source("while(new Main().OPEN.consumeClick()){client.player.sendSystemMessage(Component.literal(\"Hi\"));}","KeyMappingHelper.registerKeyMapping(OPEN);")
+        let .Ok(refused)=emit_sources_for_game(bad,"26.4.1") else{assert false;return}
+        assert refused.emitted==0&&refused.gaps.len()==1
+    }
+}
+test "Unregistered or duplicate key, wrong source version, key alias and unknown loop never emit partial hooks"{
+    provide {java_ast.ParserC}{
+        let body="if(client.player==null)return;while(OPEN.consumeClick()){client.player.sendSystemMessage(Component.literal(\"Hi\"));}"
+        for registration in ["","KeyMappingHelper.registerKeyMapping(OPEN);KeyMappingHelper.registerKeyMapping(OPEN);","if(true){KeyMappingHelper.registerKeyMapping(OPEN);}","KeyMappingHelper.registerKeyMapping(new Main().OPEN);"]{
+            let .Ok(e)=emit_sources_for_game(key_source(body,registration),"26.3") else{assert false;return}
+            assert e.emitted==0&&e.hooks.len()==0&&e.key_bindings.len()==0&&e.gaps.len()==1
+        }
+        let .Ok(wrong)=emit_sources_for_game(key_source(body,"KeyMappingHelper.registerKeyMapping(OPEN);"),"99") else{assert false;return}
+        assert wrong.emitted==0&&wrong.gaps.len()==1
+        let shadow=key_source("KeyMapping OPEN=null;while(OPEN.consumeClick()){client.player.sendSystemMessage(Component.literal(\"Hi\"));}","KeyMappingHelper.registerKeyMapping(OPEN);")
+        let .Ok(no)=emit_sources_for_game(shadow,"26.3") else{assert false;return}
+        assert no.emitted==0&&no.gaps.len()==1
+    }
+}
+test "Wrong category, legacy key type and non-final field cannot become registered graph keys"{
+    provide {java_ast.ParserC}{
+        let body="while(OPEN.consumeClick()){client.player.sendSystemMessage(Component.literal(\"Hi\"));}"
+        for field in ["private static final KeyMapping OPEN=new KeyMapping(\"key.demo.open\",InputConstants.Type.KEYSYM,InputConstants.KEY_O,KeyMapping.Category.MISC);","private static final KeyMapping OPEN=new KeyMapping(\"key.demo.open\",InputConstants.Type.KEYBOARD,InputConstants.KEY_O,KeyMapping.Category.MOVEMENT);","private static KeyMapping OPEN=new KeyMapping(\"key.demo.open\",InputConstants.Type.KEYBOARD,InputConstants.KEY_O,KeyMapping.Category.MISC);"]{
+            let .Ok(e)=emit_sources_for_game(key_source(body,"KeyMappingHelper.registerKeyMapping(OPEN);",field),"26.3") else{assert false;return}
+            assert e.emitted==0&&e.gaps.len()==1
+        }
+    }
+}
+test "HUD graph metadata preserves exact layer identity, attachment, installer and cross-file method"{
+    provide {java_ast.ParserC}{
+        let main="package demo; import net.fabricmc.api.ClientModInitializer; import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry; import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements; import net.minecraft.resources.Identifier; import demo.util.Helper; public final class Main implements ClientModInitializer {@Override public void onInitializeClient(){HudElementRegistry.attachElementAfter(VanillaHudElements.CROSSHAIR,Identifier.fromNamespaceAndPath(\"demo\",\"panel\"),Helper::draw);}}"
+        let helper="package demo.util; import net.minecraft.client.gui.GuiGraphicsExtractor; public final class Helper {public static void draw(GuiGraphicsExtractor g){g.fill(0,0,4,4,0xFF000000);g.fill(2,3,9,10,0x80FFFFFF);}}"
+        let .Ok(e)=emit_sources_for_game([java_ast.SourceFile{path:"src/main/java/demo/Main.java",text:main},java_ast.SourceFile{path:"src/main/java/demo/util/Helper.java",text:helper}],"26.4.1") else{assert false;return}
+        assert e.emitted==1&&e.converted==2&&e.hud_bindings.len()==1&&e.key_bindings.len()==0
+        let h=e.hud_bindings[0]
+        assert h.namespace_=="demo"&&h.path=="panel"&&h.anchor=="CROSSHAIR"&&h.placement=="after"&&h.callback_owner=="demo.util.Helper"&&h.callback_name=="draw"&&h.callback_method==.Some(1u64)&&h.installer_method==0
+    }
+}
+test "Cross-file static tick graph records installer and callback identities, not lexical names"{
+    provide {java_ast.ParserC}{
+        let main="package demo; import net.fabricmc.api.ClientModInitializer; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import demo.util.Helper; public final class Main implements ClientModInitializer {@Override public void onInitializeClient(){ClientTickEvents.END_CLIENT_TICK.register(Helper::tick);}}"
+        let helper="package demo.util; import net.minecraft.client.Minecraft; import net.minecraft.network.chat.Component; public final class Helper {public static void tick(Minecraft client){if(client.player==null)return;client.player.sendSystemMessage(Component.literal(\"Autoport cross-file\"));}}"
+        let .Ok(e)=emit_sources_for_game([java_ast.SourceFile{path:"src/main/java/demo/Main.java",text:main},java_ast.SourceFile{path:"src/main/java/demo/util/Helper.java",text:helper}],"26.4.1") else{assert false;return}
+        assert e.emitted==1&&e.converted==3&&e.callback_bindings.len()==1&&e.key_bindings.len()==0
+        let c=e.callback_bindings[0]
+        assert c.registration.file==0&&c.installer_method==0&&c.installer_owner=="demo.Main"&&c.installer_name=="onInitializeClient"
+        assert c.callback_method==.Some(1u64)&&c.callback_file=="src/main/java/demo/util/Helper.java"&&c.callback_owner=="demo.util.Helper"&&c.callback_name=="tick"&&c.hook=="client_tick_post"&&c.roles==["client"]
+    }
+}

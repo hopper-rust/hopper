@@ -1,0 +1,20 @@
+namespace hopper.checker
+
+// Owned exact Horizon serialization of actual target-specific scan. The
+// shared bounded parser and classifier Horizon rules are identical to full
+// dual output; project/embedded-license checks ran before this function.
+fn worker_true_only(b:bool)->Option<bool>{if b{.Some(true)}else{.None}}
+pub fn worker_horizon_report(move scan:HorizonJarScan,spdx:str,private_port:bool)->UpstreamReport{
+    let HorizonJarScan{info,classification}=move scan
+    let LicenseJson{id,verdict,reason,private}=move license_wire(hopper_metadata.license.check(spdx))
+    let license=ReportLicense{id:move id,verdict:move verdict,reason:move reason,private:worker_true_only(private)}
+    let HorizonClassification{mapped,unknown,mixin_targets:_,unknown_mixins,compat_mixins,verdict:main_verdict}=move classification
+    let rows:Vec<RowJson>=Vec.with_capacity(mapped.len())
+    for row in move mapped{rows.push(row_json_owned(move row))}
+    let JarInfo{loader,mod_id,name,version,environment,classes,mixins,obfuscated,only_files,bundled,bundled_read,bundled_maybe,other_files,declared_licenses:_,closed_license_file:_,r#requires,other_code,optional_code,limitations:_}=move info
+    let report_scan=ReportScan{loader:move loader,mod_id:move mod_id,name:move name,version:move version,environment:move environment,classes,mixins,
+        only_files:worker_true_only(only_files),other_files:move other_files,bundled:move bundled,bundled_read:move bundled_read,bundled_maybe:move bundled_maybe,
+        obfuscated,mapped:move rows,unknown:move unknown,unknown_mixins:move unknown_mixins,compat_mixins:move compat_mixins,r#requires:move r#requires,other_code:move other_code,optional_code:move optional_code}
+    let Verdict{overall,summary}=move main_verdict
+    UpstreamReport{license:move license,scan:.Some(move report_scan),verdict:overall_text(overall),summary:move summary,private:worker_true_only(private_port),sunrise:.None}
+}

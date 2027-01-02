@@ -1,0 +1,172 @@
+namespace hopper.source.original
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Target { Horizon, Sunrise }
+pub fn Target.id(t: Target) -> str {match t {.Horizon=>"horizon",.Sunrise=>"sunrise"}}
+
+@derive(Eq, Show, std.Json)
+pub struct Original { take: Option<Vec<str>>, left: Vec<str> }
+
+fn plain(s: str) -> bool {
+    if s=="" {return false}
+    let bytes:[u8]=s
+    for b in bytes {
+        if !(std.text.is_ascii_lower(b) || std.text.is_ascii_digit(b) || b==95 || b==46 || b==45) {return false}
+    }
+    true
+}
+
+/// A resource folder from a JAR entry name, including the namespace-root sounds.json exception.
+pub fn folder(name: str) -> Option<str> {
+    let parts=name.split("/")
+    if parts.len()<3 {return .None}
+    let top=parts[0]
+    let ns=parts[1]
+    let kind=parts[2].clone()
+    if parts.len()==3 {
+        if top!="assets" || kind!="sounds.json" {return .None}
+        kind="sounds"
+    }
+    if !(top=="assets" || top=="data") || !plain(ns) || !plain(kind) {return .None}
+    .Some("${top}/${ns}/${kind}")
+}
+
+const ASSETS: Vec<str> = ["atlases","blockstates","equipment","font","items","lang","models","particles","post_effect","shaders","sounds","texts","textures","waypoint_style"]
+const DATA: Vec<str> = [
+    "advancement","banner_pattern","block_transformer","cat_sound_variant","cat_variant","chat_type","chicken_sound_variant","chicken_variant","context_float_provider","context_int_provider","cow_sound_variant","cow_variant","damage_type","data_maps","datapacks","decorated_pot_pattern","dialog","dimension","dimension_type","enchantment","enchantment_provider","frog_variant","function","instrument","item_modifier","jukebox_song","loot_table","neoforge","painting_variant","pig_sound_variant","pig_variant","predicate","recipe","slot_source","structure","sulfur_cube_archetype","tags","test_environment","test_instance","timeline","trade_set","trial_spawner","trim_material","trim_pattern","villager_trade","wolf_sound_variant","wolf_variant","world_clock","worldgen","zombie_nautilus_variant"
+]
+const OLD_NAMES: Vec<(str,str)> = [("advancements","advancement"),("functions","function"),("item_modifiers","item_modifier"),("loot_tables","loot_table"),("predicates","predicate"),("recipes","recipe"),("structures","structure")]
+
+fn folders(names: [str]) -> Vec<str> {
+    let out:Vec<str>=[]
+    let seen=Set.new<str>()
+    for name in names {
+        if folder(name) is .Some(f) {
+            if !seen.contains(f) {seen.insert(f.clone());out.push(f)}
+        }
+    }
+    out.sort()
+    out
+}
+
+/// Resource folders read by other mods or obsolete versions, not by the pinned game.
+pub fn for_others(names: [str]) -> Vec<str> {
+    let all=folders(names)
+    let out:Vec<str>=[]
+    for f in all {
+        let p=f.split("/")
+        let kind=p[2]
+        let read=if p[0]=="assets" {ASSETS.contains(kind)} else {DATA.contains(kind)}
+        if read {continue}
+        let copy=false
+        if p[0]=="data" {
+            for (old,new) in OLD_NAMES {
+                if old==kind && all.contains("${p[0]}/${p[1]}/${new}") {copy=true;break}
+            }
+        }
+        if !copy {out.push(f.clone())}
+    }
+    out
+}
+
+pub fn can_name(id: str, version: str) -> bool {
+    if id.len()<2 || id.len()>64 || version=="" {return false}
+    let bytes:[u8]=id
+    for b in bytes {
+        if !(std.text.is_ascii_lower(b) || std.text.is_ascii_digit(b) || b==95 || b==45) {return false}
+    }
+    !id.contains("-") || std.text.is_ascii_lower(id.byte(0))
+}
+
+/// Pure recommendation; caller must establish licensing and target compatibility independently.
+pub fn original(names: [str], code: bool, target: Target, date: str) -> Option<Original> {
+    let list=folders(names)
+    if !code {
+        if list.len()==0 {return .None}
+        return .Some(Original {take:.None,left:[]})
+    }
+    if target!=.Horizon || date<"2026-11-24" {return .None}
+    let take:Vec<str>=[]
+    let left:Vec<str>=[]
+    for f in list {
+        let p=f.split("/")
+        let top=p[0]
+        let ns=p[1]
+        let kind=p[2]
+        if top=="assets" {
+            if kind=="lang" {continue}
+            if ns=="minecraft" {
+                if kind=="atlases" || kind=="textures" {take.push(f.clone())}
+            } else {
+                let start="${top}/${ns}"
+                if !take.contains(start) {take.push(start)}
+            }
+        } else if ns=="minecraft" {
+            left.push(f.clone())
+        } else if kind=="recipe" || kind=="loot_table" || kind=="advancement" {
+            take.push(f.clone())
+        } else {
+            left.push(f.clone())
+        }
+    }
+    if take.len()==0 && left.len()==0 {return .None}
+    take.sort()
+    .Some(Original {take:.Some(move take),left:move left})
+}
+
+fn toml_str(s: str) -> str {
+    let out="\""
+    for c in s.chars() {
+        let n:u32=c
+        if n==34 {out.push("\\\"")}
+        else if n==92 {out.push("\\\\")}
+        else if n==10 {out.push("\\n")}
+        else if n>=32 && !(n>=127 && n<=159) {out.push_scalar(n)}
+    }
+    out.push("\"")
+    out
+}
+
+fn list(paths: [str]) -> str {
+    let quoted:Vec<str>=[]
+    for p in paths {quoted.push(toml_str(p))}
+    std.text.join(quoted,", ")
+}
+
+/// Generates the external JAR table, not the file itself. Caller must establish the licence and verified hash.
+pub fn Original.manifest(o: Original,id: str,version: str,sha512: str) -> Option<str> {
+    if !can_name(id,version) || sha512.len()!=128 {return .None}
+    let hash:[u8]=sha512
+    for b in hash {
+        if !(std.text.is_ascii_digit(b) || (b>=97 && b<=102)) {return .None}
+    }
+    let table="[[jar]]\nid = ${toml_str(id)}\nversion = ${toml_str(version)}\nsha512 = ${toml_str(sha512)}\n"
+    let out="\n# The original's own files, such as textures or recipes. The game reads them from its jar, which players get\n# from Modrinth: they aren't copied into this project.\n"
+    let taken=o.take.clone() ?? []
+    if o.left.len()>0 {
+        out.push("# TODO: the data below is left out. Add it to `take` once the port has the blocks, items and other things it\n# names: until then it can break the game's own tags, or stop the game.\n")
+        if taken.len()>0 {out.push("#   ${list(o.left)}\n")}
+    }
+    if o.take is .Some && taken.len()==0 {
+        let lines="${table}take = [${list(o.left)}]".split("\n")
+        for line in lines {out.push("# ${line}\n")}
+        return .Some(out)
+    }
+    out.push(table)
+    if taken.len()>0 {out.push("take = [${list(taken)}]\n")}
+    .Some(out)
+}
+
+/// Documentation of the exact external-resource selection, including a warning when data must wait.
+pub fn Original.readme(o: Original,target: Target) -> Option<str> {
+    let t=target.id()
+    let taken=o.take.clone() ?? []
+    let what=""
+    if o.take is .None {what="The original has no code that does anything in the game, only files, so this may be the whole port: test it in game."}
+    else if taken.len()==0 {return .None}
+    else if o.left.len()==0 {what="The port uses the original's own files, such as textures or recipes."}
+    else {what="The port uses the original's own files, such as textures or recipes, but not yet its tags and the other data that needs the original's blocks and items."}
+    let takes=""
+    for p in taken {takes.push(" --take ${p}")}
+    .Some("## The original's files\n\n${what} The game reads them from the original's jar, named in `${t}-mod.toml`; they aren't copied into this project. To test the port, download that jar and run this once, so that `cargo ${t}-mod run` finds it:\n\n```sh\ncargo ${t}-mod use-jar path/to/the-original.jar${takes}\n```\n")
+}
