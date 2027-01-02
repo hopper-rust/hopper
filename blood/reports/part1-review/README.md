@@ -42,3 +42,15 @@ Some generated-source issues existed in stock Rust too, including Java integer o
 Pinned Blood 0.0.29 frozen all-errors check passed. **392 native tests executed, 392 passed, zero failed/skipped/refused**, including the original 363 and 29 added regressions. See [actual check](final-check.log) and [native transcript](final-native.log). Lint still reports 21 warnings and 77 advice diagnostics; this PR does not claim lint-clean. The unchanged stock Rust checks above also passed. The individual workstream receipts and authored Java/Rust fixture are retained in this directory; no JARs, executables or protected mod sources are included.
 
 Disposable Rust proof harnesses now isolate target directories, select exact named tests and require fresh expected output. This prevents a Cargo run with zero selected tests from being accepted as a proof.
+# Second review response
+
+The [second CodeRabbit review](https://github.com/hopper-rust/hopper/pull/447#pullrequestreview-6588553487) on 7a3c7e7 raised eight minor findings. All were independently checked.
+
+* Generation-needs guard cases now use an existing data JAR for target/build/private-source invalid configuration, and require the intended diagnostic and exit behavior; only the closed-license guard deliberately uses an absent JAR. A freshly built exact foundation checker passed all four guards and six false-pass controls were rejected. The full earlier 893-row generation proof is retained as prior evidence rather than claimed rerun.
+* Enum consumer methods, parameters, locals and enhanced loop variables refuse reserved emitted Rust names. Enum qualifier resolution refuses ambiguous enclosing, inherited or statically imported value names. Actual authored Java shadowing controls returned false where the previously emitted self-comparison would return true; positive nested qualifier controls remain admitted. Frozen check and 11 targeted native review tests passed.
+* Semantic member type/field resolution and inherited overload proof now inspect inherited/transitive interface scopes (including superclass paths) before interpreting a package or imported class qualifier. Unknown or cyclic ancestry is conservatively unresolved. Exact externally imported Fabric initializer is allowed only within its previously proved bounded case. All 71 targeted native semantic tests passed.
+* Server-data VM and native commands now scope to the intended package: 10/10 each. Checksum differential refuses optimized Python before executable invocation, and ordinary actual native checksum results still match Rust 48/48.
+
+No stock Rust or mapping code is changed. These are narrower corrections and additional refusals, not a claim of arbitrary Java semantics or game parity.
+
+Combined second-review frozen compiler check passed; **397/397 native tests passed, zero skipped/refused/failed**. [Check](round2-check.log), [native receipt](round2-native.log), [guard proof](round2-checker-guards.json).
