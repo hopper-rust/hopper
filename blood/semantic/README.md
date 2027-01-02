@@ -53,9 +53,12 @@ or incomplete effect propagation remains conservative.
 From the Blood workspace with packages semantic and java-ast:
 
     blood check semantic --offline
-    blood test semantic --offline
+    blood test semantic --engine native --offline
     blood lint semantic --offline
-    blood build hopper.java_apps.java_semantic.main -o hopper-semantic --offline
+
+The CLI differential requires part 2 (converter and native Java apps; original series revision `f76179c569526bf46cb1855935de175abcad8338`); it is not available in the foundation. From the same directory in that later part:
+
+    blood --frozen build hopper.java_apps.java_semantic.main -o hopper-semantic --offline
     printf '%s' '[{"path":"Demo.java","text":"class Demo { int x; void f(){x++;} }"}]' | ./hopper-semantic
 
 For direct Rust semantic differential, materialize the small test-only

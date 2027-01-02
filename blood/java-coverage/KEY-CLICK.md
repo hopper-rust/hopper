@@ -88,6 +88,8 @@ Verified using the real Blood 0.0.29/Linux-x86_64 native toolchain:
 `blood check`, `blood lint` (zero findings), native optimized root
 build and **15/15** native tests (6 parser, 5 guard, 4 key).
 
+The following is the historical executable proof command from a separate test workspace, not a runnable app in part 1. To rerun it, create a test-only root wrapper named `key_coverage_app` with the direct AST/coverage FFI dependencies illustrated in [the coverage README](README.md), and give its root `main` the body `provide { java_ast.ParserC } { java_coverage.key_cli_main() }`. Its separate parser and semantic executables require the part 2 Java-app wrappers. Current foundation native tests run from `blood/` with `blood --frozen test java-coverage --engine native`.
+
 ```sh
 blood build key_coverage_app.main --release -o /tmp/hopper-java-key-coverage
 python3 java-coverage/key_adversarial.py \

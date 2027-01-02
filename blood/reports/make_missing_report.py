@@ -64,7 +64,11 @@ def main():
     for target in ('Horizon','Sunrise'):
         lines.append(f"| {target} | {tally[(target,'direct')]} | {tally[(target,'partial')]} | {tally[(target,'missing')]} | {aliases[target]} |")
     lines+=['','## Most frequent confirmed missing Horizon APIs','','| Entry ID | Number of mods in survey |','|---|---:|']
-    lines += [f"| `{k}` | {n} |" for k,n in sorted(impact.items(),key=lambda r:-r[1])[:30]]
+    # Historical survey entries can become direct or partial on a later mapping
+    # snapshot. Rank only confirmed-missing Horizon IDs from this snapshot.
+    horizon_missing={r['id'] for r in rows if r['target']=='Horizon'}
+    ranked_missing=sorted(((k,n) for k,n in impact.items() if k in horizon_missing),key=lambda r:-r[1])
+    lines += [f"| `{k}` | {n} |" for k,n in ranked_missing[:30]]
     lines+=['','## Files','','- `missing-api.tsv`, `missing-api.json`: exact records for both targets with aliases, original notes and source paths.', '- `unknown-symbols.tsv`: unknown names and third-party dependencies, not evidence of a missing API.', '', 'Do not add empty hooks or claim a mod is ready based on a single status. Every actual mod port requires verification of its license, source code, selected SDK, compilation and in-game behavior.']
     (a.output/'MISSING-API.md').write_text('\n'.join(lines)+'\n',encoding='utf-8')
     print(json.dumps({'entries_by_target':{t:{s:tally[(t,s)] for s in ('direct','partial','missing')} for t in ('Horizon','Sunrise')},'missing_rows':len(rows),'survey_mods':len(survey['mods'])},ensure_ascii=False))

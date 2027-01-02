@@ -70,8 +70,7 @@ performance-replacement PR.
 
 ## Reproduce the pack
 
-From the repository root, with the pinned Blood toolchain/materialized vendor
-and dependencies as for `blood/build.sh`:
+The following export/verify executables and `blood/build.sh` arrive in part 3 (integration; original series revision `d9b4b931166515463b6ad788be30b2d098343a56`). The foundation contains the validated static data and the checker library, but not these root entry points. Reproduce from the repository root in that later revision, with the pinned Blood toolchain/materialized vendor and dependencies:
 
 ```sh
 cd blood

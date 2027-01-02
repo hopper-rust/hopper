@@ -111,15 +111,21 @@ legacy converter consumers.
   to the prior native converter. This is preservation proof, not an assertion
   that the prior converter already covers the full original starter fixture.
 
-Run:
+From `blood/`, run the foundation library checks:
+
+    blood test semantic --engine native --offline
+    blood test semantic --engine vm --offline -k "Owned byte budget"
+
+Deferred to part 2 (converter and native Java apps; original series revision `f76179c569526bf46cb1855935de175abcad8338`):
 
     blood check java-apps --offline
     blood lint java-apps --offline
-    blood test semantic --engine native --offline
-    blood test semantic --engine vm --offline -k "Owned byte budget"
     blood test java-apps --engine native --offline -k "Native owned helper bridge" -k "Native bridge never"
     blood build hopper.java_apps.java_semantic.main -o ./hopper-java-semantic --offline
     blood build hopper.java_apps.java_converter.main -o ./hopper-converter --offline
+
+Deferred to part 3 (integration; original series revision `d9b4b931166515463b6ad788be30b2d098343a56`) (legacy comparison executable):
+
     blood build hopper.apps.converter.main -o ./hopper-converter-legacy --offline
 
 `semantic/owned_helper_differential.py` accepts these actual executables,

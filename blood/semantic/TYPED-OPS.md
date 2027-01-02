@@ -83,13 +83,16 @@ JVM, SDK and lifecycle proof.
 
 ## Verification
 
-Build and test with pinned Blood 0.0.29:
+From `blood/`, after materializing the pinned native Java parser, test the foundation with pinned Blood 0.0.29:
+
+    blood test semantic --engine native --offline
+    blood test semantic --engine vm --offline -k "Typed arena pure" -k "Primitive operation projector pure"
+
+The CLI comparison requires part 2 (converter and native Java apps; original series revision `f76179c569526bf46cb1855935de175abcad8338`). In that later checkout, from `blood/`:
 
     blood check java-apps --offline
     blood lint java-apps --offline
-    blood test semantic --engine native --offline
-    blood test semantic --engine vm --offline -k "Typed arena pure" -k "Primitive operation projector pure"
-    blood build hopper.java_apps.java_semantic.main -o ./hopper-semantic --offline
+    blood --frozen build hopper.java_apps.java_semantic.main -o ./hopper-semantic --offline
 
 `semantic/typed_ops_differential.py` accepts the actual native semantic
 binary, pinned original Rust converter oracle, Rust compiler, verified JDK25

@@ -15,18 +15,21 @@ This module ports original Hopper Rust rules to Blood 0.0.29 over the same pinne
 
 The test oracle materializer copies the pinned original `own.rs` verbatim, appending private-field projection accessors only, then extracts exact standalone functions and associated methods from `convert/{mod,java,own,mixin,classes}.rs` and `convert/classes/game.rs`. All exact function source paths, line ranges, SHA-256 and whole source file hashes are recorded in `original-oracle/source-proof.json`. The oracle constructs actual original `Own::new`, calls original `first_look`, and then actual original `All::fields` and `All::ty`. Its projection-only Rust module omits unrelated writer fields, changes Game's module-level visibility for the oracle's module layout, and leaves original compared function bodies untouched. The extended-name discovery and saturating room update are direct source expressions in the oracle driver, not a claim of invoking original `overview`, `listeners`, `kept_registration` or `classes::files` end to end.
 
-Compare whole structured results, not selected matching counts:
+Run foundation library checks from `blood/` (materialize the parser vendor inputs first), then compare whole structured results rather than selected matching counts once the root executable arrives in part 2 (converter and native Java apps; original series revision `f76179c569526bf46cb1855935de175abcad8338`):
 
 ```sh
-# The private proof workspace has java-ast, original-ast-app and semantic members.
 cd blood
-blood check original-ast-app
-blood lint original-ast-app
-blood build original-ast-app --release -o /tmp/hopper-original-ast
-blood test java-ast --engine native
-blood test semantic --engine native
-cd ..
-python java-ast/original-oracle/materialize.py --upstream /path/to/pinned/hopper
+python3 java-ast/materialize_vendor.py
+blood --frozen check
+blood --frozen test java-ast --engine native
+blood --frozen test semantic --engine native
+```
+
+Deferred to part 2, from the same `blood/` directory:
+
+```sh
+blood --frozen build hopper.java_apps.original_ast.main --release -o /tmp/hopper-original-ast
+python3 java-ast/original-oracle/materialize.py --upstream /path/to/pinned/hopper
 cargo build --manifest-path java-ast/original-oracle/Cargo.toml --locked --offline
 python java-ast/original_differential.py --native /tmp/hopper-original-ast \
     --rust /path/to/target/debug/hopper-original-ast-oracle \

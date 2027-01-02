@@ -1,11 +1,10 @@
 # Which Mod API calls does this port need?
 
-Run the native checker against a local JAR and the repository’s mapping catalog:
+From the repository root, build the standalone checker as in [Build and run](README.md#build-and-run) and run it against a local JAR and the repository’s mapping catalog:
 
 ```sh
 printf '%s\n' '{"target":"horizon","build":"newest"}' > target.json
-HOPPER_BLOOD_CHECKER_BIN=/path/to/hopper-checker \
-  /path/to/hopper check-blood library --api-gaps core/data original.jar MIT target.json
+./blood/bin/hopper-checker ./library --api-gaps core/data original.jar MIT target.json
 ```
 
 The last argument chooses Horizon or Sunrise and a real catalog build (e.g. a commit prefix instead of `newest`). Use a verified SPDX expression, not one inferred from a filename. A prohibited license returns `refused: true` without opening the JAR. Conflicting embedded license metadata and obfuscated inputs are also refused. For eligible private-only analysis set `"private":true`; converted code is not accepted on that path.

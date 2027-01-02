@@ -87,13 +87,16 @@ concurrent execution or complete game runtime claim is made.
 
 ## Reproduction and evidence
 
-Run Blood 0.0.29, the pinned native Java parser, and:
+From `blood/`, after materializing the pinned native Java parser, run these foundation checks with Blood 0.0.29:
+
+    blood test semantic --engine native --offline
+    blood test semantic --engine vm --offline -k "Typed arena pure"
+
+The CLI comparison requires part 2 (converter and native Java apps; original series revision `f76179c569526bf46cb1855935de175abcad8338`). In that later checkout, from `blood/`:
 
     blood check java-apps --offline
     blood lint java-apps --offline
-    blood test semantic --engine native --offline
-    blood test semantic --engine vm --offline -k "Typed arena pure"
-    blood build hopper.java_apps.java_semantic.main -o ./hopper-semantic --offline
+    blood --frozen build hopper.java_apps.java_semantic.main -o ./hopper-semantic --offline
 
 The native suite includes exact typed counter, multi-callback shared state,
 multiple declaration ordering, local binding shadowing, arithmetic wrap,

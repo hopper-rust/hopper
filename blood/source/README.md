@@ -23,15 +23,15 @@ This package is a focused port of the pure and local-archive parts of Hopper's `
 
 ## Build and test
 
-Use Blood 0.0.29 and the shared workspace containing the source package and its sibling classfile and metadata packages. The source package depends on hopper.classfile, hopper_metadata and the first-party .Blood zip package pinned by the workspace package.lock.
+From `blood/`, use Blood 0.0.29 and the shared workspace containing the source package and its sibling classfile and metadata packages. The source package depends on hopper.classfile, hopper_metadata and the vendored ZIP package; TOML is pinned by the workspace package.lock.
 
 ```sh
-blood pkg lock
+blood pkg fetch
 blood check source --offline
 blood test source/source_tests.blood --offline --engine vm
 blood test source/source_tests.blood --offline --engine native
 blood lint source
-blood build hopper.apps.source.main -o ./hopper-source --offline
+blood --frozen build hopper.foundation_apps.source.main -o ./hopper-source --offline
 ```
 
 Earlier Linux x86-64 checkpoint, Blood 0.0.29, Clang 19: all 12 tests passed in both VM and native; lint reports zero findings; check and build succeeded. The fixtures cover the original Rust resource test cases, manifest formatting and disabled rows, obsolete names, range growth/EOF/seek overflow/short responses, nested JAR ownership, raw compressed bytes, license gates, source selection, symlinks and traversal.

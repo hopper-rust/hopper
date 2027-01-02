@@ -76,11 +76,10 @@ native mod as complete or publish a .hmod.
 
 ## Integration and proof
 
-Add `"java-coverage"` to Hopper's Blood workspace. The package directly
+The foundation already includes `"java-coverage"` in Hopper's Blood workspace. Run `blood --frozen test java-coverage --engine native` from `blood/` after materializing the parser. The package directly
 depends on `hopper.java_ast` with `allow_ffi: true`. Run the parser
 vendor materializer before compilation. All dependency edges leading to
-the parser that need FFI must explicitly allow it. A real root-app
-wrapper, also used by the independent verified test workspace, is:
+the parser that need FFI must explicitly allow it. A root-app wrapper is required for the executable proof. The following illustrative standalone wrapper was used by the independent test workspace but is not shipped in part 1; the shipped guard root CLI arrives in part 2 (converter and native Java apps; original series revision `f76179c569526bf46cb1855935de175abcad8338`):
 
 ```blood
 Package {
@@ -112,11 +111,12 @@ Standalone root test workspace build (Linux x86-64, Blood 0.0.29):
 python3 java-ast/materialize_vendor.py
 blood check
 blood lint
-blood build coverage_app.main --release -o /tmp/hopper-java-coverage
+# Available only after the part 2 Java-app wrapper is present:
+blood --frozen build hopper.java_apps.java_coverage.main --release -o /tmp/hopper-java-coverage
 blood test --engine native --release
 ```
 
-The native CLI accepts exactly the parser's JSON file-list input and
+The later part 2 native CLI accepts exactly the parser's JSON file-list input and
 writes a certificate on success, or structured diagnostic JSON on stderr
 and exit 1 with empty stdout on rejection. Test-only adversarial Python
 uses native executables, not a Python parser or port implementation:

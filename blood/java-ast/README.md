@@ -45,15 +45,14 @@ filtered or invented.
 
 ## Build and offline materialization
 
-From this directory, with the pinned `blood 0.0.29` and a supported native C
+From the `blood/` workspace, with the pinned `blood 0.0.29` and a supported native C
 toolchain (verified Linux x86-64):
 
 ```sh
-python3 materialize_vendor.py
-python3 materialize_vendor.py --verify-only
-blood check
-blood build --release -o /tmp/hopper-java-ast
-blood test --engine native --release
+python3 java-ast/materialize_vendor.py
+python3 java-ast/materialize_vendor.py --verify-only
+blood --frozen check
+blood --frozen test java-ast --engine native
 ```
 
 Materialization needs only Python's standard library. It validates the
@@ -64,21 +63,22 @@ only network downloads are pinned crates from static.crates.io, verified
 against both lockfile and per-file hashes.
 
 ```sh
-python3 materialize_vendor.py --crate-dir /path/to/registry/cache/index.crates.io-1949cf8c6b5b557f
+python3 java-ast/materialize_vendor.py --crate-dir /path/to/registry/cache/index.crates.io-1949cf8c6b5b557f
 ```
 
 The deterministic bundle was created as follows:
 
 ```sh
-tar --sort=name --format=ustar --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - vendor | gzip -n -9 > vendor-sources.tar.gz
-sha256sum vendor-sources.tar.gz
+(cd java-ast && tar --sort=name --format=ustar --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - vendor | gzip -n -9 > vendor-sources.tar.gz)
+sha256sum java-ast/vendor-sources.tar.gz
 ```
 
-In the Hopper workspace, use the package without a separate toolchain pin
-(the workspace pins 0.0.29), add `"java-ast"` to workspace members, and run
+The foundation already includes `java-ast` in its workspace. Run
 `python3 java-ast/materialize_vendor.py` from `blood/` before package
-resolution, compilation or verification. Build the standalone entry with
-`blood build hopper.java_apps.java_ast.main --release -o hopper-java-ast`. Direct dependents
+resolution, compilation or verification. It exposes a library and `cli_main`,
+not a runnable root executable in this part. The standalone CLI wrapper arrives in part 2 (converter and native Java apps; original series revision `f76179c569526bf46cb1855935de175abcad8338`).
+After that part, from `blood/` run
+`blood --frozen build hopper.java_apps.java_ast.main --release -o /tmp/hopper-java-ast`. Direct dependents
 must explicitly allow its four native FFI symbols:
 
 ```blood
@@ -131,7 +131,7 @@ As in pinned Rust Tree-sitter, `child_by_field` returns no match on an
 labels. Source that is syntactically valid can still fail Java type checking,
 be outside verified SDK mappings, or be unsupported in conversion.
 
-The CLI reads a JSON list from standard input and writes an AstProject.
+After the Java-app wrapper is available in part 2, the CLI reads a JSON list from standard input and writes an AstProject.
 Malformed JSON or rejected resource constraints return exit 1, diagnostic
 on stderr, and no project on stdout:
 
@@ -159,7 +159,7 @@ printf '%s' '[{"path":"p/Demo.java","text":"package p; class Demo { int x=1; }"}
 
 ## Evidence and reproduction
 
-The direct oracle uses the same Rust-facing APIs and exact pinned
+The following executable comparison requires the part 2 Java-app wrapper described above. The direct oracle uses the same Rust-facing APIs and exact pinned
 Tree-sitter dependencies as the original Hopper. With the original Rust
 checkout available from this directory at `../..`, build the oracle and
 run the differential comparison:

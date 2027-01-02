@@ -21,7 +21,7 @@ For reproducibility the native executable SHA-256 is recorded in the index. Diff
 - `java_drift` requires the same explicit class and selected member queries; `surface_drift` requires the same exact ID query order. Equal means the *selected observations* equal, not complete type or runtime compatibility. Surface comparison is **Horizon vs Sunrise**, not a claim of chronological ABI evolution within one target.
 - `hopper.abi_apps.main` gives an effect-scoped executable. Inputs are bounded regular no-follow reads. No network or subprocess use is necessary. The Python scripts merely orchestrate the native executable and independent local declaration oracles; they never compile or run those JARs.
 
-Actual native check and lint: **OK, 0 findings**. Dedicated unit tests: **7/7** on native and VM ([native](proof/test-native-final.log), [VM](proof/test-vm-final.log)). Actual optimized native release built successfully ([build log](proof/build-final.log)). Full official inputs inspected:
+Historical native check and lint: **OK, 0 findings**. During part 1 documentation verification the dedicated unit tests were rerun with pinned Blood 0.0.29: **7/7** on native and VM ([native](proof/part1-test-native.log), [VM](proof/part1-test-vm.log)). An optimized native release also built ([build log](proof/part1-build-release.log)). These are fresh local foundation receipts, not a new official-input audit. Full official inputs previously inspected:
 
 | Measurement | Result |
 |---|---:|
@@ -63,9 +63,9 @@ Install trusted Blood v0.0.29 and its documented native linker. The integrated H
 ```sh
 blood check
 blood lint
-blood test hopper.abi_contracts --engine native
-blood test hopper.abi_contracts --engine vm
-blood build hopper.abi_apps.main --release -o /absolute/path/hopper-abi-contracts
+blood --frozen test abi-contracts --engine native
+blood --frozen test abi-contracts --engine vm
+blood --frozen build hopper.abi_apps.main --release -o /absolute/path/hopper-abi-contracts
 ```
 
 The read-only tool independently rejects mismatched hashes and mismatched comparison query sets:

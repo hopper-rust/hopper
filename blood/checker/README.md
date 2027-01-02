@@ -4,24 +4,24 @@ See [generator metadata and notice audit](PROJECT-INPUTS.md) for the bounded, no
 
 ## Build and run
 
-The package `hopper.checker` is part of the shared workspace with `hopper.classfile` and `hopper_metadata`. The workspace pins toolchain 0.0.29 and the first-party `toml` and `zip` dependencies. Run the following from the shared workspace root:
+The package `hopper.checker` is part of the shared workspace with `hopper.classfile` and `hopper_metadata`. The workspace pins toolchain 0.0.29, the first-party `toml` dependency and the vendored ZIP package. Run the following from the shared workspace root:
 
 ```sh
 blood check
-blood test checker
 blood test checker --engine native
 blood lint checker
-blood build hopper.apps.checker.main -o hopper-checker
+mkdir -p bin
+blood --frozen build hopper.foundation_apps.checker.main --release -o bin/hopper-checker
 ```
 
-Independent command examples (`library` is the original TOML mapping directory):
+Independent command examples from the repository root (`./library` is the original TOML mapping directory):
 
 ```sh
-./hopper-checker library com.mojang.renderpearl.api.device.GpuDevice getDeviceInfo sunrise
-./hopper-checker library --known-classes
-./hopper-checker library --classify extracted-input.json
-./hopper-checker library --jar example.jar MIT
-./hopper-checker library --jar example.jar LicenseRef-Custom --private
+./blood/bin/hopper-checker ./library com.mojang.renderpearl.api.device.GpuDevice getDeviceInfo sunrise
+./blood/bin/hopper-checker ./library --known-classes
+./blood/bin/hopper-checker ./library --classify extracted-input.json
+./blood/bin/hopper-checker ./library --jar example.jar MIT
+./blood/bin/hopper-checker ./library --jar example.jar LicenseRef-Custom --private
 ```
 
 A JSON list in the format of the original `/api/library/full` endpoint can be passed instead of a TOML directory.
@@ -54,12 +54,12 @@ The `--classify` option accepts JSON containing the `refs`, `own_classes`, and `
 
 ## Opt-in Rust-format reports
 
-Use the existing Blood launcher, not the network-enabled Rust CLI:
+From the repository root, use the standalone checker built above, not the network-enabled Rust CLI:
 
 ```sh
-bash blood/run.sh check-blood ./library --jar-report mod.jar MIT
-bash blood/run.sh check-blood ./library --jar-report mod.jar MIT --target sunrise
-bash blood/run.sh check-blood ./library --jar-report mod.jar MIT --without-original
+./blood/bin/hopper-checker ./library --jar-report mod.jar MIT
+./blood/bin/hopper-checker ./library --jar-report mod.jar MIT --target sunrise
+./blood/bin/hopper-checker ./library --jar-report mod.jar MIT --without-original
 ```
 
 The protocol is the upstream Rust `Report` JSON (including which empty fields are omitted). Without `--target` both games are reported; choosing either game drops the nested Sunrise report. `--without-original` is for a caller who knows the original JAR cannot be referenced: a “fully portable” resources verdict then becomes partial, while unrelated verdicts remain unchanged. `--private` is still a separate license decision. The reporting command neither resolves a Modrinth file hash nor downloads a copy. A report is a theoretical assessment, not proof of a finished mod or a game run; use the existing `--jar` format to retain the explicit provenance fields. Stronger checks on embedded local licenses are applied even in Rust-format mode. Bundles now report actual candidate components by name (`bundled_maybe`), and an unread bundle is not fabricated as a dependency.
@@ -76,7 +76,7 @@ python3 blood/checker/proof/report_diff.py --blood blood/bin/hopper-checker --ru
 ```sh
 # queries.json is an array, for example:
 # [{"op":"newest-for","target":"horizon","games":["26.3"]},{"op":"oldest-with","target":"horizon","symbols":["map_color"]},{"op":"parts","target":"sunrise"}]
-bash blood/run.sh check-blood core/data --build-policy queries.json
+./blood/bin/hopper-checker core/data --build-policy queries.json
 ```
 
 Reads the original `core/data` files, including historical `was` signatures, complete `lacks`, mixin revisions, part ownership and client-only hook lists. Supported operations: `all`, `newest`, `newest-for`, `oldest-with`, `hooks`, `parts`, `client-hook`, `words`, `find`, `label`, `short`, `fits`, `has` and `was`. A missing commit returns JSON null. Unknown or malformed operations fail rather than guessing. Unlike Rust's internal loader for compiled-in constants, invalid or empty external catalog files are an explicit error.
@@ -86,7 +86,7 @@ The [build differential](proof/catalog_diff.py) executes unmodified `hopper_core
 ## Offline project + file + report
 
 ```sh
-bash blood/run.sh check-blood ./library --checked ./mod.jar ./capture.json
+./blood/bin/hopper-checker ./library --checked ./mod.jar ./capture.json
 ```
 
 The capture must have `slug`, a Modrinth v2 project object in `project`, a v2 version array under `versions`, and optionally a Minecraft version string in `game`. For example, get the JSON externally through the trusted Rust transport; the native command itself sends no requests. A project license that disallows scanning returns the upstream stopped `Checked` object (no version, file or scan) **before opening the JAR or the library**. Where the license specifically permits a private port, the explicit `--private` flag has the same meaning as in the local checker.
@@ -105,10 +105,10 @@ python3 blood/checker/proof/checked_diff.py --rust blood/qa/rust/target/debug/ch
 
 ```sh
 # Only the ZIP directory is inspected; a loader name is not permission to port or a game check.
-bash blood/run.sh check-blood --loader-of ./mod.jar MIT
+./blood/bin/hopper-checker --loader-of ./mod.jar MIT
 # Array of metadata objects to inspect, no JAR download or class parsing:
 # [{"op":"licenses","fabric":"{\"license\":\"MIT\"}"},{"op":"conflict","text":"MIT","typed":"Apache-2.0"}]
-bash blood/run.sh check-blood --metadata-policy inputs.json
+./blood/bin/hopper-checker --metadata-policy inputs.json
 ```
 
 Metadata operations are `read`, `licenses`, `check`, `conflict` and `closed-text`. For `read` or `licenses`, supply the literal optional `fabric` JSON, `neoforge` / `forge` TOML, and `manifest` texts. Those strings are data, not filesystem paths. `--loader-of` looks only for root loader metadata by pathname, Fabric first; malformed/unsupported archives or no supported loader produce `null`. It does not unpack class bodies, prove a declared license, or authorize conversion. A stopped supplied license refuses before opening the named JAR.
@@ -119,7 +119,7 @@ Metadata operations are `read`, `licenses`, `check`, `conflict` and `closed-text
 
 ```sh
 # Example manifest: [{"file":"demo.jar","spdx":"MIT","target":"sunrise"},{"file":"other.jar","spdx":"MIT"}]
-bash blood/run.sh check-blood ./library --jar-batch ./test-jars ./cases.json
+./blood/bin/hopper-checker ./library --jar-batch ./test-jars ./cases.json
 ```
 
 Each result is `{"file":...,"report":...,"error":...}`. Rows stay in order, including repeated filenames. Omit `target` to get both games; `private` defaults to false. Each case names one nonhidden regular `.jar` directly inside the operator-selected directory; invalid manifest paths, unknown targets and symlinks to files are never followed. The manifest is capped at 4 MiB or 4,096 cases, and an input JAR is capped at 256 MiB. An ordinary per-file refusal does not stop the remaining rows. Shared mappings are loaded once, or not at all if every supplied license stops analysis. No class runs, no network request is made, and nothing is installed into Horizon.

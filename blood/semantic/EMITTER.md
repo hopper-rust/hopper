@@ -67,13 +67,15 @@ compile checks.
 
 ## Verification
 
-The native executable is the semantic entry, built against the pinned C
-parser and Blood 0.0.29. Run:
+From `blood/` with the materialized parser and pinned Blood 0.0.29, run the foundation library checks:
 
     blood check semantic --offline
     blood lint semantic --offline
-    blood test semantic --offline
-    blood build semantic -o ./hopper-semantic --offline
+    blood test semantic --engine native --offline
+
+The executable proof requires part 2 (converter and native Java apps; original series revision `f76179c569526bf46cb1855935de175abcad8338`) and is not runnable as a CLI with the foundation alone:
+
+    blood --frozen build hopper.java_apps.java_semantic.main -o ./hopper-semantic --offline
     python3 semantic/emit_differential.py --blood-bin ./hopper-semantic \
       --rust-bin /path/to/pinned/hopper-full-converter-oracle \
       --output semantic/emit-differential-results.json

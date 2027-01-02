@@ -21,7 +21,7 @@ This is a **bounded partial** implementation of original `classes::method`, `one
 - Actual original 203-line rich upstream `KEYS_JAVA` starter: **Mark + Side** are emitted as a contiguous byte-exact tail of original generated `main.rs` (2 methods, 2 statements). The exact original nested Java fragment was extracted and compiled with JDK25; generated native Rust Mark/Side compiled and returned all ten identical traces over both enum values and MIN/-1/0/3/MAX. Original whole classes Path and Panel are still missing from this wave and the enclosing hooks aren't claimed translated.
 - Native java-apps tests: 8/8 passed, including previous helper/enum tests and new record tests. Lint 0. Previous enum oracle/runtime/adversarial suite remains exact after record integration.
 
-See `record-differential-results.json` (complete original/native output and traces), `record_differential.py` (embedded reproducible fixtures and actual source extraction), `record-enum-regression-results.json` and original enum proof. Build pinned native converter and `enum-oracle` as documented in ORIGINAL-ENUM-WRITER.md. Run:
+See `record-differential-results.json` (complete original/native output and traces), `record_differential.py` (embedded reproducible fixtures and actual source extraction), `record-enum-regression-results.json` and original enum proof. The following converter-level proof requires part 2 (converter and native Java apps; original series revision `f76179c569526bf46cb1855935de175abcad8338`). Build pinned native converter and `enum-oracle` as documented in ORIGINAL-ENUM-WRITER.md. Run:
 
 ```sh
 python record_differential.py --native /path/to/native-record-converter \

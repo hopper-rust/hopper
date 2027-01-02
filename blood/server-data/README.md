@@ -23,10 +23,10 @@ blood check
 blood test --engine vm
 blood test --engine native
 blood lint
-blood build hopper.apps.server_data.main --release -o ./hopper-server-data
+blood --frozen build hopper.server_data.main --release -o ./hopper-server-data
 ```
 
-Run these from this directory, or select package targets if building within a larger workspace.
+Run these from `blood/`. The executable is then `blood/hopper-server-data`; the CLI examples below assume the current directory is `blood/`.
 Keep Blood's cache directory outside the checkout.
 
 The CLI exposes JSON diagnostic interfaces; it is not a public web server:
@@ -55,7 +55,7 @@ The CLI exposes JSON diagnostic interfaces; it is not a public web server:
 ```sh
 # Rust 1.101.0 used for the local oracle; set CARGO_HOME / CARGO_TARGET_DIR
 # to the already-populated Hopper cache if appropriate.
-python3 differential.py ./hopper-server-data /path/to/pinned/hopper --offline
+python3 server-data/differential.py ./hopper-server-data /path/to/pinned/hopper --offline
 ```
 
 The script builds a temporary Rust oracle that imports the original roadmap and survey files

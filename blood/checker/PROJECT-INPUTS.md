@@ -1,6 +1,6 @@
 # Generator input audit, without copying files
 
-`hopper check-blood --project-inputs MOD.jar SPDX [--private]` reads a local JAR only. For a public license it reports the generator's Fabric/NeoForge metadata, ordered source notice filenames, safe destination names, byte lengths and SHA-512s. It **does not emit the notices, generate a mod, or establish that the stated SPDX license is authoritative**. Supply the correct license; conflicts with embedded notices stop the report. A license refusal does not open the file. A permitted private-only check never returns the notice inventory.
+`./blood/bin/hopper-checker --project-inputs MOD.jar SPDX [--private]` (repository root; build it as in [Build and run](README.md#build-and-run)) reads a local JAR only. For a public license it reports the generator's Fabric/NeoForge metadata, ordered source notice filenames, safe destination names, byte lengths and SHA-512s. It **does not emit the notices, generate a mod, or establish that the stated SPDX license is authoritative**. Supply the correct license; conflicts with embedded notices stop the report. A license refusal does not open the file. A permitted private-only check never returns the notice inventory.
 
 The main notice becomes `LICENSE`. Exact `LICENSE` takes precedence over LICENCE/LICENSE variants, then COPYING variants, then other recognized names. Unsafe characters are replaced, names are capped at 80 characters, and case-insensitive collisions are retained separately rather than silently dropping notices.
 

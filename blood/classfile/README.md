@@ -92,7 +92,7 @@ existing exact symbolic bytecode certificates. The layout alone cannot admit
 a class or certify a port. Exception edges are recorded separately and are
 not included in normal-flow unreachable calculations.
 
-Reproduce with a native executable (no Rust/JVM runtime is used to scan):
+Foundation library checks run from `blood/` with `blood --frozen check` and `blood --frozen test classfile --engine native`. The executable proof below requires part 3 (integration; original series revision `d9b4b931166515463b6ad788be30b2d098343a56`) (the scanner does not use a Rust/JVM runtime):
 
     blood --frozen build hopper.apps.bytecode_layout.main --release -o hopper-bytecode-layout
     ./hopper-bytecode-layout < path/to/LegalInput.class
@@ -120,6 +120,8 @@ effects run. Exception handling, synchronized methods, and class initialization
 are not emulated. Input/locals/stack/steps and CLI aggregate output are bounded.
 This is an independent **differential helper**, not a general JVM or an
 all-input mathematical proof. Target SDK behavior remains separate.
+
+The following native CLI proof also requires part 3 (integration; original series revision `d9b4b931166515463b6ad788be30b2d098343a56`):
 
     blood --frozen build hopper.apps.int_eval.main --release -o hopper-int-eval
     python3 classfile/proof/int_eval_differential.py --binary ./hopper-int-eval --jdk /path/to/jdk-25.0.2 --out result.json

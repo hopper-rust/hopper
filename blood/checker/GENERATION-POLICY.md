@@ -1,7 +1,9 @@
 # Generation policies for ports and agent handoff
 
+From the repository root, build the standalone checker as in [Build and run](README.md#build-and-run):
+
 ```sh
-bash blood/run.sh check-blood core/data --generation-policy policy.json
+./blood/bin/hopper-checker core/data --generation-policy policy.json
 ```
 
 Give it a JSON array. It returns a JSON array in the same order. This is an offline, read-only native command. It reads the pinned build and hook tables supplied under `core/data`. It does not change a source project, install a toolchain, authorize use of third-party code, invoke Rust or output an installable mod. Each query selects `target` (default `horizon`, also `sunrise`) and optionally an exact or unique short `build` commit (default latest from the supplied catalog).

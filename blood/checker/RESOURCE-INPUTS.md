@@ -2,14 +2,16 @@
 
 Hand a published JAR to the checker normally. A ZIP entry ending in `/` is just a directory. An empty resource directory is not evidence that a mod contains textures or other data. An actual resource file still counts, even if it is zero bytes. This distinction matters to the reported verdict.
 
+From the repository root, use the standalone checker from [Build and run](README.md#build-and-run):
+
 ```sh
-hopper check-blood core/data --jar-report published.jar MIT
+./blood/bin/hopper-checker ./library --jar-report published.jar MIT
 ```
 
 Only when you **already have an analysis archive** produced by Rust's `hopper_core::mod_page::slim` or an equivalent trusted preprocessing step, set `--already-slimmed`. That compact format intentionally represents some real files as directory placeholders. Identical ZIP members can therefore have different meanings in the two modes. Hopper does not guess which mode produced a JAR.
 
 ```sh
-hopper check-blood core/data --jar-report previously-slimmed.jar MIT --already-slimmed
+./blood/bin/hopper-checker ./library --jar-report previously-slimmed.jar MIT --already-slimmed
 ```
 
 For `--jar-batch`, use the boolean `already_slimmed` on individual input rows; its default is false. Continue to specify the actual license; this option does not circumvent or change license checks. Published Modrinth downloads and the ordinary local checker use the raw/default mode.

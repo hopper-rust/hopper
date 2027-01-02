@@ -61,14 +61,19 @@ build/gameplay claim is introduced.
 
 ## Reproduce proof
 
-Use the native semantic Java-app wrapper and certified generator, pinned
-Blood 0.0.29:
+From `blood/` with the materialized Java parser and pinned Blood 0.0.29, the foundation check is:
 
     blood test semantic --engine native --offline
-    blood build hopper.java_apps.java_semantic.main -o ./hopper-semantic --offline
+
+The native semantic Java-app wrapper requires part 2 (converter and native Java apps; original series revision `f76179c569526bf46cb1855935de175abcad8338`). From `blood/`:
+
+    blood --frozen build hopper.java_apps.java_semantic.main -o ./hopper-semantic --offline
+
+The certified generator and E2E harnesses require part 3 (integration; original series revision `d9b4b931166515463b6ad788be30b2d098343a56`):
+
     blood check generator --offline
     blood test generator --engine native --offline
-    blood build generator -o ./hopper-generator --offline
+    blood --frozen build generator.main -o ./hopper-generator --offline
 
 Run `semantic/key_differential.py` with the semantic binary, the pinned
 original full Rust converter oracle, Rust compiler, pinned upstream
@@ -84,7 +89,7 @@ static tick). These synthetic source fixtures were independently compiled
 against publisher-verified official API classpaths by OpenJDK 25, then
 executed against recording doubles; no live game launch is claimed.
 
-Use the existing `generator/proof/autoport_key_certified.py` and
+In part 3, use `generator/proof/autoport_key_certified.py` and
 `generator/proof/autoport_certified.py` E2E harnesses for production
 source-candidate tests. Graph-backed generation matched all four
 actual key output archives byte-for-byte to the prior certified results:

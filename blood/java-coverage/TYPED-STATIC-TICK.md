@@ -199,6 +199,9 @@ Earlier source profile files and tests remain byte-identical.
 
 Independent reproduction:
 
+The following is the historical executable proof command from a separate test workspace, not a runnable app in part 1. To rerun it, create a test-only root wrapper named `typed_tick_coverage_app` with the direct AST/coverage FFI dependencies illustrated in [the coverage README](README.md), and give its root `main` the body `provide { java_ast.ParserC } { java_coverage.typed_tick_cli_main() }`. Its separate parser and semantic executables require the part 2 Java-app wrappers. Current foundation native tests run from `blood/` with `blood --frozen test java-coverage --engine native`.
+
+
     blood build typed_tick_coverage_app.main --release -o /tmp/hopper-java-typed-tick-coverage
     python3 java-coverage/typed_tick_adversarial.py       --certifier /tmp/hopper-java-typed-tick-coverage       --parser /tmp/hopper-java-ast       --semantic /path/to/native/semantic-typed-graph       --fixture-root /path/to/official/stateful/fixtures       --report java-coverage/typed-tick-adversarial-results.json
 
@@ -253,10 +256,10 @@ The additive `certify_fabric_stride_tick` source API uses the same typed arena
 and all-node coverage while independently selecting the distinct positive
 literal compound-add profile (2..2147483647). It does not broaden
 `certify_fabric_counter_tick`: the original postfix-unit classifier still
-rejects every stride. See [complete source and JVM integration](../generator/AUTOPORT-STRIDE.md).
+rejects every stride. See [complete source and JVM integration](https://github.com/kwent1/hopper-blood/blob/d9b4b931166515463b6ad788be30b2d098343a56/blood/generator/AUTOPORT-STRIDE.md) in part 3 (integration; original series revision `d9b4b931166515463b6ad788be30b2d098343a56`).
 
 The separate `certify_fabric_ordered_counter_tick` source gate also recognizes
 exact signed `>=` and `>` upper-threshold counters, including `++` or bounded
 positive compound addition; it does not change equality-only counter or stride
 admission. Each comparator has a separate complete-source/stock certificate.
-See [whole-source and JVM ordered-counter proof](../generator/AUTOPORT-ORDERED-COUNTER.md).
+See [whole-source and JVM ordered-counter proof](https://github.com/kwent1/hopper-blood/blob/d9b4b931166515463b6ad788be30b2d098343a56/blood/generator/AUTOPORT-ORDERED-COUNTER.md) in part 3 (integration; original series revision `d9b4b931166515463b6ad788be30b2d098343a56`).

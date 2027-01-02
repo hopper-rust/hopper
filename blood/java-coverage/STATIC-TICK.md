@@ -116,6 +116,9 @@ as earlier verified parser/source gates.
 
 Independent QA reproduction:
 
+The following is the historical executable proof command from a separate test workspace, not a runnable app in part 1. To rerun it, create a test-only root wrapper named `static_tick_coverage_app` with the direct AST/coverage FFI dependencies illustrated in [the coverage README](README.md), and give its root `main` the body `provide { java_ast.ParserC } { java_coverage.static_tick_cli_main() }`. Its separate parser and semantic executables require the part 2 Java-app wrappers. Current foundation native tests run from `blood/` with `blood --frozen test java-coverage --engine native`.
+
+
     blood build static_tick_coverage_app.main --release -o /tmp/hopper-java-static-tick-coverage
     python3 java-coverage/static_tick_adversarial.py       --certifier /tmp/hopper-java-static-tick-coverage       --parser /tmp/hopper-java-ast       --semantic /path/to/native/semantic-emitter       --fixture-root /path/to/fixtures-cross-tick/cross-tick       --report java-coverage/static-tick-adversarial-results.json
 

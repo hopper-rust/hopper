@@ -22,17 +22,14 @@ These are the original Hopper records, not a new SDK audit. `missing` denotes an
 | `types/baked-glyph` | 101 |
 | `types/entity-move-function` | 96 |
 | `missing/vanilla-structure-pieces` | 91 |
-| `missing/user-get-access-token` | 90 |
 | `missing/noise-chunk` | 82 |
 | `types/entity-is-pushable` | 82 |
-| `types/texture-filtering-method` | 78 |
 | `types/user-api-service` | 69 |
 | `missing/data-fixer-builder` | 68 |
 | `missing/connection-pipeline` | 64 |
 | `missing/device-limits` | 60 |
 | `missing/datafix-schemas` | 57 |
 | `types/server-pack-manager` | 56 |
-| `types/cloud-status` | 53 |
 | `types/blender-empty` | 50 |
 | `gui/pack-selection-model` | 44 |
 | `types/world-loader` | 44 |
@@ -43,6 +40,9 @@ These are the original Hopper records, not a new SDK audit. `missing` denotes an
 | `types/profile-key` | 26 |
 | `mixins/command-suggestions-list-extract-render-state` | 25 |
 | `missing/material-rule-context` | 24 |
+| `types/entity-size-attachments` | 24 |
+| `gui/create-world-screen-tabs` | 22 |
+| `config/yacl-images` | 20 |
 
 ## Files
 

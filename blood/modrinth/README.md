@@ -25,17 +25,16 @@ The typed `LicenseDecision` must come from the existing Hopper license checker, 
 
 ## Build, test, and offline fixture runner
 
-From this package directory:
+From the `blood/` workspace, run the available foundation library checks:
 
 ```sh
-blood check
-blood test --engine native
-blood test --engine vm
-blood lint
-blood build -o hopper-modrinth-probe
+blood --frozen check
+blood --frozen test modrinth --engine native
+blood --frozen test modrinth --engine vm
+blood lint modrinth
 ```
 
-The native fixture runner accepts a JSON array of operations. It prints a corresponding array of `{"ok": true, "value": ..., "error": null}` or structured failures.
+The reusable Modrinth package is imported by the checker in this foundation and cannot itself be selected as a workspace root CLI. The root fixture runner arrives with part 3 (integration; original series revision `d9b4b931166515463b6ad788be30b2d098343a56`). In that checkout, from `blood/`, build it using `blood --frozen build hopper.apps.modrinth.main -o modrinth/hopper-modrinth-probe`; then change to the `modrinth/` directory for the following examples. The native fixture runner accepts a JSON array of operations. It prints a corresponding array of `{"ok": true, "value": ..., "error": null}` or structured failures.
 
 ```json
 [

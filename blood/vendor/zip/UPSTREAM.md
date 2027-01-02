@@ -6,4 +6,4 @@ Copyright (c) 2026 Anomaly. MIT license retained in LICENSE.
 Experimental local changes: share original checked ZIP layout between legacy
 owned payload Archive and a separate immutable-backing IndexedArchive,
 without retaining payload copies. Existing public Archive API unchanged.
-Source-only candidate; compiler/proof not yet run. No publication.
+Source-only vendored package; published with the experimental Hopper foundation. The pinned Blood 0.0.29 workspace check passed, and all 363 initial foundation native tests passed, including the ZIP seeded directory/layout cases (see [original test receipt](../../reports/part1-original-native-tests.log)). This is not a claim that the upstream ZIP package itself has been published or upstreamed with local changes.
