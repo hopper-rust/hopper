@@ -9,6 +9,33 @@ def ok(c,**kw):
  p=run(c,**kw)
  if p.returncode:raise RuntimeError(f'{c}: {p.stdout[:1000]}\n{p.stderr}')
  return p.stdout
+def generation_guards(checker,lib,data,work):
+ # Each guard must identify its own rejection. A valid JAR prevents an
+ # unrelated file-read failure from satisfying a configuration guard.
+ conf=work/'config.json'
+ closed_reason="This mod is all rights reserved, so it can't be ported. You can still write your own mod with the same idea from scratch, without its code or assets, and credit it as \"inspired by\"."
+ cases=[
+  ('unsupported target',{'target':'other'},'MIT','data.jar','Unknown target: other'),
+  ('unknown build',{'build':'nonsense'},'MIT','data.jar','Unknown build for horizon: nonsense'),
+  ('closed license',{},'ARR','nonexistent.jar',closed_reason),
+  ('private cannot include converted source',{'private':True,'converted_for_target':[{'hook':'demo','lines':['host.foo();']}]},'LicenseRef-Custom','data.jar','A private-only port cannot include copied or converted source'),
+ ]
+ if not (work/'data.jar').is_file() or (work/'nonexistent.jar').exists():
+  raise SystemExit('Generation guard fixtures require one existing data JAR and one absent JAR')
+ errors=[]
+ for label,config,license,filename,expected in cases:
+  conf.write_text(json.dumps(config))
+  p=run([checker.resolve(),lib,'--api-gaps',data,work/filename,license,conf])
+  actual=p.stderr.strip()
+  if label=='closed license':
+   result=json.loads(p.stdout) if p.returncode==0 and not actual else {}
+   actual=result.get('reason') if isinstance(result,dict) else None
+   success=(p.returncode==0 and not p.stderr and isinstance(result,dict) and
+            result.get('refused') is True and result.get('build') is None and actual==expected)
+  else:
+   success=p.returncode==1 and not p.stdout and actual==expected
+  errors.append({'case':label,'file':filename,'expected_diagnostic':expected,'actual_diagnostic':actual,'exit':p.returncode,'pass':success})
+ return errors
 def cls(i,owner,member):
  u=lambda x:struct.pack('>H',x)
  def t(s):b=s.encode();return b'\1'+u(len(b))+b
@@ -72,10 +99,7 @@ with tempfile.TemporaryDirectory(prefix='hopper-api-needs-') as t:
   production.append({'file':j['file'],'target':j['target'],'pin':j['build'][:7],'required':len(z['required']),'missing_api_mappings':len(z['missing_mappings']),'partial_mappings':len(z['partial_mappings']),'unmapped_classes':len(z['unmapped_java_classes']),'absent_on_this_pin':len(z['absent_on_selected_build']),'exact':agreed})
  if not any(r['missing_api_mappings'] and r['partial_mappings'] and r['unmapped_classes'] for r in production):
   raise SystemExit(f'Expected mapping coverage absent: {production!r}')
- errors=[];conf=w/'config.json'
- for label,config,license,blocked in [('unsupported target',{'target':'other'},'MIT',False),('unknown build',{'build':'nonsense'},'MIT',False),('closed license',{},'ARR',True),('private cannot include converted source',{'private':True,'converted_for_target':[{'hook':'demo','lines':['host.foo();']}]},'LicenseRef-Custom',False)]:
-  conf.write_text(json.dumps(config));p=run([a.checker.resolve(),lib,'--api-gaps',data,w/'nonexistent.jar',license,conf]);success=(p.returncode==0 and json.loads(p.stdout)['refused']) if blocked else p.returncode==1 and not p.stdout
-  errors.append({'case':label,'pass':success})
+ errors=generation_guards(a.checker,lib,data,w)
  out={'pass':not differences and all(x['exact'] for x in production) and all(e['pass'] for e in errors),'mapping_ids':len(entries),'actual_build_pins':sum(map(len,cats.values())),'distinct_targets_and_pin_full_sweeps':len(testpins),'requirement_set_comparisons':len(q),'mapped_row_descriptions_compared':sum(len(x['rows']) for x in exp),'unexpected_field_differences':len(differences),'difference_examples':[{'query':q[i],'field':k,'rust':str(exp[i].get(k))[:600],'blood':str(got[i].get(k))[:600]}for i,k in differences[:2]],'real_cli_jar_rows':production,'guards':errors}
  a.out.write_text(json.dumps(out,indent=2)+'\n');print({k:v for k,v in out.items() if k not in ('real_cli_jar_rows','difference_examples','guards')})
  if not out['pass']:raise SystemExit(1)
