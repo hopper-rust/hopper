@@ -2,6 +2,9 @@
 """Independent native static tick source coverage, graph-binding and fixture archive QA."""
 import argparse,collections,hashlib,json,pathlib,subprocess,zipfile
 
+if not __debug__:
+    raise SystemExit("static tick QA requires Python assertions")
+
 ENTRY="src/main/java/demo/Main.java"
 HELPER="src/main/java/demo/util/Helper.java"
 def wire(x): return json.dumps(x,ensure_ascii=False,separators=(",",":")).encode()
@@ -184,8 +187,7 @@ def main():
             proof["fixture_inventory"]=archive_inventory(roots[req["source_game"]],cert,req)
             proof["semantic_graph"]=graph_compare(a.semantic,req,cert,proof)
         else:
-            try: proof["semantic_graph"]=graph_compare(a.semantic,req,cert,proof)
-            except AssertionError as e:proof["semantic_graph_extra_case_note"]="Source shape recognized; separate native graph comparison refused/differed: "+str(e)
+            proof["semantic_graph"]=graph_compare(a.semantic,req,cert,proof)
         result["accepted"].append({"case":label,**proof})
     for label,req in bad.items():
         r=call(a.certifier,req,ok=False)

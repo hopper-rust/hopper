@@ -13,13 +13,19 @@ priv struct EnumParam{java:str,rust:str,ty:OriginalTy}
 priv struct EnumMethod{java:str,rust:str,node:u64,body:u64,constructor:bool,static_:bool,params:Vec<EnumParam>,gives:Option<OriginalTy>}
 priv struct EnumField{java:str,rust:str,ty:OriginalTy,value:Option<u64>}
 priv struct EnumExpr{code:str,tag:str,tight:u64=20,literal:bool=false,lent:bool=false}
-priv struct EnumContext{class_name:str,values:Vec<EnumValue>,fields:Vec<EnumField>,params:Vec<EnumParam>,static_:bool}
+priv struct EnumContext{java_name:str,values:Vec<EnumValue>,fields:Vec<EnumField>,params:Vec<EnumParam>,static_:bool}
 priv fn enum_ident(s:str)->bool{
     if s.len()==0||s=="_"{return false}
     for i in 0..s.len(){
         let b=s.byte(i)
         if !((b>=65u8&&b<=90u8)||(b>=97u8&&b<=122u8)||b==95u8||(i>0&&b>=48u8&&b<=57u8)){return false}
     }
+    true
+}
+// Java permits names such as True which snake-case to Rust keywords.
+priv fn enum_rust_ident(s:str)->bool{
+    if !enum_ident(s){return false}
+    for word in ["as","async","await","become","box","break","const","continue","crate","do","dyn","else","enum","extern","false","final","fn","for","gen","if","impl","in","let","loop","macro","match","mod","move","mut","override","priv","pub","ref","return","self","Self","static","struct","super","trait","true","try","type","typeof","unsafe","unsized","use","virtual","where","while","yield","abstract"]{if s==word{return false}}
     true
 }
 priv fn enum_reserved(s:str)->bool{
@@ -55,7 +61,7 @@ priv fn enum_methods(files:[AstFile],ctx:TypeContext,shapes:Vec<str>,id:u64,memb
         let java=field_text(f,n,"name")
         if !enum_ident(java){return .None}
         let wanted=if constructor{"new"}else{class_variable(java)}
-        if !enum_ident(wanted){return .None}
+        if !enum_rust_ident(wanted){return .None}
         let rust=wanted.clone()
         let suffix=1u64
         while taken.contains(rust){
@@ -72,7 +78,7 @@ priv fn enum_methods(files:[AstFile],ctx:TypeContext,shapes:Vec<str>,id:u64,memb
             if f.nodes[p].kind!="formal_parameter"||child_by_field(f,p,"dimensions") is .Some(_){return .None}
             let name=field_text(f,p,"name")
             let rust_name=class_variable(name)
-            if !enum_ident(name)||!enum_ident(rust_name)||used.contains(rust_name){return .None}
+            if !enum_ident(name)||!enum_rust_ident(rust_name)||used.contains(rust_name){return .None}
             used.insert(rust_name.clone())
             let ty=enum_type(files,ctx,shapes,id,child_by_field(f,p,"type")?)?
             params.push(EnumParam{java:name.clone(),rust:rust_name,ty})
@@ -182,9 +188,9 @@ priv fn enum_expression(f:AstFile,node:u64,ctx:EnumContext,depth:u64)->Option<En
         let ob=child_by_field(f,n,"object")?
         let name=field_text(f,n,"field")
         if f.nodes[ob].kind=="this"{return enum_named(ctx,name,true)}
-        if f.nodes[ob].kind=="identifier"&&source_text(f,ob)==ctx.class_name{
-            for p in ctx.params{if p.java==ctx.class_name{return .None}}
-            for field in ctx.fields{if field.java==ctx.class_name{return .None}}
+        if f.nodes[ob].kind=="identifier"&&source_text(f,ob)==ctx.java_name{
+            for p in ctx.params{if p.java==ctx.java_name{return .None}}
+            for field in ctx.fields{if field.java==ctx.java_name{return .None}}
             // Only explicitly class-qualified enum constants, not instance fields.
             for v in ctx.values{if v.java==name{return .Some(EnumExpr{code:"Self::${v.rust}",tag:"Enum"})}}
         }
@@ -331,7 +337,7 @@ priv fn enum_module(path:str)->Option<str>{
     let stem=parts[parts.len()-1].clone()
     while stem.ends_with(".java"){stem=stem[..stem.len()-5].clone()}
     let module=class_variable(stem)
-    if !enum_ident(module)||module=="mod_"||module=="self"||module=="crate"||module=="super"{return .None}
+    if !enum_rust_ident(module)||module=="mod_"||module=="self"||module=="crate"||module=="super"{return .None}
     .Some(module)
 }
 priv fn enum_annotation(f:AstFile,node:u64)->bool{
@@ -380,7 +386,7 @@ priv fn enum_write(files:[AstFile],ctx:TypeContext,shapes:Vec<str>,typed:Vec<Typ
         let ty=typed[id].fields[i].ty?
         if !(ty.number||ty.tag=="Bool"||ty.tag=="Str"){return .None}
         let rust=enum_field_name(field.java,field.rust,methods)
-        if !enum_ident(rust)||unique.contains(rust){return .None}
+        if !enum_rust_ident(rust)||unique.contains(rust){return .None}
         unique.insert(rust.clone())
         fields.push(EnumField{java:field.java.clone(),rust,ty:ty.clone(),value:field.value})
     }
@@ -410,7 +416,7 @@ priv fn enum_write(files:[AstFile],ctx:TypeContext,shapes:Vec<str>,typed:Vec<Typ
     let statements=0u64
     for method in methods{
         if method.constructor{continue}
-        let mctx=EnumContext{class_name:class_name.clone(),values:layout.values.clone(),fields:fields.clone(),params:method.params.clone(),static_:method.static_}
+        let mctx=EnumContext{java_name:c.written.clone(),values:layout.values.clone(),fields:fields.clone(),params:method.params.clone(),static_:method.static_}
         let line=enum_method_lines(f,method,mctx,class_name)?
         parts.push(line);method_count+=1
         for n in original_walk(f,method.body){

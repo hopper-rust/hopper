@@ -151,7 +151,7 @@ pub fn cw_collect_fields(f:AstFile,body:u64)->Result<Vec<CWField>,str>{
             let java=source_text(f,class_part(f,d,"name")?)
             let rust=if constant{class_shout(java)}else{class_variable(java)}
             let value=child_by_field(f,d,"value")
-            if used.contains(rust)||!enum_ident(rust)||child_by_field(f,d,"dimensions") is .Some(_){return .Err(java)}
+            if used.contains(rust)||!enum_rust_ident(rust)||child_by_field(f,d,"dimensions") is .Some(_){return .Err(java)}
             if constant&&value is .None{return .Err(java)}
             used.insert(rust.clone());out.push(CWField{java,rust,ty:ty.clone(),static_,constant,value})
         }
@@ -168,7 +168,7 @@ pub fn cw_collect_methods(f:AstFile,body:u64)->Result<Vec<CWSignature>,str>{
         let constructor=kind=="constructor_declaration"
         let java=source_text(f,class_part(f,m,"name")?)
         let rust=if constructor{"new"}else{class_variable(java)}
-        if used.contains(rust)||!enum_ident(rust){return .Err(java)}
+        if used.contains(rust)||!enum_rust_ident(rust){return .Err(java)}
         used.insert(rust.clone())
         let params:Vec<CWType>=[]
         for p in class_children(f,class_part(f,m,"parameters")?){
@@ -284,7 +284,7 @@ pub fn cw_counted(f:AstFile,s:u64,mut w:CWContext,mut out:Vec<str>)->Result<(),s
     let vars=w.vars.clone()
     if init.len()==1&&updates.len()==1&&condition is .Some(c){
         if cw_range(f,init[0],class_inner(f,c),updates[0],body,mut w)? is .Some(pair){
-            let rust=cw_declare(mut w,pair.0,cw_int(),.Kept)?
+            let rust=cw_declare(mut w,pair.0,cw_int(),.Kept,true)?
             out.push("for $rust in ${pair.1} {")
             cw_looped(f,[],body,mut w,mut out)?
             out.push("}");w.vars=vars

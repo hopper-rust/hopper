@@ -5,7 +5,7 @@ p=argparse.ArgumentParser()
 p.add_argument("--native",required=True);p.add_argument("--rust",required=True);p.add_argument("--rustc",required=True)
 p.add_argument("--jdk",type=pathlib.Path,required=True);p.add_argument("--upstream-fixture",type=pathlib.Path,required=True)
 p.add_argument("--library",required=True);p.add_argument("--output",type=pathlib.Path,required=True)
-a=p.parse_args();a.output.mkdir(exist_ok=True,parents=True)
+a=p.parse_args();a.output=a.output.resolve();a.output.mkdir(exist_ok=True,parents=True)
 def file(path,text):return {"path":path,"text":text}
 cases=[
  ("side","enum Side { LEFT(-1), RIGHT(1); final int step; Side(int step){this.step=step;} Side other(){return this==LEFT?RIGHT:LEFT;} }",
@@ -112,7 +112,7 @@ bad=[]
 for name,source in negative.items():
     try:
         actual=convert(a.native,[file(name.replace("-","_")+".java",source)])
-        ok=not actual["classes"]["files"]
+        ok=not actual["classes"]["files"] and actual["complete"] is False
         item={"case":name,"refused":ok,"complete":actual["complete"]}
     except Exception as e:item={"case":name,"refused":False,"error":str(e)}
     bad.append(item);print(name,item,flush=True)

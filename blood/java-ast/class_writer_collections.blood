@@ -192,7 +192,24 @@ pub fn cw_changes_list(f:AstFile,e:u64,mut w:CWContext,mut out:Vec<str>)->Result
             let value=cw_value_for(f,args[1],item,mut w)?
             line=if name=="add"{"$code.insert($i, ${value.code});"}else{"$code[$i] = ${value.code};"}
         }else if tag=="List"&&name=="remove"&&args.len()==1{
-            let i=cw_index(f,args[0],mut w)?
+            // Java has both remove(int) and remove(Object). A lowered List
+            // get() can look like Int even though the source type was Integer.
+            // Only admit a proved primitive here; ambiguous overloads are refused.
+            let n=class_inner(f,args[0])
+            let value=cw_expr(f,n,mut w)?
+            let kind=f.nodes[n].kind
+            let explicit=false
+            if kind=="cast_expression"{
+                let written=source_text(f,class_part(f,n,"type")?)
+                explicit=written=="int"||written=="short"||written=="byte"
+            }else if kind=="identifier"&&w.vars.get_cloned(source_text(f,n)) is .Some(v){
+                explicit=v.primitive_index
+            }
+            // Arithmetic and bitwise numeric expressions produce primitive
+            // values after Java unboxing; they cannot select remove(Object).
+            if kind=="binary_expression"||kind=="unary_expression"{explicit=true}
+            if !(cw_tag(value.ty,"Int")||cw_tag(value.ty,"Short")||cw_tag(value.ty,"Byte"))||(!value.literal&&!explicit){return .Err("unproved List.remove overload")}
+            let i=cw_place(value)?
             line="$code.remove($i);"
         }else if tag=="Set"&&name=="remove"&&args.len()==1{
             let value=cw_expr(f,args[0],mut w)?
@@ -233,7 +250,8 @@ pub fn cw_each(f:AstFile,e:u64,mut w:CWContext,mut out:Vec<str>)->Result<(),str>
     let java=source_text(f,class_part(f,e,"name")?)
     if w.vars.contains(java){return .Err(java)}
     let vars=w.vars.clone()
-    let rust=cw_declare(mut w,java,ty,.Kept)?
+    let declared=source_text(f,written)
+    let rust=cw_declare(mut w,java,ty,.Kept,declared=="int"||declared=="short"||declared=="byte")?
     let mutable=if w.assigned.contains(java){"mut "}else{""}
     out.push("for $mutable$rust in ${cw_ex_at(list,CW_ATOM)}.iter().copied() {")
     cw_looped(f,[],body,mut w,mut out)?

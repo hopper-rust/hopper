@@ -12,7 +12,7 @@ pub fn original_nested_value_class(f:AstFile,node:u64)->Option<NestedValueClass>
     let name=source_text(f,child_by_field(f,node,"name")?)
     let class_name=class_pascal(name)
     let module=enum_module(f.path)?
-    if !enum_ident(class_name){return .None}
+    if !enum_ident(class_name)||enum_reserved(class_name){return .None}
     let .Ok(info)=cw_member_info(f,node,name) else{return .None}
     if info.fields.len()==0||info.fields.len()>32||info.methods.len()==0||info.methods.len()>32{return .None}
     for member in class_children(f,body){

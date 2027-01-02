@@ -7,8 +7,8 @@ a=p.parse_args()
 root=a.upstream.resolve()/ "core/src/convert"
 dest=pathlib.Path(__file__).resolve().parent/"src"
 dest.mkdir(exist_ok=True)
-sources={n:(root/(n+".rs")).read_text() for n in ("mod","own","classes","mixin","java")}
-sources["game"]=(root/"classes/game.rs").read_text()
+sources={n:(root/(n+".rs")).read_text(encoding="utf-8") for n in ("mod","own","classes","mixin","java")}
+sources["game"]=(root/"classes/game.rs").read_text(encoding="utf-8")
 manifest=[]
 def block(file,signature):
     text=sources[file]
@@ -30,7 +30,7 @@ own=sources["own"]
 pub(super) fn probe_name<'a>(class: &'a Class<'_>) -> &'a str { &class.name }
 pub(super) fn probe_extends(class: &Class<'_>) -> bool { class.extends }
 pub(super) fn probe_children<'t>(node: Node<'t>) -> Vec<Node<'t>> { children(node) }
-''')
+''', encoding="utf-8")
 for sig in ["fn children<'t>(", "pub(super) fn is(", "pub(super) fn simple(", "    pub fn new(", "    fn add(", "    fn members(", "    pub fn class(", "    fn around(", "    pub fn place("]:
     block("own",sig)
 top="use std::collections::{BTreeMap,BTreeSet};\nuse tree_sitter::Node;\nmod own;\nuse own::{Own,Source};\n"
@@ -56,8 +56,8 @@ c+=section("classes","#[derive(Debug, Clone, Copy, PartialEq, Eq)]\nenum Shape",
 c+="".join(block("classes",s) for s in ["fn children<'t>(","fn part<'t>(","fn inner(","fn all_nodes<'t>(","fn pascal(","fn snake(","fn variable(","fn shout(","fn components<'t>(","fn first_look<'t>("])
 c+="struct All<'a,'t>{own:&'a Own<'t>,classes:Vec<Info<'t>>}\n"
 c+="impl<'t> All<'_, 't> {\n"+"".join(block("classes",s) for s in ["    fn src(","    fn place(","    fn kept_ty(","    fn ty(","    fn game(","    fn boxed(","    fn field_type(","    fn fields("])+"}\n"
-c+=(dest.parent/"classes_driver.rs").read_text()
+c+=(dest.parent/"classes_driver.rs").read_text(encoding="utf-8")
 top+="mod classes {\n"+c+"}\n"
-top+=(dest.parent/"driver.rs").read_text()
-(dest/"main.rs").write_text(top)
-(dest.parent/"source-proof.json").write_text(json.dumps({"source_files":{n:hashlib.sha256(t.encode()).hexdigest() for n,t in sources.items()},"exact_functions":manifest},indent=2)+"\n")
+top+=(dest.parent/"driver.rs").read_text(encoding="utf-8")
+(dest/"main.rs").write_text(top, encoding="utf-8")
+(dest.parent/"source-proof.json").write_text(json.dumps({"source_files":{n:hashlib.sha256(t.encode()).hexdigest() for n,t in sources.items()},"exact_functions":manifest},indent=2)+"\n", encoding="utf-8")

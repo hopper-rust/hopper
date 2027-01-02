@@ -64,7 +64,6 @@ def execute(path,req):
     if r.returncode:raise RuntimeError(f"{path} exit {r.returncode}: "+r.stderr.decode(errors="replace")[:500])
     return json.loads(r.stdout)
 def diff(a,b,path="$"):
-    if a==b:return None
     if type(a)!=type(b):return (path,a,b)
     if isinstance(a,dict):
         if a.keys()!=b.keys():return(path,a.keys(),b.keys())
@@ -76,7 +75,7 @@ def diff(a,b,path="$"):
         for i,(x,y) in enumerate(zip(a,b)):
             d=diff(x,y,path+f"[{i}]")
             if d:return d
-    return(path,a,b)
+    return None if a==b else (path,a,b)
 report=[]
 for label,req in cases:
     try:

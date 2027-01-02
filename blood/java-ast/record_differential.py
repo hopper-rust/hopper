@@ -3,7 +3,7 @@
 import argparse,hashlib,json,pathlib,subprocess
 p=argparse.ArgumentParser()
 for name in ["native","rust","rustc","jdk","upstream-fixture","library","output","enum-native"]:p.add_argument("--"+name,required=True)
-a=p.parse_args();out=pathlib.Path(a.output);out.mkdir(parents=True,exist_ok=True);jdk=pathlib.Path(a.jdk)
+a=p.parse_args();out=pathlib.Path(a.output).resolve();out.mkdir(parents=True,exist_ok=True);jdk=pathlib.Path(a.jdk)
 def file(path,source):return {"path":path,"text":source}
 def run(args,**kw):
     r=subprocess.run([str(x) for x in args],capture_output=True,text=True,timeout=120,**kw)

@@ -200,7 +200,7 @@ priv fn record_methods(files:[AstFile],resolution:TypeContext,shapes:Vec<str>,id
         if java_height(f,body,CLASS_MAX_HEIGHT)>=CLASS_MAX_HEIGHT{return .None}
         let java=field_text(f,node,"name")
         let wanted=class_variable(java)
-        if !enum_ident(java)||!enum_ident(wanted){return .None}
+        if !enum_ident(java)||!enum_rust_ident(wanted){return .None}
         let rust=wanted.clone()
         let suffix=1u64
         while taken.contains(rust){
@@ -217,7 +217,7 @@ priv fn record_methods(files:[AstFile],resolution:TypeContext,shapes:Vec<str>,id
             if f.nodes[p].kind!="formal_parameter"||child_by_field(f,p,"dimensions") is .Some(_)||enum_annotation(f,p){return .None}
             let name=field_text(f,p,"name")
             let pname=class_variable(name)
-            if !enum_ident(name)||!enum_ident(pname)||names.contains(pname){return .None}
+            if !enum_ident(name)||!enum_rust_ident(pname)||names.contains(pname){return .None}
             names.insert(pname.clone())
             let .Ok(ty)=original_type(files,resolution,shapes,id,child_by_field(f,p,"type")?,0) else{return .None}
             if !record_usable(ty,enums){return .None}
@@ -246,7 +246,7 @@ priv fn record_write(files:[AstFile],resolution:TypeContext,shapes:Vec<str>,layo
     let names=Set.new<str>()
     for i in 0..layout.fields.len(){
         let f=layout.fields[i]
-        if f.of_class||!f.fixed||!enum_ident(f.java)||!enum_ident(f.rust)||names.contains(f.rust){return .None}
+        if f.of_class||!f.fixed||!enum_ident(f.java)||!enum_rust_ident(f.rust)||names.contains(f.rust){return .None}
         names.insert(f.rust.clone())
         let ty=typed[id].fields[i].ty?
         let rust=record_rust_ty(ty,enums)?

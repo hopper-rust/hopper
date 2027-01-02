@@ -29,7 +29,7 @@ pub struct CWEx {
     pub code:str,pub ty:CWType,pub tight:u64=CW_ATOM,
     pub form:CWForm=.New,pub literal:bool=false
 }
-pub struct CWVar {pub rust:str,pub ty:CWType,pub form:CWForm,pub there:bool=false}
+pub struct CWVar {pub rust:str,pub ty:CWType,pub form:CWForm,pub there:bool=false,pub primitive_index:bool=false}
 // A source-node-keyed binding supplied only after the semantic graph has
 // verified a concrete class method or the precisely bound hook receiver.
 pub struct CWBoundCall {pub node:u64,pub path:str,pub method:CWSignature,pub item:u64}
@@ -227,7 +227,13 @@ pub fn cw_placed(line:str)->Option<(str,str,str)>{
     let rest=value.after.clone()
     for c in list.chars(){if !(c<128u32&&std.text.is_ascii_alnum(c.to_u8()))&&c!=95u32&&c!=46u32{return .None}}
     let open=1i64
+    let skip=0u64
     for (i,c) in rest.char_indices(){
+        if i<skip{continue}
+        if c==34u32{
+            let .Some(end)=cw_end_of_text(rest[i+1u64..].clone()) else{return .None}
+            skip=i+2u64+end;continue
+        }
         if c==91u32{open+=1i64}else if c==93u32{open-=1i64}
         if open==0{
             let a=rest[..i].clone()
@@ -260,6 +266,33 @@ pub fn cw_change_kept(of:str,change:str)->Option<str>{
     for i in 0..args.len(){lets.push("    let ${if i==0{"a"}else{"b"}} = ${args[i]};\n")}
     .Some("{\n$lets    $of.change(|all| $call);\n}")
 }
+// Escape literal braces but leave already-encoded Rust escapes untouched.
+priv fn cw_escape_span(chars:[u32],start:u64)->u64{
+    if chars[start]!=92u32||start+1u64>=chars.len(){return start+1u64}
+    if chars[start+1u64]==117u32&&start+2u64<chars.len()&&chars[start+2u64]==123u32{
+        let end=start+3u64
+        while end<chars.len(){if chars[end]==125u32{return end+1u64};end+=1u64}
+    }
+    start+2u64
+}
+priv fn cw_escape_format_literal(s:str)->str{
+    let chars:Vec<u32>=[]
+    for c in s.chars(){let raw:u32=c;chars.push(raw)}
+    let i=0u64;let out=""
+    while i<chars.len(){
+        let c=chars[i]
+        if c==92u32{
+            let end=cw_escape_span(chars,i)
+            for j in i..end{std.text.push_scalar(mut out,chars[j])}
+            i=end;continue
+        }
+        i+=1u64
+        if c==123u32{out.push("{{")}
+        else if c==125u32{out.push("}}")}
+        else{std.text.push_scalar(mut out,c)}
+    }
+    out
+}
 pub fn cw_join(w:CWContext,parts:[CWEx])->Result<CWEx,str>{
     let format=""
     let args=""
@@ -272,7 +305,7 @@ pub fn cw_join(w:CWContext,parts:[CWEx])->Result<CWEx,str>{
         }
         if cw_tag(e.ty,"Str")&&e.form==.Lent&&e.code.starts_with("\"")&&e.code.ends_with("\"")&&e.code.len()>=2{
             let s=e.code[1u64..e.code.len()-1u64].clone()
-            format.push(s.replace("{","{{").replace("}","}}"));continue
+            format.push(cw_escape_format_literal(s));continue
         }
         format.push("{}");args.push(", ${cw_shown(w,e)?}")
     }
@@ -285,7 +318,13 @@ pub fn cw_formatted(w:CWContext,format:CWEx,rest:[CWEx])->Result<CWEx,str>{
     for c in written.chars(){let raw:u32=c;chars.push(raw)}
     let i=0u64;let next=0u64;let out="";let args=""
     while i<chars.len(){
-        let c=chars[i];i+=1
+        let c=chars[i]
+        if c==92u32{
+            let end=cw_escape_span(chars,i)
+            for j in i..end{std.text.push_scalar(mut out,chars[j])}
+            i=end;continue
+        }
+        i+=1u64
         if c==123u32{out.push("{{");continue}
         if c==125u32{out.push("}}");continue}
         if c!=37u32{std.text.push_scalar(mut out,c);continue}
@@ -363,6 +402,16 @@ pub fn cw_operate(w:CWContext,op:str,left:CWEx,right:CWEx)->Result<CWEx,str>{
             let b=cw_as_type(w,b,ty)?
             return .Ok(cw_ex_atom(cw_ex_method(a,name,b.code),ty))
         }
+        if ty.desc.whole&&(op=="/"||op=="%"){
+            // Rust panics on MIN/-1; Java wraps even when overflow checks are enabled.
+            let a=cw_as_type(w,a,ty)?
+            let b=cw_as_type(w,b,ty)?
+            let known:Option<i64>=if b.literal{try std.num.parse_i64(b.code)}else{.None}
+            if !(known is .Some(n)&&n!= -1i64){
+                let name=if op=="/"{"wrapping_div"}else{"wrapping_rem"}
+                return .Ok(cw_ex_atom(cw_ex_method(a,name,b.code),ty))
+            }
+        }
         let p=cw_pair(w,a,b,ty)?
         let tight=if op=="+"||op=="-"{CW_ADD}else{CW_MUL}
         return .Ok(cw_ex_new("${cw_ex_at(p.0,tight)} $op ${cw_ex_at(p.1,tight+1u64)}",ty,tight))
@@ -407,11 +456,16 @@ pub fn cw_combine_kept(w:CWContext,of:str,now:CWEx,op:str,value:CWEx,mut out:Vec
 }
 pub fn cw_combine(w:CWContext,to:CWEx,op:str,value:CWEx,mut out:Vec<str>)->Result<(),str>{
     if cw_tag(to.ty,"Str")&&op=="+"{
+        // Do not mutably borrow a string while reading it as the RHS.
+        if to.code==value.code{
+            out.push("${to.code} = ${cw_join(w,[to.clone(),value.clone()])?.code};")
+            return .Ok(())
+        }
         let text=if cw_tag(value.ty,"Str"){cw_ex_lent(value)}else{"&${cw_join(w,[value.clone()])?.code}"}
         out.push("${to.code}.push_str($text);");return .Ok(())
     }
     let result=cw_operate(w,op,to,value)?
-    let narrow=cw_tag(to.ty,"Byte")||cw_tag(to.ty,"Short")||op=="<<"||op==">>"||op==">>>"
+    let narrow=cw_tag(to.ty,"Byte")||cw_tag(to.ty,"Short")||op=="<<"||op==">>"||op==">>>"||(to.ty.desc.whole&&(op=="/"||op=="%")&&result.code.contains(".wrapping_"))||(to.ty.desc.whole&&(op=="/"||op=="%")&&result.code.contains("::wrapping_"))
     if cw_eq(result.ty,to.ty)&&!narrow&&!(w.wraps&&to.ty.desc.whole&&(op=="+"||op=="-"||op=="*")){
         out.push("${to.code} ${op}= ${cw_give(w,value,to.ty)?};");return .Ok(())
     }
@@ -580,18 +634,18 @@ priv fn cw_type_at(f:AstFile,n:u64)->Result<CWType,str>{
     if cw_owned_type(f,n) is .Some(ty){return .Ok(ty.clone())}
     cw_need(cw_type(name),name)
 }
-pub fn cw_declare(mut w:CWContext,java:str,ty:CWType,form:CWForm)->Result<str,str>{
+pub fn cw_declare(mut w:CWContext,java:str,ty:CWType,form:CWForm,primitive_index:bool=false)->Result<str,str>{
     let rust=class_variable(java)
-    if !enum_ident(rust){return .Err(java.clone())}
+    if !enum_rust_ident(rust){return .Err(java.clone())}
     for other in w.vars.keys_cloned(){
         if other!=java&&w.vars.get_cloned(other) is .Some(v)&&v.rust==rust{return .Err(java.clone())}
     }
-    w.vars.insert(java.clone(),CWVar{rust:rust.clone(),ty:ty.clone(),form})
+    w.vars.insert(java.clone(),CWVar{rust:rust.clone(),ty:ty.clone(),form,primitive_index})
     .Ok(rust)
 }
 pub fn cw_param(mut w:CWContext,java:str,ty:CWType,mut lines:Vec<str>)->Result<str,str>{
     let form=if ty.desc.copy{CWForm.Kept}else{CWForm.Lent}
-    let rust=cw_declare(mut w,java,ty,form)?
+    let rust=cw_declare(mut w,java,ty,form,cw_tag(ty,"Int")||cw_tag(ty,"Short")||cw_tag(ty,"Byte"))?
     if w.assigned.contains(java){
         if ty.desc.copy{lines.push("let mut $rust = $rust;")}
         else if cw_tag(ty,"Str"){lines.push("let mut $rust = $rust.to_string();");let _=cw_declare(mut w,java,cw_str(),.Kept)?}
@@ -681,6 +735,15 @@ priv fn cw_of_java(f:AstFile,mut w:CWContext,class:str,name:str,args:[u64])->Res
     if !numbers{return .Err("$class.$name")}
     if given.len()==2&&(name=="max"||name=="min"){
         let ty=match class{"Integer"=>cw_int(),"Long"=>cw_long(),"Float"=>cw_float(),"Double"=>cw_double(),_=>{if !math{return .Err("$class.$name")};widest}}
+        if !ty.desc.whole{
+            let a=cw_give(w,given[0],ty)?;let b=cw_give(w,given[1],ty)?
+            let rust=ty.desc.rust
+            // Evaluate both operands once and propagate NaN. Rust min/max
+            // otherwise ignore a single NaN and have unspecified zero ties.
+            let tie=if name=="min"{"if a.is_sign_negative() { a } else { b }"}else{"if a.is_sign_positive() { a } else { b }"}
+            let order=if name=="min"{"<"}else{">"}
+            return .Ok(.Some(cw_ex_atom("{ let (a, b): ($rust, $rust) = ($a, $b); if a.is_nan() { a } else if b.is_nan() { b } else if a == 0.0 && b == 0.0 { $tie } else if a $order b { a } else { b } }",ty)))
+        }
         return .Ok(.Some(cw_plain_call(w,ty,name,given)?))
     }
     if given.len()==1&&name=="abs"&&(math||mth){
@@ -692,8 +755,9 @@ priv fn cw_of_java(f:AstFile,mut w:CWContext,class:str,name:str,args:[u64])->Res
         if name=="round"&&(cw_tag(given[0].ty,"Float")||cw_tag(given[0].ty,"Double")){
             let a=given[0]
             let to=if cw_tag(a.ty,"Double"){cw_long()}else{cw_int()}
-            let half=cw_operate(w,"+",cw_ex_typed(a),cw_ex_number("0.5",a.ty))?
-            return .Ok(.Some(cw_ex_new("${a.ty.desc.rust}::floor(${half.code}) as ${to.desc.rust}",to,CW_CAST)))
+            // Comparing fractional remainder avoids the rounding error caused
+            // by adding one half before flooring (e.g. next_down(0.5)).
+            return .Ok(.Some(cw_ex_atom("{ let value: ${a.ty.desc.rust} = ${a.code}; let floor = value.floor(); (if value - floor >= 0.5 { floor + 1.0 } else { floor }) as ${to.desc.rust} }",to)))
         }
     }
     if math&&given.len()==2&&(name=="pow"||name=="atan2"||name=="hypot"){
@@ -1006,8 +1070,18 @@ pub fn cw_done(f:AstFile,e:u64,mut w:CWContext,mut out:Vec<str>)->Result<(),str>
     let start=out.len()
     cw_act(f,e,mut w,mut out)?
     for i in start..out.len(){
-        if cw_placed(out[i]) is .Some(p)&&cw_has_word(p.1,p.0){
-            out[i]="{\n    let at = ${p.1};\n    ${p.0}[at]${p.2}\n}"
+        if cw_placed(out[i]) is .Some(p){
+            // For plain assignment, Rust evaluates the RHS first. Java
+            // captures an index before the RHS, which may change its state.
+            let literal:Option<u64>=try std.num.parse_u64(p.1)
+            let needs_order=f.nodes[e].kind=="assignment_expression"&&source_text(f,class_part(f,e,"operator")?)=="="&&literal is .None
+            if needs_order||cw_has_word(p.1,p.0){
+                let name="at";let suffix=0u64
+                while cw_has_word(out[i],name){
+                    suffix+=1u64;name="at_$suffix"
+                }
+                out[i]="{\n    let $name = ${p.1};\n    ${p.0}[$name]${p.2}\n}"
+            }
         }
     }
     .Ok(())
@@ -1022,7 +1096,8 @@ pub fn cw_local(f:AstFile,s:u64,mut w:CWContext,mut out:Vec<str>)->Result<(),str
         let ty=if source_text(f,written)=="var"{cw_expr(f,class_inner(f,value),mut w)?.ty.clone()}else{cw_type_at(f,written)?}
         let a=cw_whole_value(f,value,ty,mut w)?
         let mutable=if w.assigned.contains(java)||w.changed.contains(java){"mut "}else{""}
-        let rust=cw_declare(mut w,java,ty,.Kept)?
+        let declared=source_text(f,written)
+        let rust=cw_declare(mut w,java,ty,.Kept,declared=="int"||declared=="short"||declared=="byte")?
         let said=(a.literal&&!cw_tag(ty,"Int")&&!cw_tag(ty,"Double"))||(w.wraps&&ty.desc.whole)||a.code.ends_with("::new()")||a.code.contains("None")
         let annotation=if said{": ${ty.desc.rust}"}else{""}
         out.push("let $mutable$rust$annotation = ${a.code};")
@@ -1194,7 +1269,7 @@ pub fn cw_method(f:AstFile,node:u64,info:CWClass,method:CWSignature,bindings:Opt
     if method.constructor{lines.push("this")}
     let gives=if method.constructor{" -> Self"}else if w.gives is .Some(ty){" -> ${ty.desc.rust}"}else{""}
     let name=method.rust.clone()
-    if !enum_ident(name){return .Err(name)}
+    if !enum_rust_ident(name){return .Err(name)}
     let statements=0u64;let busy=false
     for n in nodes{
         let k=f.nodes[n].kind
@@ -1218,7 +1293,7 @@ pub fn original_core_classes(files:[AstFile])->Vec<EnumClassEmission>{
     let .Some(body)=child_by_field(f,c.node,"body") else{return out}
     let class_name=class_pascal(c.written)
     let .Some(module)=enum_module(f.path) else{return out}
-    if !enum_ident(class_name)||class_name=="String"||class_name=="Math"||class_name=="Objects"{return out}
+    if !enum_ident(class_name)||enum_reserved(class_name)||class_name=="String"||class_name=="Math"||class_name=="Objects"{return out}
     let .Ok(info)=cw_member_info(f,c.node,c.written) else{return out}
     let fields:Vec<str>=[]
     let methods:Vec<str>=[]

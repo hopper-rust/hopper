@@ -495,10 +495,14 @@ pub fn indexed_game_member(kind:str,of:IndexedGameExpr,name:str,given:Vec<Indexe
             return indexed_game_id(space,given[0])
         }
         if name=="toLanguageKey"&&(n==0||(n==1&&given[0].ty.tag=="Str")){
-            let start=if n==1{"{}."}else{""}
-            let first=if n==1{", ${given[0].code}"}else{""}
-            let format="$start{}.{}"
-            return game_expr("format!(\"$format\"$first, $o.namespace(), $o.path())","Str")
+            // Bind the receiver (without moving an existing owner) before
+            // evaluating arguments, so a temporary expression runs only once.
+            let binds:Vec<IndexedGameBind>=[IndexedGameBind{name:"id",value:game_lent(of)}]
+            if n==1{
+                binds.push(IndexedGameBind{name:"prefix",value:game_lent(given[0])})
+                return game_member_block(binds,"format!(\"{}.{}.{}\", prefix, id.namespace(), id.path())","Str")
+            }
+            return game_member_block(binds,"format!(\"{}.{}\", id.namespace(), id.path())","Str")
         }
     }
     if kind=="Graphics"{

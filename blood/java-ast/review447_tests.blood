@@ -1,0 +1,90 @@
+namespace java_ast
+
+test "review447 bracket scanner ignores escaped brackets in quotes" {
+    let line="a[\"a]\".encode_utf16().count() as usize - 2] = 7;"
+    let .Some(p)=cw_placed(line) else{assert false;return}
+    assert p.0=="a"&&p.1=="\"a]\".encode_utf16().count() as usize - 2"&&p.2==" = 7;"
+    assert cw_placed("a[\"unterminated] = 7;") is .None
+}
+test "review447 format brace escaping retains Rust unicode escape syntax" {
+    let literal=cw_ex_form(cw_ex_atom("\"\\u{7f}{x}\\\\u{7f}\"",cw_str()),.Lent)
+    let .Ok(joined)=cw_join(cw_context(false),[literal,cw_ex_atom("n",cw_int())]) else{assert false;return}
+    assert joined.code=="format!(\"\\u{7f}{{x}}\\\\u{{7f}}{}\", n)"
+    let fmt=cw_ex_form(cw_ex_atom("\"\\u{7f}{%d}\"",cw_str()),.Lent)
+    let .Ok(formatted)=cw_formatted(cw_context(false),fmt,[cw_ex_atom("n",cw_int())]) else{assert false;return}
+    assert formatted.code=="format!(\"\\u{7f}{{{}}}\", n)"
+}
+test "review447 signed division and remainder use Java wrapping semantics" {
+    let w=cw_context(false)
+    let .Ok(div)=cw_operate(w,"/",cw_ex_atom("x",cw_int()),cw_ex_atom("y",cw_int())) else{assert false;return}
+    let .Ok(rem)=cw_operate(w,"%",cw_ex_atom("x",cw_long()),cw_ex_atom("y",cw_long())) else{assert false;return}
+    assert div.code=="x.wrapping_div(y)"
+    assert rem.code=="x.wrapping_rem(y)"
+    let .Ok(plain)=cw_operate(w,"/",cw_ex_atom("x",cw_int()),cw_ex_number("2",cw_int())) else{assert false;return}
+    assert plain.code=="x / 2"
+}
+test "review447 string append to itself emits non-overlapping borrow" {
+    let text=cw_ex_form(cw_ex_atom("s",cw_str()),.Kept)
+    let lines:Vec<str>=[]
+    let .Ok(_)=cw_combine(cw_context(false),text,"+",text,mut lines) else{assert false;return}
+    assert lines==["s = format!(\"{}{}\", s, s);"]
+}
+test "review447 typed core handles float edge cases and array evaluation order" {
+    provide {ParserC}{
+        let source="class Demo{ int i=0; int bump(){i++; return 7;} int run(){int[] a={0,0}; a[this.i]=bump(); return a[0];} static int collision(){int[] at={0}; at[at[0]]++; return at[0];} static double min(double a,double b){return Math.min(a,b);} static float max(float a,float b){return Math.max(a,b);} static long round(double x){return Math.round(x);} }"
+        let .Ok(f)=parse_java("Demo.java",source) else{assert false;return}
+        let classes=original_core_classes([f])
+        assert classes.len()==1
+        if classes.len()!=1{return}
+        let code=classes[0].code
+        assert code.contains("let at = self.i as usize;")
+        assert code.contains("a[at] = self.bump();")
+        assert code.contains("let at_1 = at[0] as usize;")
+        assert code.contains("at[at_1] += 1;")
+        assert code.contains("a.is_nan()")
+        assert code.contains("a.is_sign_negative()")
+        assert code.contains("a.is_sign_positive()")
+        assert code.contains("value - floor >= 0.5")
+    }
+}
+test "review447 Rust keyword method and nested class name refuse" {
+    provide {ParserC}{
+        let .Ok(e)=parse_java("Demo.java","enum E{A,B; boolean True(){return this==A;} }") else{assert false;return}
+        assert original_enum_classes([e]).len()==0
+        let .Ok(r)=parse_java("R.java","record R(int x){boolean True(){return x>0;}}") else{assert false;return}
+        assert original_record_classes([r],[]).len()==0
+        let .Ok(f)=parse_java("Demo.java","class Demo { static final class Self { final int x; Self(int x){this.x=x;} int value(){return x+1;} } }") else{assert false;return}
+        let found=false
+        for i in 0u64..f.nodes.len(){
+            if f.nodes[i].kind=="class_declaration"&&field_text(f,i,"name")=="Self"{
+                found=true;assert original_nested_value_class(f,i) is .None
+            }
+        }
+        assert found
+    }
+}
+test "review447 enum qualifier compares Java declaration identity" {
+    provide {ParserC}{
+        let .Ok(good)=parse_java("Good.java","enum e { A,B; boolean test(){return e.A == A;} }") else{assert false;return}
+        assert original_enum_classes([good]).len()==1
+        let .Ok(bad)=parse_java("Bad.java","enum e{A,B; boolean test(){return E.A == A;}} class E { static final e A=e.B; }") else{assert false;return}
+        assert original_enum_classes([bad]).len()==0
+    }
+}
+test "review447 List.remove rejects boxed get and retains primitive argument" {
+    provide {ParserC}{
+        let .Ok(good)=parse_java("Good.java","import java.util.ArrayList; class Good { static int run(){ArrayList<Integer> a=new ArrayList<>(); a.add(1); a.add(0); int i=0; a.remove(i); return a.get(0);} }") else{assert false;return}
+        let .Ok(bad)=parse_java("Bad.java","import java.util.ArrayList; class Bad { static int run(){ArrayList<Integer> a=new ArrayList<>(); a.add(1); a.add(0); a.remove(a.get(0)); return a.get(0);} }") else{assert false;return}
+        assert original_core_classes([good]).len()==1
+        assert original_core_classes([bad]).len()==0
+        let .Ok(inferred)=parse_java("Bad.java","import java.util.ArrayList; class Bad { static int run(){ArrayList<Integer> a=new ArrayList<>();a.add(1);a.add(0);var x=a.get(0);a.remove(x);return a.get(0);} }") else{assert false;return}
+        assert original_core_classes([inferred]).len()==0
+    }
+}
+test "review447 identifier language key evaluates receiver before prefix just once" {
+    let .Some(id)=game_type("Id") else{assert false;return}
+    let receiver=IndexedGameExpr{code:"next_id()",ty:id}
+    let .Some(e)=indexed_game_member("Id",receiver,"toLanguageKey",[IndexedGameExpr{code:"next_prefix()",ty:string_ty()}]) else{assert false;return}
+    assert e.code.contains("let (id, prefix) = (&next_id(), &next_prefix());")
+    assert e.code.contains("id.namespace(), id.path()")
+}
