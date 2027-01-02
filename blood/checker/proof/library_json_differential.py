@@ -52,12 +52,15 @@ with tempfile.TemporaryDirectory(prefix='hopper-library-json-') as temp:
     run([a.blood,'--frozen','build',entry,'--offline','-o',native],cwd=blood)
     rust = tmp/'rust'
     (rust/'src').mkdir(parents=True)
-    (rust/'Cargo.toml').write_text('[package]\nname="library-proof"\nversion="0.1.0"\nedition="2024"\n[workspace]\n[dependencies]\nhopper-core={path='+json.dumps(str(upstream/'core'),ensure_ascii=False)+'}\nserde_json="1"\n')
+    (rust/'Cargo.toml').write_text('[package]\nname="hopper-qa-oracle"\nversion="0.1.0"\nedition="2024"\n[workspace]\n[[bin]]\nname="library-proof"\npath="src/main.rs"\n[dependencies]\nhopper-core={path='+json.dumps(str(upstream/'core'),ensure_ascii=False)+'}\nserde_json="1"\n')
     shutil.copy2(here/'library_json_oracle.rs.in',rust/'src/main.rs')
+    # Pin the reference runner to the checked-in QA oracle's exact dependency
+    # versions, including yanked versions already accepted by its lockfile.
+    shutil.copy2(repo/'blood/qa/rust/Cargo.lock',rust/'Cargo.lock')
     target_dir = Path(os.environ.get("CARGO_TARGET_DIR", rust/'target'))
     if not target_dir.is_absolute():
         target_dir = (rust/target_dir).resolve()
-    run([a.cargo,'build','--offline','--quiet','--target-dir',target_dir],cwd=rust)
+    run([a.cargo,'build','--offline','--locked','--quiet','--target-dir',target_dir],cwd=rust)
     oracle = target_dir/'debug/library-proof'
     queries=[];names=[]
     def add(name, value):
