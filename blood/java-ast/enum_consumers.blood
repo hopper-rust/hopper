@@ -123,7 +123,7 @@ priv fn ec_expr(f:AstFile,raw:u64,mut w:ECContext,depth:u64)->Option<CWEx>{
     .None
 }
 priv fn ec_local(w:ECContext,name:str,rust:str)->bool{
-    if !enum_ident(name)||!enum_ident(rust)||w.vars.contains(name)||rust=="self"{return false}
+    if !enum_ident(name)||!enum_rust_ident(rust)||w.vars.contains(name)||rust=="self"{return false}
     for other in w.vars.keys_cloned(){if w.vars.get_cloned(other) is .Some(v)&&v.code==rust{return false}}
     for p in w.providers{if p.java==name||p.rust==rust{return false}}
     true
@@ -193,7 +193,7 @@ priv fn ec_method(f:AstFile,node:u64,mut w:ECContext)->Option<(str,u64)>{
     if !own_is(f,node,"static")||own_is(f,node,"synchronized")||own_is(f,node,"native")||enum_annotation(f,node){return .None}
     if child_by_field(f,node,"type_parameters") is .Some(_)||child_by_field(f,node,"dimensions") is .Some(_){return .None}
     let name=class_variable(field_text(f,node,"name"))
-    if !enum_ident(name){return .None}
+    if !enum_rust_ident(name){return .None}
     let gives=ec_scalar_or_type(w,field_text(f,node,"type"))?
     if gives.desc.tag=="Value"{return .None}
     let sig:Vec<str>=[]

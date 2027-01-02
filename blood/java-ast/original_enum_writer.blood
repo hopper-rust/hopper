@@ -13,7 +13,7 @@ priv struct EnumParam{java:str,rust:str,ty:OriginalTy}
 priv struct EnumMethod{java:str,rust:str,node:u64,body:u64,constructor:bool,static_:bool,params:Vec<EnumParam>,gives:Option<OriginalTy>}
 priv struct EnumField{java:str,rust:str,ty:OriginalTy,value:Option<u64>}
 priv struct EnumExpr{code:str,tag:str,tight:u64=20,literal:bool=false,lent:bool=false}
-priv struct EnumContext{java_name:str,values:Vec<EnumValue>,fields:Vec<EnumField>,params:Vec<EnumParam>,static_:bool}
+priv struct EnumContext{java_name:str,qualifier_ok:bool,values:Vec<EnumValue>,fields:Vec<EnumField>,params:Vec<EnumParam>,static_:bool}
 priv fn enum_ident(s:str)->bool{
     if s.len()==0||s=="_"{return false}
     for i in 0..s.len(){
@@ -189,6 +189,7 @@ priv fn enum_expression(f:AstFile,node:u64,ctx:EnumContext,depth:u64)->Option<En
         let name=field_text(f,n,"field")
         if f.nodes[ob].kind=="this"{return enum_named(ctx,name,true)}
         if f.nodes[ob].kind=="identifier"&&source_text(f,ob)==ctx.java_name{
+            if !ctx.qualifier_ok{return .None}
             for p in ctx.params{if p.java==ctx.java_name{return .None}}
             for field in ctx.fields{if field.java==ctx.java_name{return .None}}
             // Only explicitly class-qualified enum constants, not instance fields.
@@ -349,6 +350,30 @@ priv fn enum_annotation(f:AstFile,node:u64)->bool{
     }
     false
 }
+// A simple Java qualifier may denote a value instead of a type. Do not
+// translate it as Self when an enclosing field could win name resolution.
+// Inherited fields or static imports are outside this closed writer's proof.
+priv fn enum_own_qualifier(files:[AstFile],ctx:TypeContext,layouts:Vec<ClassLayout>,id:u64)->bool{
+    let c=ctx.classes[id]
+    let name=c.written
+    if type_class(ctx,id,name)!=.Some(id)||c.constants.contains(name){return false}
+    let f=files[c.file]
+    for n in f.nodes[f.root].children{
+        if f.nodes[n].kind!="import_declaration"{continue}
+        for child in f.nodes[n].children{if f.nodes[child].kind=="static"{return false}}
+    }
+    let at=c.outer
+    while at is .Some(i){
+        let enclosing=ctx.classes[i]
+        let outer_file=files[enclosing.file]
+        if enclosing.extends||child_by_field(outer_file,enclosing.node,"interfaces") is .Some(_){return false}
+        if enclosing.constants.contains(name){return false}
+        for field in enclosing.declared{if field.java==name{return false}}
+        for component in layouts[i].layout.components{if component.name==name{return false}}
+        at=enclosing.outer
+    }
+    true
+}
 priv fn enum_write(files:[AstFile],ctx:TypeContext,shapes:Vec<str>,typed:Vec<TypedOriginalClass>,layouts:Vec<ClassLayout>,id:u64)->Option<EnumClassEmission>{
     let c=layouts[id].class
     let layout=layouts[id].layout
@@ -414,9 +439,10 @@ priv fn enum_write(files:[AstFile],ctx:TypeContext,shapes:Vec<str>,typed:Vec<Typ
     let works=false
     let method_count=0u64
     let statements=0u64
+    let qualifier_ok=enum_own_qualifier(files,ctx,layouts,id)
     for method in methods{
         if method.constructor{continue}
-        let mctx=EnumContext{java_name:c.written.clone(),values:layout.values.clone(),fields:fields.clone(),params:method.params.clone(),static_:method.static_}
+        let mctx=EnumContext{java_name:c.written.clone(),qualifier_ok,values:layout.values.clone(),fields:fields.clone(),params:method.params.clone(),static_:method.static_}
         let line=enum_method_lines(f,method,mctx,class_name)?
         parts.push(line);method_count+=1
         for n in original_walk(f,method.body){

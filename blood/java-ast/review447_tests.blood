@@ -90,3 +90,46 @@ test "review447 identifier language key evaluates receiver before prefix just on
     assert e.code.contains("let (id, prefix) = (&next_id(), &next_prefix());")
     assert e.code.contains("id.namespace(), id.path()")
 }
+
+test "review447 rereview enum consumer refuses converted Rust keywords" {
+    provide {ParserC}{
+        let enum_part="enum Mode{A,B;int count(){return this==A?1:2;}}"
+        let good="class Demo{ $enum_part static int value(Mode mode){int n=1;return mode.count()+n;} }"
+        let .Ok(f)=parse_java("Demo.java",good) else{assert false;return}
+        let enum_output=original_enum_classes([f.clone()])
+        assert enum_output.len()==1
+        let consumers=original_enum_consumers([f],enum_output)
+        assert consumers.len()==1
+        if consumers.len()!=1{return}
+        assert consumers[0].code.contains("pub fn value(")
+        for bad in [
+            "static int True(Mode mode){return mode.count();}",
+            "static int value(Mode True){return True.count();}",
+            "static int value(Mode mode){int Else=1;return mode.count()+Else;}",
+            "static int value(){int n=0;for(Mode True:Mode.values()){n+=True.count();}return n;}"
+        ]{
+            let .Ok(f)=parse_java("Demo.java","class Demo{ $enum_part $bad }") else{assert false;return}
+            let enum_output=original_enum_classes([f.clone()])
+            assert enum_output.len()==1
+            assert original_enum_consumers([f],enum_output).len()==0
+        }
+    }
+}
+
+test "review447 rereview nested enum qualifier rejects enclosing shadowing" {
+    provide {ParserC}{
+        let .Ok(good)=parse_java("Outer.java","class Outer{enum e{A,B; boolean test(){return e.A==A;}}}") else{assert false;return}
+        let emitted=original_enum_classes([good])
+        assert emitted.len()==1
+        if emitted.len()!=1{return}
+        assert emitted[0].code.contains("Self::A == Self::A")
+        let .Ok(bad)=parse_java("Outer.java","class Outer{static Holder e=new Holder(); static class Holder{final e A=null;} enum e{A,B;boolean test(){return e.A==A;}}}") else{assert false;return}
+        assert original_enum_classes([bad]).len()==0
+        let .Ok(outer)=parse_java("Outer.java","class Outer{static Holder e=new Holder(); static class Holder{final Middle.e A=null;} static class Middle{enum e{A,B;boolean test(){return e.A==A;}}}}") else{assert false;return}
+        assert original_enum_classes([outer]).len()==0
+        let .Ok(inherited)=parse_java("Outer.java","class Parent{static Holder e=new Holder(); static class Holder{final Outer.e A=null;}} class Outer extends Parent{enum e{A,B; boolean test(){return e.A==A;}}}") else{assert false;return}
+        assert original_enum_classes([inherited]).len()==0
+        let .Ok(imported)=parse_java("Other.java","import static external.Holder.e; enum e{A,B;boolean test(){return e.A==A;}}") else{assert false;return}
+        assert original_enum_classes([imported]).len()==0
+    }
+}
