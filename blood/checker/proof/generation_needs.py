@@ -57,7 +57,8 @@ with tempfile.TemporaryDirectory(prefix='hopper-api-needs-') as t:
     h=[{'hook':(lacks or ['client_tick_post'])[0],'lines':['host.close_screen(); host.set_setting(ID, x);']}]
     application.append(len(q));q.append({'target':t,'build':b,'file':n,'converted_for_target':h})
  spec=w/'requests.json';expect=w/'expected.json';spec.write_text(json.dumps(q));expect.unlink(missing_ok=True)
- rust_test=([a.reuse_rust_test_binary.resolve(),'original_needed_and_said','--test-threads=1'] if a.reuse_rust_test_binary else ['cargo','test','--offline','--locked','-p','hopper-core','--features','modrinth,convert','original_needed_and_said','--','--test-threads=1']);ok(rust_test,cwd=r,env=os.environ|{'HOPPER_NEEDS_INPUT':str(spec),'HOPPER_NEEDS_OUTPUT':str(expect),'HOPPER_NEEDS_LIBRARY':str(lib)})
+ rust_test=([a.reuse_rust_test_binary.resolve(),'generate::requirement_oracle::original_needed_and_said','--exact','--test-threads=1'] if a.reuse_rust_test_binary else ['cargo','test','--offline','--locked','--target-dir',w/'rust-target','-p','hopper-core','--lib','--features','modrinth,convert','generate::requirement_oracle::original_needed_and_said','--','--exact','--test-threads=1']);ok(rust_test,cwd=r,env=os.environ|{'HOPPER_NEEDS_INPUT':str(spec),'HOPPER_NEEDS_OUTPUT':str(expect),'HOPPER_NEEDS_LIBRARY':str(lib)})
+ if not expect.is_file():raise SystemExit('The exact Rust oracle test did not produce its output')
  probe=a.reuse_blood_probe.resolve() if a.reuse_blood_probe else w/'requirements-native'
  if not a.reuse_blood_probe:ok(['blood','--frozen','build',entry,'--release','-o',probe],cwd=r/'blood')
  exp=json.loads(expect.read_text());got=json.loads(ok([probe,lib,data,w,spec],timeout=420))

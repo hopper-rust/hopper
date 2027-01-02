@@ -70,7 +70,8 @@ with tempfile.TemporaryDirectory(prefix='hopper-project-helper-proof-') as temp:
   qs=[q for q in qs if q['op'] not in deferred]
   print(f'Checker-only proof: deferred network cases (not tested): {dict(deferred)}')
  qpath=case/'queries.json';qpath.write_text(json.dumps(qs));expect=case/'rust.json';expect.unlink(missing_ok=True)
- ok(['cargo','test','--offline','--locked','-p','hopper-core','--features','modrinth,convert','port_project_original_private_functions','--','--test-threads=1'],cwd=r,env=os.environ|{'HOPPER_HELPER_INPUT':str(qpath),'HOPPER_HELPER_OUTPUT':str(expect)})
+ ok(['cargo','test','--offline','--locked','--target-dir',w/'rust-target','-p','hopper-core','--lib','--features','modrinth,convert','port::project_private_oracle::port_project_original_private_functions','--','--exact','--test-threads=1'],cwd=r,env=os.environ|{'HOPPER_HELPER_INPUT':str(qpath),'HOPPER_HELPER_OUTPUT':str(expect)})
+ if not expect.is_file():raise SystemExit('The exact Rust oracle test did not produce its output')
  binary=w/'blood-private-probe';ok(['blood','--frozen','build',entrypoint,'--release','-o',binary],cwd=r/'blood')
  actual=json.loads(ok([binary,qpath,case]));gold=json.loads(expect.read_text())
  if not isinstance(actual,list) or not isinstance(gold,list) or len(actual)!=len(qs) or len(gold)!=len(qs):
