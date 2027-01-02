@@ -251,24 +251,34 @@ pub fn type_parameter_at(g:SemanticGraph,r:Ref,written:str)->bool{
     }
     false
 }
-// Only the known Fabric initializer interface is allowed as an external
-// parent. It has no inherited member types or fields; its one abstract
-// method is handled separately in the overload guard. Never use a simple
-// name alone, a wildcard import, or a supplied-source lookalike as proof.
-pub fn known_initializer_parent(g:SemanticGraph,id:u64,written:str)->bool{
+// Bounded known interface contracts used by established emitters.
+// Fabric ClientModInitializer exposes onInitializeClient and no fields or
+// member types. Cloth ConfigData exposes validatePostLoad and the nested
+// ValidationException, no fields (identical source blob cb3c1059f3078de742b2e6b255e836990bfc975c
+// on shedaniel/cloth-config v8, v26.3 and v26.4).
+// Never infer these contracts from wildcard imports, supplied lookalikes,
+// unknown qualified names, or an unresolved superclass.
+pub fn known_external_superinterface(g:SemanticGraph,id:u64,written:str)->str{
     let c=g.classes[id]
     let ty=no_space(written)
-    if c.parent is .Some(_){return false}
-    for source in g.classes{if source.name=="ClientModInitializer"{return false}}
-    if ty=="net.fabricmc.api.ClientModInitializer"{return true}
-    if ty!="ClientModInitializer"{return false}
+    if c.parent is .Some(_)||!contains(c.interfaces,written){return ""}
+    let name=simple(ty)
+    let expected=match name{
+        "ClientModInitializer"=>"net.fabricmc.api.ClientModInitializer",
+        "ConfigData"=>"me.shedaniel.autoconfig.ConfigData",
+        _=>""
+    }
+    if expected==""{return ""}
+    for source in g.classes{if source.name==name{return ""}}
+    if ty==expected{return expected}
+    if ty!=name{return ""}
     let imports=0u64;let exact=false
     for imp in g.file_infos[c.at.file].imports{
-        if !imp.static_&&!imp.wildcard&&imp.name==ty{
-            imports+=1;exact=imp.full=="net.fabricmc.api.ClientModInitializer"
+        if !imp.static_&&!imp.wildcard&&imp.name==name{
+            imports+=1;exact=imp.full==expected
         }
     }
-    imports==1&&exact
+    if imports==1&&exact{expected}else{""}
 }
 pub fn supertype_names(c:ClassInfo)->Vec<str>{
     let out=c.interfaces.clone()
@@ -289,7 +299,10 @@ priv fn inherited_type_unproved_inner(g:SemanticGraph,id:u64,name:str,fuel:u64)-
         if at!=id&&g.names.get_cloned(qualify(c.qualified,name)) is .Some(_){return true}
         for written in supertype_names(c){
             if resolve_class_inner(g,c.at.file,c.parent,written,fuel-1) is .Some(parent){pending.push(parent)}
-            else if !known_initializer_parent(g,at,written){return true}
+            else{
+                let known=known_external_superinterface(g,at,written)
+                if known==""||(known=="me.shedaniel.autoconfig.ConfigData"&&name=="ValidationException"){return true}
+            }
         }
     }
     false

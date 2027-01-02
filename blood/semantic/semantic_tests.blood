@@ -230,3 +230,19 @@ test "Rereview: inherited interface overloads and unknown parents refuse method 
         assert a.method is .Some(_)
     }
 }
+
+test "Rereview: verified ConfigData contract does not mask inherited nested type or default method"{
+    provide {java_ast.ParserC}{
+        let src="import me.shedaniel.autoconfig.ConfigData; class ValidationException {static int f(){return 1;}} final class C implements ConfigData {static int get(){return 2;} public void validatePostLoad(){} int go(){return ValidationException.f();}} class Main {void go(){C.get();new C().validatePostLoad();}}"
+        let .Some(g)=from_source([java_ast.SourceFile{path:"Main.java",text:src}]) else{assert false;return}
+        let r=report(g)
+        let .Some(a)=call_named(r,"ValidationException.f()") else{assert false;return}
+        let .Some(b)=call_named(r,"C.get()") else{assert false;return}
+        let .Some(c)=call_named(r,"new C().validatePostLoad()") else{assert false;return}
+        assert a.method is .None&&b.method is .Some(_)&&c.method is .None
+        assert c.reason=="inherited overload set is not proved"
+        let .Some(other)=from_source([java_ast.SourceFile{path:"Main.java",text:"import other.ConfigData; final class C implements ConfigData { static int get(){return 2;} } class Main{void go(){C.get();}}"}]) else{assert false;return}
+        let .Some(d)=call_named(report(other),"C.get()") else{assert false;return}
+        assert d.method is .None&&d.reason=="inherited overload set is not proved"
+    }
+}

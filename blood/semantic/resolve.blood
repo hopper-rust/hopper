@@ -123,7 +123,12 @@ priv fn inherited_member_unproved(g:SemanticGraph,id:u64,name:str,method:bool)->
         let c=g.classes[at]
         for written in supertype_names(c){
             if resolve_class(g,c.at.file,c.parent,written) is .Some(parent){pending.push(parent)}
-            else if !known_initializer_parent(g,at,written)||(method&&name=="onInitializeClient"){return true}
+            else{
+                let known=known_external_superinterface(g,at,written)
+                if known==""{return true}
+                if method&&((known=="net.fabricmc.api.ClientModInitializer"&&name=="onInitializeClient")||
+                    (known=="me.shedaniel.autoconfig.ConfigData"&&name=="validatePostLoad")){return true}
+            }
         }
     }
     false
