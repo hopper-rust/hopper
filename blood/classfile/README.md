@@ -11,6 +11,10 @@ A port of Hopper from Rust to **Anomaly Blood 0.0.29**, without decompiling or r
 - `limits_tests.blood`: 19 tests of counters, limits, TOML, stored/deflated/ZIP64 entries, comments and names, and text helpers.
 - `oracle/regenerate.py`, `oracle/rust_oracle.rs.in`: reproducible local generator of class fixtures and expected results. Does not require Cargo or third-party Rust dependencies.
 
+## Review hardening
+
+The packed constant pool marks validated printable ASCII slots in place and normalizes other UTF-8 slots lazily at most once into a per-class arena. Rejected long text references do not allocate a separate name, and accepted names still charge every use against the original budgets. The ZIP preflight checks the entire bounded end-record search window and refuses competing exact or zero-padded end records before allocating directory entries; the reader and preflight cannot silently select different records.
+
 ## Integration API
 
 The package is `hopper.classfile`, with namespaces `hopper.classfile` (model/parser) and `hopper.limits` (limits/ZIP).
