@@ -124,6 +124,41 @@ priv fn registry_kind(g:SemanticGraph,r:Ref)->str{
     if canonical_qualifier(g,object,"net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry"){return "layer"}
     ""
 }
+// Diagnostic only: a supported registration spelling with an exact SDK
+// import or fully qualified name may still be rejected by the semantic
+// qualifier guard (e.g. an unknown inherited interface). Never promote this
+// syntactic evidence to a proved registry kind or runnable route.
+priv fn written_registry_qualifier(g:SemanticGraph,r:Ref,expected:str)->bool{
+    let written=no_space(ast_text(g.files,r))
+    let ctx=context(g,r)
+    let first=top_qualifier(written)
+    if visible_binding(g,r,first) is .Some(_)||type_parameter_at(g,r,written)||resolved_field(g,r) is .Some(_){return false}
+    if resolve_class(g,r.file,ctx.class_id,written) is .Some(_){return false}
+    if written==expected{return true}
+    let name=simple_name(expected)
+    if written!=name{return false}
+    let count:u64=0;let exact=false
+    for imp in g.file_infos[r.file].imports{
+        if !imp.static_&&!imp.wildcard&&imp.name==name{
+            count+=1;exact=imp.full==expected
+        }
+    }
+    count==1&&exact
+}
+priv fn written_registration(g:SemanticGraph,r:Ref)->bool{
+    if ast_kind(g.files,r)!="method_invocation"{return false}
+    let object=match object_of(g,r){.Some(v)=>v,.None=>return false}
+    let method=named(g,r,"name")
+    if method=="register"&&ast_kind(g.files,object)=="field_access"{
+        let qualifier=match object_of(g,object){.Some(v)=>v,.None=>return false}
+        let field=named(g,object,"field")
+        if one_of(["END_CLIENT_TICK","START_CLIENT_TICK"],field)&&
+            written_registry_qualifier(g,qualifier,"net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents"){return true}
+        if field=="EVENT"&&written_registry_qualifier(g,qualifier,"net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback"){return true}
+    }
+    one_of(["addLast","addFirst","attachElementBefore","attachElementAfter"],method)&&
+        written_registry_qualifier(g,object,"net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry")
+}
 priv fn unconditional(g:SemanticGraph,r:Ref)->bool{
     // Only a direct expression statement in a declared method's own block.
     let stmt=ast_parent(g.files,r)
@@ -494,7 +529,12 @@ pub fn emit_graph_for_game(g:SemanticGraph,source_game:str)->SemanticEmit{
         for n in 0..g.files[i].nodes.len(){
             let r=Ref{file:i,node:n}
             let kind=registry_kind(g,r)
-            if kind==""{continue}
+            if kind==""{
+                if written_registration(g,r){
+                    result.gaps.push(gap(g,r,"Fabric registration spelling matches, but registry qualifier identity is not proved by semantic graph"))
+                }
+                continue
+            }
             result.recognized+=1
             let route=match route_of(g,r,kind){.Some(v)=>v,.None=>{result.gaps.push(gap(g,r,"unsupported or conditional Fabric registration shape"));continue}}
             let cb=match listener(g,route,source_game){.Some(v)=>v,.None=>{result.gaps.push(gap(g,r,"listener target or parameter roles not proved by semantic graph"));continue}}

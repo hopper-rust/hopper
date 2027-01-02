@@ -81,17 +81,49 @@ test "Rereview: interface constants and unknown interfaces cannot masquerade as 
         let imports="import net.fabricmc.api.ClientModInitializer; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.network.chat.Component;"
         let prefix="class Fake { Object literal(String s){return null;} } interface Base { Fake Component=new Fake(); } interface Mid extends Base {} interface Clean {} class Parent implements Mid {} interface Types { class Component { static Object literal(String s){return null;} } } interface TypeMid extends Types {}"
         let init="public void onInitializeClient(){ClientTickEvents.END_CLIENT_TICK.register(c->{c.player.sendSystemMessage(Component.literal(\"Hi\"));});}"
-        for declaration in ["implements ClientModInitializer,Base","implements ClientModInitializer,Mid","extends Parent implements ClientModInitializer","implements ClientModInitializer,Missing","implements ClientModInitializer,TypeMid"]{
+        for declaration in ["implements ClientModInitializer,Base","implements ClientModInitializer,Mid","extends Parent implements ClientModInitializer","implements ClientModInitializer,Missing","implements ClientModInitializer,java.io.Serializable","implements ClientModInitializer,TypeMid"]{
             let src="$imports $prefix class Main $declaration {$init}"
             let .Some(g)=from_source([java_ast.SourceFile{path:"Main.java",text:src.clone()}]) else{assert false;return}
             let .Some(call)=call_named(report(g),"Component.literal(\"Hi\")") else{assert false;return}
             let .Some(object)=ast_field(g.files,call.at,"object") else{assert false;return}
             assert !canonical_qualifier(g,object,"net.minecraft.network.chat.Component")
             let .Ok(out)=emit_sources([java_ast.SourceFile{path:"Main.java",text:src}]) else{assert false;return}
-            assert out.emitted==0
+            assert out.emitted==0&&out.gaps.len()==1&&!out.complete
+            if declaration.ends_with("Missing")||declaration.ends_with("Serializable"){
+                assert out.recognized==0&&out.gaps[0].reason=="Fabric registration spelling matches, but registry qualifier identity is not proved by semantic graph"
+                assert out.gaps[0].text.starts_with("ClientTickEvents.END_CLIENT_TICK.register(")
+            }
         }
         let src="$imports $prefix class Main implements ClientModInitializer,Clean {$init}"
         let .Ok(out)=emit_sources([java_ast.SourceFile{path:"Main.java",text:src}]) else{assert false;return}
         assert out.emitted==1
+    }
+}
+
+test "Unproved imported registry spelling records a gap only for supported registration shapes"{
+    provide {java_ast.ParserC}{
+        let prefix="import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback; import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry; class Main implements java.io.Serializable {void init(){"
+        for call in [
+            "ClientTickEvents.END_CLIENT_TICK.register(c->{});",
+            "net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.START_CLIENT_TICK.register(c->{});",
+            "HudRenderCallback.EVENT.register((g,d)->{});",
+            "HudElementRegistry.addLast(null,(g,d)->{});"
+        ]{
+            let .Ok(out)=emit_sources([java_ast.SourceFile{path:"Main.java",text:"$prefix$call}}"}]) else{assert false;return}
+            assert out.emitted==0&&out.recognized==0&&out.gaps.len()==1&&!out.complete
+            assert out.gaps[0].reason=="Fabric registration spelling matches, but registry qualifier identity is not proved by semantic graph"
+        }
+        for call in [
+            "ClientTickEvents.UNRELATED.register(c->{});",
+            "Other.END_CLIENT_TICK.register(c->{});",
+            "ClientTickEvents.get();",
+            "HudElementRegistry.lookup(null);",
+            "Object ClientTickEvents=null; ClientTickEvents.END_CLIENT_TICK.register(c->{});"
+        ]{
+            let .Ok(out)=emit_sources([java_ast.SourceFile{path:"Main.java",text:"$prefix$call}}"}]) else{assert false;return}
+            assert out.emitted==0&&out.recognized==0&&out.gaps.len()==0&&!out.complete
+        }
+        let .Ok(other)=emit_sources([java_ast.SourceFile{path:"Main.java",text:"import fake.ClientTickEvents; class Main implements Unknown {void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{});}}"}]) else{assert false;return}
+        assert other.recognized==0&&other.emitted==0&&other.gaps.len()==0
     }
 }
