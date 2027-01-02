@@ -412,6 +412,8 @@ priv fn enum_write(files:[AstFile],ctx:TypeContext,shapes:Vec<str>,typed:Vec<Typ
         if !(ty.number||ty.tag=="Bool"||ty.tag=="Str"){return .None}
         let rust=enum_field_name(field.java,field.rust,methods)
         if !enum_rust_ident(rust)||unique.contains(rust){return .None}
+        // The renamed field accessor must not duplicate a converted method.
+        for method in methods{if method.rust==rust{return .None}}
         unique.insert(rust.clone())
         fields.push(EnumField{java:field.java.clone(),rust,ty:ty.clone(),value:field.value})
     }

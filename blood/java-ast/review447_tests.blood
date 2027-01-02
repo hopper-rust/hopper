@@ -133,3 +133,17 @@ test "review447 rereview nested enum qualifier rejects enclosing shadowing" {
         assert original_enum_classes([imported]).len()==0
     }
 }
+
+test "review447 enum fallback accessor cannot collide with a generated method" {
+    provide {ParserC}{
+        let .Ok(good)=parse_java("E.java","enum E{A(1);final int x;E(int x){this.x=x;}int x(){return this==A?x:0;}}") else{assert false;return}
+        let emitted=original_enum_classes([good])
+        assert emitted.len()==1
+        if emitted.len()!=1{return}
+        assert emitted[0].code.contains("pub fn x_field(self) -> i32")
+        assert emitted[0].code.contains("pub fn x(self) -> i32")
+        assert emitted[0].code.contains("self.x_field()")
+        let .Ok(bad)=parse_java("E.java","enum E{A(1);final int x;E(int x){this.x=x;}int x(){return this==A?x:0;}int xField(){return x;}}") else{assert false;return}
+        assert original_enum_classes([bad]).len()==0
+    }
+}
