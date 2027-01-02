@@ -191,3 +191,42 @@ test "Review: implicit and explicit constructors leave initialization effects un
         assert r.effects[2].calls==[0u64]
     }
 }
+
+test "Rereview: inherited member types never fall back to package or imported class"{
+    provide {java_ast.ParserC}{
+        let prefix="class Helper {static int f(){return 1;}} class Base {static class Helper {static int f(){return 2;}}} interface I {class Helper {static int f(){return 3;}}} interface Mid extends I {}"
+        for declaration in [
+            "class Main extends Base {int go(){return Helper.f();}}",
+            "class Main implements Mid {int go(){return Helper.f();}}",
+            "class Main implements Missing {int go(){return Helper.f();}}",
+            "class Main extends Base {class Nested {int go(){return Helper.f();}}}",
+            "class Main extends Missing {int go(){return Helper.f();}}"
+        ]{
+            let .Some(g)=from_source([java_ast.SourceFile{path:"Main.java",text:"$prefix $declaration"}]) else{assert false;return}
+            let r=report(g)
+            let .Some(a)=call_named(r,"Helper.f()") else{assert false;return}
+            assert a.method is .None
+        }
+        let .Some(g)=from_source([java_ast.SourceFile{path:"Main.java",text:"$prefix class Main {int go(){return Helper.f();}}"}]) else{assert false;return}
+        let .Some(a)=call_named(report(g),"Helper.f()") else{assert false;return}
+        assert a.method is .Some(_)
+    }
+}
+test "Rereview: inherited interface overloads and unknown parents refuse method proof"{
+    provide {java_ast.ParserC}{
+        let prefix="interface I {default int f(String s){return 1;}} interface Mid extends I {} interface Clean {} class Base implements Mid {}"
+        for declaration in [
+            "final class C implements I {public int f(Object o){return 2;}}",
+            "final class C implements Mid {public int f(Object o){return 2;}}",
+            "final class C extends Base {public int f(Object o){return 2;}}",
+            "final class C implements Missing {public int f(Object o){return 2;}}"
+        ]{
+            let .Some(g)=from_source([java_ast.SourceFile{path:"Main.java",text:"$prefix $declaration class Main {int go(){return new C().f(\"x\");}}"}]) else{assert false;return}
+            let .Some(a)=call_named(report(g),"new C().f(\"x\")") else{assert false;return}
+            assert a.method is .None&&a.reason=="inherited overload set is not proved"
+        }
+        let .Some(g)=from_source([java_ast.SourceFile{path:"Main.java",text:"$prefix final class C implements Clean {public int f(Object o){return 2;}} class Main {int go(){return new C().f(\"x\");}}"}]) else{assert false;return}
+        let .Some(a)=call_named(report(g),"new C().f(\"x\")") else{assert false;return}
+        assert a.method is .Some(_)
+    }
+}

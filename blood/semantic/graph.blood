@@ -93,6 +93,10 @@ priv fn parents_of(files:Vec<java_ast.AstFile>,r:Ref)->(str,Vec<str>){
     }
     let interfaces:Vec<str>=[]
     let parts:Option<Ref>=match ast_field(files,r,"interfaces"){.Some(n)=>.Some(n),.None=>ast_field(files,r,"extends_interfaces")}
+    // Tree-sitter Java's interface extends clause is a named child, not always a field.
+    if parts is .None{
+        for child in ast_named(files,r){if ast_kind(files,child)=="extends_interfaces"{parts=.Some(child)}}
+    }
     if parts is .Some(n){
         for c in ast_named(files,n){
             if ast_kind(files,c)=="type_list"{for ty in ast_named(files,c){interfaces.push(ast_text(files,ty))}}
@@ -247,9 +251,64 @@ pub fn type_parameter_at(g:SemanticGraph,r:Ref,written:str)->bool{
     }
     false
 }
-pub fn resolve_class(g:SemanticGraph,file:u64,owner:Option<u64>,written:str)->Option<u64>{
+// Only the known Fabric initializer interface is allowed as an external
+// parent. It has no inherited member types or fields; its one abstract
+// method is handled separately in the overload guard. Never use a simple
+// name alone, a wildcard import, or a supplied-source lookalike as proof.
+pub fn known_initializer_parent(g:SemanticGraph,id:u64,written:str)->bool{
+    let c=g.classes[id]
+    let ty=no_space(written)
+    if c.parent is .Some(_){return false}
+    for source in g.classes{if source.name=="ClientModInitializer"{return false}}
+    if ty=="net.fabricmc.api.ClientModInitializer"{return true}
+    if ty!="ClientModInitializer"{return false}
+    let imports=0u64;let exact=false
+    for imp in g.file_infos[c.at.file].imports{
+        if !imp.static_&&!imp.wildcard&&imp.name==ty{
+            imports+=1;exact=imp.full=="net.fabricmc.api.ClientModInitializer"
+        }
+    }
+    imports==1&&exact
+}
+pub fn supertype_names(c:ClassInfo)->Vec<str>{
+    let out=c.interfaces.clone()
+    if c.superclass!=""{out.push(c.superclass.clone())}
+    out
+}
+// We do not prove Java inherited member-type visibility/ambiguity. Refuse
+// a fallback if any reachable parent declares the first name or is unknown.
+// Bound both nested name resolution and traversal of malformed source graphs.
+priv fn inherited_type_unproved_inner(g:SemanticGraph,id:u64,name:str,fuel:u64)->bool{
+    if fuel==0{return true}
+    let pending:Vec<u64>=[id];let seen=Set.new<u64>();let steps:u64=0
+    while pending.len()>0{
+        let at=pending.pop()??id
+        if seen.contains(at){return true}
+        if steps>=128{return true};steps+=1;seen.insert(at)
+        let c=g.classes[at]
+        if at!=id&&g.names.get_cloned(qualify(c.qualified,name)) is .Some(_){return true}
+        for written in supertype_names(c){
+            if resolve_class_inner(g,c.at.file,c.parent,written,fuel-1) is .Some(parent){pending.push(parent)}
+            else if !known_initializer_parent(g,at,written){return true}
+        }
+    }
+    false
+}
+priv fn lexical_type_unproved(g:SemanticGraph,owner:Option<u64>,ty:str,fuel:u64)->bool{
+    let first=type_first(ty)
+    let at=owner;let steps:u64=0
+    while at is .Some(id){
+        if steps>=128{return true};steps+=1
+        // A declared member shadows inherited members at the same scope.
+        if g.names.get_cloned(qualify(g.classes[id].qualified,first)) is .Some(_){return true}
+        if inherited_type_unproved_inner(g,id,first,fuel){return true}
+        at=g.classes[id].parent
+    }
+    false
+}
+priv fn resolve_class_inner(g:SemanticGraph,file:u64,owner:Option<u64>,written:str,fuel:u64)->Option<u64>{
     let ty=no_space(written.split("<")[0])
-    if ty==""||owner_type_parameter(g,owner,type_first(ty)){return .None}
+    if fuel==0||ty==""||owner_type_parameter(g,owner,type_first(ty)){return .None}
     let current=owner
     let depth:u64=0
     while current is .Some(id){
@@ -257,6 +316,9 @@ pub fn resolve_class(g:SemanticGraph,file:u64,owner:Option<u64>,written:str)->Op
         depth+=1
         let full=qualify(g.classes[id].qualified,ty)
         if g.names.get_cloned(full) is .Some(matches){if matches.len()==1{return .Some(matches[0])};return .None}
+        let first=type_first(ty)
+        if g.names.get_cloned(qualify(g.classes[id].qualified,first)) is .Some(_){return .None}
+        if inherited_type_unproved_inner(g,id,first,fuel){return .None}
         current=g.classes[id].parent
     }
     let first=ty.split(".")[0].clone()
@@ -281,6 +343,9 @@ pub fn resolve_class(g:SemanticGraph,file:u64,owner:Option<u64>,written:str)->Op
     // Wildcard imports cannot prove external or ambiguous class identity without a complete classpath.
     .None
 }
+pub fn resolve_class(g:SemanticGraph,file:u64,owner:Option<u64>,written:str)->Option<u64>{
+    resolve_class_inner(g,file,owner,written,32)
+}
 pub fn resolve_type(g:SemanticGraph,file:u64,owner:Option<u64>,written:str)->TypeInfo{
     let raw=no_space(written)
     let base=raw.clone();let dimensions:u64=0
@@ -292,6 +357,7 @@ pub fn resolve_type(g:SemanticGraph,file:u64,owner:Option<u64>,written:str)->Typ
     if resolve_class(g,file,owner,erasure) is .Some(id){
         return TypeInfo{written:written.clone(),canonical:g.classes[id].qualified.clone(),class_id:.Some(id),dimensions}
     }
+    if lexical_type_unproved(g,owner,erasure,32){return TypeInfo{written:written.clone(),dimensions,reason:"inherited member type identity is unproved"}}
     let result:Vec<str>=[]
     if file<g.file_infos.len(){
         let first=erasure.split(".")[0].clone()

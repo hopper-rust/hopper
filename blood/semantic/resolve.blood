@@ -96,7 +96,7 @@ priv fn unqualified_field(g:SemanticGraph,r:Ref,name:str)->Option<u64>{
             return .Some(f)
         }
         let c=g.classes[id]
-        if c.interface_||c.superclass!=""{return .None}
+        if c.interface_||c.superclass!=""||inherited_member_unproved(g,id,name,false){return .None}
         if contains_name(c.modifiers,"static"){static_only=true}
         at=c.parent
     }
@@ -108,15 +108,23 @@ priv fn unqualified_field(g:SemanticGraph,r:Ref,name:str)->Option<u64>{
     .Some(f)
 }
 priv fn top_qualifier(s:str)->str{s.split(".")[0].clone().trim().clone()}
-priv fn superclass_could_shadow(g:SemanticGraph,id:u64,name:str)->bool{
-    let at=id;let seen=Set.new<u64>();let depth:u64=0
-    while g.classes[at].superclass!=""{
-        if depth>=128||seen.contains(at){return true};depth+=1;seen.insert(at)
+// A single bounded supertype walk guards both imported class qualifiers
+// and declared method selection. Unsupported inherited members are refused.
+priv fn inherited_member_unproved(g:SemanticGraph,id:u64,name:str,method:bool)->bool{
+    let pending:Vec<u64>=[id];let seen=Set.new<u64>();let steps:u64=0
+    while pending.len()>0{
+        let at=pending.pop()??id
+        if steps>=128||seen.contains(at){return true}
+        steps+=1;seen.insert(at)
+        if at!=id{
+            if method&&has_method(g,at,name){return true}
+            if !method&&has_field(g,at,name){return true}
+        }
         let c=g.classes[at]
-        let parent=resolve_class(g,c.at.file,c.parent,c.superclass)
-        if parent is .None{return true}
-        at=parent??at
-        if has_field(g,at,name){return true}
+        for written in supertype_names(c){
+            if resolve_class(g,c.at.file,c.parent,written) is .Some(parent){pending.push(parent)}
+            else if !known_initializer_parent(g,at,written)||(method&&name=="onInitializeClient"){return true}
+        }
     }
     false
 }
@@ -127,7 +135,7 @@ pub fn qualifier_unshadowed(g:SemanticGraph,r:Ref,written:str)->bool{
     let at=ctx.class_id;let depth:u64=0
     while at is .Some(id){
         if depth>=128{return false};depth+=1
-        if has_field(g,id,first)||superclass_could_shadow(g,id,first){return false}
+        if has_field(g,id,first)||inherited_member_unproved(g,id,first,false){return false}
         at=g.classes[id].parent
     }
     true
@@ -212,7 +220,7 @@ priv fn around_method(g:SemanticGraph,ctx:Context,name:str)->Option<(u64,bool)>{
         if depth>=128{return .None};depth+=1
         if has_method(g,id,name)||implicit_record_accessor(g,id,name,.None) is .Some(_){return .Some((id,static_only))}
         let c=g.classes[id]
-        if c.interface_||c.superclass!=""{return .None}
+        if c.interface_||c.superclass!=""||inherited_member_unproved(g,id,name,true){return .None}
         if contains_name(c.modifiers,"static"){static_only=true}
         at=c.parent
     }
@@ -279,16 +287,7 @@ priv fn known_arguments_fit(g:SemanticGraph,args:Vec<TypeInfo>,params:Vec<ParamI
     true
 }
 priv fn inherited_overload_unproved(g:SemanticGraph,id:u64,name:str)->bool{
-    let at=id;let seen=Set.new<u64>();let depth:u64=0
-    while g.classes[at].superclass!=""{
-        if depth>=128||seen.contains(at){return true};depth+=1;seen.insert(at)
-        let c=g.classes[at]
-        let parent=resolve_class(g,c.at.file,c.parent,c.superclass)
-        if parent is .None{return true}
-        at=parent??at
-        if has_method(g,at,name){return true}
-    }
-    false
+    inherited_member_unproved(g,id,name,true)
 }
 priv fn select_method(g:SemanticGraph,r:Ref,mut out:CallInfo,id:u64,of_class:bool,exact:bool){
     let ctx=context(g,r)
