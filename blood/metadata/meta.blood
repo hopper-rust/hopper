@@ -1,0 +1,488 @@
+namespace hopper_metadata.meta
+@derive(Copy, Eq, Show)
+pub enum Loader { Fabric, NeoForge }
+pub fn Loader.name(x: Loader) -> str { match x { .Fabric => "Fabric", .NeoForge => "NeoForge" } }
+pub fn Loader.bundles(x: Loader, name: str) -> bool {
+    let folder = match x { .Fabric => "META-INF/jars/", .NeoForge => "META-INF/jarjar/" }
+    name.starts_with(folder) && name.ends_with(".jar")
+}
+pub fn Loader.metadata_file(x: Loader) -> str { match x { .Fabric => "fabric.mod.json", .NeoForge => "META-INF/neoforge.mods.toml" } }
+
+pub struct Meta { loader: Loader, id: str, name: str, version: str, description: str, authors: Vec<str>, environment: str, r#requires: Vec<str> }
+@derive(Default) pub struct Files { fabric: Option<str>, neoforge: Option<str>, forge: Option<str>, manifest: Option<str> }
+@derive(Eq, Show) pub struct Stated { file: str, license: str }
+pub fn Files.new()->Files {std.Default.default()}
+pub fn Files.of(f:Files,l:Loader)->Option<str> {match l {.Fabric=>f.fabric.clone(),.NeoForge=>f.neoforge.clone()}}
+pub fn Files.wants(n:str)->bool {n=="fabric.mod.json" || n=="META-INF/neoforge.mods.toml" || n=="META-INF/mods.toml" || n=="META-INF/MANIFEST.MF"}
+pub fn Files.add(mut f:Files,n:str,move s:str) {match n {"fabric.mod.json"=>f.fabric=.Some(move s),"META-INF/neoforge.mods.toml"=>f.neoforge=.Some(move s),"META-INF/mods.toml"=>f.forge=.Some(move s),"META-INF/MANIFEST.MF"=>f.manifest=.Some(move s),_=>{}}}
+pub fn one_line(s:str)->str {
+    let out=""
+    for c in s.chars() {if c<32 || (c>=127 && c<=159) {out.push(" ")} else {out.push_char(c)}}
+    out
+}
+fn bom(s:str)->str {
+    let b=std.text.from_scalar(65279)
+    let at:u64=0
+    while at+3<=s.len() && s[at..].starts_with(b) {at+=3}
+    s[at..].clone()
+}
+fn strict_json(s:str)->Result<std.json.Value,str> {
+    let p=std.json.Pull.with_surrogates(s,.Reject)
+    let r=try p.decode<std.json.Value>()
+    match r {
+        .Err(e)=>.Err(e.format()),
+        .Ok(v)=> { if !p.at_end() {return .Err("trailing JSON content")}; .Ok(v.clone()) }
+    }
+}
+pub fn lenient(s:str)->Result<std.json.Value,str> { strict_json(one_line(bom(s))) }
+// Rust's TOML-to-serde_json conversion deliberately preserves date types as
+// tagged objects and maps non-finite numbers to null. Treating an unusual TOML
+// scalar as plain license text would misdescribe the author's declaration.
+fn serde_datetime(raw: str) -> str {
+    let s = raw.ascii_upper_str().replace(" ", "T")
+    if s.ends_with("-00:00") { s = "${s[0u64..s.len()-6u64]}+00:00" }
+    let found: Option<u64> = try std.text.find(s,".")
+    let .Some(dot) = found else { return s }
+    let bytes: [u8] = s
+    let from=dot+1u64
+    let end=from
+    while end<s.len() && std.text.is_ascii_digit(bytes[end]) { end+=1u64 }
+    let kept=std.num.min<u64>(end,from+9u64)
+    while kept>from && bytes[kept-1u64]==48u8 { kept-=1u64 }
+    let fraction=if kept>from{s[dot..kept].clone()}else{""}
+    "${s[0u64..dot]}$fraction${s[end..s.len()]}"
+}
+fn serde_toml_value(v: toml.Value, mut out: std.bytes.Bytes) {
+    match v {
+        .DateTime { raw, .. } => {
+            out.push_str(r#"{"$__toml_private_datetime":"#)
+            out.push_str(std.json.encode(serde_datetime(raw)))
+            out.push_str("}")
+        },
+        .Float { v: f } if !std.f64.is_finite(f) => out.push_str("null"),
+        .Array { items } => {
+            out.push_str("[")
+            for i in 0u64..items.len() { if i>0u64{out.push_str(",")}; serde_toml_value(items[i],mut out) }
+            out.push_str("]")
+        },
+        .Table { entries } => {
+            out.push_str("{")
+            for i in 0u64..entries.len() {
+                if i>0u64{out.push_str(",")}
+                out.push_str(std.json.encode(entries[i].key));out.push_str(":")
+                serde_toml_value(entries[i].value,mut out)
+            }
+            out.push_str("}")
+        },
+        _ => out.push_str(toml.encode_json(v,false)),
+    }
+}
+fn parse_toml(s:str)->Result<std.json.Value,str> {
+    match try toml.parse_with(bom(s), .V1_0) {
+        .Err(e)=>.Err("$e"),
+        .Ok(v)=>{
+            let out=std.bytes.Bytes.new()
+            serde_toml_value(v,mut out)
+            match try std.json.Value.parse(out.to_str() ?? "") {.Ok(j)=>.Ok(j.clone()),.Err(e)=>.Err(e.format())}
+        }
+    }
+}
+fn child(v:std.json.Value,k:str)->std.json.Value {v.get(k) ?? .Null}
+fn txt(v:std.json.Value,k:str)->str {child(v,k).as_str() ?? ""}
+fn arr(v:std.json.Value)->Vec<std.json.Value> {
+    let out:Vec<std.json.Value>=[]
+    if v.is_array() {for i in 0..v.len() {out.push(v.at(i) ?? .Null)}}
+    out
+}
+fn keys(v:std.json.Value)->Vec<str> {
+    let out:Vec<str>=[]
+    if v is .Object {keys:ks,..} {for i in 0..ks.len() {out.push(ks.get(i).clone())}}
+    out.sort();out.dedup();out
+}
+fn part_of_the_loader(id:str)->bool {
+    if id.starts_with("fabric-") {if (try id[7..].rfind("-v")) is .Ok(i) {let n:Option<u8>=try std.num.parse_u8(id[i+9..]);if n is .Some(_) {return true}}}
+    match id {"minecraft"|"java"|"fabric"|"fabric-api"|"fabric-api-base"|"fabricloader"|"fabric-loader"|"fabric-language-kotlin"|"quilt_loader"|"mixinextras"|"neoforge"|"forge"|"kotlinforforge"=>true,_=>false}
+}
+fn other_mods(own:str,ids:[str])->Vec<str> {
+    let out:Vec<str>=[]
+    for id in ids {if id!="" && id!=own && !part_of_the_loader(id) {out.push(id.clone())}}
+    out.sort();out.dedup();out
+}
+pub fn fabric_requires(v:std.json.Value)->Vec<str> {other_mods(txt(v,"id"),keys(child(v,"depends")))}
+fn neoforge_dependencies(v:std.json.Value,own:str)->Vec<(str,str)> {
+    let out:Vec<(str,str)>=[]
+    for d in arr(child(child(v,"dependencies"),own)) {
+        let typ=child(d,"type").as_str() ?? "required"
+        if std.text.eq_ignore_ascii_case(typ,"required") {if child(d,"modId").as_str() is .Some(id) {out.push((id.clone(),txt(d,"versionRange")))}}
+    }
+    out
+}
+fn neoforge_requires(v:std.json.Value,own:str)->Vec<str> {
+    let ids:Vec<str>=[]
+    for (id,_) in neoforge_dependencies(v,own) {ids.push(id.clone())}
+    other_mods(own,ids)
+}
+fn Meta.on_one_line(move m:Meta)->Meta {m.id=one_line(m.id);m.name=one_line(m.name);m.version=one_line(m.version);for a in mut m.authors {a=one_line(a)};m}
+fn fabric(s:str)->Result<Meta,str> {
+    let r=lenient(s)
+    if r is .Err(e) {return .Err("fabric.mod.json: $e")}
+    let .Ok(v)=r else {return .Err("fabric.mod.json: not readable")}
+    let authors:Vec<str>=[]
+    for a in arr(child(v,"authors")) {if a.as_str() is .Some(s) {authors.push(s.clone())} else if child(a,"name").as_str() is .Some(s) {authors.push(s.clone())}}
+    .Ok(Meta{loader:.Fabric,id:txt(v,"id"),name:txt(v,"name"),version:txt(v,"version"),description:txt(v,"description"),authors,environment:child(v,"environment").as_str() ?? "*",r#requires:fabric_requires(v)})
+}
+fn neoforge(s:str,manifest:Option<str>)->Result<Meta,str> {
+    let r=parse_toml(s)
+    if r is .Err(e) {return .Err("neoforge.mods.toml: $e")}
+    let .Ok(v)=r else {return .Err("neoforge.mods.toml: not readable")}
+    let mods=arr(child(v,"mods"))
+    if mods.len()==0 || !mods[0].is_object() {return .Err("neoforge.mods.toml lists no [[mods]]")}
+    let m=mods[0];let id=txt(m,"modId").trim();let version=txt(m,"version").trim()
+    if version=="$${file.jarVersion}" {
+        version=""
+        if manifest is .Some(mf) {for l in mf.split("\n") {if l.starts_with("Implementation-Version:") {version=l[23..].trim();break}}}
+    }
+    let authors:Vec<str>=[];let a=child(m,"authors")
+    if a.as_str() is .Some(s) {for name in s.split(",") {let n=name.trim();if n!="" {authors.push(move n)}}}
+    else {for x in arr(a) {if x.as_str() is .Some(s) {authors.push(s.clone())}}}
+    .Ok(Meta{loader:.NeoForge,id:id.clone(),name:txt(m,"displayName").trim(),version,description:txt(m,"description").trim(),authors,environment:"*",r#requires:neoforge_requires(v,id)})
+}
+pub fn read(f:Files)->Result<Meta,str> {
+    let r:Result<Meta,str>=.Err("no fabric.mod.json or neoforge.mods.toml: Hopper reads Fabric and NeoForge mods")
+    if f.fabric is .Some(s) {r=fabric(s)} else if f.neoforge is .Some(s) {r=neoforge(s,f.manifest)} else if f.forge is .Some(_) {r=.Err("this is a Forge mod: Hopper reads Fabric and NeoForge mods. Most Forge mods also have a NeoForge or Fabric version: check that one")}
+    match move r {.Ok(m)=>.Ok(m.on_one_line()),.Err(e)=>.Err(move e)}
+}
+fn canonical(v:std.json.Value)->str {
+    if v.is_object() {let out="{";let n:u64=0;for k in keys(v) {if n>0 {out.push(",")};out.push(std.json.encode(k));out.push(":");out.push(canonical(child(v,k)));n+=1};out.push("}");return out}
+    if v.is_array() {let out="[";for i in 0..v.len() {if i>0 {out.push(",")};out.push(canonical(v.at(i) ?? .Null))};out.push("]");return out}
+    v.encode()
+}
+fn license_text(v:std.json.Value)->str {
+    if v.as_str() is .Some(s) {return s.clone()}
+    if v.is_array() {let out="";let n:u64=0;for a in arr(v) {let .Some(s)=a.as_str() else {return "not text: ${canonical(v)}"};if n>0 {out.push(", ")};out.push(s);n+=1};return out}
+    "not text: ${canonical(v)}"
+}
+fn append_license(mut out:Vec<Stated>,file:str,v:std.json.Value) {
+    if (try v.get("license")) is .Ok(val) {let s=one_line(license_text(val));if s.trim()!="" {out.push(Stated{file:file.clone(),license:move s})}}
+}
+fn append_toml(mut out:Vec<Stated>,file:str,s:str) {
+    if parse_toml(s) is .Ok(v) {append_license(mut out,file,v);let mods=child(v,"mods");if mods.is_array() {for m in arr(mods) {append_license(mut out,file,m)}} else {append_license(mut out,file,mods)}}
+    else {out.push(Stated{file:file.clone(),license:"not readable"})}
+}
+pub fn Files.licenses(f:Files)->Vec<Stated> {
+    let out:Vec<Stated>=[]
+    if f.fabric is .Some(s) {if lenient(s) is .Ok(v) {append_license(mut out,"fabric.mod.json",v)} else {out.push(Stated{file:"fabric.mod.json",license:"not readable"})}}
+    if f.neoforge is .Some(s) {append_toml(mut out,"META-INF/neoforge.mods.toml",s)}
+    if f.forge is .Some(s) {append_toml(mut out,"META-INF/mods.toml",s)}
+    out
+}
+pub struct Starts{entry_points:Vec<(str,str)>,adapters:Vec<str>,configs:Vec<str>}
+pub fn starts(json:str)->Starts {
+    let entry_points:Vec<(str,str)>=[];let adapters:Vec<str>=[];let configs:Vec<str>=[]
+    if lenient(json) is .Ok(v) {
+        let es=child(v,"entrypoints")
+        for k in keys(es) {for e in arr(child(es,k)) {let n:Option<str>=if e.as_str() is .Some(a) {.Some(a.clone())} else {child(e,"value").as_str()}; if n is .Some(a) {entry_points.push((k.clone(),a.split("::")[0].replace("/",".")))}}}
+        let lang=child(v,"languageAdapters")
+        for k in keys(lang) {if child(lang,k).as_str() is .Some(s) {adapters.push(s.clone())}}
+        for c in arr(child(v,"mixins")) {let n:Option<str>=if c.as_str() is .Some(s) {.Some(s.clone())} else {child(c,"config").as_str()};if n is .Some(s) {configs.push(s.clone())}}
+        configs.sort();configs.dedup()
+    }
+    Starts{entry_points,adapters,configs}
+}
+pub fn mixin_plugin(s:str)->Result<Option<str>,str> {
+    match strict_json(bom(s)) {.Err(e)=>.Err(e.clone()),.Ok(v)=>{if !v.is_object() {return .Err("mixin config must be an object")};let p=child(v,"plugin");if p.is_null() {.Ok(.None)} else if p.as_str() is .Some(s) {.Ok(.Some(s.clone()))} else {.Err("mixin plugin must be text")}}}
+}
+pub fn fabric_api(s:str)->bool {if lenient(s) is .Ok(v) {txt(v,"id")=="fabric-api" || !child(child(v,"custom"),"fabric-api:module-lifecycle").is_null()} else {false}}
+pub fn loader_in(names:[str])->Option<Loader> {let neo=false;for n in names {if n=="fabric.mod.json" {return .Some(.Fabric)};if n=="META-INF/neoforge.mods.toml" {neo=true}};if neo {.Some(.NeoForge)} else {.None}}
+pub struct BundlePaths{loader:Loader,declared:Option<Vec<str>>}
+pub fn BundlePaths.new(l:Loader,s:str)->BundlePaths {
+    let declared:Option<Vec<str>>=.None
+    if l==.Fabric {if lenient(s) is .Ok(v) {let jars=child(v,"jars");if jars.is_array() {let names:Vec<str>=[];for j in arr(jars) {if child(j,"file").as_str() is .Some(s) {names.push(s.clone())}};names.sort();names.dedup();declared=.Some(move names)}}}
+    BundlePaths{loader:l,declared}
+}
+pub fn BundlePaths.has(x:BundlePaths,n:str)->bool {if x.declared is .Some(paths) {return n.ends_with(".jar") && (try paths.binary_search(n)) is .Ok};x.loader.bundles(n)}
+
+
+fn numbers(version:str)->(Vec<u64>,bool) {
+    let out:Vec<u64>=[]
+    let core=version.replace("+","-").split("-")[0].clone()
+    for p in core.split(".") {
+        if p=="x" || p=="X" || p=="*" {return (out,true)}
+        let n:Option<u64>=try std.num.parse_u64(p)
+        let .Some(x)=n else {break};out.push(x)
+    }
+    (out,false)
+}
+fn compare(a:[u64],b:[u64])->std.Ordering {
+    let n=if a.len()>b.len(){a.len()}else{b.len()}
+    for i in 0..n {let x=if i<a.len(){a[i]}else{0};let y=if i<b.len(){b[i]}else{0};if x<y{return .Less};if x>y{return .Greater}}
+    .Equal
+}
+fn predicate(p:str,game:str)->bool {
+    let (g,_)=numbers(game)
+    let at:u64=0
+    while at<p.len() {let b=p.byte(at);if std.text.is_ascii_digit(b) || b==42 || b==120 || b==88 {break};at+=1}
+    if at==p.len() {return false}
+    let op=p[..at]
+    let (v,wild)=numbers(p[at..])
+    if wild {return (op=="" || op=="=") && prefix(g,v,v.len())}
+    if v.len()==0{return false}
+    let ord=compare(g,v)
+    match op {""|"="=>ord==.Equal,">="=>ord!=.Less,">"=>ord==.Greater,"<="=>ord!=.Greater,"<"=>ord==.Less,
+        "~"|"^"=>ord!=.Less && prefix(g,v,if op=="~" && v.len()>=2 {2}else{1}),_=>false}
+}
+fn prefix(a:[u64],b:[u64],n:u64)->bool {
+    if a.len()<n || b.len()<n {return false};for i in 0..n {if a[i]!=b[i] {return false}};true
+}
+pub fn accepts(v:std.json.Value,game:str)->bool {
+    if v.is_null() {return true}
+    if v.as_str() is .Some(s) {for p in s.split_whitespace(){if !predicate(p,game){return false}};return true}
+    if v.is_array() {for a in arr(v){if accepts(a,game){return true}}}
+    false
+}
+fn bound_holds(g:[u64],end:str,inside:std.Ordering,included:bool)->bool {
+    let s=end.trim();if s=="" {return true}
+    let (v,_)=numbers(s)
+    let ord=compare(g,v)
+    v.len()>0 && (ord==inside || (included && ord==.Equal))
+}
+pub fn in_range(range:str,game:str)->bool {
+    let (g,_)=numbers(game);let rest=range.trim()
+    if !rest.starts_with("[") && !rest.starts_with("("){return true}
+    while rest.starts_with("[") || rest.starts_with("(") {
+        let close:u64=0;while close<rest.len() && rest.byte(close)!=93 && rest.byte(close)!=41{close+=1}
+        if close==rest.len(){return false}
+        let ends=rest[1..close]
+        let lo=ends.clone();let hi=ends.clone()
+        if (try ends.find(",")) is .Ok(i) {lo=ends[..i].clone();hi=ends[i+1..].clone()}
+        if bound_holds(g,lo,.Greater,rest.starts_with("[")) && bound_holds(g,hi,.Less,rest.byte(close)==93) {return true}
+        let at=close+1
+        while at<rest.len() && (rest.byte(at)==44 || rest.byte(at)==32){at+=1}
+        rest=rest[at..].clone()
+    }
+    false
+}
+pub enum Minecraft { Fabric(std.json.Value), NeoForge(Vec<str>) }
+pub fn Minecraft.holds(m:Minecraft,game:str)->bool {
+    match m {.Fabric(v)=>accepts(v,game),.NeoForge(ranges)=>{for r in ranges {if !in_range(r,game){return false}};true}}
+}
+fn written_versions(s:str)->Vec<(Vec<u64>,str)> {
+    let out:Vec<(Vec<u64>,str)>=[]
+    let buf=""
+    let bytes:[u8]=s
+    for b in bytes {
+        if std.text.is_ascii_digit(b)||b==46 {buf.push_ascii(std.text.Ascii(b))}
+        else {let v=buf.trim_matches(".");if v.contains("."){out.push((numbers(v).0,v.clone()))};buf=""}
+    }
+    let v=buf.trim_matches(".");if v.contains("."){out.push((numbers(v).0,v.clone()))}
+    out
+}
+pub const MAX_BUNDLED:u64=8
+pub fn Minecraft.versions(m:Minecraft)->Vec<str> {
+    let written=match m {.Fabric(v)=>v.encode(),.NeoForge(rs)=>{let s="";for r in rs{s.push(" ");s.push(r)};s}}
+    let all=written_versions(written)
+    all.sort_by { (a:(Vec<u64>,str),b:(Vec<u64>,str)) -> std.Ordering => compare(b.0,a.0) }
+    let out:Vec<str>=[]
+    let last:Option<Vec<u64>>=.None
+    for (n,v) in all {
+        if last is .Some(old) {if compare(n,old)==.Equal{continue}}
+        out.push(v.clone());last=.Some(n.clone())
+        if out.len()>=16{break}
+    }
+    out
+}
+pub fn Minecraft.named(m:Minecraft)->Option<str> {
+    for v in m.versions() {if m.holds(v){return .Some(v.clone())}}
+    .None
+}
+pub struct Bundled { id:str, r#requires:Vec<str>, generated:bool, minecraft:Minecraft }
+pub fn bundled(l:Loader,s:str)->Option<Bundled> {
+    match l {
+        .Fabric=>{
+            let .Ok(v)=lenient(s) else {return .None}
+            .Some(Bundled{id:txt(v,"id"),r#requires:fabric_requires(v),generated:child(child(v,"custom"),"fabric-loom:generated").as_bool()==.Some(true),minecraft:.Fabric(child(child(v,"depends"),"minecraft"))})
+        },
+        .NeoForge=>{
+            let .Ok(v)=parse_toml(s) else {return .None}
+            let mods=arr(child(v,"mods"))
+            if mods.len()==0 {return .None}
+            let .Some(id)=child(mods[0],"modId").as_str() else {return .None}
+            let ranges:Vec<str>=[]
+            for (on,r) in neoforge_dependencies(v,id) {if on=="minecraft"{ranges.push(r.clone())}}
+            .Some(Bundled{id:id.clone(),r#requires:neoforge_requires(v,id),generated:false,minecraft:.NeoForge(move ranges)})
+        }
+    }
+}
+pub fn bundled_ids(l:Loader,s:str)->Vec<str> {
+    let ids:Vec<str>=[]
+    if l==.Fabric {
+        if lenient(s) is .Ok(v) {
+            let id=txt(v,"id");if id!=""{ids.push(move id)}
+            for a in arr(child(v,"provides")) {if a.as_str() is .Some(id) {if id!=""{ids.push(id.clone())}}}
+        }
+    } else {
+        if parse_toml(s) is .Ok(v) {for m in arr(child(v,"mods")) {let id=txt(m,"modId");if id!=""{ids.push(move id)}}}
+    }
+    ids
+}
+fn id_words(s:str)->str {"${s.ascii_lower_str().replace("-","_").replace(".","_")}_"}
+fn part_of(own_text:str,inner:Bundled,jar:str)->bool {
+    let own=id_words(own_text);let id=id_words(inner.id)
+    if own.len()<2 || !inner.generated {return own.len()>1 && id.starts_with(own)}
+    let file=id_words(jar.split("/")[jar.split("/").len()-1])
+    let at:u64=0
+    while at<id.len() {
+        if (at==0 || id.byte(at-1)==95) && file.starts_with(id[at..]) {break}
+        at+=1
+    }
+    if at==id.len(){return false}
+    let group=id[..at];let name=id[at..]
+    if name.len()>own.len() && name.starts_with(own) {return true}
+    let hosted=group.starts_with("io_github_") || group.starts_with("com_github_") || group.starts_with("io_gitlab_") || group.starts_with("com_gitlab_")
+    let author:u64=if hosted{3}else{2}
+    if group.ends_with(own) {
+        let before=group[..group.len()-own.len()].clone()
+        let n:u64=0
+        for b in before.split("_"){let _=b;n+=1}
+        return before.ends_with("_") && n-1>=author
+    }
+    false
+}
+fn plain(s:str)->str {let out="";let bs:[u8]=s;for b in bs {if std.text.is_ascii_alnum(b){out.push_ascii(std.text.Ascii(std.text.ascii_lower(b)))}};out}
+pub fn maybe_part_of(id:str,name:str,jar:str)->bool {let j=plain(jar);for x in [id.clone(),name.clone()] {let n=plain(x);if n.len()>=4 && j.contains(n){return true}};false}
+pub struct Parts {loader:Loader,own:Option<str>,game:str}
+pub fn Parts.of_for(loader:Loader,own_code:bool,text:str,newest:[str])->Parts {
+    let outer=bundled(loader,text)
+    let game=if newest.len()>0{newest[0].clone()}else{"26.4.1"}
+    let own:Option<str>=.None
+    if own_code{own=.Some("")}
+    if outer is .Some(o) {
+        let found=false
+        for g in newest {if o.minecraft.holds(g){game=g.clone();found=true;break}}
+        if !found {for g in ["26.4","26.2","26.1.2","26.1.1","26.1"] {if o.minecraft.holds(g){game=g.clone();found=true;break}}}
+        if !found {if o.minecraft.named() is .Some(g){game=g.clone()}}
+        if own_code {own=.Some(o.id.clone())}
+    }
+    Parts{loader,own,game}
+}
+pub fn Parts.of(loader:Loader,own_code:bool,text:str)->Parts {
+    // Newest versions in the pinned builds.toml snapshot (Horizon, Sunrise).
+    Parts.of_for(loader,own_code,text,["26.4.1","26.3"])
+}
+pub fn Parts.read(p:Parts,jar:str,text:str)->Option<Bundled> {
+    let .Some(b)=bundled(p.loader,text) else {return .None}
+    if !b.minecraft.holds(p.game){return .None}
+    if p.own is .Some(own){if !part_of(own,b,jar){return .None}}
+    .Some(b.clone())
+}
+
+
+test "fabric requires and authors, one-line fields" {
+    let f=Files.new()
+    f.add("fabric.mod.json",r#"{"id":"a","name":"Toy\npub fn x() {}","authors":["Ana\u001b[31m",{"name":"Bo"}],"description":"One.\nTwo.","depends":{"minecraft":"~26.3","java":">=25","fabricloader":"*","fabric-api":"*","fabric-rendering-v1":"*","fabric-language-kotlin":"*","geckolib":">=5","architectury":"*","a":"*"},"recommends":{"modmenu":"*"}}"#)
+    let .Ok(m)=read(f) else {assert false;return}
+    assert m.loader==.Fabric && m.id=="a" && m.name=="Toy pub fn x() {}"
+    assert m.authors==["Ana [31m","Bo"] && m.description=="One.\nTwo."
+    assert m.r#requires==["architectury","geckolib"]
+    assert m.environment=="*"
+}
+test "neoforge metadata and maven dependencies, manifest version" {
+    let f=Files.new()
+    f.add("META-INF/neoforge.mods.toml","modLoader=\"javafml\"\nlicense=\"MIT\"\n[[mods]]\nmodId=\"zoomer\"\nversion=\"$${file.jarVersion}\"\ndisplayName=\"Zoomer\"\nauthors=\"Ana, Bo\"\ndescription=\"Zooms in.\"\n[[dependencies.zoomer]]\nmodId=\"neoforge\"\ntype=\"required\"\n[[dependencies.zoomer]]\nmodId=\"geckolib\"\ntype=\"required\"\n[[dependencies.zoomer]]\nmodId=\"architectury\"\n[[dependencies.zoomer]]\nmodId=\"jei\"\ntype=\"optional\"\n[[dependencies.other]]\nmodId=\"curios\"\ntype=\"required\"\n")
+    f.add("META-INF/MANIFEST.MF","Manifest-Version: 1.0\r\nImplementation-Version: 2.1.0\r\n")
+    let .Ok(m)=read(f) else {assert false;return}
+    assert m.loader==.NeoForge && m.id=="zoomer" && m.name=="Zoomer" && m.version=="2.1.0"
+    assert m.authors==["Ana","Bo"] && m.description=="Zooms in." && m.r#requires==["architectury","geckolib"]
+    assert f.licenses()==[Stated{file:"META-INF/neoforge.mods.toml",license:"MIT"}]
+}
+test "fabric wins, Forge only rejected, loader detection" {
+    let f=Files.new()
+    assert read(f) is .Err(_)
+    f.add("META-INF/mods.toml","")
+    assert read(f) is .Err(_)
+    f.add("META-INF/neoforge.mods.toml","x")
+    f.add("fabric.mod.json",r#"{"id":"a","environment":"client"}"#)
+    let .Ok(m)=read(f) else {assert false;return}
+    assert m.loader==.Fabric && m.environment=="client"
+    assert loader_in(["META-INF/neoforge.mods.toml","fabric.mod.json"])==.Some(.Fabric)
+    assert loader_in(["META-INF/mods.toml"]) is .None
+}
+test "reads every license and refuses nontext" {
+    let f=Files.new()
+    f.add("fabric.mod.json",r#"{"id":"a","license":["MIT","CC0-1.0"]}"#)
+    assert f.licenses()[0].license=="MIT, CC0-1.0"
+    f.add("fabric.mod.json",r#"{"id":"a","license":{"id":"ARR"}}"#)
+    assert f.licenses()[0].license==r#"not text: {"id":"ARR"}"#
+    f.add("fabric.mod.json",r#"{"id":"a","license":["MIT",{"id":"ARR"}]}"#)
+    assert f.licenses()[0].license==r#"not text: ["MIT",{"id":"ARR"}]"#
+    f.add("fabric.mod.json",r#"{"id":"a","license":"MIT\r\nx"}"#)
+    assert f.licenses()[0].license=="MIT  x"
+    f.add("fabric.mod.json",r#"{"license":"Zlib"}"#)
+    f.add("META-INF/neoforge.mods.toml","license=\"MIT\"\n[[mods]]\nmodId=\"a\"\nlicense=\"ARR\"\n[[mods]]\nmodId=\"b\"\nlicense=5\n")
+    f.add("META-INF/mods.toml","not = [toml")
+    let ls=f.licenses()
+    assert ls.len()==5 && ls[0].license=="Zlib" && ls[1].license=="MIT" && ls[2].license=="ARR" && ls[3].license=="not text: 5" && ls[4].license=="not readable"
+}
+test "Fabric and Maven ranges" {
+    for s in ["null","\"*\"","\"26.3\"","\"26.3.x\"","\"~26.3\"","\">=26.3 <26.4\"","\">=26.1-\"","\"^26.1\"","[\"1.21.11\",\"26.3\"]","[\"~1.20.1\",\">=26.3 <26.4-\"]","\">=26.2 <26.4\"","\">=26.1\""] {assert accepts(std.json.Value.parse(s)?,"26.3")}
+    for s in ["\"~26.1\"","\"~26.1.2\"","\"~26.2-\"","\"26.1\"","\">=1.16.1 <26\"","\">=26.2 <26.3\"","\"1.21.x\"","\"<26.1\"","\">=26.4 <26.5\"","[\"1.21.1\",\"1.21\"]","7"] {assert !accepts(std.json.Value.parse(s)?,"26.3")}
+    for range in ["[26.2,27)","[26,)","[26.3]","[26.3,26.4)","(,26.3]","[26.1, 27)","[1.21,1.22),[26.3,)","(26.2,26.4)","[26.3-rc-1,)","(,)","26.1","*",""] {assert in_range(range,"26.3")}
+    for range in ["[26.4,26.5)","[26.1,26.3)","(26.3,)","[26.2]","(,26.2]","[1.21,1.22),[26.4,)","[26.3","[a,b]"] {assert !in_range(range,"26.3")}
+}
+test "version names sorted deduplicated and bounded" {
+    let v=Minecraft.Fabric(std.json.Value.parse(r#"["<1.1","<1.1","~1.21.11",">=1.21.9 <1.22"]"#)?)
+    assert v.named()==.Some("1.21.11")
+    let rs:Vec<str>=[]
+    for i in 0..40u64 {rs.push("(,1.$i)")}
+    let m=Minecraft.NeoForge(move rs)
+    let vs=m.versions()
+    assert vs.len()==16 && vs[0]=="1.39"
+}
+test "bundle paths and bundled ids" {
+    assert BundlePaths.new(.Fabric,"{}").has("META-INF/jars/foo.jar")
+    let p=BundlePaths.new(.Fabric,r#"{"jars":[{"file":"lib/a.jar"},{"file":"lib/b.txt"}]}"#)
+    assert p.has("lib/a.jar") && !p.has("lib/b.txt") && !p.has("META-INF/jars/foo.jar")
+    assert !BundlePaths.new(.Fabric,r#"{"jars":[]}"#).has("META-INF/jars/foo.jar")
+    let repeated=BundlePaths.new(.Fabric,r#"{"jars":[{"file":"z.jar"},{"file":"a.jar"},{"file":"z.jar"},{"file":"b.jar"}]}"#)
+    assert repeated.declared==.Some(["a.jar","b.jar","z.jar"])
+    assert repeated.has("a.jar") && repeated.has("z.jar") && !repeated.has("missing.jar")
+    assert BundlePaths.new(.NeoForge,"").has("META-INF/jarjar/a.jar")
+    assert bundled_ids(.Fabric,r#"{"id":"demo","provides":["alias","",5]}"#)==["demo","alias"]
+    assert bundled_ids(.NeoForge,"[[mods]]\nmodId=\"a\"\n[[mods]]\nmodId=\"b\"")==["a","b"]
+}
+test "parts choose coherent Minecraft and own mod" {
+    let p=Parts.of(.Fabric,true,r#"{"id":"demo","depends":{"minecraft":"~26.3"}}"#)
+    assert p.game=="26.3"
+    assert p.read("lib.jar",r#"{"id":"demo-common","depends":{"minecraft":"26.3"}}"#) is .Some(_)
+    assert p.read("lib.jar",r#"{"id":"demo-common","depends":{"minecraft":"26.4"}}"#) is .None
+    assert p.read("lib.jar",r#"{"id":"other","depends":{"minecraft":"26.3"}}"#) is .None
+    assert maybe_part_of("bigmod","Big Mod","some-big_mod-common.jar")
+}
+test "entrypoints adapters configs mixin and API" {
+    let s=starts(r#"{"entrypoints":{"main":["a/A::init",{"value":"b.B"}]},"languageAdapters":{"x":"c.C"},"mixins":["mix.json",{"config":"mix.json"},"second.json"]}"#)
+    assert s.entry_points==[("main","a.A"),("main","b.B")] && s.adapters==["c.C"] && s.configs==["mix.json","second.json"]
+    assert mixin_plugin(r#"{"plugin":"a.A"}"#) is .Ok(.Some("a.A"))
+    assert mixin_plugin(r#"{"plugin":12}"#) is .Err(_)
+    assert fabric_api(r#"{"id":"fabric-api"}"#)
+    assert fabric_api(r#"{"custom":{"fabric-api:module-lifecycle":false}}"#)
+    assert !fabric_api("{}")
+}
+
+test "Rust parity: 7000 duplicate and distinct named versions" {
+    let repeated:Vec<str>=[]
+    let different:Vec<str>=[]
+    for i in 0..7000u64 {repeated.push("(,1.1)");different.push("(,1.$i)")}
+    assert Minecraft.NeoForge(move repeated).versions()==["1.1"]
+    let vs=Minecraft.NeoForge(move different).versions()
+    assert vs.len()==16 && vs[0]=="1.6999"
+}
+test "Rust parity: duplicate JSON key and malformed surrogate" {
+    let .Ok(x)=lenient(r#"{"license":"MIT","license":"ARR"}"#) else {assert false;return}
+    assert txt(x,"license")=="ARR"
+    assert lenient(r#"{"license":"\uD800"}"#) is .Err(_)
+}
+test "strict JSON permits only trailing whitespace and optional BOM" {
+    assert strict_json("  { \"id\": \"a\" }  \r\n") is .Ok(_)
+    assert strict_json("{} []") is .Err(_)
+    assert lenient("\u{feff}{\"id\":\"a\"}") is .Ok(_)
+}

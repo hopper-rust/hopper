@@ -1,0 +1,224 @@
+namespace java_coverage
+
+@derive(std.Json, Eq)
+pub struct CoverageError {
+    pub path: str
+    pub node: Option<u64>
+    pub kind: str
+    pub start: u64
+    pub end: u64
+    pub message: str
+}
+
+@derive(std.Json, Eq)
+pub struct NodeClaim {
+    pub file: u64
+    pub node: u64
+    pub kind: str
+    pub start: u64
+    pub end: u64
+    pub field: Option<str>
+    pub role: str
+    pub rule: str
+}
+
+@derive(std.Json, Eq)
+pub struct FileCoverage {
+    pub path: str
+    pub sha256: str
+    pub bytes: u64
+    pub nodes: u64
+    pub leaf_bytes: u64
+    pub whitespace_bytes: u64
+}
+
+@derive(std.Json, Eq)
+pub struct SourceFingerprint {
+    pub path: str
+    pub sha256: str
+}
+
+@derive(std.Json, Eq)
+pub struct CoverageCertificate {
+    pub schema: u64 = 1
+    pub profile: str
+    pub files: Vec<FileCoverage>
+    pub claims: Vec<NodeClaim>
+    // Means every AST node and every non-whitespace source byte is accounted.
+    // Not proof of semantic equivalence, resource eligibility or SDK admission.
+    pub source_complete: bool = true
+}
+
+priv fn source_error(path: str, message: str) -> CoverageError {
+    CoverageError { path: path.clone(), node: .None, kind: "", start: 0, end: 0, message: message.clone() }
+}
+
+priv fn node_error(f: java_ast.AstFile, i: u64, message: str) -> CoverageError {
+    if i >= f.nodes.len() { return source_error(f.path, message) }
+    let n = f.nodes[i]
+    CoverageError { path: f.path.clone(), node: .Some(i), kind: n.kind.clone(), start: n.start, end: n.end, message: message.clone() }
+}
+
+priv fn whitespace(c: u8) -> bool { c == 32u8 || c == 9u8 || c == 10u8 || c == 12u8 || c == 13u8 }
+priv fn boundary(text: str, i: u64) -> bool {
+    i == text.len() || (i < text.len() && (text.byte(i) < 128u8 || text.byte(i) >= 192u8))
+}
+priv fn comment(n: java_ast.AstNode) -> bool {
+    n.extra && n.named && n.children.len() == 0 && (n.kind == "line_comment" || n.kind == "block_comment")
+}
+priv fn role_ok(role: str) -> bool {
+    role == "structure" || role == "package" || role == "import" || role == "declaration" ||
+    role == "annotation" || role == "binding" || role == "type" || role == "control" ||
+    role == "invocation" || role == "expression" || role == "mutation" || role == "reference" || role == "literal" || role == "token" || role == "trivia"
+}
+priv fn role_matches(n: java_ast.AstNode, role:str)->bool {
+    // Keep major semantic families honest in the reusable inventory. The
+    // rule recognizer still must establish the actual operation semantics.
+    match n.kind {
+        "program"|"class_body"|"interface_body"|"enum_body"|"annotation_type_body" => role=="structure",
+        "package_declaration" => role=="package",
+        "import_declaration" => role=="import",
+        "class_declaration"|"interface_declaration"|"enum_declaration"|"record_declaration"|"annotation_type_declaration"|"field_declaration"|"constant_declaration"|"method_declaration"|"constructor_declaration"|"compact_constructor_declaration"|"local_variable_declaration"|"formal_parameters"|"lambda_expression"|"modifiers" => role=="declaration",
+        "marker_annotation"|"annotation"|"annotation_argument_list"|"element_value_pair" => role=="annotation",
+        "if_statement"|"return_statement"|"while_statement"|"for_statement"|"enhanced_for_statement"|"do_statement"|"switch_expression"|"break_statement"|"continue_statement"|"throw_statement"|"try_statement"|"synchronized_statement" => role=="control",
+        "method_invocation"|"object_creation_expression"|"argument_list" => role=="invocation",
+        "assignment_expression"|"update_expression" => role=="mutation",
+        "string_literal"|"string_fragment"|"character_literal"|"null_literal"|"true"|"false"|"decimal_integer_literal"|"hex_integer_literal"|"octal_integer_literal"|"binary_integer_literal"|"decimal_floating_point_literal"|"hex_floating_point_literal" => role=="literal",
+        _ => true
+    }
+}
+priv fn rule_ok(rule: str) -> bool {
+    if rule.len() == 0 || rule.len() > 128 { return false }
+    for i in 0..rule.len() {
+        let c=rule.byte(i)
+        if !(std.text.is_ascii_alnum(c) || c==45u8 || c==46u8 || c==95u8) { return false }
+    }
+    true
+}
+
+priv fn cover_file(f: java_ast.AstFile) -> FileCoverage fails { CoverageError } {
+    if f.path == "" || f.nodes.len()==0 || f.root!=0 || f.nodes[0].kind!="program" ||
+        !f.nodes[0].named || f.nodes[0].parent != .None || f.nodes[0].field != .None {
+        fail source_error(f.path,"Invalid Java AST root or source path")
+    }
+    // No Java Unicode escape preprocessing is inferred from raw source bytes.
+    // The strict adapter rejects even apparently harmless escape spellings.
+    if f.text.contains("\\u") { fail source_error(f.path,"Unverified Java Unicode escape preprocessing") }
+    if f.nodes.len()>java_ast.MAX_NODES || f.text.len()>java_ast.MAX_SOURCE {fail source_error(f.path,"Java parser resource budget exceeded")}
+    let reached: Vec<bool> = []
+    for _ in 0..f.nodes.len() { reached.push(false) }
+    reached[0]=true
+    let last=0u64
+    let leaves=0u64
+    for i in 0..f.nodes.len() {
+        let n=f.nodes[i]
+        if n.kind=="ERROR" || n.error || n.missing || n.has_error { fail node_error(f,i,"Java syntax recovery is not eligible for complete source coverage") }
+        if n.extra && !comment(n) { fail node_error(f,i,"Unaccounted extra Java AST node") }
+        if n.start>n.end || n.end>f.text.len() || !boundary(f.text,n.start) || !boundary(f.text,n.end) { fail node_error(f,i,"Invalid UTF-8 source span") }
+        if !reached[i] {fail node_error(f,i,"Unreachable Java AST node")}
+        if i>0 {
+            let .Some(p)=n.parent else {fail node_error(f,i,"Non-root AST node lacks parent")}
+            if p>=i || p>=f.nodes.len() || n.start<f.nodes[p].start || n.end>f.nodes[p].end { fail node_error(f,i,"Invalid Java AST parent span or order") }
+        }
+        let before=i
+        let end=n.start
+        for c in n.children {
+            if c<=before || c>=f.nodes.len() || reached[c] || f.nodes[c].parent!=.Some(i) || f.nodes[c].start<end || f.nodes[c].end>n.end {
+                fail node_error(f,i,"Invalid Java AST child link or overlap")
+            }
+            reached[c]=true
+            before=c
+            end=f.nodes[c].end
+        }
+        if n.children.len()==0 {
+            if n.start<last {fail node_error(f,i,"Overlapping Java terminal spans")}
+            for b in last..n.start { if !whitespace(f.text.byte(b)) {fail node_error(f,i,"Non-whitespace source byte absent from the Java AST")} }
+            // The all-whitespace file may have a zero-width program node.
+            if n.end==n.start && !(i==0 && n.kind=="program") { fail node_error(f,i,"Zero-width non-root AST terminal") }
+            leaves+=n.end-n.start
+            last=n.end
+        }
+    }
+    for b in last..f.text.len() {if !whitespace(f.text.byte(b)) {fail source_error(f.path,"Non-whitespace source suffix absent from Java AST")}}
+    FileCoverage{path:f.path.clone(),sha256:std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(f.text))),bytes:f.text.len(),nodes:f.nodes.len(),leaf_bytes:leaves,whitespace_bytes:f.text.len()-leaves}
+}
+
+priv fn verify(project: java_ast.AstProject, profile: str, claims: [NodeClaim], expected: [SourceFingerprint]) -> CoverageCertificate fails { CoverageError } {
+    if !rule_ok(profile) || project.files.len()==0 || project.files.len()>java_ast.MAX_FILES {fail source_error("","Invalid or empty Java source coverage project")}
+    if expected.len()!=project.files.len() {fail source_error("","Coverage fingerprint inventory differs from Java source files")}
+    let files: Vec<FileCoverage>=[]
+    let paths=std.BTreeSet.new<str>()
+    let count=0u64
+    let bytes=0u64
+    for i in 0..project.files.len() {
+        let f=project.files[i]
+        if paths.contains(f.path) { fail source_error(f.path,"Duplicate Java source path") }
+        paths.insert(f.path.clone())
+        let proof=cover_file(f)?
+        if expected[i].path!=proof.path || expected[i].sha256!=proof.sha256 {fail source_error(f.path,"Coverage fingerprint differs from current source bytes or path")}
+        if proof.nodes>java_ast.MAX_TOTAL_NODES-count || proof.bytes>java_ast.MAX_TOTAL_SOURCE-bytes {fail source_error(f.path,"Java source coverage project exceeds budget")}
+        count+=proof.nodes
+        bytes+=proof.bytes
+        files.push(move proof)
+    }
+    // Exact natural (file,node) order makes the certificate canonical and
+    // prevents duplicates or substitutions without a second large map.
+    if claims.len()!=count {fail source_error("","Coverage claim count differs from Java AST inventory")}
+    let idx=0u64
+    for file_id in 0..project.files.len() {
+        let f=project.files[file_id]
+        for node in 0..f.nodes.len() {
+            let c=claims[idx]
+            let n=f.nodes[node]
+            if c.file!=file_id || c.node!=node || c.kind!=n.kind || c.start!=n.start || c.end!=n.end || c.field!=n.field {
+                fail node_error(f,node,"Missing, duplicate, out-of-order or stale source claim")
+            }
+            if !role_ok(c.role) || !rule_ok(c.rule) || (n.named && !role_matches(n,c.role)) {fail node_error(f,node,"Unknown source coverage role or empty/unbounded rule")}
+            if comment(n) {
+                if c.role!="trivia" || c.rule!="java.comment.v1" {fail node_error(f,node,"Comment requires the explicit Java trivia rule")}
+            } else if n.named {
+                if c.role=="token" || c.role=="trivia" {fail node_error(f,node,"Named executable/declaration AST node must have a semantic or structural rule")}
+            } else if c.role!="token" {fail node_error(f,node,"Anonymous Java token requires explicit token coverage")}
+            idx+=1
+        }
+    }
+    let output:Vec<NodeClaim>=[]
+    for c in claims {output.push(c.clone())}
+    CoverageCertificate{profile:profile.clone(),files:move files,claims:move output}
+}
+
+/// Validates coverage bookkeeping from trusted in-process recognition rules.
+/// It does not validate arbitrary claim semantics; never treat a user-supplied
+/// set of claim strings as a certificate of eligible executable behavior.
+pub fn verify_claims(project: java_ast.AstProject, profile: str, claims: [NodeClaim], expected: [SourceFingerprint]) -> Result<CoverageCertificate,CoverageError> {
+    try verify(project,profile,claims,expected)
+}
+
+struct Slot { role:str="", rule:str="" }
+
+priv fn mark(f:java_ast.AstFile,mut slots:Vec<Slot>,id:u64,role:str,rule:str) fails {CoverageError} {
+    if id>=slots.len() || id>=f.nodes.len() {fail source_error(f.path,"Coverage rule referenced an invalid AST node")}
+    if slots[id].rule!="" {fail node_error(f,id,"AST node claimed by more than one recognition rule")}
+    slots[id]=Slot{role:role.clone(),rule:rule.clone()}
+}
+
+priv fn start_slots(f:java_ast.AstFile)->Vec<Slot> fails {CoverageError} {
+    let _=cover_file(f)?
+    let slots:Vec<Slot>=[]
+    for _ in 0..f.nodes.len() {slots.push(Slot{})}
+    for id in 0..f.nodes.len() {
+        if comment(f.nodes[id]) {mark(f,mut slots,id,"trivia","java.comment.v1")?}
+    }
+    slots
+}
+
+priv fn output_claims(f:java_ast.AstFile,slots:[Slot],file:u64)->Vec<NodeClaim> fails {CoverageError} {
+    let out:Vec<NodeClaim>=[]
+    for i in 0..slots.len() {
+        let s=slots[i]
+        if s.rule=="" { fail node_error(f,i,"Unaccounted Java declaration or executable AST node") }
+        let n=f.nodes[i]
+        out.push(NodeClaim{file,node:i,kind:n.kind.clone(),start:n.start,end:n.end,field:n.field.clone(),role:s.role.clone(),rule:s.rule.clone()})
+    }
+    out
+}

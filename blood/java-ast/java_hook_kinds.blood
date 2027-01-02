@@ -1,0 +1,234 @@
+namespace java_ast
+
+// The original translator's kind decisions consume only facts resolved by the
+// surrounding frame (roles, own field/method types, options, and widths). This
+// arena version keeps precisely those inputs explicit. The render table holds
+// expressions already lowered by the actual typed hook emitter, never guessed code.
+pub struct JavaHookFacts {
+    locals:std.BTreeMap<str,JavaKind>=std.BTreeMap.new<str,JavaKind>(),
+    moved:Set<str>=Set.new<str>(), message_nodes:Set<u64>=Set.new<u64>(),
+    fields:std.BTreeMap<u64,JavaKind>=std.BTreeMap.new<u64,JavaKind>(),
+    call_types:std.BTreeMap<u64,str>=std.BTreeMap.new<u64,str>(),
+    options:std.BTreeMap<u64,bool>=std.BTreeMap.new<u64,bool>(),
+    widths:std.BTreeMap<u64,bool>=std.BTreeMap.new<u64,bool>(),
+    rendered:std.BTreeMap<u64,str>=std.BTreeMap.new<u64,str>(),
+}
+priv fn jh_field(file:AstFile,n:u64,field:str)->Option<u64>{child_by_field(file,n,field)}
+priv fn jh_text_field(file:AstFile,n:u64,field:str)->str{if jh_field(file,n,field) is .Some(v){source_text(file,v)}else{""}}
+priv fn jh_first(file:AstFile,n:u64)->Option<u64>{let children=java_named(file,n);if children.len()==0{.None}else{.Some(children[0])}}
+pub fn java_hook_kind(file:AstFile,n:u64,facts:JavaHookFacts,depth:u64=0u64)->Option<JavaKind>{
+    if n>=file.nodes.len()||depth>=64u64{return .None}
+    let k=file.nodes[n].kind
+    if k=="identifier"||k=="field_access"||k=="method_invocation"{
+        if facts.options.get_cloned(n) is .Some(fraction){return if fraction{.Some(.Fraction)}else{.None}}
+    }
+    if k=="string_literal"{return .Some(.String)}
+    if k=="decimal_floating_point_literal"{return .Some(.Fraction)}
+    if k=="identifier"&&facts.message_nodes.contains(n){return .Some(.Text)}
+    if k=="identifier"||k=="field_access"{
+        let local=facts.locals.get_cloned(source_text(file,n));if local is .Some{return local}
+        return facts.fields.get_cloned(n)
+    }
+    if k=="ternary_expression"{
+        let a=java_hook_kind(file,jh_field(file,n,"consequence")?,facts,depth+1u64)
+        let b=java_hook_kind(file,jh_field(file,n,"alternative")?,facts,depth+1u64)
+        if a==.Some(.Fraction)||b==.Some(.Fraction){return .Some(.Fraction)}
+        return if a==b{a}else{.None}
+    }
+    if k=="parenthesized_expression"{return java_hook_kind(file,jh_first(file,n)?,facts,depth+1u64)}
+    if k=="unary_expression"{return java_hook_kind(file,jh_field(file,n,"operand")?,facts,depth+1u64)}
+    if k=="binary_expression"{
+        let op=jh_text_field(file,n,"operator")
+        let a=java_hook_kind(file,jh_field(file,n,"left")?,facts,depth+1u64)
+        let b=java_hook_kind(file,jh_field(file,n,"right")?,facts,depth+1u64)
+        if op=="+"&&(a==.Some(.String)||b==.Some(.String)){return .Some(.String)}
+        if (op=="+"||op=="-"||op=="*"||op=="/"||op=="%")&&(a==.Some(.Fraction)||b==.Some(.Fraction)){return .Some(.Fraction)}
+        return .None
+    }
+    if k=="method_invocation"{
+        if facts.message_nodes.contains(n){return .Some(.Text)}
+        if facts.call_types.get_cloned(n) is .Some(t){return java_kind_of_type(t)}
+        let of=jh_field(file,n,"object")?;let object=source_text(file,of)
+        let name=jh_text_field(file,n,"name")
+        if object.ends_with("ArgumentType"){
+            if name=="getString"{return .Some(.String)}
+            if name=="getFloat"||name=="getDouble"{return .Some(.Fraction)}
+        }
+        if (name=="literal"||name=="translatable"||name=="empty")&&(object=="Component"||object=="Text"){return .Some(.Text)}
+        if name=="withStyle"||name=="formatted"{return .Some(.Text)}
+        if name=="append"&&java_hook_kind(file,of,facts,depth+1u64)==.Some(.Text){return .Some(.Text)}
+        if name=="getString"&&java_hook_kind(file,of,facts,depth+1u64)==.Some(.Text){return .Some(.String)}
+        if (name=="toLowerCase"||name=="toUpperCase")&&java_hook_kind(file,of,facts,depth+1u64)==.Some(.String){return .Some(.String)}
+        if (name=="max"||name=="min")&&object=="Math"{
+            for a in java_named(file,jh_field(file,n,"arguments")?){
+                if java_hook_kind(file,a,facts,depth+1u64) is .Some(v){return if v==.Fraction{.Some(.Fraction)}else{.None}}
+            }
+        }
+    }
+    .None
+}
+pub fn java_hook_is_moved(file:AstFile,n:u64,facts:JavaHookFacts,depth:u64=0u64)->bool{
+    if n>=file.nodes.len()||depth>=64{return false}
+    let ty=java_hook_kind(file,n,facts,depth)
+    if ty==.Some(.Text){return true}
+    if ty!=.Some(.String){return false}
+    match file.nodes[n].kind{
+        "parenthesized_expression"=>{if jh_first(file,n) is .Some(v){java_hook_is_moved(file,v,facts,depth+1u64)}else{false}},
+        "identifier"=>facts.moved.contains(source_text(file,n)),
+        "ternary_expression"=>{if jh_field(file,n,"consequence") is .Some(v){java_hook_is_moved(file,v,facts,depth+1u64)}else{false}},
+        "method_invocation"=>{let name=jh_text_field(file,n,"name");(name=="getString"||name=="toLowerCase"||name=="toUpperCase")&&!jh_text_field(file,n,"object").ends_with("ArgumentType")},
+        "binary_expression"=>true,_=>false,
+    }
+}
+pub fn java_hook_kind_looked_at(file:AstFile,n:u64,facts:JavaHookFacts)->Option<str>{
+    if n>=file.nodes.len(){return .None}
+    let code=facts.rendered.get_cloned(n)?
+    .Some(if file.nodes[n].kind=="identifier"&&code.ends_with(".clone()"){code[..code.len()-8u64].clone()}else{code})
+}
+pub fn java_hook_kind_fraction(file:AstFile,n:u64,facts:JavaHookFacts)->Option<str>{
+    let code=facts.rendered.get_cloned(n)?
+    if java_hook_kind(file,n,facts)==.Some(.Fraction){return .Some(code)}
+    let number:Option<i64>=try std.num.parse_i64(code)
+    if number is .Some{return .Some("$code.0")}
+    let word=true
+    for c in code.chars(){if !((c>=48u32&&c<=57u32)||(c>=65u32&&c<=90u32)||(c>=97u32&&c<=122u32)||c==95u32){word=false;break}}
+    .Some(if word{"$code as f64"}else{"($code) as f64"})
+}
+pub fn java_hook_kind_fractions(file:AstFile,left:u64,op:str,right:u64,facts:JavaHookFacts)->Option<str>{
+    let a=java_hook_kind_fraction(file,left,facts)?;let b=java_hook_kind_fraction(file,right,facts)?
+    let l=if a.ends_with(" as f64"){"($a)"}else{a};let r=if b.ends_with(" as f64"){"($b)"}else{b}
+    .Some("$l $op $r")
+}
+@derive(Eq,Show)
+pub struct JavaFirstValue {rust:str,kind:Option<JavaKind>,moved:bool}
+pub fn java_hook_kind_first_value(file:AstFile,ty:str,n:u64,changes:bool,facts:JavaHookFacts)->Option<JavaFirstValue>{
+    let known=java_kind_of_type(ty)
+    let kind=if known is .Some{known}else{java_hook_kind(file,n,facts)}
+    let rust=if kind==.Some(.Fraction){java_hook_kind_fraction(file,n,facts)?}else{facts.rendered.get_cloned(n)?}
+    if (ty=="long"||ty=="Long")&&java_hook_wide(file,n,facts)!=.Some(true){
+        let number:Option<i64>=try std.num.parse_i64(rust)
+        rust=if number is .Some{"${rust}i64"}else if rust.contains(" "){"($rust) as i64"}else{"$rust as i64"}
+    }
+    let moved=java_hook_is_moved(file,n,facts)
+    if kind==.Some(.String)&&changes&&!moved{return .Some(JavaFirstValue{rust:"$rust.to_string()",kind,moved:true})}
+    .Some(JavaFirstValue{rust,kind,moved})
+}
+pub fn java_hook_kind_format(parts:Vec<str>)->str{"format!(\"${"{}".repeat(parts.len())}\", ${std.text.join(parts,", ")})"}
+pub fn java_hook_kind_join(file:AstFile,n:u64,facts:JavaHookFacts,mut parts:Vec<str>,depth:u64=0u64)->bool{
+    if n>=file.nodes.len()||depth>=64{return false}
+    let kind=java_hook_kind(file,n,facts,depth);let node=file.nodes[n].kind
+    if kind==.Some(.Fraction)||kind==.Some(.Text){return false}
+    if node=="parenthesized_expression"{
+        if jh_first(file,n) is .Some(v){return java_hook_kind_join(file,v,facts,mut parts,depth+1u64)};return false
+    }
+    if kind==.Some(.String)&&node=="binary_expression"{
+        let .Some(left)=jh_field(file,n,"left") else{return false};let .Some(right)=jh_field(file,n,"right") else{return false}
+        return java_hook_kind_join(file,left,facts,mut parts,depth+1u64)&&java_hook_kind_join(file,right,facts,mut parts,depth+1u64)
+    }
+    if java_hook_kind_looked_at(file,n,facts) is .Some(value){parts.push(value);return true}
+    false
+}
+pub fn java_hook_kind_text_of(file:AstFile,n:u64,facts:JavaHookFacts)->Option<str>{
+    let parts:Vec<str>=[]
+    if !java_hook_kind_join(file,n,facts,mut parts){return .None}
+    .Some(java_hook_kind_format(parts))
+}
+pub fn java_hook_kind_assigned(file:AstFile,left:u64,name:str,op:str,right:u64,facts:JavaHookFacts)->Option<str>{
+    let l=java_hook_kind(file,left,facts);let r=java_hook_kind(file,right,facts)
+    let value:str=""
+    if l==.Some(.Fraction){value=java_hook_kind_fraction(file,right,facts)?}
+    else if r==.Some(.Fraction){return .None}
+    else if l==.Some(.String)&&op=="+="{
+        let parts:Vec<str>=[name.clone()];if !java_hook_kind_join(file,right,facts,mut parts){return .None}
+        return .Some("$name = ${java_hook_kind_format(parts)};")
+    }else if l==.Some(.String)&&op=="="&&!java_hook_is_moved(file,right,facts){value="${facts.rendered.get_cloned(right)?}.to_string()"}
+    else{
+        value=facts.rendered.get_cloned(right)?
+        let to:Option<bool>=if left<file.nodes.len()&&file.nodes[left].kind=="identifier"{facts.widths.get_cloned(left)}else{.None}
+        let from=java_hook_wide(file,right,facts)
+        if to==.Some(true)&&from==.Some(false){value="($value) as i64"}else if to==.Some(false)&&from==.Some(true){value="($value) as i32"}
+    }
+    .Some("$name $op $value;")
+}
+
+// Original whole-number width propagation. Explicit width facts come from
+// actual resolved fields, local bindings, command arguments and known options.
+priv fn jhk_hex(literal:str)->(Option<i64>,bool,bool){
+    let n=literal.replace("_","");let end=n.len();while end>0&&(n.byte(end-1u64)==76u8||n.byte(end-1u64)==108u8){end-=1u64}
+    let long_=end<n.len();let value:Option<u64>=if end>=2u64{try std.num.parse_u64_radix(n[2u64..end],16u8)}else{.None}
+    if value is .Some(v){let big=v>2147483647u64
+        if long_{return (.Some(v.to_i64()),long_,big)}
+        if v<=4294967295u64{return (.Some(v.to_u32().to_i32().to_i64()),long_,big)}
+        return (.None,long_,big)
+    }
+    (.None,long_,false)
+}
+priv fn jhk_whole(file:AstFile,n:u64,depth:u64)->Option<(i64,bool)>{
+    if n>=file.nodes.len()||depth>8{return .None}
+    let kind=file.nodes[n].kind
+    if kind=="decimal_integer_literal"{
+        let t=source_text(file,n).replace("_","");let end=t.len();while end>0&&(t.byte(end-1u64)==76u8||t.byte(end-1u64)==108u8){end-=1u64}
+        let value:Option<i64>=try std.num.parse_i64(t[..end]);return .Some((value?,end<t.len()))
+    }
+    if kind=="hex_integer_literal"{let(v,l,_)=jhk_hex(source_text(file,n));return .Some((v?,l))}
+    if kind=="parenthesized_expression"{return jhk_whole(file,jh_first(file,n)?,depth+1u64)}
+    if kind=="unary_expression"&&jh_text_field(file,n,"operator")=="-"{
+        let (v,l)=jhk_whole(file,jh_field(file,n,"operand")?,depth+1u64)?
+        let cut=std.i64.wrapping_sub(0i64,v);return .Some((if l{cut}else{cut.to_i32().to_i64()},l))
+    }
+    if kind=="binary_expression"{
+        let(a,l)=jhk_whole(file,jh_field(file,n,"left")?,depth+1u64)?;let(b,r)=jhk_whole(file,jh_field(file,n,"right")?,depth+1u64)?
+        let v=match jh_text_field(file,n,"operator"){"+"=>std.i64.wrapping_add(a,b),"-"=>std.i64.wrapping_sub(a,b),"*"=>std.i64.wrapping_mul(a,b),_=>return .None}
+        return .Some((if l||r{v}else{v.to_i32().to_i64()},l||r))
+    }
+    .None
+}
+priv fn jhk_width_of_type(t:str)->Option<bool>{match t{"long"|"Long"=>.Some(true),"int"|"Integer"|"short"|"byte"=>.Some(false),_=>.None}}
+priv fn jhk_both(a:Option<bool>,b:Option<bool>)->Option<bool>{if a==.Some(true)||b==.Some(true){.Some(true)}else if a==.Some(false)||b==.Some(false){.Some(false)}else{.None}}
+pub fn java_hook_wide(file:AstFile,n:u64,facts:JavaHookFacts,depth:u64=0u64)->Option<bool>{
+    if n>=file.nodes.len()||depth>=64{return .None}
+    if facts.widths.get_cloned(n) is .Some(v){return .Some(v)}
+    let k=file.nodes[n].kind
+    if (k=="identifier"||k=="field_access"||k=="method_invocation")&&facts.options.contains(n){return .None}
+    if k=="decimal_integer_literal"{let s=source_text(file,n).replace("_","");let v:Option<i32>=try std.num.parse_i32(s);return if v is .None{.Some(true)}else{.None}}
+    if k=="hex_integer_literal"{let (_,l,b)=jhk_hex(source_text(file,n));if l{return .Some(true)};return if b{.Some(false)}else{.None}}
+    if k=="parenthesized_expression"{return java_hook_wide(file,jh_first(file,n)?,facts,depth+1u64)}
+    if k=="unary_expression"{
+        if jhk_whole(file,n,0u64)==.Some((-2147483648i64,false)){return .None}
+        return java_hook_wide(file,jh_field(file,n,"operand")?,facts,depth+1u64)
+    }
+    if k=="ternary_expression"{return jhk_both(java_hook_wide(file,jh_field(file,n,"consequence")?,facts,depth+1u64),java_hook_wide(file,jh_field(file,n,"alternative")?,facts,depth+1u64))}
+    if k=="binary_expression"{
+        let op=jh_text_field(file,n,"operator");let a=java_hook_wide(file,jh_field(file,n,"left")?,facts,depth+1u64)
+        if op=="<<"||op==">>"{return a}
+        if op=="+"||op=="-"||op=="*"||op=="/"||op=="%"||op=="&"||op=="|"||op=="^"{return jhk_both(a,java_hook_wide(file,jh_field(file,n,"right")?,facts,depth+1u64))}
+    }
+    if k=="method_invocation"{
+        if facts.call_types.get_cloned(n) is .Some(t){return jhk_width_of_type(t)}
+        let object=jh_text_field(file,n,"object");let name=jh_text_field(file,n,"name")
+        if name=="currentTimeMillis"&&object=="System"||((name=="getInteger"||name=="getLong")&&object.ends_with("ArgumentType")){return .Some(true)}
+        if (name=="max"||name=="min")&&object=="Math"{
+            let result:Option<bool>=.None;for a in java_named(file,jh_field(file,n,"arguments")?){result=jhk_both(result,java_hook_wide(file,a,facts,depth+1u64))};return result
+        }
+    }
+    .None
+}
+priv fn jhk_widen(code:str)->str{if code.contains(" "){"(($code) as i64)"}else{"($code as i64)"}}
+pub fn java_hook_same_width(file:AstFile,left:u64,a:str,right:u64,b:str,facts:JavaHookFacts)->(str,str){
+    let l=java_hook_wide(file,left,facts);let r=java_hook_wide(file,right,facts)
+    if l==.Some(true)&&r==.Some(false){return (a.clone(),jhk_widen(b))}
+    if l==.Some(false)&&r==.Some(true){return (jhk_widen(a),b.clone())}
+    (a.clone(),b.clone())
+}
+pub fn java_hook_declared_width(file:AstFile,ty:str,node:u64,facts:JavaHookFacts)->Option<bool>{match ty{"long"|"Long"=>.Some(true),"int"|"Integer"|"var"=>.Some(java_hook_wide(file,node,facts)==.Some(true)),_=>.None}}
+pub fn java_hook_either(file:AstFile,node:u64,facts:JavaHookFacts)->Option<str>{
+    let cond=java_hook_condition(file,jh_field(file,node,"condition")?,facts)?
+    let a=jh_field(file,node,"consequence")?;let b=jh_field(file,node,"alternative")?
+    let x:str="";let y:str=""
+    if java_hook_kind(file,node,facts)==.Some(.Fraction){x=java_hook_kind_fraction(file,a,facts)?;y=java_hook_kind_fraction(file,b,facts)?}
+    else{
+        if java_hook_kind(file,a,facts)!=java_hook_kind(file,b,facts)||java_hook_is_moved(file,a,facts)!=java_hook_is_moved(file,b,facts){return .None}
+        let p=java_hook_same_width(file,a,facts.rendered.get_cloned(a)?,b,facts.rendered.get_cloned(b)?,facts);x=p.0;y=p.1
+    }
+    .Some(if cond=="true"{x}else if cond=="false"{y}else{"if $cond { $x } else { $y }"})
+}

@@ -1,0 +1,56 @@
+namespace hopper.checker
+
+// Independent sequential reference with the original discovery/parse order:
+// do not derive the expected result from the new shard/discovery helper.
+fn serial_library_reference(dir:str)->Library needs {std.sys.Fs} fails {LibraryError}{
+    let stack:Vec<str>=[dir.clone()];let entries:Vec<Entry>=[]
+    while stack.len()>0u64{
+        let d=stack.pop()??""
+        let listing=try{std.sys.Fs.list(d)?}catch{
+            std.sys.IoError{kind,path}=>fail LibraryError{path:d.clone(),message:"$kind $path"},
+        }
+        for item in listing{
+            let path=std.path.join(d,item.name)
+            if item.kind is .Dir{stack.push(path);continue}
+            if !item.name.ends_with(".toml"){continue}
+            entries.push(read_library_entry(dir,path)?)
+        }
+    }
+    entries.sort_by_key {e=>e.id.clone()}
+    Library.new(move entries)
+}
+fn same_library_error(a:Result<Library,LibraryError>,b:Result<Library,LibraryError>) needs {std.r#test.Asserts}{
+    let .Err(x)=a else{assert false;return}
+    let .Err(y)=b else{assert false;return}
+    assert x.path==y.path&&x.message==y.message
+}
+
+test "parallel full library validates all entries and preserves sorted original discovery results"{
+    provide {std.sys.MemFs,std.tasks.PoolTasks}{
+        std.sys.Fs.make_dir_all("/parallel/a")?
+        std.sys.Fs.make_dir_all("/parallel/z")?
+        for i in 0u64..275u64 {
+            let folder=if i%3u64==0u64{"/parallel"}else if i%3u64==1u64{"/parallel/a"}else{"/parallel/z"}
+            let text=sample().replace("net.minecraft.Example","net.minecraft.Generated$i")
+            std.sys.write_text("$folder/item$i.toml",text)?
+        }
+        std.sys.write_text("/parallel/README.md","not a mapping")?
+        let old=serial_library_reference("/parallel")?
+        let new=Library.load_parallel("/parallel")?
+        assert new.entries.len()==275u64&&new.entries==old.entries
+        assert new.known_classes()==old.known_classes()
+        assert new.find_indices("net.minecraft.Generated172",.Some("call"))==old.find_indices("net.minecraft.Generated172",.Some("call"))
+        // Two malformed mappings in separately discovered regions; whichever
+        // finishes first must not select the returned error. Compare to serial.
+        let discovered=library_paths("/parallel")
+        assert discovered.files.len()==275u64&&discovered.pending is .None
+        std.sys.write_text(discovered.files[222u64],"[from]\nloader=42")?
+        std.sys.write_text(discovered.files[11u64],"this is not TOML")?
+        same_library_error(try serial_library_reference("/parallel"),try Library.load_parallel("/parallel"))
+        // Fix the first bad mapping and require the later non-event mapping
+        // error to surface; no read/validation shortcut is allowed.
+        std.sys.write_text(discovered.files[11u64],sample())?
+        same_library_error(try serial_library_reference("/parallel"),try Library.load_parallel("/parallel"))
+        same_library_error(try serial_library_reference("/absent"),try Library.load_parallel("/absent"))
+    }
+}

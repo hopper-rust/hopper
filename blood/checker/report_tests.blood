@@ -1,0 +1,67 @@
+namespace hopper.checker
+
+fn new_report() -> UpstreamReport {
+    UpstreamReport {
+        license: ReportLicense { id: "MIT", verdict: "ok", reason: "open", private: .None },
+        verdict: "partial", summary: "Horizon-specific reason", private: .None,
+        scan: .Some(ReportScan { loader: "fabric", mod_id: "toy", name: "Toy", version: "1", environment: "*",
+            classes: 0, mixins: 0, only_files: .Some(true), other_files: [], bundled: [], bundled_read: [],
+            bundled_maybe: [], obfuscated: false, mapped: [], unknown: [], unknown_mixins: ["h.Unknown"],
+            compat_mixins: [], r#requires: [], other_code: [], optional_code: [] }),
+        sunrise: .Some(SunriseJson { verdict: "fully_portable", summary: "Sunrise reads it", mapped: [], unknown_mixins: ["s.Unknown"] }),
+    }
+}
+
+test "selecting either game drops the other answer and swaps only its target-specific data" {
+    let horizon = UpstreamReport.for_game(new_report(), .Horizon)
+    let sunrise = UpstreamReport.for_game(new_report(), .Sunrise)
+    assert horizon.sunrise is .None && sunrise.sunrise is .None
+    assert horizon.summary == "Horizon-specific reason" && horizon.verdict == "partial"
+    assert sunrise.summary == "Sunrise reads it" && sunrise.verdict == "fully_portable"
+    let .Some(h) = horizon.scan else { assert false; return }
+    let .Some(s) = sunrise.scan else { assert false; return }
+    assert h.unknown_mixins == ["h.Unknown"] && s.unknown_mixins == ["s.Unknown"]
+    assert h.mod_id == s.mod_id && h.other_files == s.other_files
+}
+
+test "missing original files downgrade only the games that would use them" {
+    let r = new_report()
+    r.without_original_files()
+    assert r.summary == "Horizon-specific reason" && r.verdict == "partial"
+    let .Some(on) = r.sunrise else { assert false; return }
+    assert on.summary == NO_ORIGINAL_FILES && on.verdict == "partial"
+    r.without_original_files()
+    let one = UpstreamReport.for_game(move r, .Sunrise)
+    assert one.summary == NO_ORIGINAL_FILES && one.verdict == "partial"
+}
+
+test "Rust report shape retains mandatory empties but omits absent optional facts" {
+    let r = new_report()
+    let text = std.json.encode(r)
+    assert text.contains("\"bundled\":[]") && text.contains("\"unknown\":[]") && text.contains("\"only_files\":true")
+    assert !text.contains("bundled_maybe") && !text.contains("bundled_read") && !text.contains("private") && !text.contains("classification")
+    assert bundled_unread(["a","b","a","c"], ["b"]) == ["a","a","c"]
+    r.scan = .None
+    r.sunrise = .None
+    assert std.json.encode(r).contains("\"scan\":null")
+}
+
+test "check without a JAR reproduces upstream license gate and allowed-license error" {
+    let library = Library.new([])
+    let stopped = check(library, "All Rights Reserved", .None)?
+    assert stopped.verdict == "cant_port" && stopped.scan is .None && stopped.sunrise is .None
+    assert stopped.summary == stopped.license.reason
+    let missing = try { let _ = check(library, "MIT", .None)?; "no error" } catch {
+        ScanError { message } => message.clone(), _ => ?,
+    }
+    assert missing == "the license allows porting, but no jar was given"
+    let custom = check_for(library, "LicenseRef-Custom", .None, false)?
+    assert custom.verdict == "cant_port" && custom.scan is .None
+    let private_missing = try { let _ = check_for(library, "LicenseRef-Custom", .None, true)?; "no error" } catch {
+        ScanError { message } => message.clone(), _ => ?,
+    }
+    assert private_missing == "the license allows porting, but no jar was given"
+    // Explicit refusal still wins over a corrupt archive; scanner is not reached.
+    let corrupt = check_for(library, "All Rights Reserved", .Some([1u8,2u8]), true)?
+    assert corrupt.verdict == "cant_port" && corrupt.scan is .None
+}

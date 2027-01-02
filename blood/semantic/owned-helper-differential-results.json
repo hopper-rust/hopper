@@ -1,0 +1,5853 @@
+{
+  "summary": {
+    "original_supported_runtime_exact": 6,
+    "graph_jdk_exact": 9,
+    "native_augmented_jdk_exact": 9,
+    "exact_fallback": 4,
+    "budget_exact_cases": 9,
+    "upstream_boundary_exact": true
+  },
+  "source_sha512": "33d8b85faaa648c287e96b055b6216f4713a4ca47b6931af4818e5085f02317b610a51835132ae86ec67487a946082ebebdebb35417255c392d86700d79d7b4f",
+  "graph_sha512": "b7cfd9a7d931a0640536ca466159a0a78934f3fa46242835f0b5ecb0b2edf74d049a36f4242cd4b418dbf1dabad42cde46de05c92432487977aaeb53aa0d71f9",
+  "native_converter_sha512": "a984a33b55bb586e7765aa0e4b25186c4abcbc0cfcdc3cbf8e47da241aa4c0a9ff4d1bd38a571751ab3c80f920d59448220cca860d25994a89b7ce977c87fbd2",
+  "legacy_sha512": "c78527626a3ab10276abb5c61ea20a5c85485fda8f7fdb9f654c098a25c4902ca2b4633249790cbeb0adf2072f61833e5b7802b48585c24301cbbb8fe1859606",
+  "upstream_converter_sha512": "a56c325d24d4c8f07e1c0391d6187e02b8ffefcb55e23292374f089f47f39d555ceffd3a2ea8dd3dfeeddbbc0285f15dfdbc699be46e0b4c7ac28f6dc0a1b457",
+  "original_budget_functions_sha512": "387af019e8d39a19c1787c1a432a73f1e70fd3376dda25d58732fe4543ed059f9dffd277c83f039f87aa62b88c6da74af490e1e5f3d9ef855cf0856e6803a010",
+  "boundary_ops": [
+    "take 1048575",
+    "take 1",
+    "take 0",
+    "take 1",
+    "reset",
+    "take 1048577",
+    "reset",
+    "take 1048576"
+  ],
+  "upstream_boundary_trace": [
+    "take:true:1",
+    "take:true:0",
+    "take:true:0",
+    "take:false:0",
+    "reset:1048576",
+    "take:false:0",
+    "reset:1048576",
+    "take:true:0"
+  ],
+  "budget": [
+    {
+      "name": "Literal",
+      "method_keys": [
+        "key:0:181"
+      ],
+      "debits": [
+        "take 13"
+      ],
+      "upstream_take_trace": [
+        "take:true:1048563"
+      ],
+      "graph_left": 1048563
+    },
+    {
+      "name": "SameParam",
+      "method_keys": [
+        "key:0:181"
+      ],
+      "debits": [
+        "take 13"
+      ],
+      "upstream_take_trace": [
+        "take:true:1048563"
+      ],
+      "graph_left": 1048563
+    },
+    {
+      "name": "TwoLiterals",
+      "method_keys": [
+        "key:0:198"
+      ],
+      "debits": [
+        "take 25"
+      ],
+      "upstream_take_trace": [
+        "take:true:1048551"
+      ],
+      "graph_left": 1048551
+    },
+    {
+      "name": "Nested",
+      "method_keys": [
+        "key:0:185",
+        "key:0:219"
+      ],
+      "debits": [
+        "take 18",
+        "take 13"
+      ],
+      "upstream_take_trace": [
+        "take:true:1048558",
+        "take:true:1048545"
+      ],
+      "graph_left": 1048545
+    },
+    {
+      "name": "Branch",
+      "method_keys": [
+        "key:0:187"
+      ],
+      "debits": [
+        "take 34"
+      ],
+      "upstream_take_trace": [
+        "take:true:1048542"
+      ],
+      "graph_left": 1048542
+    },
+    {
+      "name": "CrossLiteral",
+      "method_keys": [
+        "key:1:75"
+      ],
+      "debits": [
+        "take 13"
+      ],
+      "upstream_take_trace": [
+        "take:true:1048563"
+      ],
+      "graph_left": 1048563
+    },
+    {
+      "name": "ParamMutation",
+      "method_keys": [
+        "key:0:180"
+      ],
+      "debits": [
+        "take 25"
+      ],
+      "upstream_take_trace": [
+        "take:true:1048551"
+      ],
+      "graph_left": 1048551
+    },
+    {
+      "name": "ArgumentOrder",
+      "method_keys": [
+        "key:0:180",
+        "key:0:223"
+      ],
+      "debits": [
+        "take 15",
+        "take 15",
+        "take 13"
+      ],
+      "upstream_take_trace": [
+        "take:true:1048561",
+        "take:true:1048546",
+        "take:true:1048533"
+      ],
+      "graph_left": 1048533
+    },
+    {
+      "name": "CrossState",
+      "method_keys": [
+        "key:1:81",
+        "key:1:138"
+      ],
+      "debits": [
+        "take 17",
+        "take 42"
+      ],
+      "upstream_take_trace": [
+        "take:true:1048559",
+        "take:true:1048517"
+      ],
+      "graph_left": 1048517
+    }
+  ],
+  "cases": [
+    {
+      "name": "Literal",
+      "original_supported": true,
+      "expected_original_supported": true,
+      "files": [
+        {
+          "path": "demo/Main.java",
+          "text": "package demo; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.network.chat.Component; public final class Main{static int twice(int n){return n*2;} void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{if(twice(2)+1>3)c.player.sendSystemMessage(Component.literal(\"Hi\"));});}}"
+        }
+      ],
+      "graph": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "if (({ let __hopper_arg_4_0: i32 = 2; '__hopper_call_4: { let mut local_0: i32 = __hopper_arg_4_0; break '__hopper_call_4 ((local_0) as i32).wrapping_mul(2); } }) as i32).wrapping_add(1) > 3 {",
+                "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "statements": 2,
+        "converted": 2,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 89
+            },
+            "installer_method": 1,
+            "installer_owner": "demo.Main",
+            "installer_name": "init",
+            "callback_file": "demo/Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "client_tick_post",
+            "roles": [
+              "client"
+            ]
+          }
+        ],
+        "typed_callbacks": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 89
+            },
+            "body": {
+              "file": 0,
+              "node": 101
+            },
+            "hook": "client_tick_post",
+            "callback_file": "demo/Main.java",
+            "callback_method": null,
+            "expressions": [
+              {
+                "at": {
+                  "file": 0,
+                  "node": 113
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 2,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 75
+                },
+                "ty": "i32",
+                "op": "local_read",
+                "args": [],
+                "field_id": null,
+                "binding_id": 0,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 77
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 2,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 74
+                },
+                "ty": "i32",
+                "op": "mul",
+                "args": [
+                  1,
+                  2
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 109
+                },
+                "ty": "i32",
+                "op": "call",
+                "args": [
+                  0
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": 0,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 116
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 1,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 108
+                },
+                "ty": "i32",
+                "op": "add",
+                "args": [
+                  4,
+                  5
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 118
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 3,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 107
+                },
+                "ty": "bool",
+                "op": "gt",
+                "args": [
+                  6,
+                  7
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 130
+                },
+                "ty": "text",
+                "op": "text_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": "Hi"
+              }
+            ],
+            "statements": [
+              {
+                "at": {
+                  "file": 0,
+                  "node": 72
+                },
+                "op": "return_value",
+                "expr": 3,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 120
+                },
+                "op": "chat",
+                "expr": 9,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 103
+                },
+                "op": "if",
+                "expr": 8,
+                "field_id": null,
+                "binding_id": null,
+                "body": [
+                  1
+                ],
+                "otherwise": []
+              }
+            ],
+            "roots": [
+              2
+            ],
+            "state_fields": [],
+            "locals": [],
+            "helpers": [
+              {
+                "method_id": 0,
+                "key": {
+                  "file": 0,
+                  "start": 181
+                },
+                "owner": "demo.Main",
+                "name": "twice",
+                "declaration": {
+                  "file": 0,
+                  "node": 57
+                },
+                "body": {
+                  "file": 0,
+                  "node": 70
+                },
+                "params": [
+                  {
+                    "binding_id": 0,
+                    "name": "n",
+                    "ty": "i32",
+                    "declaration": {
+                      "file": 0,
+                      "node": 65
+                    }
+                  }
+                ],
+                "return_ty": "i32",
+                "roots": [
+                  0
+                ],
+                "locals": [],
+                "expanded_bytes": 13
+              }
+            ]
+          }
+        ],
+        "original_state": {
+          "written": {
+            "converted": [
+              {
+                "file": 0,
+                "byte": 256
+              }
+            ],
+            "kept": [],
+            "used": [],
+            "listeners": [
+              {
+                "file": 0,
+                "byte": 252
+              }
+            ],
+            "given": [
+              {
+                "file": 0,
+                "byte": 249
+              }
+            ]
+          },
+          "covered": true,
+          "admitted": [],
+          "rejected": []
+        },
+        "owned_budget_left": 1048563,
+        "state_variables": [],
+        "variables": [],
+        "tick_dispatch": {
+          "client_tick_post": [
+            "if (({ let __hopper_arg_4_0: i32 = 2; '__hopper_call_4: { let mut local_0: i32 = __hopper_arg_4_0; break '__hopper_call_4 ((local_0) as i32).wrapping_mul(2); } }) as i32).wrapping_add(1) > 3 {",
+            "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+            "}"
+          ]
+        },
+        "sunrise_tick_dispatch": {
+          "client_tick_post": [
+            "if (({ let __hopper_arg_4_0: i32 = 2; '__hopper_call_4: { let mut local_0: i32 = __hopper_arg_4_0; break '__hopper_call_4 ((local_0) as i32).wrapping_mul(2); } }) as i32).wrapping_add(1) > 3 {",
+            "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+            "}"
+          ]
+        },
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "26.3",
+        "complete": false
+      },
+      "upstream": {
+        "classes": {
+          "draws": false,
+          "files": [
+            [
+              "main",
+              "//! Converted from demo/Main.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Main {}\n\nimpl Main {\n    pub fn new() -> Self {\n        Self {}\n    }\n\n    pub fn twice(n: i32) -> i32 {\n        n * 2\n    }\n\n    // Still to port from the Java class:\n    // TODO (Java): `init` (no rule for `ClientTickEvents`)\n}\n"
+            ]
+          ],
+          "keeps": false,
+          "left": 1,
+          "methods": 1,
+          "statements": 1
+        },
+        "complete": false,
+        "converted": 2,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "if (2 * 2) + 1 > 3 {",
+                "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {},
+        "key_ids": {},
+        "keys": [],
+        "resource_fragments": [],
+        "settings": [],
+        "statements": 2,
+        "sunrise": {},
+        "variables": [],
+        "warnings": []
+      },
+      "legacy_native": {
+        "classes": {
+          "files": [
+            [
+              "main",
+              "//! Converted from demo/Main.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Main {}\n\nimpl Main {\n    pub fn new() -> Self {\n        Self {  }\n    }\n\n    pub fn twice(n: i32) -> i32 {\n        i32::wrapping_mul(n, 2)\n    }\n\n    // Still to port from the Java class:\n    // TODO (Java): init (unsupported whole method)\n}\n"
+            ]
+          ],
+          "keeps": false,
+          "draws": false,
+          "statements": 1,
+          "methods": 1,
+          "left": 1
+        },
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "// TODO (Java): if(twice(2)+1>3)c.player.sendSystemMessage(Component.literal(\"Hi\"));"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "key_defaults": {},
+        "keys": [],
+        "key_ids": {},
+        "variables": [],
+        "settings": [],
+        "statements": 1,
+        "converted": 0,
+        "kept": 0,
+        "warnings": [],
+        "resource_fragments": [],
+        "complete": false
+      },
+      "augmented_native": {
+        "classes": {
+          "files": [
+            [
+              "main",
+              "//! Converted from demo/Main.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Main {}\n\nimpl Main {\n    pub fn new() -> Self {\n        Self {  }\n    }\n\n    pub fn twice(n: i32) -> i32 {\n        i32::wrapping_mul(n, 2)\n    }\n\n    // Still to port from the Java class:\n    // TODO (Java): init (unsupported whole method)\n}\n"
+            ]
+          ],
+          "keeps": false,
+          "draws": false,
+          "statements": 1,
+          "methods": 1,
+          "left": 1
+        },
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "if (({ let __hopper_arg_4_0: i32 = 2; '__hopper_call_4: { let mut local_0: i32 = __hopper_arg_4_0; break '__hopper_call_4 ((local_0) as i32).wrapping_mul(2); } }) as i32).wrapping_add(1) > 3 {",
+                "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "key_defaults": {},
+        "keys": [],
+        "key_ids": {},
+        "variables": [],
+        "settings": [],
+        "statements": 2,
+        "converted": 2,
+        "kept": 0,
+        "warnings": [],
+        "resource_fragments": [],
+        "complete": false
+      },
+      "jdk_trace": [
+        "message:Hi",
+        "message:Hi",
+        "message:Hi"
+      ],
+      "graph_rust": {
+        "trace": [
+          "message:Hi",
+          "message:Hi",
+          "message:Hi"
+        ],
+        "source_sha512": "8a7921b55e838b698a1cb001138b37a9e11bb6d6e2949b9f9d7c0c8aec22f83ef3b5c999015367c0ad53d23ab988e1f5c55a7b37e966d832a2556695d58f0b69"
+      },
+      "native_rust": {
+        "trace": [
+          "message:Hi",
+          "message:Hi",
+          "message:Hi"
+        ],
+        "source_sha512": "ad8c2df4d7d06ad7324beef0edec72e545bbf3fab4bf29e3821e47072c467cfba51fe3dd437cc0b8d277b814857cfd5037faedadf88d1dbe8ba86834906fdb93"
+      },
+      "original_rust": {
+        "trace": [
+          "message:Hi",
+          "message:Hi",
+          "message:Hi"
+        ],
+        "source_sha512": "333a3b765ba2c21601b1b0718392f37d18a5dbdefb83bf51413c3942353deb599ac8506897c3afa7c82d544c76c53f1667f9682824021d85e39520424089480a"
+      }
+    },
+    {
+      "name": "SameParam",
+      "original_supported": true,
+      "expected_original_supported": true,
+      "files": [
+        {
+          "path": "demo/Main.java",
+          "text": "package demo; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.network.chat.Component; public final class Main{static int twice(int n){return n*2;} void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{int n=2;if(twice(n)==4)c.player.sendSystemMessage(Component.literal(\"Hi\"));});}}"
+        }
+      ],
+      "graph": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "let mut local_2: i32 = 2;",
+                "if { let __hopper_arg_5_0: i32 = local_2; '__hopper_call_5: { let mut local_0: i32 = __hopper_arg_5_0; break '__hopper_call_5 ((local_0) as i32).wrapping_mul(2); } } == 4 {",
+                "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "statements": 3,
+        "converted": 3,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 89
+            },
+            "installer_method": 1,
+            "installer_owner": "demo.Main",
+            "installer_name": "init",
+            "callback_file": "demo/Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "client_tick_post",
+            "roles": [
+              "client"
+            ]
+          }
+        ],
+        "typed_callbacks": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 89
+            },
+            "body": {
+              "file": 0,
+              "node": 101
+            },
+            "hook": "client_tick_post",
+            "callback_file": "demo/Main.java",
+            "callback_method": null,
+            "expressions": [
+              {
+                "at": {
+                  "file": 0,
+                  "node": 109
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 2,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 120
+                },
+                "ty": "i32",
+                "op": "local_read",
+                "args": [],
+                "field_id": null,
+                "binding_id": 2,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 75
+                },
+                "ty": "i32",
+                "op": "local_read",
+                "args": [],
+                "field_id": null,
+                "binding_id": 0,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 77
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 2,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 74
+                },
+                "ty": "i32",
+                "op": "mul",
+                "args": [
+                  2,
+                  3
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 116
+                },
+                "ty": "i32",
+                "op": "call",
+                "args": [
+                  1
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": 0,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 123
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 4,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 115
+                },
+                "ty": "bool",
+                "op": "eq",
+                "args": [
+                  5,
+                  6
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 135
+                },
+                "ty": "text",
+                "op": "text_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": "Hi"
+              }
+            ],
+            "statements": [
+              {
+                "at": {
+                  "file": 0,
+                  "node": 103
+                },
+                "op": "local_decl",
+                "expr": 0,
+                "field_id": null,
+                "binding_id": 2,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 72
+                },
+                "op": "return_value",
+                "expr": 4,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 125
+                },
+                "op": "chat",
+                "expr": 8,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 111
+                },
+                "op": "if",
+                "expr": 7,
+                "field_id": null,
+                "binding_id": null,
+                "body": [
+                  2
+                ],
+                "otherwise": []
+              }
+            ],
+            "roots": [
+              0,
+              3
+            ],
+            "state_fields": [],
+            "locals": [
+              {
+                "binding_id": 2,
+                "owner_method": 1,
+                "declaration": {
+                  "file": 0,
+                  "node": 106
+                },
+                "scope": {
+                  "file": 0,
+                  "node": 101
+                },
+                "name": "n",
+                "ty": "i32",
+                "visible_start": 257,
+                "visible_end": 329,
+                "mutable_": true
+              }
+            ],
+            "helpers": [
+              {
+                "method_id": 0,
+                "key": {
+                  "file": 0,
+                  "start": 181
+                },
+                "owner": "demo.Main",
+                "name": "twice",
+                "declaration": {
+                  "file": 0,
+                  "node": 57
+                },
+                "body": {
+                  "file": 0,
+                  "node": 70
+                },
+                "params": [
+                  {
+                    "binding_id": 0,
+                    "name": "n",
+                    "ty": "i32",
+                    "declaration": {
+                      "file": 0,
+                      "node": 65
+                    }
+                  }
+                ],
+                "return_ty": "i32",
+                "roots": [
+                  1
+                ],
+                "locals": [],
+                "expanded_bytes": 13
+              }
+            ]
+          }
+        ],
+        "original_state": {
+          "written": {
+            "converted": [
+              {
+                "file": 0,
+                "byte": 264
+              }
+            ],
+            "kept": [],
+            "used": [],
+            "listeners": [
+              {
+                "file": 0,
+                "byte": 252
+              }
+            ],
+            "given": [
+              {
+                "file": 0,
+                "byte": 249
+              }
+            ]
+          },
+          "covered": true,
+          "admitted": [],
+          "rejected": []
+        },
+        "owned_budget_left": 1048563,
+        "state_variables": [],
+        "variables": [],
+        "tick_dispatch": {
+          "client_tick_post": [
+            "let mut local_2: i32 = 2;",
+            "if { let __hopper_arg_5_0: i32 = local_2; '__hopper_call_5: { let mut local_0: i32 = __hopper_arg_5_0; break '__hopper_call_5 ((local_0) as i32).wrapping_mul(2); } } == 4 {",
+            "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+            "}"
+          ]
+        },
+        "sunrise_tick_dispatch": {
+          "client_tick_post": [
+            "let mut local_2: i32 = 2;",
+            "if { let __hopper_arg_5_0: i32 = local_2; '__hopper_call_5: { let mut local_0: i32 = __hopper_arg_5_0; break '__hopper_call_5 ((local_0) as i32).wrapping_mul(2); } } == 4 {",
+            "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+            "}"
+          ]
+        },
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "26.3",
+        "complete": false
+      },
+      "upstream": {
+        "classes": {
+          "draws": false,
+          "files": [
+            [
+              "main",
+              "//! Converted from demo/Main.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Main {}\n\nimpl Main {\n    pub fn new() -> Self {\n        Self {}\n    }\n\n    pub fn twice(n: i32) -> i32 {\n        n * 2\n    }\n\n    // Still to port from the Java class:\n    // TODO (Java): `init` (no rule for `ClientTickEvents`)\n}\n"
+            ]
+          ],
+          "keeps": false,
+          "left": 1,
+          "methods": 1,
+          "statements": 1
+        },
+        "complete": false,
+        "converted": 3,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "let n = 2;",
+                "if (n * 2) == 4 {",
+                "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {},
+        "key_ids": {},
+        "keys": [],
+        "resource_fragments": [],
+        "settings": [],
+        "statements": 3,
+        "sunrise": {},
+        "variables": [],
+        "warnings": []
+      },
+      "legacy_native": {
+        "classes": {
+          "files": [
+            [
+              "main",
+              "//! Converted from demo/Main.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Main {}\n\nimpl Main {\n    pub fn new() -> Self {\n        Self {  }\n    }\n\n    pub fn twice(n: i32) -> i32 {\n        i32::wrapping_mul(n, 2)\n    }\n\n    // Still to port from the Java class:\n    // TODO (Java): init (unsupported whole method)\n}\n"
+            ]
+          ],
+          "keeps": false,
+          "draws": false,
+          "statements": 1,
+          "methods": 1,
+          "left": 1
+        },
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "// TODO (Java): int n=2;if(twice(n)==4)c.player.sendSystemMessage(Component.literal(\"Hi\"));"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "key_defaults": {},
+        "keys": [],
+        "key_ids": {},
+        "variables": [],
+        "settings": [],
+        "statements": 1,
+        "converted": 0,
+        "kept": 0,
+        "warnings": [],
+        "resource_fragments": [],
+        "complete": false
+      },
+      "augmented_native": {
+        "classes": {
+          "files": [
+            [
+              "main",
+              "//! Converted from demo/Main.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Main {}\n\nimpl Main {\n    pub fn new() -> Self {\n        Self {  }\n    }\n\n    pub fn twice(n: i32) -> i32 {\n        i32::wrapping_mul(n, 2)\n    }\n\n    // Still to port from the Java class:\n    // TODO (Java): init (unsupported whole method)\n}\n"
+            ]
+          ],
+          "keeps": false,
+          "draws": false,
+          "statements": 1,
+          "methods": 1,
+          "left": 1
+        },
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "let mut local_2: i32 = 2;",
+                "if { let __hopper_arg_5_0: i32 = local_2; '__hopper_call_5: { let mut local_0: i32 = __hopper_arg_5_0; break '__hopper_call_5 ((local_0) as i32).wrapping_mul(2); } } == 4 {",
+                "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "key_defaults": {},
+        "keys": [],
+        "key_ids": {},
+        "variables": [],
+        "settings": [],
+        "statements": 3,
+        "converted": 3,
+        "kept": 0,
+        "warnings": [],
+        "resource_fragments": [],
+        "complete": false
+      },
+      "jdk_trace": [
+        "message:Hi",
+        "message:Hi",
+        "message:Hi"
+      ],
+      "graph_rust": {
+        "trace": [
+          "message:Hi",
+          "message:Hi",
+          "message:Hi"
+        ],
+        "source_sha512": "a6b094027d2c5a7cf6af2f7880f60929a49b7405660a8ccfafe371caff2d895a8a176c6f9285fc551157ba12bcae47ea181a42916efab37ca62a3f9bc833b68f"
+      },
+      "native_rust": {
+        "trace": [
+          "message:Hi",
+          "message:Hi",
+          "message:Hi"
+        ],
+        "source_sha512": "52681c8034f2b632e60c21d40946d6a8c71b08eaf9ed145b56966a0d7ce60478e66552b33342b182efc548ba16e4e107993e2af07ec3de0f9574f5fd5765e10c"
+      },
+      "original_rust": {
+        "trace": [
+          "message:Hi",
+          "message:Hi",
+          "message:Hi"
+        ],
+        "source_sha512": "7fd7aca1714abb9d6a7416f713e1a813310fb513473a5d278ab57d1c7ea7c453a5c0d26058b7dea4cb161cbb0ee3825afa86cdc90326c454d2c0e6bd3e62046a"
+      }
+    },
+    {
+      "name": "TwoLiterals",
+      "original_supported": true,
+      "expected_original_supported": true,
+      "files": [
+        {
+          "path": "demo/Main.java",
+          "text": "package demo; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.network.chat.Component; public final class Main{static int combine(int first,int second){return first*10+second;} void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{if(combine(2,3)==23)c.player.sendSystemMessage(Component.literal(\"Hi\"));});}}"
+        }
+      ],
+      "graph": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "if { let __hopper_arg_7_0: i32 = 2; let __hopper_arg_7_1: i32 = 3; '__hopper_call_7: { let mut local_0: i32 = __hopper_arg_7_0; let mut local_1: i32 = __hopper_arg_7_1; break '__hopper_call_7 ((((local_0) as i32).wrapping_mul(10)) as i32).wrapping_add(local_1); } } == 23 {",
+                "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "statements": 2,
+        "converted": 2,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 97
+            },
+            "installer_method": 1,
+            "installer_owner": "demo.Main",
+            "installer_name": "init",
+            "callback_file": "demo/Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "client_tick_post",
+            "roles": [
+              "client"
+            ]
+          }
+        ],
+        "typed_callbacks": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 97
+            },
+            "body": {
+              "file": 0,
+              "node": 109
+            },
+            "hook": "client_tick_post",
+            "callback_file": "demo/Main.java",
+            "callback_method": null,
+            "expressions": [
+              {
+                "at": {
+                  "file": 0,
+                  "node": 120
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 2,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 122
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 3,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 81
+                },
+                "ty": "i32",
+                "op": "local_read",
+                "args": [],
+                "field_id": null,
+                "binding_id": 0,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 83
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 10,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 80
+                },
+                "ty": "i32",
+                "op": "mul",
+                "args": [
+                  2,
+                  3
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 85
+                },
+                "ty": "i32",
+                "op": "local_read",
+                "args": [],
+                "field_id": null,
+                "binding_id": 1,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 79
+                },
+                "ty": "i32",
+                "op": "add",
+                "args": [
+                  4,
+                  5
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 116
+                },
+                "ty": "i32",
+                "op": "call",
+                "args": [
+                  0,
+                  1
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": 0,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 125
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 23,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 115
+                },
+                "ty": "bool",
+                "op": "eq",
+                "args": [
+                  7,
+                  8
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 137
+                },
+                "ty": "text",
+                "op": "text_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": "Hi"
+              }
+            ],
+            "statements": [
+              {
+                "at": {
+                  "file": 0,
+                  "node": 77
+                },
+                "op": "return_value",
+                "expr": 6,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 127
+                },
+                "op": "chat",
+                "expr": 10,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 111
+                },
+                "op": "if",
+                "expr": 9,
+                "field_id": null,
+                "binding_id": null,
+                "body": [
+                  1
+                ],
+                "otherwise": []
+              }
+            ],
+            "roots": [
+              2
+            ],
+            "state_fields": [],
+            "locals": [],
+            "helpers": [
+              {
+                "method_id": 0,
+                "key": {
+                  "file": 0,
+                  "start": 198
+                },
+                "owner": "demo.Main",
+                "name": "combine",
+                "declaration": {
+                  "file": 0,
+                  "node": 57
+                },
+                "body": {
+                  "file": 0,
+                  "node": 75
+                },
+                "params": [
+                  {
+                    "binding_id": 0,
+                    "name": "first",
+                    "ty": "i32",
+                    "declaration": {
+                      "file": 0,
+                      "node": 65
+                    }
+                  },
+                  {
+                    "binding_id": 1,
+                    "name": "second",
+                    "ty": "i32",
+                    "declaration": {
+                      "file": 0,
+                      "node": 70
+                    }
+                  }
+                ],
+                "return_ty": "i32",
+                "roots": [
+                  0
+                ],
+                "locals": [],
+                "expanded_bytes": 25
+              }
+            ]
+          }
+        ],
+        "original_state": {
+          "written": {
+            "converted": [
+              {
+                "file": 0,
+                "byte": 285
+              }
+            ],
+            "kept": [],
+            "used": [],
+            "listeners": [
+              {
+                "file": 0,
+                "byte": 281
+              }
+            ],
+            "given": [
+              {
+                "file": 0,
+                "byte": 278
+              }
+            ]
+          },
+          "covered": true,
+          "admitted": [],
+          "rejected": []
+        },
+        "owned_budget_left": 1048551,
+        "state_variables": [],
+        "variables": [],
+        "tick_dispatch": {
+          "client_tick_post": [
+            "if { let __hopper_arg_7_0: i32 = 2; let __hopper_arg_7_1: i32 = 3; '__hopper_call_7: { let mut local_0: i32 = __hopper_arg_7_0; let mut local_1: i32 = __hopper_arg_7_1; break '__hopper_call_7 ((((local_0) as i32).wrapping_mul(10)) as i32).wrapping_add(local_1); } } == 23 {",
+            "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+            "}"
+          ]
+        },
+        "sunrise_tick_dispatch": {
+          "client_tick_post": [
+            "if { let __hopper_arg_7_0: i32 = 2; let __hopper_arg_7_1: i32 = 3; '__hopper_call_7: { let mut local_0: i32 = __hopper_arg_7_0; let mut local_1: i32 = __hopper_arg_7_1; break '__hopper_call_7 ((((local_0) as i32).wrapping_mul(10)) as i32).wrapping_add(local_1); } } == 23 {",
+            "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+            "}"
+          ]
+        },
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "26.3",
+        "complete": false
+      },
+      "upstream": {
+        "classes": {
+          "draws": false,
+          "files": [
+            [
+              "main",
+              "//! Converted from demo/Main.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Main {}\n\nimpl Main {\n    pub fn new() -> Self {\n        Self {}\n    }\n\n    pub fn combine(first: i32, second: i32) -> i32 {\n        first * 10 + second\n    }\n\n    // Still to port from the Java class:\n    // TODO (Java): `init` (no rule for `ClientTickEvents`)\n}\n"
+            ]
+          ],
+          "keeps": false,
+          "left": 1,
+          "methods": 1,
+          "statements": 1
+        },
+        "complete": false,
+        "converted": 2,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "if (2 * 10 + 3) == 23 {",
+                "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {},
+        "key_ids": {},
+        "keys": [],
+        "resource_fragments": [],
+        "settings": [],
+        "statements": 2,
+        "sunrise": {},
+        "variables": [],
+        "warnings": []
+      },
+      "legacy_native": {
+        "classes": {
+          "files": [
+            [
+              "main",
+              "//! Converted from demo/Main.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Main {}\n\nimpl Main {\n    pub fn new() -> Self {\n        Self {  }\n    }\n\n    pub fn combine(first: i32, second: i32) -> i32 {\n        i32::wrapping_add(i32::wrapping_mul(first, 10), second)\n    }\n\n    // Still to port from the Java class:\n    // TODO (Java): init (unsupported whole method)\n}\n"
+            ]
+          ],
+          "keeps": false,
+          "draws": false,
+          "statements": 1,
+          "methods": 1,
+          "left": 1
+        },
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "// TODO (Java): if(combine(2,3)==23)c.player.sendSystemMessage(Component.literal(\"Hi\"));"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "key_defaults": {},
+        "keys": [],
+        "key_ids": {},
+        "variables": [],
+        "settings": [],
+        "statements": 1,
+        "converted": 0,
+        "kept": 0,
+        "warnings": [],
+        "resource_fragments": [],
+        "complete": false
+      },
+      "augmented_native": {
+        "classes": {
+          "files": [
+            [
+              "main",
+              "//! Converted from demo/Main.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Main {}\n\nimpl Main {\n    pub fn new() -> Self {\n        Self {  }\n    }\n\n    pub fn combine(first: i32, second: i32) -> i32 {\n        i32::wrapping_add(i32::wrapping_mul(first, 10), second)\n    }\n\n    // Still to port from the Java class:\n    // TODO (Java): init (unsupported whole method)\n}\n"
+            ]
+          ],
+          "keeps": false,
+          "draws": false,
+          "statements": 1,
+          "methods": 1,
+          "left": 1
+        },
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "if { let __hopper_arg_7_0: i32 = 2; let __hopper_arg_7_1: i32 = 3; '__hopper_call_7: { let mut local_0: i32 = __hopper_arg_7_0; let mut local_1: i32 = __hopper_arg_7_1; break '__hopper_call_7 ((((local_0) as i32).wrapping_mul(10)) as i32).wrapping_add(local_1); } } == 23 {",
+                "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "key_defaults": {},
+        "keys": [],
+        "key_ids": {},
+        "variables": [],
+        "settings": [],
+        "statements": 2,
+        "converted": 2,
+        "kept": 0,
+        "warnings": [],
+        "resource_fragments": [],
+        "complete": false
+      },
+      "jdk_trace": [
+        "message:Hi",
+        "message:Hi",
+        "message:Hi"
+      ],
+      "graph_rust": {
+        "trace": [
+          "message:Hi",
+          "message:Hi",
+          "message:Hi"
+        ],
+        "source_sha512": "a98dc5a54395e2a682140465595e7b53cd7189e1925a73da7cd271555d46629f23ffd722048ae2f56331075276ab4a0fe9f8d319076ac24e4ccc1ca3664046a5"
+      },
+      "native_rust": {
+        "trace": [
+          "message:Hi",
+          "message:Hi",
+          "message:Hi"
+        ],
+        "source_sha512": "3baa09f5ef9613a6ad02c9539921042188730e585aae298246c1e223ca4bff1a579fc42da81871da54bf699461306619d9670215f137fff4fcc1ceafe9025484"
+      },
+      "original_rust": {
+        "trace": [
+          "message:Hi",
+          "message:Hi",
+          "message:Hi"
+        ],
+        "source_sha512": "e5b1d4e5284bfb69d7b2f510b92c0e3db49019fc5a924746d8757e0a60ba903e1e3f3fcea5346e0ab639fbd07c9c7683c909f343dbc40e8d71e8f537a15eba25"
+      }
+    },
+    {
+      "name": "Nested",
+      "original_supported": true,
+      "expected_original_supported": true,
+      "files": [
+        {
+          "path": "demo/Main.java",
+          "text": "package demo; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.network.chat.Component; public final class Main{static int add(int x,int y){return x+y;}static int inc(int n){return add(n,1);} void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{int n=2;if(inc(n)==3)c.player.sendSystemMessage(Component.literal(\"Hi\"));});}}"
+        }
+      ],
+      "graph": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "let mut local_4: i32 = 2;",
+                "if { let __hopper_arg_8_0: i32 = local_4; '__hopper_call_8: { let mut local_2: i32 = __hopper_arg_8_0; break '__hopper_call_8 { let __hopper_arg_7_0: i32 = local_2; let __hopper_arg_7_1: i32 = 1; '__hopper_call_7: { let mut local_0: i32 = __hopper_arg_7_0; let mut local_1: i32 = __hopper_arg_7_1; break '__hopper_call_7 ((local_0) as i32).wrapping_add(local_1); } }; } } == 3 {",
+                "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "statements": 3,
+        "converted": 3,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 121
+            },
+            "installer_method": 2,
+            "installer_owner": "demo.Main",
+            "installer_name": "init",
+            "callback_file": "demo/Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "client_tick_post",
+            "roles": [
+              "client"
+            ]
+          }
+        ],
+        "typed_callbacks": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 121
+            },
+            "body": {
+              "file": 0,
+              "node": 133
+            },
+            "hook": "client_tick_post",
+            "callback_file": "demo/Main.java",
+            "callback_method": null,
+            "expressions": [
+              {
+                "at": {
+                  "file": 0,
+                  "node": 141
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 2,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 152
+                },
+                "ty": "i32",
+                "op": "local_read",
+                "args": [],
+                "field_id": null,
+                "binding_id": 4,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 106
+                },
+                "ty": "i32",
+                "op": "local_read",
+                "args": [],
+                "field_id": null,
+                "binding_id": 2,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 108
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 1,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 80
+                },
+                "ty": "i32",
+                "op": "local_read",
+                "args": [],
+                "field_id": null,
+                "binding_id": 0,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 82
+                },
+                "ty": "i32",
+                "op": "local_read",
+                "args": [],
+                "field_id": null,
+                "binding_id": 1,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 79
+                },
+                "ty": "i32",
+                "op": "add",
+                "args": [
+                  4,
+                  5
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 102
+                },
+                "ty": "i32",
+                "op": "call",
+                "args": [
+                  2,
+                  3
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": 0,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 148
+                },
+                "ty": "i32",
+                "op": "call",
+                "args": [
+                  1
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": 1,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 155
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 3,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 147
+                },
+                "ty": "bool",
+                "op": "eq",
+                "args": [
+                  8,
+                  9
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 167
+                },
+                "ty": "text",
+                "op": "text_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": "Hi"
+              }
+            ],
+            "statements": [
+              {
+                "at": {
+                  "file": 0,
+                  "node": 135
+                },
+                "op": "local_decl",
+                "expr": 0,
+                "field_id": null,
+                "binding_id": 4,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 77
+                },
+                "op": "return_value",
+                "expr": 6,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 100
+                },
+                "op": "return_value",
+                "expr": 7,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 157
+                },
+                "op": "chat",
+                "expr": 11,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 143
+                },
+                "op": "if",
+                "expr": 10,
+                "field_id": null,
+                "binding_id": null,
+                "body": [
+                  3
+                ],
+                "otherwise": []
+              }
+            ],
+            "roots": [
+              0,
+              4
+            ],
+            "state_fields": [],
+            "locals": [
+              {
+                "binding_id": 4,
+                "owner_method": 2,
+                "declaration": {
+                  "file": 0,
+                  "node": 138
+                },
+                "scope": {
+                  "file": 0,
+                  "node": 133
+                },
+                "name": "n",
+                "ty": "i32",
+                "visible_start": 300,
+                "visible_end": 370,
+                "mutable_": true
+              }
+            ],
+            "helpers": [
+              {
+                "method_id": 0,
+                "key": {
+                  "file": 0,
+                  "start": 185
+                },
+                "owner": "demo.Main",
+                "name": "add",
+                "declaration": {
+                  "file": 0,
+                  "node": 57
+                },
+                "body": {
+                  "file": 0,
+                  "node": 75
+                },
+                "params": [
+                  {
+                    "binding_id": 0,
+                    "name": "x",
+                    "ty": "i32",
+                    "declaration": {
+                      "file": 0,
+                      "node": 65
+                    }
+                  },
+                  {
+                    "binding_id": 1,
+                    "name": "y",
+                    "ty": "i32",
+                    "declaration": {
+                      "file": 0,
+                      "node": 70
+                    }
+                  }
+                ],
+                "return_ty": "i32",
+                "roots": [
+                  1
+                ],
+                "locals": [],
+                "expanded_bytes": 13
+              },
+              {
+                "method_id": 1,
+                "key": {
+                  "file": 0,
+                  "start": 219
+                },
+                "owner": "demo.Main",
+                "name": "inc",
+                "declaration": {
+                  "file": 0,
+                  "node": 85
+                },
+                "body": {
+                  "file": 0,
+                  "node": 98
+                },
+                "params": [
+                  {
+                    "binding_id": 2,
+                    "name": "n",
+                    "ty": "i32",
+                    "declaration": {
+                      "file": 0,
+                      "node": 93
+                    }
+                  }
+                ],
+                "return_ty": "i32",
+                "roots": [
+                  2
+                ],
+                "locals": [],
+                "expanded_bytes": 31
+              }
+            ]
+          }
+        ],
+        "original_state": {
+          "written": {
+            "converted": [
+              {
+                "file": 0,
+                "byte": 227
+              },
+              {
+                "file": 0,
+                "byte": 307
+              }
+            ],
+            "kept": [],
+            "used": [],
+            "listeners": [
+              {
+                "file": 0,
+                "byte": 295
+              }
+            ],
+            "given": [
+              {
+                "file": 0,
+                "byte": 292
+              }
+            ]
+          },
+          "covered": true,
+          "admitted": [],
+          "rejected": []
+        },
+        "owned_budget_left": 1048545,
+        "state_variables": [],
+        "variables": [],
+        "tick_dispatch": {
+          "client_tick_post": [
+            "let mut local_4: i32 = 2;",
+            "if { let __hopper_arg_8_0: i32 = local_4; '__hopper_call_8: { let mut local_2: i32 = __hopper_arg_8_0; break '__hopper_call_8 { let __hopper_arg_7_0: i32 = local_2; let __hopper_arg_7_1: i32 = 1; '__hopper_call_7: { let mut local_0: i32 = __hopper_arg_7_0; let mut local_1: i32 = __hopper_arg_7_1; break '__hopper_call_7 ((local_0) as i32).wrapping_add(local_1); } }; } } == 3 {",
+            "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+            "}"
+          ]
+        },
+        "sunrise_tick_dispatch": {
+          "client_tick_post": [
+            "let mut local_4: i32 = 2;",
+            "if { let __hopper_arg_8_0: i32 = local_4; '__hopper_call_8: { let mut local_2: i32 = __hopper_arg_8_0; break '__hopper_call_8 { let __hopper_arg_7_0: i32 = local_2; let __hopper_arg_7_1: i32 = 1; '__hopper_call_7: { let mut local_0: i32 = __hopper_arg_7_0; let mut local_1: i32 = __hopper_arg_7_1; break '__hopper_call_7 ((local_0) as i32).wrapping_add(local_1); } }; } } == 3 {",
+            "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+            "}"
+          ]
+        },
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "26.3",
+        "complete": false
+      },
+      "upstream": {
+        "classes": {
+          "draws": false,
+          "files": [
+            [
+              "main",
+              "//! Converted from demo/Main.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Main {}\n\nimpl Main {\n    pub fn new() -> Self {\n        Self {}\n    }\n\n    pub fn add(x: i32, y: i32) -> i32 {\n        x + y\n    }\n\n    pub fn inc(n: i32) -> i32 {\n        Self::add(n, 1)\n    }\n\n    // Still to port from the Java class:\n    // TODO (Java): `init` (no rule for `ClientTickEvents`)\n}\n"
+            ]
+          ],
+          "keeps": false,
+          "left": 1,
+          "methods": 2,
+          "statements": 2
+        },
+        "complete": false,
+        "converted": 3,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "let n = 2;",
+                "if classes::main::Main::inc(n) == 3 {",
+                "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {},
+        "key_ids": {},
+        "keys": [],
+        "resource_fragments": [],
+        "settings": [],
+        "statements": 3,
+        "sunrise": {},
+        "variables": [],
+        "warnings": []
+      },
+      "legacy_native": {
+        "classes": {
+          "files": [
+            [
+              "main",
+              "//! Converted from demo/Main.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Main {}\n\nimpl Main {\n    pub fn new() -> Self {\n        Self {  }\n    }\n\n    pub fn add(x: i32, y: i32) -> i32 {\n        i32::wrapping_add(x, y)\n    }\n\n    pub fn inc(n: i32) -> i32 {\n        Self::add(n, 1)\n    }\n\n    // Still to port from the Java class:\n    // TODO (Java): init (unsupported whole method)\n}\n"
+            ]
+          ],
+          "keeps": false,
+          "draws": false,
+          "statements": 2,
+          "methods": 2,
+          "left": 1
+        },
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "// TODO (Java): int n=2;if(inc(n)==3)c.player.sendSystemMessage(Component.literal(\"Hi\"));"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "key_defaults": {},
+        "keys": [],
+        "key_ids": {},
+        "variables": [],
+        "settings": [],
+        "statements": 1,
+        "converted": 0,
+        "kept": 0,
+        "warnings": [],
+        "resource_fragments": [],
+        "complete": false
+      },
+      "augmented_native": {
+        "classes": {
+          "files": [
+            [
+              "main",
+              "//! Converted from demo/Main.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Main {}\n\nimpl Main {\n    pub fn new() -> Self {\n        Self {  }\n    }\n\n    pub fn add(x: i32, y: i32) -> i32 {\n        i32::wrapping_add(x, y)\n    }\n\n    pub fn inc(n: i32) -> i32 {\n        Self::add(n, 1)\n    }\n\n    // Still to port from the Java class:\n    // TODO (Java): init (unsupported whole method)\n}\n"
+            ]
+          ],
+          "keeps": false,
+          "draws": false,
+          "statements": 2,
+          "methods": 2,
+          "left": 1
+        },
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "let mut local_4: i32 = 2;",
+                "if { let __hopper_arg_8_0: i32 = local_4; '__hopper_call_8: { let mut local_2: i32 = __hopper_arg_8_0; break '__hopper_call_8 { let __hopper_arg_7_0: i32 = local_2; let __hopper_arg_7_1: i32 = 1; '__hopper_call_7: { let mut local_0: i32 = __hopper_arg_7_0; let mut local_1: i32 = __hopper_arg_7_1; break '__hopper_call_7 ((local_0) as i32).wrapping_add(local_1); } }; } } == 3 {",
+                "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "key_defaults": {},
+        "keys": [],
+        "key_ids": {},
+        "variables": [],
+        "settings": [],
+        "statements": 3,
+        "converted": 3,
+        "kept": 0,
+        "warnings": [],
+        "resource_fragments": [],
+        "complete": false
+      },
+      "jdk_trace": [
+        "message:Hi",
+        "message:Hi",
+        "message:Hi"
+      ],
+      "graph_rust": {
+        "trace": [
+          "message:Hi",
+          "message:Hi",
+          "message:Hi"
+        ],
+        "source_sha512": "dcac805bab92910b956ad054bcb33adb3ffc3ec64b161b659173e868b712576e2f97d4f1f554822577cfbe54caaff7e5d7ab4a837d284173bbc9ecb420d95a40"
+      },
+      "native_rust": {
+        "trace": [
+          "message:Hi",
+          "message:Hi",
+          "message:Hi"
+        ],
+        "source_sha512": "7d1a5f0ccfbad4d7c8f04a44a0173f005ccf3f6403c6f5297a37cc96235dafc3ffdf3fc8054c0f145e8f6beaa31530244301d2e04f192e8fe25802d7b4825053"
+      },
+      "original_rust": {
+        "trace": [
+          "message:Hi",
+          "message:Hi",
+          "message:Hi"
+        ],
+        "source_sha512": "0c18d28703e30d9592ec069b6d5520c0e012df0772970100aa9cef0a33857e0f39401c65a20c698c9f523a9618dc14ef53d5f08d5e875d43a90410c8f38a42f4"
+      }
+    },
+    {
+      "name": "Branch",
+      "original_supported": true,
+      "expected_original_supported": true,
+      "files": [
+        {
+          "path": "demo/Main.java",
+          "text": "package demo; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.network.chat.Component; public final class Main{static boolean reached(int n){if(n<3)return false;return n<=5;} void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{int n=3;if(reached(n))c.player.sendSystemMessage(Component.literal(\"Hi\"));});}}"
+        }
+      ],
+      "graph": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "let mut local_2: i32 = 3;",
+                "if { let __hopper_arg_9_0: i32 = local_2; '__hopper_call_9: { let mut local_0: i32 = __hopper_arg_9_0; if local_0 < 3 { break '__hopper_call_9 false; } break '__hopper_call_9 local_0 <= 5; } } {",
+                "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "statements": 3,
+        "converted": 3,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 101
+            },
+            "installer_method": 1,
+            "installer_owner": "demo.Main",
+            "installer_name": "init",
+            "callback_file": "demo/Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "client_tick_post",
+            "roles": [
+              "client"
+            ]
+          }
+        ],
+        "typed_callbacks": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 101
+            },
+            "body": {
+              "file": 0,
+              "node": 113
+            },
+            "hook": "client_tick_post",
+            "callback_file": "demo/Main.java",
+            "callback_method": null,
+            "expressions": [
+              {
+                "at": {
+                  "file": 0,
+                  "node": 121
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 3,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 131
+                },
+                "ty": "i32",
+                "op": "local_read",
+                "args": [],
+                "field_id": null,
+                "binding_id": 2,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 76
+                },
+                "ty": "i32",
+                "op": "local_read",
+                "args": [],
+                "field_id": null,
+                "binding_id": 0,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 78
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 3,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 75
+                },
+                "ty": "bool",
+                "op": "lt",
+                "args": [
+                  2,
+                  3
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 82
+                },
+                "ty": "bool",
+                "op": "bool_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 87
+                },
+                "ty": "i32",
+                "op": "local_read",
+                "args": [],
+                "field_id": null,
+                "binding_id": 0,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 89
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 5,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 86
+                },
+                "ty": "bool",
+                "op": "le",
+                "args": [
+                  6,
+                  7
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 127
+                },
+                "ty": "bool",
+                "op": "call",
+                "args": [
+                  1
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": 0,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 144
+                },
+                "ty": "text",
+                "op": "text_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": "Hi"
+              }
+            ],
+            "statements": [
+              {
+                "at": {
+                  "file": 0,
+                  "node": 115
+                },
+                "op": "local_decl",
+                "expr": 0,
+                "field_id": null,
+                "binding_id": 2,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 80
+                },
+                "op": "return_value",
+                "expr": 5,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 71
+                },
+                "op": "if",
+                "expr": 4,
+                "field_id": null,
+                "binding_id": null,
+                "body": [
+                  1
+                ],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 84
+                },
+                "op": "return_value",
+                "expr": 8,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 134
+                },
+                "op": "chat",
+                "expr": 10,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 123
+                },
+                "op": "if",
+                "expr": 9,
+                "field_id": null,
+                "binding_id": null,
+                "body": [
+                  4
+                ],
+                "otherwise": []
+              }
+            ],
+            "roots": [
+              0,
+              5
+            ],
+            "state_fields": [],
+            "locals": [
+              {
+                "binding_id": 2,
+                "owner_method": 1,
+                "declaration": {
+                  "file": 0,
+                  "node": 118
+                },
+                "scope": {
+                  "file": 0,
+                  "node": 113
+                },
+                "name": "n",
+                "ty": "i32",
+                "visible_start": 284,
+                "visible_end": 355,
+                "mutable_": true
+              }
+            ],
+            "helpers": [
+              {
+                "method_id": 0,
+                "key": {
+                  "file": 0,
+                  "start": 187
+                },
+                "owner": "demo.Main",
+                "name": "reached",
+                "declaration": {
+                  "file": 0,
+                  "node": 57
+                },
+                "body": {
+                  "file": 0,
+                  "node": 69
+                },
+                "params": [
+                  {
+                    "binding_id": 0,
+                    "name": "n",
+                    "ty": "i32",
+                    "declaration": {
+                      "file": 0,
+                      "node": 64
+                    }
+                  }
+                ],
+                "return_ty": "bool",
+                "roots": [
+                  2,
+                  3
+                ],
+                "locals": [],
+                "expanded_bytes": 34
+              }
+            ]
+          }
+        ],
+        "original_state": {
+          "written": {
+            "converted": [
+              {
+                "file": 0,
+                "byte": 291
+              }
+            ],
+            "kept": [],
+            "used": [],
+            "listeners": [
+              {
+                "file": 0,
+                "byte": 279
+              }
+            ],
+            "given": [
+              {
+                "file": 0,
+                "byte": 276
+              }
+            ]
+          },
+          "covered": true,
+          "admitted": [],
+          "rejected": []
+        },
+        "owned_budget_left": 1048542,
+        "state_variables": [],
+        "variables": [],
+        "tick_dispatch": {
+          "client_tick_post": [
+            "let mut local_2: i32 = 3;",
+            "if { let __hopper_arg_9_0: i32 = local_2; '__hopper_call_9: { let mut local_0: i32 = __hopper_arg_9_0; if local_0 < 3 { break '__hopper_call_9 false; } break '__hopper_call_9 local_0 <= 5; } } {",
+            "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+            "}"
+          ]
+        },
+        "sunrise_tick_dispatch": {
+          "client_tick_post": [
+            "let mut local_2: i32 = 3;",
+            "if { let __hopper_arg_9_0: i32 = local_2; '__hopper_call_9: { let mut local_0: i32 = __hopper_arg_9_0; if local_0 < 3 { break '__hopper_call_9 false; } break '__hopper_call_9 local_0 <= 5; } } {",
+            "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+            "}"
+          ]
+        },
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "26.3",
+        "complete": false
+      },
+      "upstream": {
+        "classes": {
+          "draws": false,
+          "files": [
+            [
+              "main",
+              "//! Converted from demo/Main.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Main {}\n\nimpl Main {\n    pub fn new() -> Self {\n        Self {}\n    }\n\n    pub fn reached(n: i32) -> bool {\n        if n < 3 {\n            return false;\n        }\n        n <= 5\n    }\n\n    // Still to port from the Java class:\n    // TODO (Java): `init` (no rule for `ClientTickEvents`)\n}\n"
+            ]
+          ],
+          "keeps": false,
+          "left": 1,
+          "methods": 1,
+          "statements": 3
+        },
+        "complete": false,
+        "converted": 3,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "let n = 3;",
+                "if classes::main::Main::reached(n) {",
+                "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {},
+        "key_ids": {},
+        "keys": [],
+        "resource_fragments": [],
+        "settings": [],
+        "statements": 3,
+        "sunrise": {},
+        "variables": [],
+        "warnings": []
+      },
+      "legacy_native": {
+        "classes": {
+          "files": [
+            [
+              "main",
+              "//! Converted from demo/Main.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Main {}\n\nimpl Main {\n    pub fn new() -> Self {\n        Self {  }\n    }\n\n    pub fn reached(n: i32) -> bool {\n        if n < 3 {\n            return false;\n        }\n        n <= 5\n    }\n\n    // Still to port from the Java class:\n    // TODO (Java): init (unsupported whole method)\n}\n"
+            ]
+          ],
+          "keeps": false,
+          "draws": false,
+          "statements": 3,
+          "methods": 1,
+          "left": 1
+        },
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "// TODO (Java): int n=3;if(reached(n))c.player.sendSystemMessage(Component.literal(\"Hi\"));"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "key_defaults": {},
+        "keys": [],
+        "key_ids": {},
+        "variables": [],
+        "settings": [],
+        "statements": 1,
+        "converted": 0,
+        "kept": 0,
+        "warnings": [],
+        "resource_fragments": [],
+        "complete": false
+      },
+      "augmented_native": {
+        "classes": {
+          "files": [
+            [
+              "main",
+              "//! Converted from demo/Main.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Main {}\n\nimpl Main {\n    pub fn new() -> Self {\n        Self {  }\n    }\n\n    pub fn reached(n: i32) -> bool {\n        if n < 3 {\n            return false;\n        }\n        n <= 5\n    }\n\n    // Still to port from the Java class:\n    // TODO (Java): init (unsupported whole method)\n}\n"
+            ]
+          ],
+          "keeps": false,
+          "draws": false,
+          "statements": 3,
+          "methods": 1,
+          "left": 1
+        },
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "let mut local_2: i32 = 3;",
+                "if { let __hopper_arg_9_0: i32 = local_2; '__hopper_call_9: { let mut local_0: i32 = __hopper_arg_9_0; if local_0 < 3 { break '__hopper_call_9 false; } break '__hopper_call_9 local_0 <= 5; } } {",
+                "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "key_defaults": {},
+        "keys": [],
+        "key_ids": {},
+        "variables": [],
+        "settings": [],
+        "statements": 3,
+        "converted": 3,
+        "kept": 0,
+        "warnings": [],
+        "resource_fragments": [],
+        "complete": false
+      },
+      "jdk_trace": [
+        "message:Hi",
+        "message:Hi",
+        "message:Hi"
+      ],
+      "graph_rust": {
+        "trace": [
+          "message:Hi",
+          "message:Hi",
+          "message:Hi"
+        ],
+        "source_sha512": "7bdb000b65f6dfaf7058b0ec0019e40956f6e04ced72765d4c2c5348479deb8eaeebe011525240f4bfbba2137e7770325ec913f8e38852674b630b88d34370f1"
+      },
+      "native_rust": {
+        "trace": [
+          "message:Hi",
+          "message:Hi",
+          "message:Hi"
+        ],
+        "source_sha512": "e8a84996d2a03fa879a425b1d760b7f37679d4b6db388e4f606b60069b02d8cc6adb7bd33f903e81aa4385fc269e59aeb3aa510cad800ec90b2bffdf7efa1225"
+      },
+      "original_rust": {
+        "trace": [
+          "message:Hi",
+          "message:Hi",
+          "message:Hi"
+        ],
+        "source_sha512": "63d881acb1c85e219654a790ade325c97a656613e80a464bbb6f12d5c538cdc92dc00bbab1a4a623e6f6e9fec80663f75610a2c3c7feec648e325c1fbe90a558"
+      }
+    },
+    {
+      "name": "CrossLiteral",
+      "original_supported": true,
+      "expected_original_supported": true,
+      "files": [
+        {
+          "path": "demo/Main.java",
+          "text": "package demo; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.network.chat.Component; import demo.util.Helper; public final class Main{ void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{if(Helper.twice(2)==4)c.player.sendSystemMessage(Component.literal(\"Hi\"));});}}"
+        },
+        {
+          "path": "demo/util/Helper.java",
+          "text": "package demo.util; public final class Helper{public static int twice(int n){return n*2;}}"
+        }
+      ],
+      "graph": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "if { let __hopper_arg_4_0: i32 = 2; '__hopper_call_4: { let mut local_1: i32 = __hopper_arg_4_0; break '__hopper_call_4 ((local_1) as i32).wrapping_mul(2); } } == 4 {",
+                "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "statements": 2,
+        "converted": 2,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 76
+            },
+            "installer_method": 0,
+            "installer_owner": "demo.Main",
+            "installer_name": "init",
+            "callback_file": "demo/Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "client_tick_post",
+            "roles": [
+              "client"
+            ]
+          }
+        ],
+        "typed_callbacks": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 76
+            },
+            "body": {
+              "file": 0,
+              "node": 88
+            },
+            "hook": "client_tick_post",
+            "callback_file": "demo/Main.java",
+            "callback_method": null,
+            "expressions": [
+              {
+                "at": {
+                  "file": 0,
+                  "node": 101
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 2,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 1,
+                  "node": 35
+                },
+                "ty": "i32",
+                "op": "local_read",
+                "args": [],
+                "field_id": null,
+                "binding_id": 1,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 1,
+                  "node": 37
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 2,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 1,
+                  "node": 34
+                },
+                "ty": "i32",
+                "op": "mul",
+                "args": [
+                  1,
+                  2
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 95
+                },
+                "ty": "i32",
+                "op": "call",
+                "args": [
+                  0
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": 1,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 104
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 4,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 94
+                },
+                "ty": "bool",
+                "op": "eq",
+                "args": [
+                  4,
+                  5
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 116
+                },
+                "ty": "text",
+                "op": "text_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": "Hi"
+              }
+            ],
+            "statements": [
+              {
+                "at": {
+                  "file": 1,
+                  "node": 32
+                },
+                "op": "return_value",
+                "expr": 3,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 106
+                },
+                "op": "chat",
+                "expr": 7,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 90
+                },
+                "op": "if",
+                "expr": 6,
+                "field_id": null,
+                "binding_id": null,
+                "body": [
+                  1
+                ],
+                "otherwise": []
+              }
+            ],
+            "roots": [
+              2
+            ],
+            "state_fields": [],
+            "locals": [],
+            "helpers": [
+              {
+                "method_id": 1,
+                "key": {
+                  "file": 1,
+                  "start": 75
+                },
+                "owner": "demo.util.Helper",
+                "name": "twice",
+                "declaration": {
+                  "file": 1,
+                  "node": 16
+                },
+                "body": {
+                  "file": 1,
+                  "node": 30
+                },
+                "params": [
+                  {
+                    "binding_id": 1,
+                    "name": "n",
+                    "ty": "i32",
+                    "declaration": {
+                      "file": 1,
+                      "node": 25
+                    }
+                  }
+                ],
+                "return_ty": "i32",
+                "roots": [
+                  0
+                ],
+                "locals": [],
+                "expanded_bytes": 13
+              }
+            ]
+          }
+        ],
+        "original_state": {
+          "written": {
+            "converted": [
+              {
+                "file": 0,
+                "byte": 245
+              }
+            ],
+            "kept": [],
+            "used": [],
+            "listeners": [
+              {
+                "file": 0,
+                "byte": 241
+              }
+            ],
+            "given": [
+              {
+                "file": 0,
+                "byte": 238
+              }
+            ]
+          },
+          "covered": true,
+          "admitted": [],
+          "rejected": []
+        },
+        "owned_budget_left": 1048563,
+        "state_variables": [],
+        "variables": [],
+        "tick_dispatch": {
+          "client_tick_post": [
+            "if { let __hopper_arg_4_0: i32 = 2; '__hopper_call_4: { let mut local_1: i32 = __hopper_arg_4_0; break '__hopper_call_4 ((local_1) as i32).wrapping_mul(2); } } == 4 {",
+            "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+            "}"
+          ]
+        },
+        "sunrise_tick_dispatch": {
+          "client_tick_post": [
+            "if { let __hopper_arg_4_0: i32 = 2; '__hopper_call_4: { let mut local_1: i32 = __hopper_arg_4_0; break '__hopper_call_4 ((local_1) as i32).wrapping_mul(2); } } == 4 {",
+            "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+            "}"
+          ]
+        },
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "26.3",
+        "complete": false
+      },
+      "upstream": {
+        "classes": {
+          "draws": false,
+          "files": [
+            [
+              "helper",
+              "//! Converted from demo/util/Helper.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Helper {}\n\nimpl Helper {\n    pub fn twice(n: i32) -> i32 {\n        n * 2\n    }\n}\n"
+            ]
+          ],
+          "keeps": false,
+          "left": 0,
+          "methods": 1,
+          "statements": 1
+        },
+        "complete": false,
+        "converted": 2,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "if (2 * 2) == 4 {",
+                "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {},
+        "key_ids": {},
+        "keys": [],
+        "resource_fragments": [],
+        "settings": [],
+        "statements": 2,
+        "sunrise": {},
+        "variables": [],
+        "warnings": []
+      },
+      "legacy_native": {
+        "classes": {
+          "files": [
+            [
+              "helper",
+              "//! Converted from demo/util/Helper.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Helper {}\n\nimpl Helper {\n    pub fn new() -> Self {\n        Self {  }\n    }\n\n    pub fn twice(n: i32) -> i32 {\n        i32::wrapping_mul(n, 2)\n    }\n}\n"
+            ]
+          ],
+          "keeps": false,
+          "draws": false,
+          "statements": 1,
+          "methods": 1,
+          "left": 0
+        },
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "// TODO (Java): if(Helper.twice(2)==4)c.player.sendSystemMessage(Component.literal(\"Hi\"));"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "key_defaults": {},
+        "keys": [],
+        "key_ids": {},
+        "variables": [],
+        "settings": [],
+        "statements": 1,
+        "converted": 0,
+        "kept": 0,
+        "warnings": [],
+        "resource_fragments": [],
+        "complete": false
+      },
+      "augmented_native": {
+        "classes": {
+          "files": [
+            [
+              "helper",
+              "//! Converted from demo/util/Helper.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Helper {}\n\nimpl Helper {\n    pub fn new() -> Self {\n        Self {  }\n    }\n\n    pub fn twice(n: i32) -> i32 {\n        i32::wrapping_mul(n, 2)\n    }\n}\n"
+            ]
+          ],
+          "keeps": false,
+          "draws": false,
+          "statements": 1,
+          "methods": 1,
+          "left": 0
+        },
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "if { let __hopper_arg_4_0: i32 = 2; '__hopper_call_4: { let mut local_1: i32 = __hopper_arg_4_0; break '__hopper_call_4 ((local_1) as i32).wrapping_mul(2); } } == 4 {",
+                "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "key_defaults": {},
+        "keys": [],
+        "key_ids": {},
+        "variables": [],
+        "settings": [],
+        "statements": 2,
+        "converted": 2,
+        "kept": 0,
+        "warnings": [],
+        "resource_fragments": [],
+        "complete": false
+      },
+      "jdk_trace": [
+        "message:Hi",
+        "message:Hi",
+        "message:Hi"
+      ],
+      "graph_rust": {
+        "trace": [
+          "message:Hi",
+          "message:Hi",
+          "message:Hi"
+        ],
+        "source_sha512": "616c3d9732ecc5e5f6574bf3b7ed76b26c4f92f27a743a2a1f93ce48bb35e674d903f65e11f5fa82e5e032d7ec77fdc2d109663e32daf17544eb1a26848e7fac"
+      },
+      "native_rust": {
+        "trace": [
+          "message:Hi",
+          "message:Hi",
+          "message:Hi"
+        ],
+        "source_sha512": "4e2c9b7766d6570773dd068f7e4174527c051083b71e5fecdc124012dfe193ac7acdf607556f9be716a0d6b055af3243aa2ec1b838eb68bdbb7830c827be6faa"
+      },
+      "original_rust": {
+        "trace": [
+          "message:Hi",
+          "message:Hi",
+          "message:Hi"
+        ],
+        "source_sha512": "77e917a0659d4c3cbeef05aa7a95fb28b84b82c2a19c7fcb580883046f4c0fae65abc34fc5c6a8b9da37e6df54efaa55d9eb9dcb0f04675a6abf01b508b23320"
+      }
+    },
+    {
+      "name": "ParamMutation",
+      "original_supported": false,
+      "expected_original_supported": false,
+      "files": [
+        {
+          "path": "demo/Main.java",
+          "text": "package demo; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.network.chat.Component; public final class Main{static int next(int n){n++;int x=n*2;return x;} void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{int n=2;int m=next(n++);if(m==6&&n==3)c.player.sendSystemMessage(Component.literal(\"Hi\"));});}}"
+        }
+      ],
+      "graph": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "let mut local_3: i32 = 2;",
+                "let mut local_4: i32 = { let __hopper_arg_7_0: i32 = { let __hopper_old_1: i32 = local_3; local_3 = __hopper_old_1.wrapping_add(1); __hopper_old_1 }; '__hopper_call_7: { let mut local_0: i32 = __hopper_arg_7_0; local_0 = local_0.wrapping_add(1); let mut local_1: i32 = ((local_0) as i32).wrapping_mul(2); break '__hopper_call_7 local_1; } };",
+                "if (local_4 == 6) && (local_3 == 3) {",
+                "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "statements": 4,
+        "converted": 4,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 102
+            },
+            "installer_method": 1,
+            "installer_owner": "demo.Main",
+            "installer_name": "init",
+            "callback_file": "demo/Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "client_tick_post",
+            "roles": [
+              "client"
+            ]
+          }
+        ],
+        "typed_callbacks": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 102
+            },
+            "body": {
+              "file": 0,
+              "node": 114
+            },
+            "hook": "client_tick_post",
+            "callback_file": "demo/Main.java",
+            "callback_method": null,
+            "expressions": [
+              {
+                "at": {
+                  "file": 0,
+                  "node": 122
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 2,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 134
+                },
+                "ty": "i32",
+                "op": "local_post_inc",
+                "args": [],
+                "field_id": null,
+                "binding_id": 3,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 73
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 1,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 84
+                },
+                "ty": "i32",
+                "op": "local_read",
+                "args": [],
+                "field_id": null,
+                "binding_id": 0,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 86
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 2,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 83
+                },
+                "ty": "i32",
+                "op": "mul",
+                "args": [
+                  3,
+                  4
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 90
+                },
+                "ty": "i32",
+                "op": "local_read",
+                "args": [],
+                "field_id": null,
+                "binding_id": 1,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 130
+                },
+                "ty": "i32",
+                "op": "call",
+                "args": [
+                  1
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": 0,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 145
+                },
+                "ty": "i32",
+                "op": "local_read",
+                "args": [],
+                "field_id": null,
+                "binding_id": 4,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 147
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 6,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 144
+                },
+                "ty": "bool",
+                "op": "eq",
+                "args": [
+                  8,
+                  9
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 150
+                },
+                "ty": "i32",
+                "op": "local_read",
+                "args": [],
+                "field_id": null,
+                "binding_id": 3,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 152
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 3,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 149
+                },
+                "ty": "bool",
+                "op": "eq",
+                "args": [
+                  11,
+                  12
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 143
+                },
+                "ty": "bool",
+                "op": "and",
+                "args": [
+                  10,
+                  13
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 164
+                },
+                "ty": "text",
+                "op": "text_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": "Hi"
+              }
+            ],
+            "statements": [
+              {
+                "at": {
+                  "file": 0,
+                  "node": 116
+                },
+                "op": "local_decl",
+                "expr": 0,
+                "field_id": null,
+                "binding_id": 3,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 72
+                },
+                "op": "local_add",
+                "expr": 2,
+                "field_id": null,
+                "binding_id": 0,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 77
+                },
+                "op": "local_decl",
+                "expr": 5,
+                "field_id": null,
+                "binding_id": 1,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 88
+                },
+                "op": "return_value",
+                "expr": 6,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 124
+                },
+                "op": "local_decl",
+                "expr": 7,
+                "field_id": null,
+                "binding_id": 4,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 154
+                },
+                "op": "chat",
+                "expr": 15,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 139
+                },
+                "op": "if",
+                "expr": 14,
+                "field_id": null,
+                "binding_id": null,
+                "body": [
+                  5
+                ],
+                "otherwise": []
+              }
+            ],
+            "roots": [
+              0,
+              4,
+              6
+            ],
+            "state_fields": [],
+            "locals": [
+              {
+                "binding_id": 3,
+                "owner_method": 1,
+                "declaration": {
+                  "file": 0,
+                  "node": 119
+                },
+                "scope": {
+                  "file": 0,
+                  "node": 114
+                },
+                "name": "n",
+                "ty": "i32",
+                "visible_start": 268,
+                "visible_end": 355,
+                "mutable_": true
+              },
+              {
+                "binding_id": 1,
+                "owner_method": 0,
+                "declaration": {
+                  "file": 0,
+                  "node": 80
+                },
+                "scope": {
+                  "file": 0,
+                  "node": 70
+                },
+                "name": "x",
+                "ty": "i32",
+                "visible_start": 189,
+                "visible_end": 205,
+                "mutable_": true
+              },
+              {
+                "binding_id": 4,
+                "owner_method": 1,
+                "declaration": {
+                  "file": 0,
+                  "node": 127
+                },
+                "scope": {
+                  "file": 0,
+                  "node": 114
+                },
+                "name": "m",
+                "ty": "i32",
+                "visible_start": 276,
+                "visible_end": 355,
+                "mutable_": true
+              }
+            ],
+            "helpers": [
+              {
+                "method_id": 0,
+                "key": {
+                  "file": 0,
+                  "start": 180
+                },
+                "owner": "demo.Main",
+                "name": "next",
+                "declaration": {
+                  "file": 0,
+                  "node": 57
+                },
+                "body": {
+                  "file": 0,
+                  "node": 70
+                },
+                "params": [
+                  {
+                    "binding_id": 0,
+                    "name": "n",
+                    "ty": "i32",
+                    "declaration": {
+                      "file": 0,
+                      "node": 65
+                    }
+                  }
+                ],
+                "return_ty": "i32",
+                "roots": [
+                  1,
+                  2,
+                  3
+                ],
+                "locals": [
+                  {
+                    "binding_id": 1,
+                    "owner_method": 0,
+                    "declaration": {
+                      "file": 0,
+                      "node": 80
+                    },
+                    "scope": {
+                      "file": 0,
+                      "node": 70
+                    },
+                    "name": "x",
+                    "ty": "i32",
+                    "visible_start": 189,
+                    "visible_end": 205,
+                    "mutable_": true
+                  }
+                ],
+                "expanded_bytes": 25
+              }
+            ]
+          }
+        ],
+        "original_state": {
+          "written": {
+            "converted": [
+              {
+                "file": 0,
+                "byte": 278
+              }
+            ],
+            "kept": [],
+            "used": [],
+            "listeners": [
+              {
+                "file": 0,
+                "byte": 263
+              }
+            ],
+            "given": [
+              {
+                "file": 0,
+                "byte": 260
+              }
+            ]
+          },
+          "covered": true,
+          "admitted": [],
+          "rejected": []
+        },
+        "owned_budget_left": 1048551,
+        "state_variables": [],
+        "variables": [],
+        "tick_dispatch": {
+          "client_tick_post": [
+            "let mut local_3: i32 = 2;",
+            "let mut local_4: i32 = { let __hopper_arg_7_0: i32 = { let __hopper_old_1: i32 = local_3; local_3 = __hopper_old_1.wrapping_add(1); __hopper_old_1 }; '__hopper_call_7: { let mut local_0: i32 = __hopper_arg_7_0; local_0 = local_0.wrapping_add(1); let mut local_1: i32 = ((local_0) as i32).wrapping_mul(2); break '__hopper_call_7 local_1; } };",
+            "if (local_4 == 6) && (local_3 == 3) {",
+            "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+            "}"
+          ]
+        },
+        "sunrise_tick_dispatch": {
+          "client_tick_post": [
+            "let mut local_3: i32 = 2;",
+            "let mut local_4: i32 = { let __hopper_arg_7_0: i32 = { let __hopper_old_1: i32 = local_3; local_3 = __hopper_old_1.wrapping_add(1); __hopper_old_1 }; '__hopper_call_7: { let mut local_0: i32 = __hopper_arg_7_0; local_0 = local_0.wrapping_add(1); let mut local_1: i32 = ((local_0) as i32).wrapping_mul(2); break '__hopper_call_7 local_1; } };",
+            "if (local_4 == 6) && (local_3 == 3) {",
+            "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+            "}"
+          ]
+        },
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "26.3",
+        "complete": false
+      },
+      "upstream": {
+        "classes": {
+          "draws": false,
+          "files": [
+            [
+              "main",
+              "//! Converted from demo/Main.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Main {}\n\nimpl Main {\n    pub fn new() -> Self {\n        Self {}\n    }\n\n    pub fn next(n: i32) -> i32 {\n        let mut n = n;\n        n += 1;\n        let x = n * 2;\n        x\n    }\n\n    // Still to port from the Java class:\n    // TODO (Java): `init` (no rule for `ClientTickEvents`)\n}\n"
+            ]
+          ],
+          "keeps": false,
+          "left": 1,
+          "methods": 1,
+          "statements": 3
+        },
+        "complete": false,
+        "converted": 0,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "// TODO (Java): int n=2;",
+                "// TODO (Java): int m=next(n++);",
+                "// TODO (Java): if(m==6&&n==3)c.player.sendSystemMessage(Component.literal(\"Hi\"));"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {},
+        "key_ids": {},
+        "keys": [],
+        "resource_fragments": [],
+        "settings": [],
+        "statements": 3,
+        "sunrise": {},
+        "variables": [],
+        "warnings": []
+      },
+      "legacy_native": {
+        "classes": {
+          "files": [
+            [
+              "main",
+              "//! Converted from demo/Main.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Main {}\n\nimpl Main {\n    pub fn new() -> Self {\n        Self {  }\n    }\n\n    pub fn next(n: i32) -> i32 {\n        let mut n = n;\n        n = i32::wrapping_add(n, 1);\n        let x: i32 = i32::wrapping_mul(n, 2);\n        x\n    }\n\n    // Still to port from the Java class:\n    // TODO (Java): init (unsupported whole method)\n}\n"
+            ]
+          ],
+          "keeps": false,
+          "draws": false,
+          "statements": 3,
+          "methods": 1,
+          "left": 1
+        },
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "// TODO (Java): int n=2;int m=next(n++);if(m==6&&n==3)c.player.sendSystemMessage(Component.literal(\"Hi\"));"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "key_defaults": {},
+        "keys": [],
+        "key_ids": {},
+        "variables": [],
+        "settings": [],
+        "statements": 1,
+        "converted": 0,
+        "kept": 0,
+        "warnings": [],
+        "resource_fragments": [],
+        "complete": false
+      },
+      "augmented_native": {
+        "classes": {
+          "files": [
+            [
+              "main",
+              "//! Converted from demo/Main.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Main {}\n\nimpl Main {\n    pub fn new() -> Self {\n        Self {  }\n    }\n\n    pub fn next(n: i32) -> i32 {\n        let mut n = n;\n        n = i32::wrapping_add(n, 1);\n        let x: i32 = i32::wrapping_mul(n, 2);\n        x\n    }\n\n    // Still to port from the Java class:\n    // TODO (Java): init (unsupported whole method)\n}\n"
+            ]
+          ],
+          "keeps": false,
+          "draws": false,
+          "statements": 3,
+          "methods": 1,
+          "left": 1
+        },
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "let mut local_3: i32 = 2;",
+                "let mut local_4: i32 = { let __hopper_arg_7_0: i32 = { let __hopper_old_1: i32 = local_3; local_3 = __hopper_old_1.wrapping_add(1); __hopper_old_1 }; '__hopper_call_7: { let mut local_0: i32 = __hopper_arg_7_0; local_0 = local_0.wrapping_add(1); let mut local_1: i32 = ((local_0) as i32).wrapping_mul(2); break '__hopper_call_7 local_1; } };",
+                "if (local_4 == 6) && (local_3 == 3) {",
+                "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "key_defaults": {},
+        "keys": [],
+        "key_ids": {},
+        "variables": [],
+        "settings": [],
+        "statements": 4,
+        "converted": 4,
+        "kept": 0,
+        "warnings": [],
+        "resource_fragments": [],
+        "complete": false
+      },
+      "jdk_trace": [
+        "message:Hi",
+        "message:Hi",
+        "message:Hi"
+      ],
+      "graph_rust": {
+        "trace": [
+          "message:Hi",
+          "message:Hi",
+          "message:Hi"
+        ],
+        "source_sha512": "a7dbbdde4964e232a483a1ec5652b948386ed7b8585b86c6c0b0fecef24f4c565af81a16bd1d55b0373bd6699499166c922165be93df445d3f3db7dcae301822"
+      },
+      "native_rust": {
+        "trace": [
+          "message:Hi",
+          "message:Hi",
+          "message:Hi"
+        ],
+        "source_sha512": "2e71965a0b678274e8cc699bf36e56a19375a78bb737565e9951f582c1ae9e88f2dd4fc0fca164e9164d0c49376e643fa9019e214e5380bcd2d2281066b280c3"
+      },
+      "original_rust": null
+    },
+    {
+      "name": "ArgumentOrder",
+      "original_supported": false,
+      "expected_original_supported": false,
+      "files": [
+        {
+          "path": "demo/Main.java",
+          "text": "package demo; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.network.chat.Component; public final class Main{static int next(int n){n++;return n;}static int plus(int x,int y){return x+y;} void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{int n=2;int x=plus(next(n++),next(n++));if(x==7&&n==4)c.player.sendSystemMessage(Component.literal(\"Hi\"));});}}"
+        }
+      ],
+      "graph": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "let mut local_4: i32 = 2;",
+                "let mut local_5: i32 = { let __hopper_arg_10_0: i32 = { let __hopper_arg_4_0: i32 = { let __hopper_old_1: i32 = local_4; local_4 = __hopper_old_1.wrapping_add(1); __hopper_old_1 }; '__hopper_call_4: { let mut local_0: i32 = __hopper_arg_4_0; local_0 = local_0.wrapping_add(1); break '__hopper_call_4 local_0; } }; let __hopper_arg_10_1: i32 = { let __hopper_arg_6_0: i32 = { let __hopper_old_5: i32 = local_4; local_4 = __hopper_old_5.wrapping_add(1); __hopper_old_5 }; '__hopper_call_6: { let mut local_0: i32 = __hopper_arg_6_0; local_0 = local_0.wrapping_add(1); break '__hopper_call_6 local_0; } }; '__hopper_call_10: { let mut local_1: i32 = __hopper_arg_10_0; let mut local_2: i32 = __hopper_arg_10_1; break '__hopper_call_10 ((local_1) as i32).wrapping_add(local_2); } };",
+                "if (local_5 == 7) && (local_4 == 4) {",
+                "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "statements": 4,
+        "converted": 4,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 119
+            },
+            "installer_method": 2,
+            "installer_owner": "demo.Main",
+            "installer_name": "init",
+            "callback_file": "demo/Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "client_tick_post",
+            "roles": [
+              "client"
+            ]
+          }
+        ],
+        "typed_callbacks": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 119
+            },
+            "body": {
+              "file": 0,
+              "node": 131
+            },
+            "hook": "client_tick_post",
+            "callback_file": "demo/Main.java",
+            "callback_method": null,
+            "expressions": [
+              {
+                "at": {
+                  "file": 0,
+                  "node": 139
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 2,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 155
+                },
+                "ty": "i32",
+                "op": "local_post_inc",
+                "args": [],
+                "field_id": null,
+                "binding_id": 4,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 73
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 1,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 79
+                },
+                "ty": "i32",
+                "op": "local_read",
+                "args": [],
+                "field_id": null,
+                "binding_id": 0,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 151
+                },
+                "ty": "i32",
+                "op": "call",
+                "args": [
+                  1
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": 0,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 164
+                },
+                "ty": "i32",
+                "op": "local_post_inc",
+                "args": [],
+                "field_id": null,
+                "binding_id": 4,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 160
+                },
+                "ty": "i32",
+                "op": "call",
+                "args": [
+                  5
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": 0,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 105
+                },
+                "ty": "i32",
+                "op": "local_read",
+                "args": [],
+                "field_id": null,
+                "binding_id": 1,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 107
+                },
+                "ty": "i32",
+                "op": "local_read",
+                "args": [],
+                "field_id": null,
+                "binding_id": 2,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 104
+                },
+                "ty": "i32",
+                "op": "add",
+                "args": [
+                  7,
+                  8
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 147
+                },
+                "ty": "i32",
+                "op": "call",
+                "args": [
+                  4,
+                  6
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": 1,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 176
+                },
+                "ty": "i32",
+                "op": "local_read",
+                "args": [],
+                "field_id": null,
+                "binding_id": 5,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 178
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 7,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 175
+                },
+                "ty": "bool",
+                "op": "eq",
+                "args": [
+                  11,
+                  12
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 181
+                },
+                "ty": "i32",
+                "op": "local_read",
+                "args": [],
+                "field_id": null,
+                "binding_id": 4,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 183
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 4,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 180
+                },
+                "ty": "bool",
+                "op": "eq",
+                "args": [
+                  14,
+                  15
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 174
+                },
+                "ty": "bool",
+                "op": "and",
+                "args": [
+                  13,
+                  16
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 195
+                },
+                "ty": "text",
+                "op": "text_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": "Hi"
+              }
+            ],
+            "statements": [
+              {
+                "at": {
+                  "file": 0,
+                  "node": 133
+                },
+                "op": "local_decl",
+                "expr": 0,
+                "field_id": null,
+                "binding_id": 4,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 72
+                },
+                "op": "local_add",
+                "expr": 2,
+                "field_id": null,
+                "binding_id": 0,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 77
+                },
+                "op": "return_value",
+                "expr": 3,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 102
+                },
+                "op": "return_value",
+                "expr": 9,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 141
+                },
+                "op": "local_decl",
+                "expr": 10,
+                "field_id": null,
+                "binding_id": 5,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 185
+                },
+                "op": "chat",
+                "expr": 18,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 170
+                },
+                "op": "if",
+                "expr": 17,
+                "field_id": null,
+                "binding_id": null,
+                "body": [
+                  5
+                ],
+                "otherwise": []
+              }
+            ],
+            "roots": [
+              0,
+              4,
+              6
+            ],
+            "state_fields": [],
+            "locals": [
+              {
+                "binding_id": 4,
+                "owner_method": 2,
+                "declaration": {
+                  "file": 0,
+                  "node": 136
+                },
+                "scope": {
+                  "file": 0,
+                  "node": 131
+                },
+                "name": "n",
+                "ty": "i32",
+                "visible_start": 299,
+                "visible_end": 402,
+                "mutable_": true
+              },
+              {
+                "binding_id": 5,
+                "owner_method": 2,
+                "declaration": {
+                  "file": 0,
+                  "node": 144
+                },
+                "scope": {
+                  "file": 0,
+                  "node": 131
+                },
+                "name": "x",
+                "ty": "i32",
+                "visible_start": 307,
+                "visible_end": 402,
+                "mutable_": true
+              }
+            ],
+            "helpers": [
+              {
+                "method_id": 0,
+                "key": {
+                  "file": 0,
+                  "start": 180
+                },
+                "owner": "demo.Main",
+                "name": "next",
+                "declaration": {
+                  "file": 0,
+                  "node": 57
+                },
+                "body": {
+                  "file": 0,
+                  "node": 70
+                },
+                "params": [
+                  {
+                    "binding_id": 0,
+                    "name": "n",
+                    "ty": "i32",
+                    "declaration": {
+                      "file": 0,
+                      "node": 65
+                    }
+                  }
+                ],
+                "return_ty": "i32",
+                "roots": [
+                  1,
+                  2
+                ],
+                "locals": [],
+                "expanded_bytes": 15
+              },
+              {
+                "method_id": 1,
+                "key": {
+                  "file": 0,
+                  "start": 223
+                },
+                "owner": "demo.Main",
+                "name": "plus",
+                "declaration": {
+                  "file": 0,
+                  "node": 82
+                },
+                "body": {
+                  "file": 0,
+                  "node": 100
+                },
+                "params": [
+                  {
+                    "binding_id": 1,
+                    "name": "x",
+                    "ty": "i32",
+                    "declaration": {
+                      "file": 0,
+                      "node": 90
+                    }
+                  },
+                  {
+                    "binding_id": 2,
+                    "name": "y",
+                    "ty": "i32",
+                    "declaration": {
+                      "file": 0,
+                      "node": 95
+                    }
+                  }
+                ],
+                "return_ty": "i32",
+                "roots": [
+                  3
+                ],
+                "locals": [],
+                "expanded_bytes": 13
+              }
+            ]
+          }
+        ],
+        "original_state": {
+          "written": {
+            "converted": [
+              {
+                "file": 0,
+                "byte": 314
+              },
+              {
+                "file": 0,
+                "byte": 324
+              },
+              {
+                "file": 0,
+                "byte": 309
+              }
+            ],
+            "kept": [],
+            "used": [],
+            "listeners": [
+              {
+                "file": 0,
+                "byte": 294
+              }
+            ],
+            "given": [
+              {
+                "file": 0,
+                "byte": 291
+              }
+            ]
+          },
+          "covered": true,
+          "admitted": [],
+          "rejected": []
+        },
+        "owned_budget_left": 1048533,
+        "state_variables": [],
+        "variables": [],
+        "tick_dispatch": {
+          "client_tick_post": [
+            "let mut local_4: i32 = 2;",
+            "let mut local_5: i32 = { let __hopper_arg_10_0: i32 = { let __hopper_arg_4_0: i32 = { let __hopper_old_1: i32 = local_4; local_4 = __hopper_old_1.wrapping_add(1); __hopper_old_1 }; '__hopper_call_4: { let mut local_0: i32 = __hopper_arg_4_0; local_0 = local_0.wrapping_add(1); break '__hopper_call_4 local_0; } }; let __hopper_arg_10_1: i32 = { let __hopper_arg_6_0: i32 = { let __hopper_old_5: i32 = local_4; local_4 = __hopper_old_5.wrapping_add(1); __hopper_old_5 }; '__hopper_call_6: { let mut local_0: i32 = __hopper_arg_6_0; local_0 = local_0.wrapping_add(1); break '__hopper_call_6 local_0; } }; '__hopper_call_10: { let mut local_1: i32 = __hopper_arg_10_0; let mut local_2: i32 = __hopper_arg_10_1; break '__hopper_call_10 ((local_1) as i32).wrapping_add(local_2); } };",
+            "if (local_5 == 7) && (local_4 == 4) {",
+            "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+            "}"
+          ]
+        },
+        "sunrise_tick_dispatch": {
+          "client_tick_post": [
+            "let mut local_4: i32 = 2;",
+            "let mut local_5: i32 = { let __hopper_arg_10_0: i32 = { let __hopper_arg_4_0: i32 = { let __hopper_old_1: i32 = local_4; local_4 = __hopper_old_1.wrapping_add(1); __hopper_old_1 }; '__hopper_call_4: { let mut local_0: i32 = __hopper_arg_4_0; local_0 = local_0.wrapping_add(1); break '__hopper_call_4 local_0; } }; let __hopper_arg_10_1: i32 = { let __hopper_arg_6_0: i32 = { let __hopper_old_5: i32 = local_4; local_4 = __hopper_old_5.wrapping_add(1); __hopper_old_5 }; '__hopper_call_6: { let mut local_0: i32 = __hopper_arg_6_0; local_0 = local_0.wrapping_add(1); break '__hopper_call_6 local_0; } }; '__hopper_call_10: { let mut local_1: i32 = __hopper_arg_10_0; let mut local_2: i32 = __hopper_arg_10_1; break '__hopper_call_10 ((local_1) as i32).wrapping_add(local_2); } };",
+            "if (local_5 == 7) && (local_4 == 4) {",
+            "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+            "}"
+          ]
+        },
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "26.3",
+        "complete": false
+      },
+      "upstream": {
+        "classes": {
+          "draws": false,
+          "files": [
+            [
+              "main",
+              "//! Converted from demo/Main.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Main {}\n\nimpl Main {\n    pub fn new() -> Self {\n        Self {}\n    }\n\n    pub fn next(n: i32) -> i32 {\n        let mut n = n;\n        n += 1;\n        n\n    }\n\n    pub fn plus(x: i32, y: i32) -> i32 {\n        x + y\n    }\n\n    // Still to port from the Java class:\n    // TODO (Java): `init` (no rule for `ClientTickEvents`)\n}\n"
+            ]
+          ],
+          "keeps": false,
+          "left": 1,
+          "methods": 2,
+          "statements": 3
+        },
+        "complete": false,
+        "converted": 0,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "// TODO (Java): int n=2;",
+                "// TODO (Java): int x=plus(next(n++),next(n++));",
+                "// TODO (Java): if(x==7&&n==4)c.player.sendSystemMessage(Component.literal(\"Hi\"));"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {},
+        "key_ids": {},
+        "keys": [],
+        "resource_fragments": [],
+        "settings": [],
+        "statements": 3,
+        "sunrise": {},
+        "variables": [],
+        "warnings": []
+      },
+      "legacy_native": {
+        "classes": {
+          "files": [
+            [
+              "main",
+              "//! Converted from demo/Main.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Main {}\n\nimpl Main {\n    pub fn new() -> Self {\n        Self {  }\n    }\n\n    pub fn next(n: i32) -> i32 {\n        let mut n = n;\n        n = i32::wrapping_add(n, 1);\n        n\n    }\n\n    pub fn plus(x: i32, y: i32) -> i32 {\n        i32::wrapping_add(x, y)\n    }\n\n    // Still to port from the Java class:\n    // TODO (Java): init (unsupported whole method)\n}\n"
+            ]
+          ],
+          "keeps": false,
+          "draws": false,
+          "statements": 3,
+          "methods": 2,
+          "left": 1
+        },
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "// TODO (Java): int n=2;int x=plus(next(n++),next(n++));if(x==7&&n==4)c.player.sendSystemMessage(Component.literal(\"Hi\"));"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "key_defaults": {},
+        "keys": [],
+        "key_ids": {},
+        "variables": [],
+        "settings": [],
+        "statements": 1,
+        "converted": 0,
+        "kept": 0,
+        "warnings": [],
+        "resource_fragments": [],
+        "complete": false
+      },
+      "augmented_native": {
+        "classes": {
+          "files": [
+            [
+              "main",
+              "//! Converted from demo/Main.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Main {}\n\nimpl Main {\n    pub fn new() -> Self {\n        Self {  }\n    }\n\n    pub fn next(n: i32) -> i32 {\n        let mut n = n;\n        n = i32::wrapping_add(n, 1);\n        n\n    }\n\n    pub fn plus(x: i32, y: i32) -> i32 {\n        i32::wrapping_add(x, y)\n    }\n\n    // Still to port from the Java class:\n    // TODO (Java): init (unsupported whole method)\n}\n"
+            ]
+          ],
+          "keeps": false,
+          "draws": false,
+          "statements": 3,
+          "methods": 2,
+          "left": 1
+        },
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "let mut local_4: i32 = 2;",
+                "let mut local_5: i32 = { let __hopper_arg_10_0: i32 = { let __hopper_arg_4_0: i32 = { let __hopper_old_1: i32 = local_4; local_4 = __hopper_old_1.wrapping_add(1); __hopper_old_1 }; '__hopper_call_4: { let mut local_0: i32 = __hopper_arg_4_0; local_0 = local_0.wrapping_add(1); break '__hopper_call_4 local_0; } }; let __hopper_arg_10_1: i32 = { let __hopper_arg_6_0: i32 = { let __hopper_old_5: i32 = local_4; local_4 = __hopper_old_5.wrapping_add(1); __hopper_old_5 }; '__hopper_call_6: { let mut local_0: i32 = __hopper_arg_6_0; local_0 = local_0.wrapping_add(1); break '__hopper_call_6 local_0; } }; '__hopper_call_10: { let mut local_1: i32 = __hopper_arg_10_0; let mut local_2: i32 = __hopper_arg_10_1; break '__hopper_call_10 ((local_1) as i32).wrapping_add(local_2); } };",
+                "if (local_5 == 7) && (local_4 == 4) {",
+                "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "key_defaults": {},
+        "keys": [],
+        "key_ids": {},
+        "variables": [],
+        "settings": [],
+        "statements": 4,
+        "converted": 4,
+        "kept": 0,
+        "warnings": [],
+        "resource_fragments": [],
+        "complete": false
+      },
+      "jdk_trace": [
+        "message:Hi",
+        "message:Hi",
+        "message:Hi"
+      ],
+      "graph_rust": {
+        "trace": [
+          "message:Hi",
+          "message:Hi",
+          "message:Hi"
+        ],
+        "source_sha512": "43edbc8eefd8895e950fae2c1da0cee55f953ddce6cc5a3632dde78fd373d4946f68b6c95876ee8921bb10d1ead4f2fcdebfac8427422fea9730b8b0dc9884ae"
+      },
+      "native_rust": {
+        "trace": [
+          "message:Hi",
+          "message:Hi",
+          "message:Hi"
+        ],
+        "source_sha512": "0ccd2d0d72880bcfe8a60428c498756257b454eefeb1930850c7cdc054f6cc0ee70a5883352d8673eb1f838908b99cd53f82989fca038423a31e7157b736e58c"
+      },
+      "original_rust": null
+    },
+    {
+      "name": "CrossState",
+      "original_supported": false,
+      "expected_original_supported": false,
+      "files": [
+        {
+          "path": "demo/Main.java",
+          "text": "package demo; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.network.chat.Component; import demo.util.Helper; public final class Main{private static int ticks=0; void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{if(c.player==null)return;int next=Helper.advance(ticks);boolean reached=Helper.reached(next);if(reached){c.player.sendSystemMessage(Component.literal(\"Hi\"));ticks=0;}else{ticks=next;}});}}"
+        },
+        {
+          "path": "demo/util/Helper.java",
+          "text": "package demo.util; public final class Helper{public static int advance(int value){return value+1;}public static boolean reached(int value){if(value<3)return false;return value<=5;}}"
+        }
+      ],
+      "graph": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "let mut local_1: i32 = { let __hopper_arg_5_0: i32 = TICKS.load(Relaxed); '__hopper_call_5: { let mut local_3: i32 = __hopper_arg_5_0; break '__hopper_call_5 ((local_3) as i32).wrapping_add(1); } };",
+                "let mut local_2: bool = { let __hopper_arg_14_0: i32 = local_1; '__hopper_call_14: { let mut local_4: i32 = __hopper_arg_14_0; if local_4 < 3 { break '__hopper_call_14 false; } break '__hopper_call_14 local_4 <= 5; } };",
+                "if local_2 {",
+                "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+                "    TICKS.store(0, Relaxed);",
+                "} else {",
+                "    TICKS.store(local_1, Relaxed);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "statements": 8,
+        "converted": 8,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 87
+            },
+            "installer_method": 0,
+            "installer_owner": "demo.Main",
+            "installer_name": "init",
+            "callback_file": "demo/Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "client_tick_post",
+            "roles": [
+              "client"
+            ]
+          }
+        ],
+        "typed_callbacks": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 87
+            },
+            "body": {
+              "file": 0,
+              "node": 99
+            },
+            "hook": "client_tick_post",
+            "callback_file": "demo/Main.java",
+            "callback_method": null,
+            "expressions": [
+              {
+                "at": {
+                  "file": 0,
+                  "node": 105
+                },
+                "ty": "bool",
+                "op": "player_absent",
+                "args": [],
+                "field_id": null,
+                "binding_id": 0,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 128
+                },
+                "ty": "i32",
+                "op": "field_read",
+                "args": [],
+                "field_id": 0,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 1,
+                  "node": 35
+                },
+                "ty": "i32",
+                "op": "local_read",
+                "args": [],
+                "field_id": null,
+                "binding_id": 3,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 1,
+                  "node": 37
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 1,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 1,
+                  "node": 34
+                },
+                "ty": "i32",
+                "op": "add",
+                "args": [
+                  2,
+                  3
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 122
+                },
+                "ty": "i32",
+                "op": "call",
+                "args": [
+                  1
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": 1,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 142
+                },
+                "ty": "i32",
+                "op": "local_read",
+                "args": [],
+                "field_id": null,
+                "binding_id": 1,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 1,
+                  "node": 60
+                },
+                "ty": "i32",
+                "op": "local_read",
+                "args": [],
+                "field_id": null,
+                "binding_id": 4,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 1,
+                  "node": 62
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 3,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 1,
+                  "node": 59
+                },
+                "ty": "bool",
+                "op": "lt",
+                "args": [
+                  7,
+                  8
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 1,
+                  "node": 66
+                },
+                "ty": "bool",
+                "op": "bool_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 1,
+                  "node": 71
+                },
+                "ty": "i32",
+                "op": "local_read",
+                "args": [],
+                "field_id": null,
+                "binding_id": 4,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 1,
+                  "node": 73
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 5,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 1,
+                  "node": 70
+                },
+                "ty": "bool",
+                "op": "le",
+                "args": [
+                  11,
+                  12
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 136
+                },
+                "ty": "bool",
+                "op": "call",
+                "args": [
+                  6
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": 2,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 149
+                },
+                "ty": "bool",
+                "op": "local_read",
+                "args": [],
+                "field_id": null,
+                "binding_id": 2,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 163
+                },
+                "ty": "text",
+                "op": "text_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": "Hi"
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 180
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 190
+                },
+                "ty": "i32",
+                "op": "local_read",
+                "args": [],
+                "field_id": null,
+                "binding_id": 1,
+                "method_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              }
+            ],
+            "statements": [
+              {
+                "at": {
+                  "file": 0,
+                  "node": 113
+                },
+                "op": "return",
+                "expr": null,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 101
+                },
+                "op": "if",
+                "expr": 0,
+                "field_id": null,
+                "binding_id": null,
+                "body": [
+                  0
+                ],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 1,
+                  "node": 32
+                },
+                "op": "return_value",
+                "expr": 4,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 116
+                },
+                "op": "local_decl",
+                "expr": 5,
+                "field_id": null,
+                "binding_id": 1,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 1,
+                  "node": 64
+                },
+                "op": "return_value",
+                "expr": 10,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 1,
+                  "node": 55
+                },
+                "op": "if",
+                "expr": 9,
+                "field_id": null,
+                "binding_id": null,
+                "body": [
+                  4
+                ],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 1,
+                  "node": 68
+                },
+                "op": "return_value",
+                "expr": 13,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 131
+                },
+                "op": "local_decl",
+                "expr": 14,
+                "field_id": null,
+                "binding_id": 2,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 153
+                },
+                "op": "chat",
+                "expr": 16,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 176
+                },
+                "op": "field_store",
+                "expr": 17,
+                "field_id": 0,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 186
+                },
+                "op": "field_store",
+                "expr": 18,
+                "field_id": 0,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 145
+                },
+                "op": "if",
+                "expr": 15,
+                "field_id": null,
+                "binding_id": null,
+                "body": [
+                  8,
+                  9
+                ],
+                "otherwise": [
+                  10
+                ]
+              }
+            ],
+            "roots": [
+              1,
+              3,
+              7,
+              11
+            ],
+            "state_fields": [
+              0
+            ],
+            "locals": [
+              {
+                "binding_id": 1,
+                "owner_method": 0,
+                "declaration": {
+                  "file": 0,
+                  "node": 119
+                },
+                "scope": {
+                  "file": 0,
+                  "node": 99
+                },
+                "name": "next",
+                "ty": "i32",
+                "visible_start": 298,
+                "visible_end": 453,
+                "mutable_": true
+              },
+              {
+                "binding_id": 2,
+                "owner_method": 0,
+                "declaration": {
+                  "file": 0,
+                  "node": 133
+                },
+                "scope": {
+                  "file": 0,
+                  "node": 99
+                },
+                "name": "reached",
+                "ty": "bool",
+                "visible_start": 333,
+                "visible_end": 453,
+                "mutable_": true
+              }
+            ],
+            "helpers": [
+              {
+                "method_id": 1,
+                "key": {
+                  "file": 1,
+                  "start": 81
+                },
+                "owner": "demo.util.Helper",
+                "name": "advance",
+                "declaration": {
+                  "file": 1,
+                  "node": 16
+                },
+                "body": {
+                  "file": 1,
+                  "node": 30
+                },
+                "params": [
+                  {
+                    "binding_id": 3,
+                    "name": "value",
+                    "ty": "i32",
+                    "declaration": {
+                      "file": 1,
+                      "node": 25
+                    }
+                  }
+                ],
+                "return_ty": "i32",
+                "roots": [
+                  2
+                ],
+                "locals": [],
+                "expanded_bytes": 17
+              },
+              {
+                "method_id": 2,
+                "key": {
+                  "file": 1,
+                  "start": 138
+                },
+                "owner": "demo.util.Helper",
+                "name": "reached",
+                "declaration": {
+                  "file": 1,
+                  "node": 40
+                },
+                "body": {
+                  "file": 1,
+                  "node": 53
+                },
+                "params": [
+                  {
+                    "binding_id": 4,
+                    "name": "value",
+                    "ty": "i32",
+                    "declaration": {
+                      "file": 1,
+                      "node": 48
+                    }
+                  }
+                ],
+                "return_ty": "bool",
+                "roots": [
+                  5,
+                  6
+                ],
+                "locals": [],
+                "expanded_bytes": 42
+              }
+            ]
+          }
+        ],
+        "original_state": {
+          "written": {
+            "converted": [
+              {
+                "file": 0,
+                "byte": 426
+              },
+              {
+                "file": 0,
+                "byte": 440
+              },
+              {
+                "file": 0,
+                "byte": 303
+              },
+              {
+                "file": 0,
+                "byte": 341
+              }
+            ],
+            "kept": [],
+            "used": [],
+            "listeners": [
+              {
+                "file": 0,
+                "byte": 268
+              }
+            ],
+            "given": [
+              {
+                "file": 0,
+                "byte": 265
+              }
+            ]
+          },
+          "covered": true,
+          "admitted": [
+            0
+          ],
+          "rejected": []
+        },
+        "owned_budget_left": 1048517,
+        "state_variables": [
+          {
+            "field_id": 0,
+            "owner": "demo.Main",
+            "field_name": "ticks",
+            "declaration": {
+              "file": 0,
+              "node": 73
+            },
+            "ty": "i32",
+            "initial": 0,
+            "rust_name": "TICKS",
+            "rust_declaration": "/// `Main.ticks` in the original.\nstatic TICKS: AtomicI32 = AtomicI32::new(0);"
+          }
+        ],
+        "variables": [
+          [
+            "TICKS",
+            "/// `Main.ticks` in the original.\nstatic TICKS: AtomicI32 = AtomicI32::new(0);"
+          ]
+        ],
+        "tick_dispatch": {
+          "client_tick_post": [
+            "if host.local_player().is_none() {",
+            "    return;",
+            "}",
+            "let mut local_1: i32 = { let __hopper_arg_5_0: i32 = TICKS.load(Relaxed); '__hopper_call_5: { let mut local_3: i32 = __hopper_arg_5_0; break '__hopper_call_5 ((local_3) as i32).wrapping_add(1); } };",
+            "let mut local_2: bool = { let __hopper_arg_14_0: i32 = local_1; '__hopper_call_14: { let mut local_4: i32 = __hopper_arg_14_0; if local_4 < 3 { break '__hopper_call_14 false; } break '__hopper_call_14 local_4 <= 5; } };",
+            "if local_2 {",
+            "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+            "    TICKS.store(0, Relaxed);",
+            "} else {",
+            "    TICKS.store(local_1, Relaxed);",
+            "}"
+          ]
+        },
+        "sunrise_tick_dispatch": {
+          "client_tick_post": [
+            "if host.local_player().is_none() {",
+            "    return;",
+            "}",
+            "let mut local_1: i32 = { let __hopper_arg_5_0: i32 = TICKS.load(Relaxed); '__hopper_call_5: { let mut local_3: i32 = __hopper_arg_5_0; break '__hopper_call_5 ((local_3) as i32).wrapping_add(1); } };",
+            "let mut local_2: bool = { let __hopper_arg_14_0: i32 = local_1; '__hopper_call_14: { let mut local_4: i32 = __hopper_arg_14_0; if local_4 < 3 { break '__hopper_call_14 false; } break '__hopper_call_14 local_4 <= 5; } };",
+            "if local_2 {",
+            "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+            "    TICKS.store(0, Relaxed);",
+            "} else {",
+            "    TICKS.store(local_1, Relaxed);",
+            "}"
+          ]
+        },
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "26.3",
+        "complete": false
+      },
+      "upstream": {
+        "classes": {
+          "draws": false,
+          "files": [
+            [
+              "helper",
+              "//! Converted from demo/util/Helper.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Helper {}\n\nimpl Helper {\n    pub fn advance(value: i32) -> i32 {\n        value + 1\n    }\n\n    pub fn reached(value: i32) -> bool {\n        if value < 3 {\n            return false;\n        }\n        value <= 5\n    }\n}\n"
+            ]
+          ],
+          "keeps": false,
+          "left": 0,
+          "methods": 2,
+          "statements": 4
+        },
+        "complete": false,
+        "converted": 2,
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "// TODO (Java): int next=Helper.advance(ticks);",
+                "// TODO (Java): boolean reached=Helper.reached(next);",
+                "// TODO (Java): if(reached){c.player.sendSystemMessage(Component.literal(\"Hi\"));ticks=0;}else{ticks=next;}"
+              ]
+            }
+          ]
+        },
+        "kept": 0,
+        "key_defaults": {},
+        "key_ids": {},
+        "keys": [],
+        "resource_fragments": [],
+        "settings": [],
+        "statements": 5,
+        "sunrise": {},
+        "variables": [],
+        "warnings": []
+      },
+      "legacy_native": {
+        "classes": {
+          "files": [
+            [
+              "helper",
+              "//! Converted from demo/util/Helper.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Helper {}\n\nimpl Helper {\n    pub fn new() -> Self {\n        Self {  }\n    }\n\n    pub fn advance(value: i32) -> i32 {\n        i32::wrapping_add(value, 1)\n    }\n\n    pub fn reached(value: i32) -> bool {\n        if value < 3 {\n            return false;\n        }\n        value <= 5\n    }\n}\n"
+            ]
+          ],
+          "keeps": false,
+          "draws": false,
+          "statements": 4,
+          "methods": 2,
+          "left": 0
+        },
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "// TODO (Java): int next=Helper.advance(ticks);",
+                "// TODO (Java): boolean reached=Helper.reached(next);",
+                "// TODO (Java): if(reached){c.player.sendSystemMessage(Component.literal(\"Hi\"));ticks=0;}else{ticks=next;}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "key_defaults": {},
+        "keys": [],
+        "key_ids": {},
+        "variables": [],
+        "settings": [],
+        "statements": 5,
+        "converted": 2,
+        "kept": 0,
+        "warnings": [],
+        "resource_fragments": [],
+        "complete": false
+      },
+      "augmented_native": {
+        "classes": {
+          "files": [
+            [
+              "helper",
+              "//! Converted from demo/util/Helper.java by Hopper's rules: check it.\n\n#[derive(Debug, Clone)]\npub struct Helper {}\n\nimpl Helper {\n    pub fn new() -> Self {\n        Self {  }\n    }\n\n    pub fn advance(value: i32) -> i32 {\n        i32::wrapping_add(value, 1)\n    }\n\n    pub fn reached(value: i32) -> bool {\n        if value < 3 {\n            return false;\n        }\n        value <= 5\n    }\n}\n"
+            ]
+          ],
+          "keeps": false,
+          "draws": false,
+          "statements": 4,
+          "methods": 2,
+          "left": 0
+        },
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "let mut local_1: i32 = { let __hopper_arg_5_0: i32 = TICKS.load(Relaxed); '__hopper_call_5: { let mut local_3: i32 = __hopper_arg_5_0; break '__hopper_call_5 ((local_3) as i32).wrapping_add(1); } };",
+                "let mut local_2: bool = { let __hopper_arg_14_0: i32 = local_1; '__hopper_call_14: { let mut local_4: i32 = __hopper_arg_14_0; if local_4 < 3 { break '__hopper_call_14 false; } break '__hopper_call_14 local_4 <= 5; } };",
+                "if local_2 {",
+                "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+                "    TICKS.store(0, Relaxed);",
+                "} else {",
+                "    TICKS.store(local_1, Relaxed);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "key_defaults": {},
+        "keys": [],
+        "key_ids": {},
+        "variables": [
+          [
+            "TICKS",
+            "/// `Main.ticks` in the original.\nstatic TICKS: AtomicI32 = AtomicI32::new(0);"
+          ]
+        ],
+        "settings": [],
+        "statements": 8,
+        "converted": 8,
+        "kept": 0,
+        "warnings": [],
+        "resource_fragments": [],
+        "complete": false
+      },
+      "jdk_trace": [
+        "counter:0",
+        "counter:1",
+        "counter:2",
+        "counter:2",
+        "message:Hi",
+        "counter:0"
+      ],
+      "graph_rust": {
+        "trace": [
+          "counter:0",
+          "counter:1",
+          "counter:2",
+          "counter:2",
+          "message:Hi",
+          "counter:0"
+        ],
+        "source_sha512": "e4a26d3009ebb6c6b5e38c6a5badb11b7aa53cd4637a5ac0d628ac5d16992c77f5460461bd880e95a5429d4948d9d5ad0d35793c9559c0bf830cdc69957dcbec"
+      },
+      "native_rust": {
+        "trace": [
+          "counter:0",
+          "counter:1",
+          "counter:2",
+          "counter:2",
+          "message:Hi",
+          "counter:0"
+        ],
+        "source_sha512": "141d75ed7f13e05c8e5a2f70cc057dd80db1a36aaae142754fc680562d74fb0db65671c970261423668b725235831dcd430a9931fb848d86ca35bbef1ab970b6"
+      },
+      "original_rust": null
+    }
+  ],
+  "fallback": [
+    {
+      "name": "NoHelper",
+      "same": true
+    },
+    {
+      "name": "Recursive",
+      "same": true
+    },
+    {
+      "name": "Overload",
+      "same": true
+    },
+    {
+      "name": "Effect",
+      "same": true
+    }
+  ]
+}

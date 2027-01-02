@@ -1,0 +1,17 @@
+namespace java_coverage
+priv fn multi_tick_text()->str {
+    "package demo; import net.fabricmc.api.ClientModInitializer; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.network.chat.Component; public final class Main implements ClientModInitializer { @Override public void onInitializeClient() { ClientTickEvents.END_CLIENT_TICK.register(a -> { if (a.player == null) return; a.player.sendSystemMessage(Component.literal(\"first\")); }); ClientTickEvents.END_CLIENT_TICK.register(b -> { if (b.player == null) return; b.player.sendSystemMessage(Component.literal(\"second\")); }); } }"
+}
+test "multi END AST certificate accounts for two distinct ordered registrations and whole source" {
+    provide {java_ast.ParserC} {
+        let text=multi_tick_text();let input=files(text)
+        let .Ok(c)=certify_fabric_multi_end(input) else {assert false;return}
+        let .Ok(ast)=java_ast.parse_project(input) else {assert false;return}
+        assert c.class_name=="demo.Main" && c.callbacks.len()==2u64 && c.callbacks[0].messages==["first"] && c.callbacks[1].messages==["second"]
+        assert c.callbacks[0].registration.node<c.callbacks[1].registration.node && c.callbacks[0].body.node<c.callbacks[1].body.node && c.callbacks[0].parameter.node!=c.callbacks[1].parameter.node
+        assert c.coverage.profile=="fabric.multi-end-guarded-chat.v1" && c.coverage.source_complete && c.coverage.claims.len()==ast.files[0].nodes.len()
+        assert verify_claims(ast,c.coverage.profile,c.coverage.claims,fingerprints(c.coverage)) is .Ok(_)
+        assert certify_fabric(input) is .Err(_) && certify_fabric_start(input) is .Err(_)
+        for bad in [example(),text.replace("END_CLIENT_TICK","START_CLIENT_TICK"),text.replace("a.player == null","a.player != null"),text.replace("public final class Main","public final class Component"),text.replace("return; a.player","return; System.out.println(\"extra\"); a.player"),text.replace("Component.literal","Component.translatable")] {assert certify_fabric_multi_end(files(bad)) is .Err(_)}
+    }
+}

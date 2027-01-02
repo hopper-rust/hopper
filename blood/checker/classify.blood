@@ -1,0 +1,405 @@
+namespace hopper.checker
+
+// The inputs are already extracted class names, metadata, and flags.
+// This deliberately separates classification from ZIP/JVM parsing and license validation.
+@derive(Eq, Show, std.Json)
+pub struct RequiredMod { id: str, known: bool }
+@derive(Eq, Show, std.Json)
+pub struct OtherCode { package: str, classes: Vec<str> }
+@derive(Eq, Show, std.Json)
+pub struct Unknown { class: str, members: Vec<str> }
+@derive(Eq, Show)
+pub struct Mapped {
+    entry: str, fabric: str, horizon: str, status: Status, minor: bool,
+    notes: str, via: str, seen_in: Vec<str>,
+}
+@derive(Copy, Eq, Show)
+pub enum Overall { FullyPortable, Easy, Partial, NeedsAPerson, CantPort }
+@derive(Eq, Show)
+pub struct Verdict { overall: Overall, summary: str }
+@derive(std.Json)
+pub struct Input {
+    refs: Vec<Ref> = [],
+    own_classes: Vec<str> = [],
+    mixin_targets: Vec<str> = [],
+    obfuscated: bool = false,
+    only_files: bool = false,
+    no_original: bool = false,
+    other_files: Vec<str> = [],
+    r#requires: Vec<RequiredMod> = [],
+    other_code: Vec<OtherCode> = [],
+}
+pub struct Classification {
+    mapped: Vec<Mapped>,
+    unknown: Vec<Unknown>,
+    mixin_targets: Vec<str>,
+    unknown_mixins: Vec<str>,
+    compat_mixins: Vec<str>,
+    verdict: Verdict,
+    sunrise_mapped: Vec<Mapped>,
+    sunrise_unknown_mixins: Vec<str>,
+    sunrise_verdict: Verdict,
+}
+
+// Exact target-specific result only for callers that publish Horizon. No
+// fake/empty Sunrise fields: those continue to exist in Classification for
+// all ordinary checker/API/generator routes.
+pub struct HorizonClassification {
+    mapped:Vec<Mapped>,unknown:Vec<Unknown>,mixin_targets:Vec<str>,unknown_mixins:Vec<str>,compat_mixins:Vec<str>,verdict:Verdict,
+}
+struct CallRows {rows:Vec<Mapped>,seen_rows:std.Set<str>,unknown_rows:Vec<Unknown>}
+
+pub fn overall_text(v: Overall) -> str {
+    match v { .FullyPortable => "fully_portable", .Easy => "easy", .Partial => "partial",
+        .NeedsAPerson => "needs_a_person", .CantPort => "cant_port" }
+}
+pub fn known_mod(id: str) -> bool {
+    let ids: Vec<str> = [
+        "cloth-config", "cloth-config2", "cloth_config", "autoconfig1u",
+        "yet_another_config_lib_v3", "yet-another-config-lib", "modmenu",
+        "forgeconfigapiport", "architectury", "midnightlib",
+    ]
+    ids.contains(id)
+}
+// The broad original prefixes are unconditional mapping membership. Check them
+// first so hot Minecraft/loader refs avoid a known-vector lookup entirely.
+const MAPPED_CLASS_PREFIXES:Vec<str>=[
+        "net.minecraft.", "com.mojang.", "net.fabricmc.fabric.api.", "net.neoforged.neoforge.",
+        "net.neoforged.bus.api.", "net.neoforged.fml.", "me.shedaniel.clothconfig2.",
+        "me.shedaniel.autoconfig.", "dev.isxander.yacl3.", "com.terraformersmc.modmenu.",
+        "fuzs.forgeconfigapiport.", "dev.architectury.", "eu.midnightdust.lib.",
+        "com.electronwill.nightconfig.",
+    ]
+pub trait HorizonLookup{
+    fn horizon_known(l:Self,class:str)->bool;
+    fn horizon_find(l:Self,class:str,member:Option<str>)->Vec<u64>;
+    fn horizon_mixin(l:Self,class:str,member:Option<str>)->Vec<u64>;
+    fn horizon_id(l:Self,at:u64)->str;
+    fn horizon_row(l:Self,at:u64,r:Ref,via:str)->Mapped;
+}
+impl HorizonLookup for Library{
+    fn horizon_known(l:Self,class:str)->bool{l.is_known_class(class)}
+    fn horizon_find(l:Self,class:str,member:Option<str>)->Vec<u64>{l.find_indices(class,member)}
+    fn horizon_mixin(l:Self,class:str,member:Option<str>)->Vec<u64>{l.find_mixin_indices(class,member,.Horizon)}
+    fn horizon_id(l:Self,at:u64)->str{l.entries[at].id.clone()}
+    fn horizon_row(l:Self,at:u64,r:Ref,via:str)->Mapped{row(l.entries[at],r,via,.Horizon)}
+}
+fn map_class_horizon<L:HorizonLookup>(l:L,class:str)->bool{
+    for p in MAPPED_CLASS_PREFIXES{if class.starts_with(p){return true}}
+    HorizonLookup.horizon_known(l,class)
+}
+pub fn map_class(l:Library,class:str)->bool{map_class_horizon(l,class)}
+pub fn compat_target(class: str) -> bool {
+    let prefixes: Vec<str> = [
+        "net.minecraft.", "com.mojang.", "net.fabricmc.", "net.neoforged.", "java.", "javax.",
+        "jdk.", "sun.", "com.sun.", "org.lwjgl.",
+    ]
+    for p in prefixes { if class.starts_with(p) { return false } }
+    true
+}
+pub fn other_code_class(class: str, neoforge: bool = false) -> bool {
+    if !class.contains(".") || class.starts_with("[") || !compat_target(class) { return false }
+    if neoforge && class.starts_with("org.apache.maven.artifact.") { return false }
+    let prefixes: Vec<str> = [
+        "ca.weblite.objc.", "com.azure.json.", "com.google.common.", "com.google.errorprone.",
+        "com.google.gson.", "com.ibm.icu.", "com.jcraft.", "com.microsoft.aad.", "io.netty.",
+        "it.unimi.dsi.fastutil.", "joptsimple.", "net.jpountz.", "org.apache.commons.codec.",
+        "org.apache.commons.compress.", "org.apache.commons.io.", "org.apache.commons.lang3.",
+        "org.apache.logging.", "org.joml.", "org.jspecify.", "org.slf4j.", "oshi.",
+        "com.llamalad7.mixinextras.", "cpw.mods.", "net.minecraftforge.", "org.objectweb.asm.",
+        "org.quiltmc.loader.", "org.spongepowered.asm.", "org.spongepowered.include.",
+        "kotlin.", "kotlinx.", "org.intellij.lang.", "org.jetbrains.annotations.",
+        "org.w3c.dom.", "org.xml.sax.", "me.shedaniel.cloth.", "me.shedaniel.math.",
+    ]
+    for p in prefixes { if class.starts_with(p) { return false } }
+    true
+}
+pub fn idle(r: Ref) -> bool {
+    match r.class {
+        "java.lang.Object" | "java.lang.String" | "java.lang.StringBuilder" |
+        "java.io.PrintStream" | "java.lang.invoke.StringConcatFactory" |
+        "java.lang.invoke.MethodHandles" | "java.lang.invoke.MethodHandles$$Lookup" |
+        "net.neoforged.fml.common.Mod" => true,
+        "java.lang.System" => r.member is .None | .Some("out") | .Some("err"),
+        "java.lang.Class" => r.member is .None | .Some("getName") | .Some("getSimpleName"),
+        "net.neoforged.bus.api.IEventBus" | "net.neoforged.fml.ModContainer" |
+        "net.neoforged.api.distmarker.Dist" => r.member is .None,
+        _ => r.class.starts_with("net.fabricmc.api.") || r.class.starts_with("org.slf4j.") ||
+            r.class.starts_with("org.apache.logging.log4j."),
+    }
+}
+pub fn old_name(class: str) -> bool {
+    if !class.starts_with("net.minecraft.") { return false }
+    for part in std.text.split(class.replace(r#"$"#, "."), ".") {
+        if !part.starts_with("class_") || part.len == 6u64 { continue }
+        let number = true
+        for c in part[6u64..part.len].chars() {
+            if c < '0' || c > '9' { number = false; break }
+        }
+        if number { return true }
+    }
+    false
+}
+pub fn short_class(class: str) -> bool {
+    let at = if (try std.text.rfind(class, ".")) is .Ok(n) { n + 1u64 } else { 0u64 }
+    let simple = class[at..class.len]
+    let end = std.text.find(simple, r#"$"#) ?? simple.len
+    end <= 2u64
+}
+pub fn neoforge_environment(dist: Vec<str>) -> str {
+    if dist.len() != 1u64 { return "*" }
+    match dist[0] { "CLIENT" => "client", "DEDICATED_SERVER" => "server", _ => "*" }
+}
+pub fn counted(n: u64, one: str, many: str) -> str {
+    let word = if n == 1u64 { one.clone() } else { many.clone() }
+    "$n $word"
+}
+pub fn row(e: Entry, r: Ref, via: str, target: Target) -> Mapped {
+    let on = e.on(target)
+    Mapped {
+        entry: e.id.clone(),
+        fabric: ref_name(r),
+        horizon: target_words(target, on.shown),
+        status: on.status,
+        minor: e.info.minor && (target is .Horizon || on.status is .Missing),
+        notes: target_words(target, on.notes),
+        via: via.clone(),
+        seen_in: if target is .Horizon { e.info.seen_in.clone() } else { [] },
+    }
+}
+fn sort_rows(mut rows: Vec<Mapped>) {
+    rows.sort_by { (a: Mapped, b: Mapped) -> std.Ordering =>
+        if a.status != b.status { a.status.cmp(b.status) } else { a.entry.cmp(b.entry) }
+    }
+}
+fn row_exists(rows: Vec<Mapped>, id: str) -> bool {
+    for r in rows { if r.entry == id { return true } }
+    false
+}
+fn add_rows(mut rows: Vec<Mapped>, mut seen:std.Set<str>, entries: Vec<Entry>, r: Ref, via: str, target: Target) {
+    for e in entries {
+        // Dedup by the original public entry id, not index: duplicate id
+        // behavior remains first encountered, including aliases and mixins.
+        if seen.insert(e.id.clone()) { rows.push(row(e, r, via, target)) }
+    }
+}
+fn add_index_rows(mut rows:Vec<Mapped>,mut seen:std.Set<str>,l:Library,indices:Vec<u64>,r:Ref,via:str,target:Target){
+    for index in indices{
+        let e=l.entries[index]
+        if seen.insert(e.id.clone()){rows.push(row(e,r,via,target))}
+    }
+}
+fn add_horizon_index_rows<L:HorizonLookup>(mut rows:Vec<Mapped>,mut seen:std.Set<str>,l:L,indices:Vec<u64>,r:Ref,via:str){
+    for at in indices{
+        if seen.insert(HorizonLookup.horizon_id(l,at)){rows.push(HorizonLookup.horizon_row(l,at,r,via))}
+    }
+}
+fn dedup_text(items: Vec<str>) -> Vec<str> {
+    let out = items.clone()
+    out.sort()
+    let seen: Vec<str> = []
+    for x in out { if seen.len() == 0u64 || seen[seen.len() - 1u64] != x { seen.push(x.clone()) } }
+    seen
+}
+pub fn classify(l: Library, input: Input) -> Classification {
+    let refs_sorted=true
+    for i in 1u64..input.refs.len(){if input.refs[i-1u64].cmp(input.refs[i]) is .Greater{refs_sorted=false;break}}
+    let own_sorted=true
+    for i in 1u64..input.own_classes.len(){if input.own_classes[i-1u64].cmp(input.own_classes[i]) is .Greater{own_sorted=false;break}}
+    // JAR scanner BTree keys already arrive in exact original order. Borrow
+    // both vectors rather than allocating a second full set of owned strings.
+    if refs_sorted&&own_sorted{return classify_ordered(l,input,input.refs,input.own_classes)}
+    let refs=input.refs.clone();if !refs_sorted{refs.sort()}
+    let own=input.own_classes.clone();if !own_sorted{own.sort()}
+    classify_ordered(l,input,refs,own)
+}
+fn classify_calls<L:HorizonLookup>(l:L,refs:Vec<Ref>,own:Vec<str>)->CallRows {
+    let matched = std.Set.new<str>()
+    for r in refs {
+        if r.member is .Some && HorizonLookup.horizon_find(l,r.class,r.member).len() > 0u64 {
+            let _ = matched.insert(r.class.clone())
+        }
+    }
+    let rows: Vec<Mapped> = []
+    let seen_rows=std.Set.new<str>()
+    // Scanner inputs are ordered Ref keys. Group unknown classes without a
+    // second hash table and without cloning member vectors into output.
+    let unknown_rows:Vec<Unknown>=[]
+    let unknown_class:Option<str>=.None
+    let unknown_members:Vec<str>=[]
+    for r in refs {
+        if !map_class_horizon(l,r.class) { continue }
+        if r.member is .None && matched.contains_str(r.class) { continue }
+        let found = HorizonLookup.horizon_find(l,r.class,r.member)
+        if found.len() > 0u64 {
+            add_horizon_index_rows(mut rows,mut seen_rows,l,found,r,"call")
+            continue
+        }
+        if (try own.binary_search(r.class)) is .Ok{continue}
+        if unknown_class is .Some(class)&&class!=r.class{
+            if unknown_members.len()>0u64||!HorizonLookup.horizon_known(l,class){
+                unknown_rows.push(Unknown{class:class.clone(),members:move unknown_members})
+            }
+            unknown_members=[];unknown_class=.None
+        }
+        if unknown_class is .None{unknown_class=.Some(r.class.clone())}
+        if r.member is .Some(m){
+            if unknown_members.len()==0u64||unknown_members[unknown_members.len()-1u64]!=m{unknown_members.push(m.clone())}
+        }
+    }
+    if unknown_class is .Some(class){
+        if unknown_members.len()>0u64||!HorizonLookup.horizon_known(l,class){unknown_rows.push(Unknown{class:class.clone(),members:move unknown_members})}
+    }
+    unknown_rows.sort_by { (a: Unknown, b: Unknown) -> std.Ordering =>
+        if a.members.len() != b.members.len() { b.members.len().cmp(a.members.len()) } else { a.class.cmp(b.class) }
+    }
+    CallRows{rows:move rows,seen_rows:move seen_rows,unknown_rows:move unknown_rows}
+}
+// Single actual target mapping operation, shared by full dual output and
+// the Horizon-only worker. No changed alias/fallback/unknown behavior.
+fn add_target_mixin(l:Library,r:Ref,name:str,mut rows:Vec<Mapped>,mut seen:std.Set<str>,mut unknown:Vec<str>,target:Target){
+    let found=l.find_mixin(r.class,r.member,target)
+    if found.len()==0u64{unknown.push(name.clone())}
+    if target is .Sunrise {
+        // Matching and the unknown-target decision use the selected row. As
+        // in Rust's on_sunrise, project its public ID through the last entry.
+        for e in found {
+            if seen.insert(e.id.clone()) && l.entry(e.id) is .Some(projected) {
+                rows.push(row(projected,r,"mixin",target))
+            }
+        }
+    } else {
+        add_rows(mut rows,mut seen,found,r,"mixin",target)
+    }
+}
+fn classify_ordered(l:Library,input:Input,refs:Vec<Ref>,own:Vec<str>)->Classification {
+    let CallRows{rows,seen_rows,unknown_rows}=move classify_calls(l,refs,own)
+    let sun_rows: Vec<Mapped> = []
+    let seen_sun=std.Set.new<str>()
+    for r in rows {
+        if l.entry(r.entry) is .Some(e) { let _=seen_sun.insert(e.id.clone());sun_rows.push(row(e, split_key(r.fabric), "call", .Sunrise)) }
+    }
+    let targets: Vec<str> = []
+    let compat: Vec<str> = []
+    let unknown_mixins: Vec<str> = []
+    let unknown_sun: Vec<str> = []
+    for name in dedup_text(input.mixin_targets) {
+        let r = split_key(name)
+        if compat_target(r.class) { compat.push(name.clone()); continue }
+        targets.push(name.clone())
+        add_target_mixin(l,r,name,mut rows,mut seen_rows,mut unknown_mixins,.Horizon)
+        add_target_mixin(l,r,name,mut sun_rows,mut seen_sun,mut unknown_sun,.Sunrise)
+    }
+    sort_rows(mut rows)
+    sort_rows(mut sun_rows)
+    let verdict = judge(input, rows, unknown_rows.len(), unknown_mixins.len(), targets.len(), compat.len(), .Horizon)
+    let sunrise_verdict = judge(input, sun_rows, unknown_rows.len(), unknown_sun.len(), targets.len(), compat.len(), .Sunrise)
+    Classification { mapped: rows, unknown: unknown_rows, mixin_targets: targets,
+        unknown_mixins, compat_mixins: compat, verdict,
+        sunrise_mapped: sun_rows, sunrise_unknown_mixins: unknown_sun, sunrise_verdict }
+}
+// The worker's final report has always been Horizon-only. Reuse the exact
+// ordered calls/unknowns, target mixin resolution and judge. Never allocate
+// the unused Sunrise row/seen/unknown vectors in this explicit typed route.
+pub fn classify_horizon<L:HorizonLookup>(l:L,input:Input)->HorizonClassification{
+    let refs_sorted=true
+    for i in 1u64..input.refs.len(){if input.refs[i-1u64].cmp(input.refs[i]) is .Greater{refs_sorted=false;break}}
+    let own_sorted=true
+    for i in 1u64..input.own_classes.len(){if input.own_classes[i-1u64].cmp(input.own_classes[i]) is .Greater{own_sorted=false;break}}
+    if refs_sorted&&own_sorted{return classify_horizon_ordered(l,input,input.refs,input.own_classes)}
+    let refs=input.refs.clone();if !refs_sorted{refs.sort()}
+    let own=input.own_classes.clone();if !own_sorted{own.sort()}
+    classify_horizon_ordered(l,input,refs,own)
+}
+fn classify_horizon_ordered<L:HorizonLookup>(l:L,input:Input,refs:Vec<Ref>,own:Vec<str>)->HorizonClassification{
+    let CallRows{rows,seen_rows,unknown_rows}=move classify_calls(l,refs,own)
+    let targets:Vec<str>=[];let compat:Vec<str>=[];let unknown_mixins:Vec<str>=[]
+    for name in dedup_text(input.mixin_targets){
+        let r=split_key(name)
+        if compat_target(r.class){compat.push(name.clone());continue}
+        targets.push(name.clone())
+        let found=HorizonLookup.horizon_mixin(l,r.class,r.member)
+        if found.len()==0u64{unknown_mixins.push(name.clone())}
+        add_horizon_index_rows(mut rows,mut seen_rows,l,found,r,"mixin")
+    }
+    sort_rows(mut rows)
+    let verdict=judge(input,rows,unknown_rows.len(),unknown_mixins.len(),targets.len(),compat.len(),.Horizon)
+    HorizonClassification{mapped:move rows,unknown:move unknown_rows,mixin_targets:move targets,unknown_mixins:move unknown_mixins,compat_mixins:move compat,verdict}
+}
+pub fn judge(input: Input, rows: Vec<Mapped>, unknown_classes: u64, unknown_mixins: u64,
+    mixin_targets: u64, compat_mixins: u64, game: Target) -> Verdict {
+    if input.obfuscated {
+        return Verdict { overall: .CantPort, summary: "Most of this mod's classes have one- or two-letter names: it is obfuscated, so Hopper doesn't port it." }
+    }
+    let direct: u64 = 0
+    let partial: u64 = 0
+    let missing: u64 = 0
+    let minor: u64 = 0
+    for r in rows {
+        match r.status {
+            .Direct => direct += 1u64,
+            .Partial => partial += 1u64,
+            .Missing => { missing += 1u64; if r.minor { minor += 1u64 } },
+        }
+    }
+    let known = direct + partial
+    let total = known + missing + unknown_classes + unknown_mixins
+    let missing_text = counted(missing, "missing mapping", "missing mappings")
+    let classes_text = counted(unknown_classes, "class", "classes")
+    let mixins_text = counted(unknown_mixins, "mixin target", "mixin targets")
+    let summary = "$direct direct, $partial partial and $missing_text; $classes_text and $mixins_text the library doesn't know yet."
+    if compat_mixins == 1u64 {
+        summary.push(" 1 mixin patches another mod (for when it is installed too); it isn't counted.")
+    } else if compat_mixins > 1u64 {
+        summary.push(" $compat_mixins mixins patch other mods (for when those are installed too); they aren't counted.")
+    }
+    let others: Vec<str> = []
+    for r in input.r#requires { if !r.known { others.push(r.id.clone()) } }
+    let gn = target_name(game)
+    let overall: Overall = .NeedsAPerson
+    if input.only_files {
+        let kinds: Vec<str> = []
+        for path in input.other_files {
+            if game is .Sunrise && path.ends_with("/loot_modifiers") { continue }
+            let at = if (try std.text.rfind(path, "/")) is .Ok(i) { i + 1u64 } else { 0u64 }
+            let kind = path[at..path.len]
+            if !kinds.contains(kind) { kinds.push(kind.clone()) }
+        }
+        kinds.sort()
+        if kinds.len() > 0u64 {
+            let names: Vec<str> = []
+            for i in 0u64..std.num.min<u64>(5u64, kinds.len()) { names.push(kinds[i].clone()) }
+            summary = "This mod is only files, but some are for another mod or an older Minecraft: the game itself doesn't read the folders named ${std.text.join(names, ", ")}."
+            overall = .Partial
+        } else if others.len() == 0u64 && input.no_original {
+            summary = NO_ORIGINAL_FILES
+            overall = .Partial
+        } else if others.len() == 0u64 {
+            summary = "This mod is only files, such as textures, recipes or translations, and $gn reads those as they are: Hopper's port has all of it. Test it in the game."
+            overall = .FullyPortable
+        } else {
+            summary = "This mod is only files, but they are for another mod (${std.text.join(others, ", ")}), which Hopper doesn't check."
+            overall = .Partial
+        }
+    } else if total == 0u64 {
+        summary = "This mod uses nothing Hopper maps: it may not need Minecraft at all, or it only bundles other mods."
+    } else if missing > minor {
+        summary.push(" Something it does has no $gn API yet.")
+    } else if known * 10u64 >= total * 9u64 && minor == 0u64 {
+        if others.len() > 0u64 {
+            summary.push(" It can't run without another mod Hopper doesn't check, so it isn't easy.")
+            overall = .Partial
+        } else if mixin_targets > 0u64 && unknown_mixins == mixin_targets {
+            summary.push(" Hopper knows none of the changes it makes to the game itself, so it isn't easy.")
+            overall = .Partial
+        } else if input.other_code.len() > 0u64 {
+            let names: Vec<str> = []
+            for i in 0u64..std.num.min<u64>(3u64, input.other_code.len()) { names.push(input.other_code[i].package.clone()) }
+            let more = if input.other_code.len() > names.len() { " and more" } else { "" }
+            summary.push(" It uses code Hopper didn't read, from another mod or a jar inside this one (${std.text.join(names, ", ")}$more), so it isn't easy.")
+            overall = .Partial
+        } else { overall = .Easy }
+    } else if known * 10u64 >= total * 6u64 { overall = .Partial }
+    if minor > 0u64 && missing == minor { summary.push(" What has no $gn API yet is small: a port can leave it out.") }
+    Verdict { overall, summary }
+}

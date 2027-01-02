@@ -1,0 +1,35 @@
+namespace hopper.modrinth
+
+test "repository parsing matches Rust, and URLs encode branch bytes" {
+    assert github_repo("https://github.com/TerminalMC/CommandKeys/") == .Some(GitRepo { owner:"TerminalMC",repo:"CommandKeys" })
+    assert github_repo("https://github.com/a/b.git.git") == .Some(GitRepo { owner:"a",repo:"b" })
+    assert github_repo("https://github.com/a/b/tree/main/x") == .Some(GitRepo { owner:"a",repo:"b" })
+    assert github_repo("https://codeberg.org/a/b") is .None
+    assert github_repo("https://github.com/a/b?x") is .None
+    assert github_repo("https://github.com//b") is .None
+    assert encode_ref("dev/1.0+a b#é") == "dev/1.0%2Ba%20b%23%C3%A9"
+    assert git_upload_pack_url(GitRepo { owner:"a", repo:"b" }) == "https://github.com/a/b.git/git-upload-pack"
+    assert source_archive_url("https://github.com/a/b",.None)? == "https://codeload.github.com/a/b/zip/HEAD"
+    assert source_archive_url("https://github.com/a/b",.Some(Ref { name:"dev/a+b",tag:false }))? == "https://codeload.github.com/a/b/zip/refs/heads/dev/a%2Bb"
+    assert source_archive_url("https://github.com/a/b",.Some(Ref { name:"v1",tag:true }))? == "https://codeload.github.com/a/b/zip/refs/tags/v1"
+    assert (try source_archive_url("https://not.github.com/a/b",.None)) is .Err
+}
+test "git request contains exact packet lengths and protocol commands" {
+    let req = git_refs_request()
+    assert req == "0014command=ls-refs\n0001000csymrefs\n0014ref-prefix HEAD\n001bref-prefix refs/heads/\n001aref-prefix refs/tags/\n0000"
+}
+test "packet parser recognizes branch, tag and HEAD, stops on malformed or truncated prefix" {
+    let lines: Vec<str> = ["aa11 HEAD symref-target:refs/heads/26.4\n",
+        "aa11 refs/heads/26.4\n","bb22 refs/heads/dev/1.21\n","cc33 refs/tags/v1.0+26.4\n","dd44 refs/pull/7/head\n"]
+    let answer = ""
+    for l in lines { answer.push(pkt_prefix(l.len + 4u64)); answer.push(l) }
+    let ended = "${answer}0000"
+    let refs = read_refs(ended)
+    assert refs.default == "26.4"
+    assert refs.all == [Ref { name:"26.4",tag:false },Ref {name:"dev/1.21",tag:false},Ref {name:"v1.0+26.4",tag:true}]
+    for bad in ["<html>not git</html>","","00","0003","ffffaa11 HEAD","00é0"] {
+        assert read_refs(bad) == Refs {}
+    }
+    let bs: [u8] = answer
+    assert read_refs(bs[0u64..100u64]).default == "26.4"
+}

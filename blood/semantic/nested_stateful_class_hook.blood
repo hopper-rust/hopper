@@ -1,0 +1,286 @@
+namespace semantic
+
+// Source-owned retained class siblings and one actual Fabric tick listener.
+// The exact nested class's graph identity is reused, not extracted/reparsed.
+// It is a complete transaction: a failed callback cannot publish storage, and
+// unknown external invocations cannot silently mutate the state between ticks.
+pub struct NestedStatefulHookProof{
+    pub file:str,pub hook:str,pub steps:Vec<ClosedClassStep>,pub barriers:Vec<u64>,
+    pub modules:Vec<(str,str)>,pub methods:u64,pub statements:u64,pub keeps:bool,pub used:Vec<u64>,
+}
+
+priv fn nested_stateful_signatures(g:SemanticGraph,c:ClassInfo)->bool{
+    for imp in g.file_infos[c.at.file].imports{if imp.wildcard{return false}}
+    for mid in c.methods{
+        let m=g.methods[mid]
+        if m.kind!="method_declaration"||!m.signature_ok||m.body is .None||
+            ast_field(g.files,m.at,"type_parameters") is .Some(_){return false}
+        let ty=m.return_type
+        if ty.dimensions!=0||ty.class_id is .Some(_)||
+            !(ty.primitive&&one_of(["int","boolean","void"],ty.canonical)||ty.canonical=="java.lang.String"){return false}
+        for p in m.params{if !closed_scalar(p.ty)||p.vararg{return false}}
+        let body=m.body??m.at
+        for n in java_ast.class_all_nodes(g.files[body.file],body.node){
+            let r=Ref{file:body.file,node:n}
+            if ast_kind(g.files,r)!="binary_expression"||!one_of(["==","!="],named(g,r,"operator")){continue}
+            let a=ast_field(g.files,r,"left")??r;let b=ast_field(g.files,r,"right")??r
+            if ast_kind(g.files,a)=="null_literal"||ast_kind(g.files,b)=="null_literal"{continue}
+            // Java String == is reference identity, not Rust text equality.
+            if infer(g,a,0u64) is .Some(v)&&v.ty.canonical=="java.lang.String"{return false}
+            if infer(g,b,0u64) is .Some(v)&&v.ty.canonical=="java.lang.String"{return false}
+        }
+    }
+    true
+}
+
+// Initial profile is a single regular ClientModInitializer with a direct,
+// sole registration and a static nested class. No outer initializer, other
+// methods, unsupplied superclass or runtime construction may be erased.
+priv fn nested_stateful_installer(g:SemanticGraph,owner:ClassInfo,classes:Vec<ClassInfo>,route:Route)->bool{
+    if owner.parent is .Some(_)||owner.open||owner.mixin||owner.kind!="class_declaration"||
+        owner.fields.len()!=0||owner.methods.len()!=1||owner.superclass!=""||owner.annotations.len()!=0||
+        owner.interfaces.len()!=1||
+        ast_field(g.files,owner.at,"type_parameters") is .Some(_){return false}
+    for i in g.file_infos[owner.at.file].imports{if i.wildcard{return false}}
+    let interface=resolve_type(g,owner.at.file,.Some(owner.id),owner.interfaces[0])
+    if interface.class_id is .Some(_)||interface.canonical!="net.fabricmc.api.ClientModInitializer"{return false}
+    let installer=g.methods[owner.methods[0]]
+    if !installer.signature_ok||installer.kind!="method_declaration"||installer.name!="onInitializeClient"||
+        installer.params.len()!=0||!installer.modifiers.contains("public")||installer.modifiers.contains("static")||
+        installer.modifiers.contains("synchronized")||installer.modifiers.contains("native")||
+        installer.return_type.canonical!="void"||!installer.return_type.primitive||!scalar_override(g,installer)||
+        ast_field(g.files,installer.at,"type_parameters") is .Some(_){return false}
+    let .Some(body)=installer.body else{return false}
+    if context(g,route.node).method_id!=.Some(installer.id){return false}
+    let .Some(statement)=ast_parent(g.files,route.node) else{return false}
+    let count=0u64
+    for r in ast_named(g.files,body){
+        if r==statement{count+=1}
+        else if !one_of(["line_comment","block_comment"],ast_kind(g.files,r)){return false}
+    }
+    if count!=1{return false}
+    for r in ast_named(g.files,owner.body){
+        if r==installer.at{continue}
+        let declared=false
+        for c in classes{if r==c.at{declared=true;break}}
+        if !declared&&!one_of(["line_comment","block_comment"],ast_kind(g.files,r)){return false}
+    }
+    true
+}
+
+priv fn nested_stateful_bound(g:SemanticGraph,r:Ref,proofs:Vec<StatefulClassProof>)->Option<java_ast.CWBoundCall>{
+    let call=resolve_call(g,r)
+    if call.kind!="method_invocation"||call.proof!="static method"||call.receiver_kind!="class"{return .None}
+    let id=call.method?
+    let m=g.methods[id]
+    if !s_foreign_class_call(g,r,m){return .None}
+    let found:Option<StatefulClassProof>=.None
+    for p in proofs{if p.owner==m.owner{found=.Some(p.clone());break}}
+    let p=found?
+    let method=s_method_signature(p.info,m.at.node)?
+    let path="classes::${p.emission.module}::${p.name}::${method.rust}"
+    .Some(java_ast.CWBoundCall{node:r.node,path,method,item:id})
+}
+
+// Unlike a runtime helper, this public carrier is only a namespace for
+// nested class declarations. It contributes no Rust object or initialization.
+priv fn nested_stateful_carrier(g:SemanticGraph,c:ClassInfo)->bool{
+    if c.parent is .Some(_)||c.kind!="class_declaration"||c.open||c.mixin||c.main||c.interface_||
+        !c.modifiers.contains("public")||c.fields.len()!=0||c.methods.len()!=0||
+        c.superclass!=""||c.interfaces.len()!=0||c.annotations.len()!=0||
+        ast_field(g.files,c.at,"type_parameters") is .Some(_){return false}
+    let parts=g.files[c.at.file].path.split("/")
+    if parts.len()==0||parts[parts.len()-1]!="${c.name}.java"{return false}
+    let nested=false
+    for r in ast_named(g.files,c.body){
+        let k=ast_kind(g.files,r)
+        if k=="class_declaration"&&ast_mod(g.files,r,"static")&&ast_mod(g.files,r,"public"){nested=true}
+        else if k!="line_comment"&&k!="block_comment"{return false}
+    }
+    nested
+}
+priv fn nested_stateful_class_scope(g:SemanticGraph,owner:ClassInfo,c:ClassInfo)->bool{
+    if !c.modifiers.contains("static")||c.name==owner.name||ast_field(g.files,c.at,"type_parameters") is .Some(_){return false}
+    if c.at.file==owner.at.file{
+        return c.parent==.Some(owner.id)&&!c.modifiers.contains("public")&&!c.modifiers.contains("protected")
+    }
+    let .Some(id)=c.parent else{return false}
+    let carrier=g.classes[id]
+    c.modifiers.contains("public")&&carrier.at.file==c.at.file&&nested_stateful_carrier(g,carrier)
+}
+
+priv fn nested_stateful_proof(g:SemanticGraph,route:Route,owner:ClassInfo,classes:Vec<ClassInfo>,calls:Vec<CallInfo>,uses:Vec<FieldUse>)->Option<NestedStatefulHookProof>{
+    if !nested_stateful_installer(g,owner,classes,route)||ast_kind(g.files,route.listener)!="lambda_expression"{return .None}
+    let cb=lambda_listener(g,route)?
+    if ast_kind(g.files,cb.body)!="block"{return .None}
+    let all_methods:Vec<u64>=[]
+    let plans:Vec<StatefulClassPlan>=[]
+    let targets:Vec<StatefulTarget>=[]
+    let names=Set.new<str>()
+    let modules_by_file=std.BTreeMap.new<str,u64>()
+    let keeps=false
+    for c in classes{
+        if !nested_stateful_class_scope(g,owner,c)||!nested_stateful_signatures(g,c){return .None}
+        for id in c.fields{if state_reflective(g,id){return .None}}
+        let p=s_prepare_class(g,c,uses,classes.len()>1u64)?
+        if p.name=="Math"||p.name=="Objects"||names.contains(p.name){return .None}
+        if modules_by_file.get_cloned(p.module) is .Some(f)&&f!=c.at.file{return .None}
+        modules_by_file.insert(p.module.clone(),c.at.file)
+        names.insert(p.name.clone())
+        for id in c.methods{all_methods.push(id)}
+        targets.push(StatefulTarget{owner:c.id,name:p.name.clone(),info:p.info.clone()})
+        keeps=keeps||p.keeps
+        plans.push(p)
+    }
+    if !keeps{return .None}
+    // Every admitted field use was proved exclusively inside its source
+    // owning class. Calls can cross classes, but not cross the complete set
+    // of emitted methods and the sole callback. Initializers have no calls
+    // or external field reads, hence no observable reordered initialization.
+    for call in calls{
+        if call.method is .Some(id)&&all_methods.contains(id){
+            if call.kind!="method_invocation"{return .None}
+            if call.caller is .Some(caller)&&all_methods.contains(caller){continue}
+            if !node_inside(g,call.at,cb.body){return .None}
+        }
+    }
+    let proofs:Vec<StatefulClassProof>=[]
+    for plan in plans{proofs.push(s_render_class(g,plan,calls,uses,targets)?)}
+    let file=g.files[cb.body.file]
+    let host=std.u64.MAX
+    let bindings:Vec<java_ast.CWBoundCall>=[]
+    let ids=Set.new<u64>()
+    for n in java_ast.class_all_nodes(file,cb.body.node){
+        let r=Ref{file:cb.body.file,node:n}
+        let k=ast_kind(g.files,r)
+        if linked_forbidden(k)||k=="local_variable_declaration"&&!closed_type_name(named(g,r,"type")){return .None}
+        // MIN/-1 and division by zero do not have the same behavior as a
+        // Rust debug binary. We do not provide a Java exception bridge.
+        if (k=="binary_expression"||k=="assignment_expression")&&one_of(["/","%","/=","%="],named(g,r,"operator")){return .None}
+        if k!="method_invocation"{continue}
+        if object_of(g,r) is .Some(o)&&named(g,r,"name")=="isPaused"&&args_of(g,r).len()==0&&
+            value_of(g,o,cb.env,0u64) is .Some(v)&&v.kind=="client"{
+            let method=java_ast.CWSignature{java:"isPaused",rust:"is_paused",node:n,static_:true,constructor:false,params:[],gives:.Some(java_ast.cw_bool())}
+            bindings.push(java_ast.CWBoundCall{node:n,path:"host.is_paused",method,item:host})
+            continue
+        }
+        let bound=nested_stateful_bound(g,r,proofs)?
+        // Callback admits only scalar/void method projections; nullable
+        // strings remain usable inside the retained class but cannot enter
+        // a callback local without a separate ownership/nullability proof.
+        if bound.method.gives is .Some(t)&&t.desc.tag!="Int"&&t.desc.tag!="Bool"{return .None}
+        ids.insert(bound.item);bindings.push(bound)
+    }
+    if ids.len()==0||bindings.len()>128u64{return .None}
+    let w=java_ast.cw_hook_frame(file,cb.body.node,bindings.clone())
+    w.wraps=true
+    let steps:Vec<ClosedClassStep>=[]
+    let barriers:Vec<u64>=[]
+    for s in ast_named(g.files,cb.body){
+        if steps.len()>=64u64{return .None}
+        // The legacy converter marks following source as conditional when
+        // it cannot lower a simple early-return if. Only this exact AST
+        // shape may account for that marker in the final transaction.
+        if ast_kind(g.files,s)=="if_statement"&&ast_field(g.files,s,"alternative") is .None&&
+            ast_field(g.files,s,"consequence") is .Some(body)&&simple_return(g,body){barriers.push(steps.len())}
+        steps.push(closed_step(g,s,mut w)?)
+    }
+    for b in bindings{if !w.hook_used.contains(b.item){return .None}}
+    // Close the actually reachable exact method graph. All methods in each
+    // wanted class are already complete; do not admit a disconnected sibling
+    // merely because it can be rendered independently.
+    let used:Vec<u64>=[]
+    for id in ids.items_view(){used.push(id)}
+    let wanted=Set.new<u64>()
+    let visited=0u64
+    while visited<used.len(){
+        if used.len()>all_methods.len(){return .None}
+        let id=used[visited];visited+=1
+        let found:Option<StatefulMethodProof>=.None
+        for p in proofs{
+            for m in p.methods{if m.id==id{found=.Some(m.clone());wanted.insert(p.owner);break}}
+            if found is .Some(_){break}
+        }
+        let m=found?
+        for dep in m.used{
+            if !all_methods.contains(dep){return .None}
+            if !used.contains(dep){used.push(dep)}
+        }
+    }
+    if wanted.len()!=classes.len(){return .None}
+    used.sort()
+    // For each exact emitted class's complete methods, resolve every used
+    // foreign ID back to its actual module. Only those source-proven imports
+    // are written, in stable original module order and sorted import order.
+    let modules:Vec<(str,str)>=[]
+    let methods=0u64
+    let statements=0u64
+    let bytes=0u64
+    for f in 0..g.files.len(){
+        let bodies:Vec<str>=[]
+        let imports=Set.new<str>()
+        let module=""
+        for p in proofs{
+            if g.classes[p.owner].at.file!=f{continue}
+            module=p.emission.module.clone()
+            for m in p.methods{
+                for dep in m.used{
+                    let target=g.methods[dep].owner
+                    if g.classes[target].at.file==f{continue}
+                    let found:Option<StatefulClassProof>=.None
+                    for q in proofs{if q.owner==target{found=.Some(q.clone());break}}
+                    let q=found?
+                    imports.insert("use super::${q.emission.module}::${q.name};")
+                }
+            }
+            methods+=p.emission.methods;statements+=p.emission.statements
+            bodies.push(p.body.clone())
+        }
+        if bodies.len()==0{continue}
+        let lines:Vec<str>=[]
+        for line in imports.items_view(){lines.push(line.clone())}
+        lines.sort()
+        let prefix=if lines.len()==0{""}else{"${std.text.join(lines,"\n")}\n\n"}
+        let body="$prefix${std.text.join(bodies,"\n")}"
+        if body.len()>=java_ast.ORIGINAL_MAX_CODE-bytes{return .None}
+        bytes+=body.len()
+        modules.push((module.clone(),"//! Converted from ${g.files[f].path} by Hopper's rules: check it.\n\n$body"))
+    }
+    if modules.len()==0{return .None}
+    .Some(NestedStatefulHookProof{file:file.path.clone(),hook:route.hook.clone(),steps,barriers,modules,methods,statements,keeps,used})
+}
+
+pub fn nested_stateful_hook_proofs(g:SemanticGraph)->Vec<NestedStatefulHookProof>{
+    let out:Vec<NestedStatefulHookProof>=[]
+    if !g.complete_sources||g.files.len()==0||g.files.len()>4u64||g.classes.len()<2u64||g.classes.len()>9u64{return out}
+    let calls=collect_calls(g);let uses=collect_field_uses(g)
+    let inventory=java_ast.original_classes(g.files)
+    for f in 0..g.files.len(){
+        for n in 0..g.files[f].nodes.len(){
+            let r=Ref{file:f,node:n}
+            if registry_kind(g,r)!="tick"{continue}
+            let .Some(route)=route_of(g,r,"tick") else{continue}
+            let .Some(oid)=context(g,r).class_id else{continue}
+            let owner=g.classes[oid]
+            let classes:Vec<ClassInfo>=[]
+            let carriers=Set.new<u64>()
+            let files=Set.new<u64>()
+            files.insert(f)
+            // Preserve original nested declaration ordering within each
+            // source module. Foreign class candidates must belong to
+            // separately supplied, fully inert public namespace carriers.
+            for orig in inventory{
+                for c in g.classes{
+                    if c.at.file!=orig.file||c.at.node!=orig.node||!nested_stateful_class_scope(g,owner,c){continue}
+                    classes.push(c.clone());files.insert(c.at.file)
+                    if c.at.file!=f{if c.parent is .Some(id){carriers.insert(id)}}
+                    break
+                }
+            }
+            if classes.len()==0||classes.len()>4u64||files.len()!=g.files.len()||
+                classes.len()+carriers.len()+1u64!=g.classes.len(){continue}
+            if nested_stateful_proof(g,route,owner,classes,calls,uses) is .Some(p){out.push(p)}
+        }
+    }
+    out
+}

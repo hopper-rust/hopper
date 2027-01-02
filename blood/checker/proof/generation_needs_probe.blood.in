@@ -1,0 +1,27 @@
+namespace hopper.checker
+// Only used in an isolated proof build; the production CLI never reads arbitrary paths from this test manifest.
+@derive(std.Json)struct ProofQuery {target:str,build:str,ids:Vec<str>=[],file:str="",converted_for_target:Vec<ConvertedHookInput>=[]}
+@derive(std.Json)struct ProofOut {required:Vec<str>,rows:Vec<GapMapping>,absent:Vec<str>,unknown:Vec<Unknown>,unknown_mixins:Vec<str>,compat_mixins:Vec<str>}
+pub fn run_needs_probe()->u8 needs {std.sys.Env,std.sys.Fs,std.sys.Stdio}{
+    try{
+        let .Some(libdir)=std.sys.Env.arg(0u64) else{return 2u8};let .Some(root)=std.sys.Env.arg(1u64) else{return 2u8}
+        let .Some(dir)=std.sys.Env.arg(2u64) else{return 2u8};let .Some(spec)=std.sys.Env.arg(3u64) else{return 2u8}
+        let lib=Library.load(libdir)?;let catalogs=[load_catalog(root,.Horizon)?,load_catalog(root,.Sunrise)?]
+        let qs=std.json.decode<Vec<ProofQuery>>(std.sys.Fs.read_text(spec)?)?
+        std.sys.Stdio.write_out("[")?
+        for i in 0u64..qs.len(){
+            let q=qs[i];let t:Target=if q.target=="horizon"{.Horizon}else{.Sunrise}
+            let cat=catalogs[if t is .Horizon{0u64}else{1u64}];let .Some(at)=cat.find(q.build) else {return 3u8};let b=cat.builds[at]
+            let rows:Vec<Mapped>=[];let unknown:Vec<Unknown>=[];let um:Vec<str>=[];let cm:Vec<str>=[]
+            if q.file!=""{let raw=std.sys.Fs.read(std.path.join(dir,q.file))?;let j=scan_jar(lib,raw)?;let c=j.classification
+                rows=if t is .Horizon{c.mapped.clone()}else{c.sunrise_mapped.clone()};unknown=c.unknown.clone();um=if t is .Horizon{c.unknown_mixins.clone()}else{c.sunrise_unknown_mixins.clone()};cm=c.compat_mixins.clone()
+            }else{for id in q.ids{rows.push(Mapped{entry:id.clone(),fabric:"fixture",horizon:"Horizon fallback",status:.Partial,minor:false,notes:"Use Horizon fallback host.set_setting()",via:"ref",seen_in:[]})}}
+            let needs=generation_needed(lib,rows,q.converted_for_target,t)
+            let saids:Vec<GapMapping>=[];for m in rows{let x=generation_said(lib,m,t,b);saids.push(GapMapping{source:m.fabric.clone(),entry:m.entry.clone(),via:m.via.clone(),shown:x.shown.clone(),note:x.notes.clone(),status:x.status.clone()})}
+            let absent:Vec<str>=[];for name in needs{if !b.has(name){absent.push(name.clone())}}
+            if i>0u64{std.sys.Stdio.write_out(",")?}
+            std.sys.Stdio.write_out(std.json.encode(ProofOut{required:needs,rows:saids,absent,unknown,unknown_mixins:um,compat_mixins:cm}))?
+        }
+        std.sys.Stdio.write_out("]\n")?;0u8
+    }catch{_=>{std.sys.Stdio.eprintln("Could not run the local requirements proof");1u8}}
+}

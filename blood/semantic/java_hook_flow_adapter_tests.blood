@@ -1,0 +1,27 @@
+namespace semantic
+
+test "Direct original scoped single return uses actual resolved method and literal arguments"{
+    provide {java_ast.ParserC}{
+        let source=java_ast.SourceFile{path:"Main.java",text:"import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.client.Minecraft; import net.minecraft.network.chat.Component; class Main {private boolean yes(boolean b){return b;} private String message(){return \"Hello\";} void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{if(yes(true))c.player.sendSystemMessage(Component.literal(message()));});}}"}
+        let .Ok(e)=emit_sources([source]) else{assert false;return}
+        assert e.emitted==1
+        let h=e.hooks.get_cloned("client_tick_post")??[]
+        assert h.len()==1
+        assert h[0].lines==["if true {","    let _ = host.chat_line(Text::literal(\"Hello\"));","}"]
+        let bad=java_ast.SourceFile{path:"Main.java",text:"import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.network.chat.Component; class Main {private boolean yes(boolean b){return true;} private boolean side(){Unsupported.call();return false;} void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{if(yes(side()))c.player.sendSystemMessage(Component.literal(\"Hello\"));});}}"}
+        let .Ok(refused)=emit_sources([bad]) else{assert false;return}
+        assert refused.emitted==0&&refused.gaps.len()==1
+    }
+}
+test "Direct original nested inlined return labels remain distinct and target real block"{
+    provide {java_ast.ParserC}{
+        let main=java_ast.SourceFile{path:"Main.java",text:"import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.client.Minecraft; import net.minecraft.network.chat.Component; class Main {private void show(Minecraft c){if(c.player==null)return; Other.show(c);c.player.sendSystemMessage(Component.literal(\"parent\"));} void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{show(c);});}}"}
+        let other=java_ast.SourceFile{path:"Other.java",text:"import net.minecraft.client.Minecraft; import net.minecraft.network.chat.Component; final class Other{static void show(Minecraft c){if(c.player==null)return; c.player.sendSystemMessage(Component.literal(\"child\"));}}"}
+        let .Ok(e)=emit_sources([main,other]) else{assert false;return}
+        assert e.emitted==1
+        let h=e.hooks.get_cloned("client_tick_post")??[]
+        assert h.len()==1
+        let lines=std.text.join(h[0].lines,"\n")
+        assert lines.contains("'in_show: {")&&lines.contains("'in_show2: {")&&lines.contains("break 'in_show;")&&lines.contains("break 'in_show2;")
+    }
+}

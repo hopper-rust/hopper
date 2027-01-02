@@ -1,0 +1,104 @@
+namespace java_ast
+
+test "empty file has exactly the program root" {
+    provide { ParserC } {
+        let r = parse_java("Empty.java", "")
+        let .Ok(f) = r else { assert false; return }
+        assert f.root == 0
+        assert f.nodes.len() == 1
+        assert f.nodes[0].kind == "program"
+        assert f.nodes[0].start == 0 && f.nodes[0].end == 0
+        assert f.nodes[0].parent == .None && f.nodes[0].field == .None
+        assert !f.nodes[0].has_error
+        assert node_text(f, 0) == .Some("")
+        assert node_text(f, 1) == .None
+    }
+}
+
+test "named and anonymous nodes retain their byte spans and fields" {
+    provide { ParserC } {
+        let r = parse_java("Name.java", "class Démo { int x = 1; }")
+        let .Ok(f) = r else { assert false; return }
+        assert f.nodes[0].kind == "program"
+        let children = named_children(f, f.root)
+        assert children.len() == 1
+        let c = children[0]
+        assert f.nodes[c].kind == "class_declaration"
+        let name = child_by_field(f, c, "name")
+        assert name is .Some(_)
+        let .Some(idx) = name else { return }
+        assert f.nodes[idx].kind == "identifier"
+        assert f.nodes[idx].start == 6 && f.nodes[idx].end == 11
+        assert node_text(f, idx) == .Some("Démo")
+        assert f.nodes[c].children.len() > children.len()
+        assert f.nodes[f.nodes[c].children[0]].kind == "class"
+        assert !f.nodes[f.nodes[c].children[0]].named
+        assert child_by_field(f, c, "absent") == .None
+        assert child_by_field(f, 99999, "name") == .None
+        assert named_children(f, 99999) == []
+    }
+}
+
+test "malformed code is a recovery tree not a falsely successful grammar" {
+    provide { ParserC } {
+        let r = parse_java("Broken.java", "class Broken { void m(){ int x = ;")
+        let .Ok(f) = r else { assert false; return }
+        assert f.nodes[0].has_error
+        let recoveries = 0u64
+        for n in f.nodes { if n.error || n.missing { recoveries += 1 } }
+        assert recoveries > 0
+    }
+}
+
+test "comments and repeated declaration fields are preserved" {
+    provide { ParserC } {
+        let r = parse_java("Comments.java","class A { int a=1, /*note*/ b=2; }")
+        let .Ok(f) = r else { assert false; return }
+        let extras = 0u64
+        let fields = 0u64
+        for n in f.nodes {
+            if n.extra { extras += 1 }
+            if n.field == .Some("declarator") { fields += 1 }
+        }
+        assert extras == 1
+        assert fields == 2
+    }
+}
+
+test "distinct project files preserve independent root and duplicate names fail" {
+    provide { ParserC } {
+        let files: Vec<SourceFile> = [
+            SourceFile { path:"d/A.java", text:"package d; class A {}" },
+            SourceFile { path:"d/B.java", text:"package d; class B {}" }
+        ]
+        let r = parse_project(files)
+        let .Ok(p) = r else { assert false; return }
+        assert p.files.len() == 2
+        assert p.files[0].root == 0 && p.files[1].root == 0
+        assert p.files[0].path == "d/A.java" && p.files[1].path == "d/B.java"
+        let duplicate: Vec<SourceFile> = [files[0].clone(),files[0].clone()]
+        assert parse_project(duplicate) is .Err(_)
+        let empty = parse_project([])
+        let .Ok(e) = empty else { assert false; return }
+        assert e.files.len() == 0
+    }
+}
+
+
+test "direct field lookup on recovery ERROR does not pretend the declaration is valid" {
+    provide { ParserC } {
+        let r = parse_java("Broken.java", "class Broken { @Anno(x={1,2}) void m( { int x = ;")
+        let .Ok(f) = r else { assert false; return }
+        let labelled_error = false
+        for i in 0..f.nodes.len() {
+            if !f.nodes[i].error { continue }
+            for child in f.nodes[i].children {
+                if f.nodes[child].field is .Some(field) {
+                    labelled_error = true
+                    assert child_by_field(f, i, field) == .None
+                }
+            }
+        }
+        assert labelled_error
+    }
+}

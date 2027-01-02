@@ -1,0 +1,969 @@
+{
+  "exact_official_cases": 6,
+  "scancode_verification": "actual JDK25 fixture traces and graph symbolic modern constants; SDL O=18",
+  "target_adaptation_source_sha512": "f12327e122e27ccb5038066b3c092fbb4238dc5e767d5df3729794b2b9d3b02c4f53f3202f63c776919fc475676d358ac460829116a27704246a2675749c2102",
+  "blood_bin_sha512": "3b4695d5812370ac07da50468e41ef93cd9eaeff890a9e4da2e6e09159a5cdf0f901afaf2234067783f3347d1ea2dc5f7a49cf2cada0bd194b4e44871539f07a",
+  "rust_oracle_sha512": "a56c325d24d4c8f07e1c0391d6187e02b8ffefcb55e23292374f089f47f39d555ceffd3a2ea8dd3dfeeddbbc0285f15dfdbc699be46e0b4c7ac28f6dc0a1b457",
+  "rows": [
+    {
+      "name": "key",
+      "source_game": "26.3",
+      "manifest": {
+        "name": "key",
+        "game_compiled": "26.3",
+        "games": [
+          "26.3",
+          "26.4.1"
+        ],
+        "modrinth_slug": "autoport-key",
+        "source_url": "https://github.com/example/autoport-fixture-key",
+        "synthetic": true,
+        "real_compile_classpath": true,
+        "runtime_doubles_only": true,
+        "java_version": "openjdk version \"25.0.2\" 2026-01-20\nOpenJDK Runtime Environment (build 25.0.2+10-69)\nOpenJDK 64-Bit Server VM (build 25.0.2+10-69, mixed mode, sharing)",
+        "jar_sha512": "3bb8b4cb9134c7b178c3f4f25198d87a6f0722fca0d313e9de2680f6ae8d55d3c66b591fabd0032f104fd678d0cf2040deb3350a742f22ed64c11bcf05a60d86",
+        "source_sha512": "9f3a95be46573d8785c3863bd273bb274994979ceb131b9cc9b728fdb8f13a408b5155bd263b69e57ac4e25c26c83d48ff3908b32c8112a6d8a06160ae7cb584",
+        "class_major": 69,
+        "classes": {
+          "demo/Main.class": "a4761b8d534bc71f2021941614f94aadcf584aab4456080aa2e2a674b8a438a1b2cbe5d9625f4c39de4748c0db26de99c7c563cb83e9871297c035e1273af3ff"
+        },
+        "sources": {
+          "src/main/java/demo/Main.java": "65b893a25350fd1bcdcdb8d26a013a56a54454f66fd9d502af8c7b0bb1c95626dcd1ff30137f94ed4ebece0f99b70e895c3c9e273ce8604b4d9349b071a96e3b"
+        },
+        "trace": [
+          "registrations:1",
+          "keys:1",
+          "key:key.autoport_fixture.open:18",
+          "tick:absent",
+          "queued:2",
+          "tick:present",
+          "message:Autoport key",
+          "message:Autoport key",
+          "queued:0",
+          "tick:present-no-click",
+          "tick:present-three-clicks",
+          "message:Autoport key",
+          "message:Autoport key",
+          "message:Autoport key",
+          "queued:0"
+        ],
+        "javac_warnings": "",
+        "stub_warnings": ""
+      },
+      "files": [
+        {
+          "path": "src/main/java/demo/Main.java",
+          "text": "package demo;\nimport net.fabricmc.api.ClientModInitializer;\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;\nimport net.minecraft.client.KeyMapping;\nimport com.mojang.blaze3d.platform.InputConstants;\nimport net.minecraft.network.chat.Component;\npublic final class Main implements ClientModInitializer {\n    private static final KeyMapping OPEN = new KeyMapping(\"key.autoport_fixture.open\", InputConstants.Type.KEYBOARD, InputConstants.KEY_O, KeyMapping.Category.MISC);\n    @Override\n    public void onInitializeClient() {\n        KeyMappingHelper.registerKeyMapping(OPEN);\n        ClientTickEvents.END_CLIENT_TICK.register(client -> {\n            if (client.player == null) return;\n            while (OPEN.consumeClick()) {\n                client.player.sendSystemMessage(Component.literal(\"Autoport key\"));\n            }\n        });\n    }\n}\n"
+        }
+      ],
+      "graph": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "src/main/java/demo/Main.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "while host.consume_click(ID, \"open\") {",
+                "    let _ = host.chat_line(Text::literal(\"Autoport key\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {
+          "client_tick_post": [
+            {
+              "file": "src/main/java/demo/Main.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "while host.mod_key_mapping(ID, \"open\").and_then(|k| k.consume_click(host)).unwrap_or(false) {",
+                "    let _ = host.chat_line(Text::literal(\"Autoport key\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "statements": 4,
+        "converted": 4,
+        "kept": 0,
+        "keys": [
+          "key.autoport_fixture.open"
+        ],
+        "key_defaults": {
+          "key.autoport_fixture.open": "key.keyboard.o"
+        },
+        "key_ids": {
+          "key.autoport_fixture.open": "open"
+        },
+        "key_bindings": [
+          {
+            "owner": "demo.Main",
+            "field_name": "OPEN",
+            "field_id": 0,
+            "declaration": {
+              "file": 0,
+              "node": 134
+            },
+            "registration": {
+              "file": 0,
+              "node": 183
+            },
+            "lang_key": "key.autoport_fixture.open",
+            "id": "open",
+            "default_key": "key.keyboard.o",
+            "sdl_scancode": 18,
+            "category": "MISC"
+          }
+        ],
+        "hud_bindings": [],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 193
+            },
+            "installer_method": 0,
+            "installer_owner": "demo.Main",
+            "installer_name": "onInitializeClient",
+            "callback_file": "src/main/java/demo/Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "client_tick_post",
+            "roles": [
+              "client"
+            ]
+          }
+        ],
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "26.3",
+        "complete": false
+      },
+      "original": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "src/main/java/demo/Main.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "while host.consume_click(ID, \"open\") {",
+                "    let _ = host.chat_line(Text::literal(\"Autoport key\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "statements": 4,
+        "converted": 4,
+        "kept": 0,
+        "keys": [
+          "key.autoport_fixture.open"
+        ],
+        "key_defaults": {
+          "key.autoport_fixture.open": "key.keyboard.o"
+        },
+        "key_ids": {
+          "key.autoport_fixture.open": "open"
+        },
+        "sunrise": {}
+      }
+    },
+    {
+      "name": "key",
+      "source_game": "26.4.1",
+      "manifest": {
+        "name": "key",
+        "game_compiled": "26.4.1",
+        "games": [
+          "26.3",
+          "26.4.1"
+        ],
+        "modrinth_slug": "autoport-key",
+        "source_url": "https://github.com/example/autoport-fixture-key",
+        "synthetic": true,
+        "real_compile_classpath": true,
+        "runtime_doubles_only": true,
+        "java_version": "openjdk version \"25.0.2\" 2026-01-20\nOpenJDK Runtime Environment (build 25.0.2+10-69)\nOpenJDK 64-Bit Server VM (build 25.0.2+10-69, mixed mode, sharing)",
+        "jar_sha512": "3bb8b4cb9134c7b178c3f4f25198d87a6f0722fca0d313e9de2680f6ae8d55d3c66b591fabd0032f104fd678d0cf2040deb3350a742f22ed64c11bcf05a60d86",
+        "source_sha512": "9f3a95be46573d8785c3863bd273bb274994979ceb131b9cc9b728fdb8f13a408b5155bd263b69e57ac4e25c26c83d48ff3908b32c8112a6d8a06160ae7cb584",
+        "class_major": 69,
+        "classes": {
+          "demo/Main.class": "a4761b8d534bc71f2021941614f94aadcf584aab4456080aa2e2a674b8a438a1b2cbe5d9625f4c39de4748c0db26de99c7c563cb83e9871297c035e1273af3ff"
+        },
+        "sources": {
+          "src/main/java/demo/Main.java": "65b893a25350fd1bcdcdb8d26a013a56a54454f66fd9d502af8c7b0bb1c95626dcd1ff30137f94ed4ebece0f99b70e895c3c9e273ce8604b4d9349b071a96e3b"
+        },
+        "trace": [
+          "registrations:1",
+          "keys:1",
+          "key:key.autoport_fixture.open:18",
+          "tick:absent",
+          "queued:2",
+          "tick:present",
+          "message:Autoport key",
+          "message:Autoport key",
+          "queued:0",
+          "tick:present-no-click",
+          "tick:present-three-clicks",
+          "message:Autoport key",
+          "message:Autoport key",
+          "message:Autoport key",
+          "queued:0"
+        ],
+        "javac_warnings": "",
+        "stub_warnings": ""
+      },
+      "files": [
+        {
+          "path": "src/main/java/demo/Main.java",
+          "text": "package demo;\nimport net.fabricmc.api.ClientModInitializer;\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;\nimport net.minecraft.client.KeyMapping;\nimport com.mojang.blaze3d.platform.InputConstants;\nimport net.minecraft.network.chat.Component;\npublic final class Main implements ClientModInitializer {\n    private static final KeyMapping OPEN = new KeyMapping(\"key.autoport_fixture.open\", InputConstants.Type.KEYBOARD, InputConstants.KEY_O, KeyMapping.Category.MISC);\n    @Override\n    public void onInitializeClient() {\n        KeyMappingHelper.registerKeyMapping(OPEN);\n        ClientTickEvents.END_CLIENT_TICK.register(client -> {\n            if (client.player == null) return;\n            while (OPEN.consumeClick()) {\n                client.player.sendSystemMessage(Component.literal(\"Autoport key\"));\n            }\n        });\n    }\n}\n"
+        }
+      ],
+      "graph": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "src/main/java/demo/Main.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "while host.consume_click(ID, \"open\") {",
+                "    let _ = host.chat_line(Text::literal(\"Autoport key\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {
+          "client_tick_post": [
+            {
+              "file": "src/main/java/demo/Main.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "while host.mod_key_mapping(ID, \"open\").and_then(|k| k.consume_click(host)).unwrap_or(false) {",
+                "    let _ = host.chat_line(Text::literal(\"Autoport key\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "statements": 4,
+        "converted": 4,
+        "kept": 0,
+        "keys": [
+          "key.autoport_fixture.open"
+        ],
+        "key_defaults": {
+          "key.autoport_fixture.open": "key.keyboard.o"
+        },
+        "key_ids": {
+          "key.autoport_fixture.open": "open"
+        },
+        "key_bindings": [
+          {
+            "owner": "demo.Main",
+            "field_name": "OPEN",
+            "field_id": 0,
+            "declaration": {
+              "file": 0,
+              "node": 134
+            },
+            "registration": {
+              "file": 0,
+              "node": 183
+            },
+            "lang_key": "key.autoport_fixture.open",
+            "id": "open",
+            "default_key": "key.keyboard.o",
+            "sdl_scancode": 18,
+            "category": "MISC"
+          }
+        ],
+        "hud_bindings": [],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 193
+            },
+            "installer_method": 0,
+            "installer_owner": "demo.Main",
+            "installer_name": "onInitializeClient",
+            "callback_file": "src/main/java/demo/Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "client_tick_post",
+            "roles": [
+              "client"
+            ]
+          }
+        ],
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "26.4.1",
+        "complete": false
+      },
+      "original": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "src/main/java/demo/Main.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "while host.consume_click(ID, \"open\") {",
+                "    let _ = host.chat_line(Text::literal(\"Autoport key\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "statements": 4,
+        "converted": 4,
+        "kept": 0,
+        "keys": [
+          "key.autoport_fixture.open"
+        ],
+        "key_defaults": {
+          "key.autoport_fixture.open": "key.keyboard.o"
+        },
+        "key_ids": {
+          "key.autoport_fixture.open": "open"
+        },
+        "sunrise": {}
+      }
+    },
+    {
+      "name": "key-multi",
+      "source_game": "26.3",
+      "manifest": {
+        "name": "key-multi",
+        "game_compiled": "26.3",
+        "games": [
+          "26.3",
+          "26.4.1"
+        ],
+        "modrinth_slug": "autoport-key-multi",
+        "source_url": "https://github.com/example/autoport-fixture-key-multi",
+        "synthetic": true,
+        "real_compile_classpath": true,
+        "runtime_doubles_only": true,
+        "java_version": "openjdk version \"25.0.2\" 2026-01-20\nOpenJDK Runtime Environment (build 25.0.2+10-69)\nOpenJDK 64-Bit Server VM (build 25.0.2+10-69, mixed mode, sharing)",
+        "jar_sha512": "3e494556545e11142b50f4ff04cc9c37aac0bea04349d6d110fd47fd76b6fa98aa8e2ae0686cd900d9aa1860cf774e3b688e404d39ff9e8b225e218a2d513fa1",
+        "source_sha512": "eec8928dde5554327afe815da14fbe02ef92db2b60eacb705a0de7911118663165e3de1db4297033bd260e536ab80d12e3ea18f4ddfa42a12cbf9a8967637016",
+        "class_major": 69,
+        "classes": {
+          "demo/Main.class": "99aaac20f00656315616d4179a28398ce62f7bb357352d594c57bdc93f3a5c619a73e06c2bbbd17e075caf3c8ec7ea4717ce53b9955e345bf1f3961bba428831"
+        },
+        "sources": {
+          "src/main/java/demo/Main.java": "861e5379d75f5b2acda59e9c07200977dfe0c68deb87ed26f9a363a93c1fee18a2a7c3de4bd428f841d36b84e8a4e6317d07e8910e061cd4739d66335ed60fd7"
+        },
+        "trace": [
+          "registrations:1",
+          "keys:1",
+          "key:key.autoport_fixture.open:18",
+          "tick:absent",
+          "queued:2",
+          "tick:present",
+          "message:Autoport key",
+          "message:Second line",
+          "message:Third line",
+          "message:Autoport key",
+          "message:Second line",
+          "message:Third line",
+          "queued:0",
+          "tick:present-no-click",
+          "tick:present-three-clicks",
+          "message:Autoport key",
+          "message:Second line",
+          "message:Third line",
+          "message:Autoport key",
+          "message:Second line",
+          "message:Third line",
+          "message:Autoport key",
+          "message:Second line",
+          "message:Third line",
+          "queued:0"
+        ],
+        "javac_warnings": "",
+        "stub_warnings": ""
+      },
+      "files": [
+        {
+          "path": "src/main/java/demo/Main.java",
+          "text": "package demo;\nimport net.fabricmc.api.ClientModInitializer;\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;\nimport net.minecraft.client.KeyMapping;\nimport com.mojang.blaze3d.platform.InputConstants;\nimport net.minecraft.network.chat.Component;\npublic final class Main implements ClientModInitializer {\n    private static final KeyMapping OPEN = new KeyMapping(\"key.autoport_fixture.open\", InputConstants.Type.KEYBOARD, InputConstants.KEY_O, KeyMapping.Category.MISC);\n    @Override\n    public void onInitializeClient() {\n        KeyMappingHelper.registerKeyMapping(OPEN);\n        ClientTickEvents.END_CLIENT_TICK.register(client -> {\n            if (client.player == null) return;\n            while (OPEN.consumeClick()) {\n                client.player.sendSystemMessage(Component.literal(\"Autoport key\"));\n                client.player.sendSystemMessage(Component.literal(\"Second line\"));\n                client.player.sendSystemMessage(Component.literal(\"Third line\"));\n            }\n        });\n    }\n}\n"
+        }
+      ],
+      "graph": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "src/main/java/demo/Main.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "while host.consume_click(ID, \"open\") {",
+                "    let _ = host.chat_line(Text::literal(\"Autoport key\"));",
+                "    let _ = host.chat_line(Text::literal(\"Second line\"));",
+                "    let _ = host.chat_line(Text::literal(\"Third line\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {
+          "client_tick_post": [
+            {
+              "file": "src/main/java/demo/Main.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "while host.mod_key_mapping(ID, \"open\").and_then(|k| k.consume_click(host)).unwrap_or(false) {",
+                "    let _ = host.chat_line(Text::literal(\"Autoport key\"));",
+                "    let _ = host.chat_line(Text::literal(\"Second line\"));",
+                "    let _ = host.chat_line(Text::literal(\"Third line\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "statements": 6,
+        "converted": 6,
+        "kept": 0,
+        "keys": [
+          "key.autoport_fixture.open"
+        ],
+        "key_defaults": {
+          "key.autoport_fixture.open": "key.keyboard.o"
+        },
+        "key_ids": {
+          "key.autoport_fixture.open": "open"
+        },
+        "key_bindings": [
+          {
+            "owner": "demo.Main",
+            "field_name": "OPEN",
+            "field_id": 0,
+            "declaration": {
+              "file": 0,
+              "node": 134
+            },
+            "registration": {
+              "file": 0,
+              "node": 183
+            },
+            "lang_key": "key.autoport_fixture.open",
+            "id": "open",
+            "default_key": "key.keyboard.o",
+            "sdl_scancode": 18,
+            "category": "MISC"
+          }
+        ],
+        "hud_bindings": [],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 193
+            },
+            "installer_method": 0,
+            "installer_owner": "demo.Main",
+            "installer_name": "onInitializeClient",
+            "callback_file": "src/main/java/demo/Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "client_tick_post",
+            "roles": [
+              "client"
+            ]
+          }
+        ],
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "26.3",
+        "complete": false
+      },
+      "original": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "src/main/java/demo/Main.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "while host.consume_click(ID, \"open\") {",
+                "    let _ = host.chat_line(Text::literal(\"Autoport key\"));",
+                "    let _ = host.chat_line(Text::literal(\"Second line\"));",
+                "    let _ = host.chat_line(Text::literal(\"Third line\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "statements": 6,
+        "converted": 6,
+        "kept": 0,
+        "keys": [
+          "key.autoport_fixture.open"
+        ],
+        "key_defaults": {
+          "key.autoport_fixture.open": "key.keyboard.o"
+        },
+        "key_ids": {
+          "key.autoport_fixture.open": "open"
+        },
+        "sunrise": {}
+      }
+    },
+    {
+      "name": "key-multi",
+      "source_game": "26.4.1",
+      "manifest": {
+        "name": "key-multi",
+        "game_compiled": "26.4.1",
+        "games": [
+          "26.3",
+          "26.4.1"
+        ],
+        "modrinth_slug": "autoport-key-multi",
+        "source_url": "https://github.com/example/autoport-fixture-key-multi",
+        "synthetic": true,
+        "real_compile_classpath": true,
+        "runtime_doubles_only": true,
+        "java_version": "openjdk version \"25.0.2\" 2026-01-20\nOpenJDK Runtime Environment (build 25.0.2+10-69)\nOpenJDK 64-Bit Server VM (build 25.0.2+10-69, mixed mode, sharing)",
+        "jar_sha512": "3e494556545e11142b50f4ff04cc9c37aac0bea04349d6d110fd47fd76b6fa98aa8e2ae0686cd900d9aa1860cf774e3b688e404d39ff9e8b225e218a2d513fa1",
+        "source_sha512": "eec8928dde5554327afe815da14fbe02ef92db2b60eacb705a0de7911118663165e3de1db4297033bd260e536ab80d12e3ea18f4ddfa42a12cbf9a8967637016",
+        "class_major": 69,
+        "classes": {
+          "demo/Main.class": "99aaac20f00656315616d4179a28398ce62f7bb357352d594c57bdc93f3a5c619a73e06c2bbbd17e075caf3c8ec7ea4717ce53b9955e345bf1f3961bba428831"
+        },
+        "sources": {
+          "src/main/java/demo/Main.java": "861e5379d75f5b2acda59e9c07200977dfe0c68deb87ed26f9a363a93c1fee18a2a7c3de4bd428f841d36b84e8a4e6317d07e8910e061cd4739d66335ed60fd7"
+        },
+        "trace": [
+          "registrations:1",
+          "keys:1",
+          "key:key.autoport_fixture.open:18",
+          "tick:absent",
+          "queued:2",
+          "tick:present",
+          "message:Autoport key",
+          "message:Second line",
+          "message:Third line",
+          "message:Autoport key",
+          "message:Second line",
+          "message:Third line",
+          "queued:0",
+          "tick:present-no-click",
+          "tick:present-three-clicks",
+          "message:Autoport key",
+          "message:Second line",
+          "message:Third line",
+          "message:Autoport key",
+          "message:Second line",
+          "message:Third line",
+          "message:Autoport key",
+          "message:Second line",
+          "message:Third line",
+          "queued:0"
+        ],
+        "javac_warnings": "",
+        "stub_warnings": ""
+      },
+      "files": [
+        {
+          "path": "src/main/java/demo/Main.java",
+          "text": "package demo;\nimport net.fabricmc.api.ClientModInitializer;\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;\nimport net.minecraft.client.KeyMapping;\nimport com.mojang.blaze3d.platform.InputConstants;\nimport net.minecraft.network.chat.Component;\npublic final class Main implements ClientModInitializer {\n    private static final KeyMapping OPEN = new KeyMapping(\"key.autoport_fixture.open\", InputConstants.Type.KEYBOARD, InputConstants.KEY_O, KeyMapping.Category.MISC);\n    @Override\n    public void onInitializeClient() {\n        KeyMappingHelper.registerKeyMapping(OPEN);\n        ClientTickEvents.END_CLIENT_TICK.register(client -> {\n            if (client.player == null) return;\n            while (OPEN.consumeClick()) {\n                client.player.sendSystemMessage(Component.literal(\"Autoport key\"));\n                client.player.sendSystemMessage(Component.literal(\"Second line\"));\n                client.player.sendSystemMessage(Component.literal(\"Third line\"));\n            }\n        });\n    }\n}\n"
+        }
+      ],
+      "graph": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "src/main/java/demo/Main.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "while host.consume_click(ID, \"open\") {",
+                "    let _ = host.chat_line(Text::literal(\"Autoport key\"));",
+                "    let _ = host.chat_line(Text::literal(\"Second line\"));",
+                "    let _ = host.chat_line(Text::literal(\"Third line\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {
+          "client_tick_post": [
+            {
+              "file": "src/main/java/demo/Main.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "while host.mod_key_mapping(ID, \"open\").and_then(|k| k.consume_click(host)).unwrap_or(false) {",
+                "    let _ = host.chat_line(Text::literal(\"Autoport key\"));",
+                "    let _ = host.chat_line(Text::literal(\"Second line\"));",
+                "    let _ = host.chat_line(Text::literal(\"Third line\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "statements": 6,
+        "converted": 6,
+        "kept": 0,
+        "keys": [
+          "key.autoport_fixture.open"
+        ],
+        "key_defaults": {
+          "key.autoport_fixture.open": "key.keyboard.o"
+        },
+        "key_ids": {
+          "key.autoport_fixture.open": "open"
+        },
+        "key_bindings": [
+          {
+            "owner": "demo.Main",
+            "field_name": "OPEN",
+            "field_id": 0,
+            "declaration": {
+              "file": 0,
+              "node": 134
+            },
+            "registration": {
+              "file": 0,
+              "node": 183
+            },
+            "lang_key": "key.autoport_fixture.open",
+            "id": "open",
+            "default_key": "key.keyboard.o",
+            "sdl_scancode": 18,
+            "category": "MISC"
+          }
+        ],
+        "hud_bindings": [],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 193
+            },
+            "installer_method": 0,
+            "installer_owner": "demo.Main",
+            "installer_name": "onInitializeClient",
+            "callback_file": "src/main/java/demo/Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "client_tick_post",
+            "roles": [
+              "client"
+            ]
+          }
+        ],
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "26.4.1",
+        "complete": false
+      },
+      "original": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "src/main/java/demo/Main.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "while host.consume_click(ID, \"open\") {",
+                "    let _ = host.chat_line(Text::literal(\"Autoport key\"));",
+                "    let _ = host.chat_line(Text::literal(\"Second line\"));",
+                "    let _ = host.chat_line(Text::literal(\"Third line\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "statements": 6,
+        "converted": 6,
+        "kept": 0,
+        "keys": [
+          "key.autoport_fixture.open"
+        ],
+        "key_defaults": {
+          "key.autoport_fixture.open": "key.keyboard.o"
+        },
+        "key_ids": {
+          "key.autoport_fixture.open": "open"
+        },
+        "sunrise": {}
+      }
+    },
+    {
+      "name": "cross-tick",
+      "source_game": "26.3",
+      "manifest": {
+        "name": "cross-tick",
+        "game_compiled": "26.3",
+        "games": [
+          "26.3",
+          "26.4.1"
+        ],
+        "modrinth_slug": "autoport-cross-tick",
+        "source_url": "https://github.com/example/autoport-fixture-cross-tick",
+        "synthetic": true,
+        "real_compile_classpath": true,
+        "runtime_doubles_only": true,
+        "java_version": "openjdk version \"25.0.2\" 2026-01-20\nOpenJDK Runtime Environment (build 25.0.2+10-69)\nOpenJDK 64-Bit Server VM (build 25.0.2+10-69, mixed mode, sharing)",
+        "jar_sha512": "893d44d0d3d799c5be86a2be81711b8b3152f61dc394efbb195794ddec3e3e5091043fb23f2314e682f95630d0fed33e472c29f34628f6f84cd8dc91c0f53cf6",
+        "source_sha512": "60369da11c7829559e9d4c052eb36579df833fcf5ea719b900e07709a4c757a41f259c7476f58c1d6e0a2fa5221df2a435ab9e993588e8775e05c9e708d8e0ea",
+        "class_major": 69,
+        "classes": {
+          "demo/Main.class": "1deadd8706bae5fe533d045771fde232ee313eb78da5d9ed525e6037f4a58601fb6ae33e1e5e81f41164f28bf4af66b06bd7613ca49dd911a34b91cde1befc97",
+          "demo/util/Helper.class": "60aadb442456aed4230418362227aca88472e58b2eb1dd65819157be8cebf1b391e55421b9e95488d7bda419dcbe5d9569fbbd8913c53cd10bc88c7bc5da2a8a"
+        },
+        "sources": {
+          "src/main/java/demo/Main.java": "32d9862175244991e799a0b540e67d546aaf113e0a095277e7a4cef20d305da8c2ffc97449562b59b57fb2025a9daccb9580ff8128edc3d47c0a579331d115bc",
+          "src/main/java/demo/util/Helper.java": "ac2c4fb0bc56760d0226736405c903029ddf55d15418f4b86097bfaf74bad9b5d2773432400d4c6a4df91c23facb6347744f6c72bb62106e906aa2d9b166f094"
+        },
+        "trace": [
+          "registrations:1",
+          "keys:0",
+          "tick:absent",
+          "tick:present",
+          "message:Autoport cross-file",
+          "tick:present-no-click",
+          "message:Autoport cross-file",
+          "tick:present-three-clicks",
+          "message:Autoport cross-file"
+        ],
+        "javac_warnings": "",
+        "stub_warnings": ""
+      },
+      "files": [
+        {
+          "path": "src/main/java/demo/Main.java",
+          "text": "package demo;\nimport net.fabricmc.api.ClientModInitializer;\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport demo.util.Helper;\npublic final class Main implements ClientModInitializer {\n    @Override\n    public void onInitializeClient() {\n        ClientTickEvents.END_CLIENT_TICK.register(Helper::tick);\n    }\n}\n"
+        },
+        {
+          "path": "src/main/java/demo/util/Helper.java",
+          "text": "package demo.util;\nimport net.minecraft.client.Minecraft;\nimport net.minecraft.network.chat.Component;\npublic final class Helper {\n    public static void tick(Minecraft client) {\n        if (client.player == null) return;\n        client.player.sendSystemMessage(Component.literal(\"Autoport cross-file\"));\n    }\n}\n"
+        }
+      ],
+      "graph": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "src/main/java/demo/util/Helper.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "let _ = host.chat_line(Text::literal(\"Autoport cross-file\"));"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "statements": 3,
+        "converted": 3,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 82
+            },
+            "installer_method": 0,
+            "installer_owner": "demo.Main",
+            "installer_name": "onInitializeClient",
+            "callback_file": "src/main/java/demo/util/Helper.java",
+            "callback_method": 1,
+            "callback_owner": "demo.util.Helper",
+            "callback_name": "tick",
+            "hook": "client_tick_post",
+            "roles": [
+              "client"
+            ]
+          }
+        ],
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "26.3",
+        "complete": false
+      },
+      "original": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "src/main/java/demo/util/Helper.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "let _ = host.chat_line(Text::literal(\"Autoport cross-file\"));"
+              ]
+            }
+          ]
+        },
+        "statements": 3,
+        "converted": 3,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "sunrise": {}
+      }
+    },
+    {
+      "name": "cross-tick",
+      "source_game": "26.4.1",
+      "manifest": {
+        "name": "cross-tick",
+        "game_compiled": "26.4.1",
+        "games": [
+          "26.3",
+          "26.4.1"
+        ],
+        "modrinth_slug": "autoport-cross-tick",
+        "source_url": "https://github.com/example/autoport-fixture-cross-tick",
+        "synthetic": true,
+        "real_compile_classpath": true,
+        "runtime_doubles_only": true,
+        "java_version": "openjdk version \"25.0.2\" 2026-01-20\nOpenJDK Runtime Environment (build 25.0.2+10-69)\nOpenJDK 64-Bit Server VM (build 25.0.2+10-69, mixed mode, sharing)",
+        "jar_sha512": "893d44d0d3d799c5be86a2be81711b8b3152f61dc394efbb195794ddec3e3e5091043fb23f2314e682f95630d0fed33e472c29f34628f6f84cd8dc91c0f53cf6",
+        "source_sha512": "60369da11c7829559e9d4c052eb36579df833fcf5ea719b900e07709a4c757a41f259c7476f58c1d6e0a2fa5221df2a435ab9e993588e8775e05c9e708d8e0ea",
+        "class_major": 69,
+        "classes": {
+          "demo/Main.class": "1deadd8706bae5fe533d045771fde232ee313eb78da5d9ed525e6037f4a58601fb6ae33e1e5e81f41164f28bf4af66b06bd7613ca49dd911a34b91cde1befc97",
+          "demo/util/Helper.class": "60aadb442456aed4230418362227aca88472e58b2eb1dd65819157be8cebf1b391e55421b9e95488d7bda419dcbe5d9569fbbd8913c53cd10bc88c7bc5da2a8a"
+        },
+        "sources": {
+          "src/main/java/demo/Main.java": "32d9862175244991e799a0b540e67d546aaf113e0a095277e7a4cef20d305da8c2ffc97449562b59b57fb2025a9daccb9580ff8128edc3d47c0a579331d115bc",
+          "src/main/java/demo/util/Helper.java": "ac2c4fb0bc56760d0226736405c903029ddf55d15418f4b86097bfaf74bad9b5d2773432400d4c6a4df91c23facb6347744f6c72bb62106e906aa2d9b166f094"
+        },
+        "trace": [
+          "registrations:1",
+          "keys:0",
+          "tick:absent",
+          "tick:present",
+          "message:Autoport cross-file",
+          "tick:present-no-click",
+          "message:Autoport cross-file",
+          "tick:present-three-clicks",
+          "message:Autoport cross-file"
+        ],
+        "javac_warnings": "",
+        "stub_warnings": ""
+      },
+      "files": [
+        {
+          "path": "src/main/java/demo/Main.java",
+          "text": "package demo;\nimport net.fabricmc.api.ClientModInitializer;\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport demo.util.Helper;\npublic final class Main implements ClientModInitializer {\n    @Override\n    public void onInitializeClient() {\n        ClientTickEvents.END_CLIENT_TICK.register(Helper::tick);\n    }\n}\n"
+        },
+        {
+          "path": "src/main/java/demo/util/Helper.java",
+          "text": "package demo.util;\nimport net.minecraft.client.Minecraft;\nimport net.minecraft.network.chat.Component;\npublic final class Helper {\n    public static void tick(Minecraft client) {\n        if (client.player == null) return;\n        client.player.sendSystemMessage(Component.literal(\"Autoport cross-file\"));\n    }\n}\n"
+        }
+      ],
+      "graph": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "src/main/java/demo/util/Helper.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "let _ = host.chat_line(Text::literal(\"Autoport cross-file\"));"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "statements": 3,
+        "converted": 3,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 82
+            },
+            "installer_method": 0,
+            "installer_owner": "demo.Main",
+            "installer_name": "onInitializeClient",
+            "callback_file": "src/main/java/demo/util/Helper.java",
+            "callback_method": 1,
+            "callback_owner": "demo.util.Helper",
+            "callback_name": "tick",
+            "hook": "client_tick_post",
+            "roles": [
+              "client"
+            ]
+          }
+        ],
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "26.4.1",
+        "complete": false
+      },
+      "original": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "src/main/java/demo/util/Helper.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "let _ = host.chat_line(Text::literal(\"Autoport cross-file\"));"
+              ]
+            }
+          ]
+        },
+        "statements": 3,
+        "converted": 3,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "sunrise": {}
+      }
+    }
+  ]
+}

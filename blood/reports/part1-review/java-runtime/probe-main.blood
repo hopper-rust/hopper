@@ -1,0 +1,19 @@
+namespace review447_probe
+// Test-only runtime emitter entry for an independent Java/Rust comparison.
+pub fn main()->u8 needs {std.sys.Stdio}{
+    provide {java_ast.ParserC}{
+        try{
+            let bytes=std.sys.Stdio.read_all_bytes(1048576)?
+            let text=std.text.from_utf8_slice(bytes.view_of())?
+            match java_ast.parse_java("Demo.java",text){
+                .Ok(f)=>{
+                    let classes=java_ast.original_core_classes([f])
+                    if classes.len()!=1{return 1u8}
+                    std.sys.Stdio.write_out(classes[0].code)?
+                    0u8
+                },
+                .Err(_)=>1u8
+            }
+        }catch{_=>1u8}
+    }
+}

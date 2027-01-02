@@ -1,0 +1,78 @@
+namespace hopper.checker
+
+// The native project renderer consumes the original pinned catalogue and
+// previously verified generator-policy helpers instead of a duplicate table.
+pub fn upstream_catalog(root:str,target:Target)->BuildCatalog needs {std.sys.Fs} fails {std.sys.IoError,std.Malformed,LibraryError} {load_catalog(root,target)?}
+pub fn upstream_calls(line:str)->Vec<str> {generation_calls(line)}
+pub fn upstream_apis(text:str)->Vec<(str,str)> {generation_apis(text)}
+pub fn upstream_params(sig:str)->Vec<str> {generation_params(sig)}
+pub fn upstream_imports(signatures:Vec<str>,extra:Vec<str>)->str {generation_imports(signatures,extra)}
+pub fn upstream_default(sig:str)->Option<str> {generation_default(sig)}
+pub fn upstream_owner(part:str)->str {generation_owner(part)}
+pub fn upstream_part_call(part:str)->str {generation_part_call(part)}
+pub fn upstream_sunrise_keys(line:str)->str {generation_sunrise_keys(line)}
+pub fn upstream_key_read(target:Target,action:str)->str {generation_key_read(target,action)}
+pub fn upstream_newer(lines:Vec<str>,b:CatalogBuild)->Vec<str> {generation_newer(lines,b)}
+pub fn upstream_build_steps(id:str,target:Target)->str {generation_steps(id,target)}
+pub fn upstream_agents(id:str,name:str,url:str,source_code:Option<str>,license:str,private_port:bool,target:Target,build:CatalogBuild)->str {
+    generation_agents(GenerationQuery{op:"agents",id:id.clone(),name:name.clone(),url:url.clone(),source_code:source_code.clone(),license:license.clone(),private:private_port},target,build)
+}
+
+// Use indices from the actual scan of this exact archive. Never guess by a
+// repeated basename and never reset the budget when opening each nested JAR.
+pub fn upstream_bundle_license_files_at(ar:zip.Archive,selected:Vec<u64>,mut limits:hopper.limits.Limits)->Vec<ProjectLicenseFile> fails {hopper.limits.LimitError,zip.Error,ScanError}{
+    for i in selected{
+        if i>=ar.entries().len(){fail ScanError{message:"Selected bundle index is outside the archive"}}
+        let bytes:Option<Vec<u8>>=try hopper.limits.extract(ar,i,mut limits,std.u64.MAX)
+        limits.check()?
+        let .Some(jar)=bytes else{continue}
+        let inner=hopper.limits.open(jar,mut limits)?
+        let found=generation_license_files_within(inner,mut limits)?
+        if !found.is_empty(){return found}
+    }
+    limits.check()?
+    []
+}
+
+// Original generator uses the first license-bearing bundled JAR whose code
+// the scan selected, not an arbitrary nested archive with a matching basename.
+pub fn upstream_bundle_license_files(data:[u8])->Vec<ProjectLicenseFile> fails {hopper.limits.LimitError,zip.Error,ScanError} {
+    let limits=hopper.limits.Limits.default()
+    let ar=hopper.limits.open(data,mut limits)?
+    let loader:hopper_metadata.meta.Loader=if ar.find("fabric.mod.json") is .None && ar.find("META-INF/neoforge.mods.toml") is .Some {.NeoForge}else{.Fabric}
+    let primary=loader.metadata_file()
+    let text=if ar.find(primary) is .Some(i) {std.text.from_utf8_lossy(named_bytes(ar,i,primary,true,hopper.limits.MAX_METADATA,mut limits)?)}else{""}
+    let bundles=hopper_metadata.meta.BundlePaths.new(loader,text)
+    let parts=hopper_metadata.meta.Parts.of(loader,own_code(ar),text)
+    for i in 0..ar.entries().len() {
+        let e=ar.entries()[i]
+        if !bundles.has(e.path) || e.uncompressed_size==0 {continue}
+        let short=short_file(e.path)
+        let bytes=named_bytes(ar,i,short,false,std.u64.MAX,mut limits)?
+        let opened:Option<zip.Archive>=try hopper.limits.open(bytes,mut limits)
+        let .Some(inner)=opened else{continue}
+        let .Some(metadata)=bundle_meta(inner,primary,mut limits) else{continue}
+        if parts.read(short,metadata) is .None {continue}
+        let found=generation_license_files_within(inner,mut limits)?
+        if !found.is_empty(){limits.check()?;return found}
+    }
+    limits.check()?
+    []
+}
+
+// The original source generator keeps Horizon's status order on Sunrise:
+// it replaces mixin membership but not the status used before rendering.
+// The report path has a different order (actual Sunrise status), unchanged.
+pub fn upstream_generation_rows(library:Library,scan:Classification,target:Target)->Vec<Mapped>{
+    if target is .Horizon{return scan.mapped.clone()}
+    let rows:Vec<Mapped>=[]
+    for m in scan.mapped{if m.via!="mixin"{rows.push(m.clone())}}
+    for name in scan.mixin_targets{
+        let r=split_key(name)
+        for e in library.find_mixin(r.class,r.member,.Sunrise){
+            if !row_exists(rows,e.id){rows.push(row(e,r,"mixin",.Horizon))}
+        }
+    }
+    sort_rows(mut rows)
+    rows
+}

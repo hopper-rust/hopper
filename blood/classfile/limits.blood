@@ -1,0 +1,209 @@
+namespace hopper.limits
+
+pub const MAX_FILE: u64 = 8 << 20
+pub const MAX_CLASS_NAMES: u64 = 16 << 20
+pub const MAX_METADATA: u64 = 64 << 10
+pub const MAX_NESTING: u64 = 16
+pub const MAX_FIELD: u64 = 4 << 10
+
+@derive(Show, Eq)
+pub struct LimitError { pub message: str }
+
+pub struct Limits {
+    pub list: u64 = 16777216
+    pub files: u64 = 100000
+    pub unpacked: u64 = 268435456
+    pub metadata_left: u64 = 262144
+    pub names: u64 = 536870912
+    pub class_names: u64 = MAX_CLASS_NAMES
+    pub report_left: u64 = 4194304
+    priv opening: bool = false
+    priv passed: Option<str> = .None
+}
+
+pub fn Limits.default() -> Limits { Limits {} }
+
+pub fn Limits.check(l: Limits) fails { LimitError } {
+    if l.passed is .Some(what) {
+        fail LimitError { message: "this jar is more than Hopper reads: $what" }
+    }
+}
+
+pub fn Limits.stop(mut l: Limits, what: str) {
+    if l.passed is .None { l.passed = .Some(what.clone()) }
+}
+
+priv fn count(mut left: u64, amount: u64) -> bool {
+    if amount > left { return false }
+    left -= amount
+    true
+}
+
+pub fn Limits.read(mut l: Limits, bytes: u64) -> bool {
+    if l.passed is .Some(_) { return false }
+    if l.opening {
+        if !count(mut l.list, bytes) { l.stop("its list of files is too long, or missing") }
+    } else {
+        if !count(mut l.unpacked, bytes) { l.stop("it unpacks to too much") }
+    }
+    l.passed is .None
+}
+
+pub fn Limits.opening_begin(mut l: Limits) { l.opening = true }
+pub fn Limits.opening_end(mut l: Limits) { l.opening = false }
+
+pub fn Limits.finish_open(mut l: Limits, entries: u64) -> bool {
+    l.opening = false
+    if l.passed is .Some(_) { return false }
+    if !count(mut l.files, entries) { l.stop("it has too many files") }
+    l.passed is .None
+}
+
+pub fn Limits.check_field(mut l: Limits, size: u64) -> bool {
+    if l.opening && size > MAX_FIELD { l.stop("its list of files has too long a field") }
+    l.passed is .None
+}
+
+pub fn Limits.end_record(mut l: Limits, block: [u8]) {
+    if block.len() != 56 { return }
+    if block[0] != 0x50 || block[1] != 0x4b || block[2] != 6 || block[3] != 6 { return }
+    if std.bytes.load_u64_le(block, 32) > l.files {
+        l.stop("it has too many files")
+    } else if std.bytes.load_u64_le(block, 4) > 44 + MAX_FIELD {
+        l.stop("its list of files has too long a field")
+    }
+}
+
+pub fn Limits.class(mut l: Limits) { l.class_names = MAX_CLASS_NAMES }
+
+priv fn cost(length: u64) -> u64 {
+    if length > std.u64.MAX - 64 { std.u64.MAX } else { length + 64 }
+}
+
+pub fn Limits.name(mut l: Limits, n: str) -> bool {
+    l.name_length(n.len())
+}
+
+/// The checked constant-pool reader can account a validated printable ASCII
+/// name by its exact normalized byte length before copying it.
+pub fn Limits.name_length(mut l: Limits, length: u64) -> bool {
+    if l.passed is .Some(_) { return false }
+    let amount = cost(length)
+    if !count(mut l.class_names, amount) || !count(mut l.names, amount) {
+        l.stop("its classes use too many names")
+    }
+    l.passed is .None
+}
+
+pub fn Limits.report(mut l: Limits, length: u64) -> bool {
+    if l.passed is .Some(_) { return false }
+    if !count(mut l.report_left, cost(length)) { l.stop("it has too many names for a report") }
+    l.passed is .None
+}
+
+/// Decompression ceiling with one additional byte to detect a limit violation.
+/// Call before decoding and before allocating the output buffer.
+pub fn Limits.unpack_ceiling(l: Limits, max: u64) -> u64 {
+    let n = std.num.min<u64>(max, l.unpacked)
+    if n == std.u64.MAX { n } else { n + 1 }
+}
+
+/// packed has already been accounted for by read; data is the observed output of the bounded decoder.
+/// Account only for the difference, as Rust unpack does, rather than charging both sizes in full.
+priv fn account_unpacked(mut l: Limits, len: u64, packed: u64, max: u64) fails { LimitError } {
+    l.check()?
+    let extra = if len > packed { len - packed } else { 0 }
+    let _ = l.read(extra)
+    l.check()?
+    if len > max { l.stop("one of its files is too long"); l.check()? }
+}
+
+pub fn Limits.unpack(mut l: Limits, data: [u8], packed: u64, max: u64) -> Vec<u8> fails { LimitError } {
+    account_unpacked(mut l, data.len(), packed, max)?
+    let out: Vec<u8> = []
+    out.push_bytes(data)
+    out
+}
+
+pub fn Limits.metadata_ceiling(l: Limits, name: str) -> u64 {
+    let most = if name == "META-INF/MANIFEST.MF" { MAX_METADATA } else { MAX_METADATA + 1 }
+    let left = if l.metadata_left == std.u64.MAX { l.metadata_left } else { l.metadata_left + 1 }
+    std.num.min<u64>(most, left)
+}
+
+pub fn Limits.metadata(mut l: Limits, name: str, data: [u8], packed: u64) -> Vec<u8> fails { LimitError } {
+    l.check()?
+    let cap = l.metadata_ceiling(name)
+    let n = std.num.min<u64>(data.len(), cap)
+    let bytes = l.unpack(data[..n], packed, MAX_METADATA)?
+    if !count(mut l.metadata_left, bytes.len()) {
+        l.stop("its metadata and that of the jars in it are too long together")
+        l.check()?
+    }
+    if name.ends_with(".toml") && toml_nesting(bytes) > MAX_NESTING {
+        l.stop("its metadata nests too deeply")
+        l.check()?
+    }
+    move bytes
+}
+
+pub fn toml_nesting(data: [u8]) -> u64 {
+    let open: Vec<u64> = []
+    let table = 0u64
+    let level = 0u64
+    let deepest = 0u64
+    let header = false
+    let line_start = true
+    let at = 0u64
+    while at < data.len() {
+        let c = data[at]
+        at += 1
+        match c {
+            '#' => { while at < data.len() && data[at] != '\n' { at += 1 } }
+            '"' | '\'' => { at = string_end(data, at, c) }
+            '[' | '{' => {
+                if c == '[' && line_start && open.len() == 0 {
+                    header = true
+                    table = 0
+                    level = 0
+                }
+                open.push(level)
+                level += 1
+            }
+            ']' | '}' => {
+                if header && level > table { table = level }
+                if open.len() > 0 { level = open.pop() ?? level }
+            }
+            '.' => { level += 1 }
+            ',' => { if open.len() > 0 { level = open[open.len() - 1] + 1 } }
+            '\n' => { if open.len() == 0 { header = false; level = table } }
+            _ => ()
+        }
+        line_start = c == '\n' || (line_start && (c == ' ' || c == '\t' || c == '\r' || c == 12))
+        if level > deepest { deepest = level }
+    }
+    deepest
+}
+
+priv fn string_end(data: [u8], start: u64, quote: u8) -> u64 {
+    let at = start
+    let long = data.len() - at >= 2 && data[at] == quote && data[at + 1] == quote
+    if long { at += 2 }
+    while at < data.len() {
+        let c = data[at]
+        if c == '\\' && quote == '"' {
+            at += 1
+        } else if c == quote && !long {
+            return at + 1
+        } else if data.len() - at >= 3 && c == quote && data[at + 1] == quote && data[at + 2] == quote {
+            while at < data.len() && data[at] == quote { at += 1 }
+            return at
+        }
+        at += 1
+    }
+    data.len()
+}
+
+/// entry_name equivalent for adapters that read raw names: valid UTF-8 is preserved,
+/// otherwise malformed sequences receive replacement characters.
+pub fn entry_name(raw: [u8]) -> str { std.text.from_utf8_lossy(raw) }

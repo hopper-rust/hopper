@@ -1,0 +1,42 @@
+namespace hopper.server_data
+
+// The exact pre-optimization matcher, test-only: unchanged lowercasing,
+// substring checks, ranking key and omitted-zero projection.
+fn full_scan_reference(f:Finder,query:str)->SearchResult {
+    let q=query_limit(query);let words=std.text.split_whitespace(q)
+    let result=SearchResult{date:f.date.clone(),total:0u64,mods:[]}
+    if words.len()==0u64{return move result}
+    let ranks:std.BinaryHeap<Ranked>=std.BinaryHeap.with_capacity(FOUND)
+    for i in 0u64..f.mods.len(){
+        let row=f.mods[i]
+        let ok=for word in words {if !row.hay.contains(word){break false}}else{true}
+        if !ok{continue}
+        let rank=if row.title_lower==q||row.slug_lower==q{0u64}else if row.title_lower.starts_with(q)||row.slug_lower.starts_with(q){1u64}else{2u64}
+        result.total+=1u64
+        keep_rank(mut ranks,FOUND,Ranked{rank,downloads_desc:std.u64.MAX-row.mod.downloads,index:i})
+    }
+    let chosen=std.BinaryHeap.into_sorted_vec(move ranks)
+    for row in chosen{result.mods.push(row_for_page(f.mods[row.index].mod))}
+    move result
+}
+test "perf survey signature only filters impossible exact substring candidates" {
+    let f=Finder.load(MINI)
+    for q in [""," ","a","e","exact"," ExAct ","EXACT Mod","mod exact","act","other","last","é","😀","é😀","missing","o t","a b c","ex!","Exact  Mod","EXACT\nMOD"] {
+        assert std.json.encode(f.find(q))==std.json.encode(full_scan_reference(f,q))
+    }
+    let sample="é😀 greek-β sodium Sodium"
+    let row=search_sig(std.text.lower(sample))
+    for q in ["é","😀","β","greek","sodium","odiu","odium","é😀","dium","a","-β"] {assert search_sig_matches(row,search_sig(q))}
+    let synthetic=Survey{date:"today",mods:[SurveyMod{slug:"greek-β",title:"é😀 Sodium",downloads:0u64,verdict:"easy",unknown:0u32},SurveyMod{slug:"same",title:"Sodium",downloads:0u64,verdict:"easy",unknown:0u32},SurveyMod{slug:"dup",title:"Sodium",downloads:0u64,verdict:"easy",unknown:0u32}],verdicts:.Null,unknown_members:[],unknown_mixins:[],missing_apis:[]}
+    let f=Finder.from_survey(synthetic)
+    for q in ["é","😀","β","sodium","SODIUM","greek sodium","sodium greek","é sodium","é😀","same","dup","o","missing","é  β"]{assert std.json.encode(f.find(q))==std.json.encode(full_scan_reference(f,q))}
+}
+test "perf survey one typed load preserves independent legacy count and page" {
+    let entries:Vec<LibraryEntry>=[library_entry_fields("kept","known",.None,[],"missing"),library_entry_fields("x","known-mixin",.None,[],"direct")]
+    let (f,page,count)=prepare_survey(MINI,entries)
+    assert count==2u64
+    assert page==page_data_library(MINI,std.json.encode(entries))?
+    assert std.json.encode(f.find("exact"))==std.json.encode(Finder.load(MINI).find("exact"))
+    let (empty,empty_page,kept_count)=prepare_survey("{\"verdicts\":{\"x\":12}}",[])
+    assert kept_count==12u64&&empty_page=="{}"&&empty.find("x").total==0u64
+}

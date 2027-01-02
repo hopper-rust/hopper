@@ -1,0 +1,21 @@
+namespace hopper.checker
+
+fn build_test_catalog() -> BuildCatalog fails { LibraryError } {
+    BuildCatalog.new(.Horizon, "[[build]]\nhorizon='a0123456789'\ndate='2026-11-02'\ngame='26.3'\nmixins='x'\nlacks=['later']\n[build.was]\ntick='old signature'\n[[build]]\nhorizon='b0123456789'\ndate='bad'\ngame='26.4.1'\nmixins='y'\n","name\tfn name(&self, host: &dyn ClientHost)\nother\tfn other(&self)\tBlockPart\n","without_host\n")?
+}
+test "catalog preserves chronological selection, historical signatures and hook owner" {
+    let c = build_test_catalog()?
+    assert c.newest() == 1u64 && c.newest_for(["26.3.4"]) == 0u64 && c.newest_for(["26.40"]) == 1u64
+    assert c.find(" a012345 ") == .Some(0u64) && c.find("abc") is .None
+    assert c.oldest_with(["later"]) == 1u64 && c.oldest_with([]) == 0u64
+    assert !c.builds[0].has("later") && c.builds[1].has("later")
+    assert c.builds[0].label() == "Nov 2 (a012345)" && c.builds[1].label() == "b012345"
+    assert c.old_signatures[0].lookup("tick") == .Some("old signature")
+    assert c.parts.lookup("other") == .Some("BlockPart") && c.hooks.len() == 2u64
+    assert c.client_hook("without_host","fn x()") && c.client_hook("other","dyn ClientHost") && !c.client_hook("other","ServerHost")
+}
+test "catalog rejects missing, empty and structurally ambiguous input" {
+    let bad: Option<BuildCatalog> = try BuildCatalog.new(.Horizon,"build=[]","","")
+    let wrong: Option<BuildCatalog> = try BuildCatalog.new(.Horizon,"[[build]]\ncommit='a'\nhorizon='b'\ndate='x'\ngame='y'\nmixins='z'","","")
+    assert bad is .None && wrong is .None
+}

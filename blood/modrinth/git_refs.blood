@@ -1,0 +1,113 @@
+namespace hopper.modrinth
+
+@derive(Eq, Show, std.Json)
+pub struct Ref { name: str, tag: bool }
+@derive(Eq, Show, std.Json)
+pub struct Refs { default: str = "", all: Vec<Ref> = [] }
+@derive(Eq, Show, std.Json)
+pub struct GitRepo { owner: str, repo: str }
+
+fn repo_component(s: str) -> bool {
+    if s.len == 0u64 { return false }
+    let bytes: [u8] = s
+    for b in bytes {
+        if !std.text.is_ascii_alnum(b) && b != 45u8 && b != 95u8 && b != 46u8 { return false }
+    }
+    true
+}
+pub fn github_repo(url: str) -> Option<GitRepo> {
+    let t = url.trim()
+    let prefix = "https://github.com/"
+    if !t.starts_with(prefix) { return .None }
+    let rest: str = t[prefix.len..t.len].clone()
+    let parts = std.text.split(rest, "/")
+    if parts.len() < 2u64 { return .None }
+    let owner = parts[0]
+    let repo = parts[1].clone()
+    while repo.ends_with(".git") { repo = repo[0u64..repo.len - 4u64].clone() }
+    if repo_component(owner) && repo_component(repo) {
+        .Some(GitRepo { owner: owner.clone(), repo })
+    } else { .None }
+}
+
+pub fn git_upload_pack_url(repo: GitRepo) -> str { "https://github.com/${repo.owner}/${repo.repo}.git/git-upload-pack" }
+pub fn encode_ref(name: str) -> str {
+    let bytes: [u8] = name
+    let out = ""
+    for b in bytes {
+        if std.text.is_ascii_alnum(b) || b == 47u8 || b == 45u8 || b == 95u8 || b == 46u8 {
+            out.push_ascii(std.text.Ascii(b))
+        } else {
+            out.push("%")
+            out.push_ascii(std.text.Ascii(std.enc.hex_digit_upper((b >> 4u8).to_u64())))
+            out.push_ascii(std.text.Ascii(std.enc.hex_digit_upper((b & 15u8).to_u64())))
+        }
+    }
+    out
+}
+pub fn source_archive_url(source_url: str, at: Option<Ref>) -> str fails { Error } {
+    let .Some(repo) = github_repo(source_url) else { fail Error { message: "Hopper reads source code from GitHub only, for now" } }
+    let ref_path = "HEAD"
+    if at is .Some(r) {
+        let kind = if r.tag { "tags" } else { "heads" }
+        ref_path = "refs/$kind/${encode_ref(r.name)}"
+    }
+    "https://codeload.github.com/${repo.owner}/${repo.repo}/zip/$ref_path"
+}
+fn pkt_prefix(n: u64) -> str {
+    // All protocol request packet lengths are fixed small values, not input-dependent.
+    let out = ""
+    for shift in [12u64, 8u64, 4u64, 0u64] {
+        out.push_ascii(std.text.Ascii(std.enc.hex_digit_lower((n >> shift) & 15u64)))
+    }
+    out
+}
+pub fn git_refs_request() -> str {
+    let out = ""
+    for line in ["command=ls-refs\n", "0001", "symrefs\n", "ref-prefix HEAD\n", "ref-prefix refs/heads/\n", "ref-prefix refs/tags/\n"] {
+        if line == "0001" { out.push("0001") }
+        else { out.push(pkt_prefix(line.len + 4u64)); out.push(line) }
+    }
+    out.push("0000")
+    out
+}
+fn pkt_length(bytes: [u8]) -> Option<u64> {
+    if bytes.len() != 4u64 { return .None }
+    let n: u64 = 0
+    for b in bytes {
+        let .Some(d) = std.enc.hex_nibble(b) else { return .None }
+        n = n * 16u64 + d.to_u64()
+    }
+    .Some(n)
+}
+// Preserve Rust's prefix behavior for truncated/malformed replies: stop at the first bad packet.
+pub fn read_refs(bytes: [u8]) -> Refs {
+    let out = Refs {}
+    let cap = std.num.min<u64>(MAX_REFS, bytes.len())
+    let at: u64 = 0
+    while at + 4u64 <= cap {
+        let .Some(length) = pkt_length(bytes[at..at+4u64]) else { break }
+        if length <= 4u64 || length > cap - at { break }
+        let line = std.text.from_utf8_lossy(bytes[at+4u64..at+length])
+        at += length
+        let parts = std.text.split_whitespace(line)
+        if parts.len() < 2u64 { continue }
+        let name = parts[1]
+        let head = "refs/heads/"
+        let tag = "refs/tags/"
+        if name == "HEAD" {
+            let branch = ""
+            let symref = "symref-target:refs/heads/"
+            for i in 2u64..parts.len() {
+                let word = parts[i]
+                if word.starts_with(symref) { branch = word[symref.len..word.len].clone(); break }
+            }
+            out.default = branch
+        } else if name.starts_with(head) {
+            out.all.push(Ref { name: name[head.len..name.len].clone(), tag: false })
+        } else if name.starts_with(tag) {
+            out.all.push(Ref { name: name[tag.len..name.len].clone(), tag: true })
+        }
+    }
+    out
+}

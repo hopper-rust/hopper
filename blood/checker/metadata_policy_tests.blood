@@ -1,0 +1,30 @@
+namespace hopper.checker
+
+test "archive loader detection prefers Fabric and ignores legacy Forge and nested names" {
+    let ar=zip.Archive.new()
+    ar.put("nested/fabric.mod.json",b"",.Stored)?
+    ar.put("META-INF/mods.toml",b"",.Stored)?
+    assert loader_of(ar.to_bytes()) is .None
+    ar.put("META-INF/neoforge.mods.toml",b"",.Stored)?
+    assert loader_of(ar.to_bytes()) == .Some(hopper_metadata.meta.Loader.NeoForge)
+    ar.put("fabric.mod.json",b"",.Stored)?
+    assert loader_of(ar.to_bytes()) == .Some(hopper_metadata.meta.Loader.Fabric)
+    assert loader_of(b"not a zip") is .None
+}
+
+test "raw policy preserves exact embedded TOML scalar types instead of coercing license text" {
+    let files=hopper_metadata.meta.Files.new()
+    files.add("META-INF/neoforge.mods.toml","license = {time = 1979-05-27t07:32:00.120000z, n = nan}\n[[mods]]\nmodId = 'toy'\nlicense=+inf\n")
+    let licenses=files.licenses()
+    assert licenses.len()==2u64
+    assert licenses[0].license == r#"not text: {"n":null,"time":{"$__toml_private_datetime":"1979-05-27T07:32:00.12Z"}}"#
+    assert licenses[1].license == "not text: null"
+    let empty=metadata_answer(MetaQuery{op:"read",fabric:.Some("{}")})?
+    assert empty.contains("\"loader\":\"fabric\"")
+    assert metadata_answer(MetaQuery{op:"conflict",text:"MIT",typed:"MIT"})? == "null"
+}
+
+test "root license-file prefix matching uses ASCII rules and only the top level" {
+    assert is_license_file("lIcEnSe.rtf") && is_license_file("COPYING")
+    assert !is_license_file("nested/license.txt") && !is_license_file("LICENSE.class")
+}

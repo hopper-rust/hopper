@@ -1,0 +1,197 @@
+namespace hopper.modrinth
+
+test "slug and game validation preserve upstream rules" {
+    assert slug("https://modrinth.com/mod/commandkeys") == .Some("commandkeys")
+    assert slug("https://modrinth.com/mod/commandkeys/versions?l=fabric") == .Some("commandkeys")
+    assert slug("modrinth.com/mod/sodium/") == .Some("sodium")
+    assert slug("  sodium/?l=fabric  ") is .None
+    assert slug(" sodium/// ") == .Some("sodium")
+    assert slug("sodium?test") == .Some("sodium")
+    assert slug("a/../b") is .None
+    assert slug("x y") is .None
+    assert slug("é") is .None
+    assert slug("") is .None
+    assert slug("modrinth.com/mod") is .None
+    assert game_ok("26.3-rc-2") && !game_ok(" ") && !game_ok("26.3?bad")
+    assert (try request("bad/path", .None)) is .Err
+    assert (try request("sodium", .Some("1/2"))) is .Err
+    let r = request("sodium", .Some("26.3"))?
+    assert r.project_url == "https://api.modrinth.com/v2/project/sodium"
+    assert r.game == .Some("26.3")
+}
+test "project data defaults and controlled URL construction" {
+    let p = read_project(parse_response(r#"{"project_type":"mod","slug":"demo","title":"Demo\nTitle","icon_url":"ico","license":{"id":"MIT"},"source_url":"https://github.com/a/b"}"#)?, "id")?
+    assert p.slug == "demo" && p.title == "Demo Title" && p.license == "MIT"
+    assert p.icon_url == .Some("ico")
+    assert p.source_url == .Some("https://github.com/a/b")
+    assert project_url("demo") == "https://api.modrinth.com/v2/project/demo"
+    assert file_url("abc") == "https://api.modrinth.com/v2/version_file/abc?algorithm=sha512"
+    assert versions_url(p, .None) == "https://api.modrinth.com/v2/project/demo/version?loaders=%5B%22fabric%22,%22neoforge%22%5D&include_changelog=false"
+    assert versions_url(p, .Some("26.3")).ends_with("&game_versions=%5B%2226.3%22%5D")
+    let defaults = read_project(parse_response(r#"{"project_type":"mod"}"#)?, "fallback")?
+    assert defaults.slug == "fallback" && defaults.title == "fallback" && defaults.license == "" && defaults.icon_url is .None
+    assert (try read_project(parse_response(r#"{"project_type":"modpack"}"#)?, "pack")) is .Err
+}
+fn versions() -> Vec<std.json.Value> fails { Error } {
+    list(parse_response(r#"[{"id":"n3","loaders":["neoforge"],"game_versions":["26.3"]},
+                {"id":"f3","loaders":["fabric","quilt"],"game_versions":["26.2","26.3"]},
+                {"id":"f1","loaders":["fabric"],"game_versions":["1.21.1"]}]"#)?)
+}
+test "pick prefers Fabric only beside the newest Minecraft release" {
+    let v = versions()?
+    assert pick(v) == .Some(1u64)
+    assert pick([v[0].clone(), v[2].clone()]) == .Some(0u64)
+    assert pick([]) is .None
+    assert newest_index(v) == .Some(0u64)
+    assert fabric_beside(v, v[0]) == .Some(1u64)
+    assert pick_for_game(v, "26.2") == .Some(1u64)
+    assert pick_for_game(v, "absent") is .None
+    assert games_of(v[0]) == ["26.3"]
+    assert has_loader(v[1], "fabric")
+}
+test "numeric releases exclude snapshots, overflow, empty components and text order" {
+    let v = list(parse_response(r#"[{"id":"back","loaders":["fabric"],"game_versions":["1.21.1"]},
+                {"id":"snap","loaders":["fabric"],"game_versions":["26.4-snapshot-2"]},
+                {"id":"new","loaders":["fabric"],"game_versions":["26.1.2","26.3"]},
+                {"id":"old","loaders":["fabric"],"game_versions":["26.3"]},
+                {"id":"n10","loaders":["neoforge"],"game_versions":["26.10"]}]"#)?)
+    assert pick([v[0].clone(), v[1].clone(), v[2].clone(), v[3].clone()]) == .Some(2u64)
+    assert pick(v) == .Some(4u64)
+    assert newest_release(parse_response(r#"{"game_versions":["2.5","9999999999999999999999","2..3","2.9","+3.0","4.","a"]}"#)?) == [3u32,0u32]
+}
+test "snapshot-only projects choose matching Fabric but not unrelated snapshot" {
+    let v = list(parse_response(r#"[{"loaders":["neoforge"],"game_versions":["26.4-rc-2"]},{"loaders":["fabric"],"game_versions":["26.4-rc-1"]},{"loaders":["fabric"],"game_versions":["26.4-rc-2"]}]"#)?)
+    assert pick(v) == .Some(2u64)
+    assert pick([v[0].clone(),v[1].clone()]) == .Some(0u64)
+    assert pick_for_game(v,"26.4-rc-2") == .Some(2u64)
+}
+test "bulk dates sort stably, without trailing Z, and exclude unreadable loaders" {
+    let v = list(parse_response(r#"[{"id":"oldest","loaders":["fabric"],"date_published":"2026-12-01T10:00:00Z"},
+        {"id":"newest","loaders":["forge","neoforge"],"date_published":"2026-12-24T10:00:42.5Z"},
+        {"id":"forge","loaders":["forge"],"date_published":"2026-12-25T10:00:00Z"},
+        {"id":"older","loaders":["fabric","quilt"],"date_published":"2026-12-24T10:00:42Z"},
+        {"id":"tie","loaders":["fabric"],"date_published":"2026-12-24T10:00:42Z"}]"#)?)
+    let result = as_listed(v)
+    let ids: Vec<str> = []
+    for x in result { ids.push(text(x,"id") ?? "") }
+    assert ids == ["newest","older","tie","oldest"]
+}
+fn fixture_version(id: str, loader: str, game: str) -> std.json.Value fails { Error } {
+    parse_response("{\"id\":\"$id\",\"loaders\":[\"$loader\"],\"game_versions\":[\"$game\"],\"files\":[{\"primary\":true,\"filename\":\"$id.jar\",\"size\":100,\"url\":\"https://cdn.modrinth.com/$id.jar\"}]}")?
+}
+test "settled invariant across all short lists and prefixes" {
+    let kinds: Vec<(str,str)> = [("fabric","26.3"),("neoforge","26.3"),("fabric","26.2"),("neoforge","26.2"),("fabric","26.4-rc-1")]
+    let settled_early: u64 = 0
+    let combinations: u64 = 1
+    for count in 1u64..=4u64 {
+        combinations *= kinds.len()
+        for code in 0u64..combinations {
+            let digits = code
+            let all: Vec<std.json.Value> = []
+            let loaders: Vec<str> = []
+            let games: Vec<str> = []
+            for id in 0u64..count {
+                let kind = kinds[digits % kinds.len()]
+                digits /= kinds.len()
+                all.push(fixture_version("$id", kind.0, kind.1)?)
+                loaders.push(kind.0.clone())
+                games.push(kind.1.clone())
+            }
+            let p = parse_response("{\"loaders\":${std.json.encode(loaders)},\"game_versions\":${std.json.encode(games)}}")?
+            let prefix: Vec<std.json.Value> = []
+            for i in 0u64..count {
+                prefix.push(all[i].clone())
+                if settled(p,prefix) {
+                    assert pick(prefix) == pick(all)
+                    if i+1u64 < count { settled_early += 1u64 }
+                }
+            }
+            let .Some(chosen) = pick(all) else { assert false; continue }
+            assert settled(p,all) || has_loader(all[chosen],"neoforge")
+        }
+    }
+    assert settled_early > 100u64
+    assert !settled(parse_response("{}")?,[])
+}
+test "file plan selects primary and validates size, CDN and version ID" {
+    let p = parse_response(r#"{"project_type":"mod","slug":"demo","loaders":["fabric"],"game_versions":["26.3"]}"#)?
+    let project = read_project(p,"demo")?
+    let v = parse_response(r#"[{"id":"v1","version_number":"1.0","loaders":["fabric"],"game_versions":["26.3"],"files":[
+        {"filename":"old.jar","url":"https://cdn.modrinth.com/old","size":5},
+        {"filename":"primary.jar","primary":true,"url":"https://cdn.modrinth.com/file","size":100,"hashes":{"sha512":"abcdef"}}]}]"#)?
+    let r = plan(p,project,v,.None,100u64)?
+    assert r.version.id == "v1" && r.version.number == "1.0"
+    assert r.version.file_name == "primary.jar" && r.version.size == 100u64
+    assert r.version.sha512 == .Some("abcdef") && r.version.games == ["26.3"]
+    assert (try plan(p,project,v,.None,99u64)) is .Err
+    assert (try plan(p,project,v,.Some("26.2"),100u64)) is .Err
+    assert (try plan(p,project,parse_response("[]")?,.None,100u64)) is .Err
+    let bad = parse_response(r#"[{"id":"bad","files":[{"url":"https://example.org/a"}]}]"#)?
+    assert (try plan(p,project,bad,.None,100u64)) is .Err
+    let wrong_id = parse_response(r#"[{"id":"x-y","files":[{"url":"https://cdn.modrinth.com/a"}]}]"#)?
+    assert (try plan(p,project,wrong_id,.None,100u64)) is .Err
+    let no_files = parse_response(r#"[{"id":"v","files":[]}]"#)?
+    assert (try plan(p,project,no_files,.None,100u64)) is .Err
+}
+test "no version explains the loader and selected game" {
+    assert no_version("Cobblemon",.Some("26.3"),["fabric","forge","neoforge"]) ==
+        "Cobblemon has no Fabric or NeoForge version for 26.3 on Modrinth (its Fabric and NeoForge versions are for other Minecraft versions)"
+    assert no_version("Old Mod",.Some("26.3"),["forge"]) ==
+        "Old Mod has no Fabric or NeoForge version for 26.3 on Modrinth (it has Forge versions only: Hopper reads Fabric and NeoForge mods)"
+    assert no_version("Pack",.None,["datapack"]) == "Pack has no Fabric or NeoForge version on Modrinth"
+}
+test "license gate only proceeds on permitted policies and private exception" {
+    let project = read_project(parse_response(r#"{"project_type":"mod","license":{"id":"MIT"}}"#)?,"demo")?
+    let denied = LicenseDecision { verdict:.Stop, private_allowed:false, reason:"reserved" }
+    assert resolve_project(project,.None,denied,false) is .Stopped
+    assert resolve_project(project,.None,denied,true) is .Stopped
+    denied.private_allowed = true
+    assert resolve_project(project,.None,denied,false) is .Stopped
+    let .AwaitVersions { private, url, .. } = resolve_project(project,.Some("26.3"),denied,true) else { assert false; return }
+    assert private && url.ends_with("&game_versions=%5B%2226.3%22%5D")
+    let .AwaitVersions { private, .. } = resolve_project(project,.None,LicenseDecision { verdict:.Ok, private_allowed:false, reason:"allowed" },true) else { assert false; return }
+    assert !private
+}
+test "only 404 means not found; malformed and unavailable answers fail" {
+    assert found(.Status(404u16))? is .None
+    for code in [401u16,410u16,429u16,500u16,503u16] {
+        let .Err(e) = try found(.Status(code)) else { assert false; continue }
+        assert e.message.contains("$code")
+    }
+    assert (try found(.Unreachable)) is .Err
+    assert (try found(.Body("<html>"))) is .Err
+    assert (try found(.Body(r#"{"x":"\uD800"}"#))) is .Err
+    assert (try json_answer(.Body("{} {}"))) is .Err
+    let .Some(v) = found(.Body(r#"{"project_id":"abc","game_versions":["26.2","26.3"]}"#))? else { assert false; return }
+    assert project_id_of_version(v)? == "abc"
+    assert games_of(v) == ["26.2","26.3"]
+    assert (try project_id_of_version(parse_response("{}")?)) is .Err
+    assert get_error(404u16).contains("isn't on Modrinth")
+    assert (try json_answer(.Status(404u16))) is .Err
+    assert (try json_answer(.Unreachable)) is .Err
+    assert json_answer(.Body("{}"))?.is_object()
+}
+test "named project matches exact slug or dashed candidate, not provider ID alias" {
+    assert named_candidates("my_mod") == ["my_mod","my-mod"]
+    assert named_candidates("same") == ["same"]
+    assert named_candidates("a/b").len() == 0u64
+    let answer = parse_response(r#"{"slug":"Demo","project_type":"mod"}"#)?
+    assert named_project(answer,"demo") is .Some
+    assert named_project(answer,"ABc123") is .None
+    assert named_project(parse_response(r#"{"project_type":"modpack","slug":"demo"}"#)?,"demo") is .None
+}
+test "range header and 429 fallback policy" {
+    let v = Version { id:"v", number:"", file_name:"x", file_url:"https://cdn.modrinth.com/a",size:IN_PARTS,sha512:.None,games:[] }
+    assert fetch_mode(v) is .Ranged
+    v.size = IN_PARTS - 1u64
+    assert fetch_mode(v) is .Whole
+    assert range_header(0u64,10u64,20u64) == .Some("bytes=0-9")
+    assert expected_content_range(0u64,10u64,20u64) == .Some("bytes 0-9/20")
+    assert range_header(10u64,10u64,20u64) is .None
+    assert accepts_content_range(.Some("bytes 0-9/20"),0u64,10u64,20u64,10u64)
+    assert !accepts_content_range(.Some("bytes 0-9/20"),0u64,10u64,20u64,9u64)
+    assert !accepts_content_range(.Some("bytes 0-9/21"),0u64,10u64,20u64,10u64)
+    assert retry_after_range(false,true) is .UsePartialResult
+    assert retry_after_range(true,true) is .RefuseRateLimited
+    assert retry_after_range(true,false) is .DownloadWhole
+}

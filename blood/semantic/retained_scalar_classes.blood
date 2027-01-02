@@ -1,0 +1,176 @@
+namespace semantic
+
+// A class-only artifact for retained state whose mutation methods are all
+// known, even when calls from a listener/other Java route cannot be lowered.
+// Do not split its storage into an independent hook atomic at this boundary.
+@derive(std.Json,Eq)
+pub struct RetainedScalarClass{
+    pub file:u64,pub path:str,pub name:str,pub source:str,
+    pub methods:Vec<u64>,pub method_names:Vec<str>,pub omitted:Vec<str>,
+}
+priv fn scalar_class_name(s:str)->bool{
+    if s.len()==0||s.len()>80||!(s.byte(0)>='A'&&s.byte(0)<='Z'){return false}
+    for i in 0..s.len(){let b=s.byte(i);if !(b>='a'&&b<='z'||b>='A'&&b<='Z'||i>0&&b>='0'&&b<='9'){return false}}
+    true
+}
+priv fn scalar_member_name(s:str)->bool{
+    if s==""||s.len()>80{return false}
+    for i in 0..s.len(){let b=s.byte(i);if !(b>='a'&&b<='z'||b>='A'&&b<='Z'||b=='_'||i>0&&b>='0'&&b<='9'){return false}}
+    true
+}
+priv fn scalar_field_candidate(g:SemanticGraph,f:FieldInfo)->bool{
+    if f.ty.canonical!="int"||!f.ty.primitive||f.ty.dimensions!=0||!one_of(f.modifiers,"private")||!one_of(f.modifiers,"static")||one_of(f.modifiers,"final")||one_of(f.modifiers,"volatile")||one_of(f.modifiers,"transient")||f.annotations.len()!=0||!scalar_member_name(f.name){return false}
+    if f.initializer is .Some(i){
+        // Only actual primitive literal/default initialization; no erased
+        // side effects or class initialization order guesses.
+        let k=ast_kind(g.files,i)
+        if k!="decimal_integer_literal"&&k!="unary_expression"{return false}
+        let empty=EmitEnv{slots:[],hook:"client_tick_post"}
+        let .Some(value)=value_of(g,i,empty,0) else{return false}
+        if value.kind!="int"{return false}
+    }
+    true
+}
+priv fn scalar_override(g:SemanticGraph,m:MethodInfo)->bool{
+    if m.annotations.len()==0{return true}
+    if m.annotations.len()!=1{return false}
+    let a=m.annotations[0]
+    if a=="java.lang.Override"{return true}
+    if a!="Override"{return false}
+    // java.lang.Override is implicitly imported by the Java language. A
+    // conflicting explicit or wildcard import/local declaration blocks it.
+    for imp in g.file_infos[m.at.file].imports{
+        if !imp.static_&&(imp.wildcard||imp.name=="Override"&&imp.full!="java.lang.Override"){return false}
+    }
+    resolve_class(g,m.at.file,.Some(m.owner),"Override") is .None
+}
+priv fn scalar_method_candidate(g:SemanticGraph,m:MethodInfo,fields:Vec<u64>,uses:Vec<FieldUse>,calls:Vec<CallInfo>)->bool{
+    if m.kind!="method_declaration"||!m.signature_ok||m.body is .None||m.params.len()!=0||m.return_type.canonical!="void"||!m.return_type.primitive||one_of(m.modifiers,"synchronized")||one_of(m.modifiers,"native")||one_of(m.modifiers,"abstract")||!scalar_override(g,m)||!scalar_member_name(m.name){return false}
+    if ast_field(g.files,m.at,"type_parameters") is .Some(_){return false}
+    let .Some(body)=m.body else{return false}
+    for n in java_ast.original_walk(g.files[body.file],body.node){
+        let k=g.files[body.file].nodes[n].kind
+        if one_of(["lambda_expression","method_reference","object_creation_expression","class_declaration","class_body","super","synchronized_statement"],k){return false}
+    }
+    for u in uses{
+        if u.caller!=.Some(m.id){continue}
+        if !fields.contains(u.field)||!one_of(["read","write","read_write"],u.access){return false}
+    }
+    for call in calls{
+        if call.caller!=.Some(m.id){continue}
+        if call.kind!="method_invocation"{return false}
+        let .Some(id)=call.method else{return false}
+        if g.methods[id].owner!=m.owner||call.proof!="static method"||!one_of(["class","implicit this","static context"],call.receiver_kind){return false}
+    }
+    true
+}
+priv fn scalar_method_text(g:SemanticGraph,m:MethodInfo)->str{
+    if m.annotations.len()==0{return ast_text(g.files,m.at)}
+    // Reconstruct the same method modifiers and exact source suffix after
+    // the one verified language-level @Override marker. The class artifact
+    // is not a trait implementation and does not claim its override contract.
+    let .Some(ty)=ast_field(g.files,m.at,"type") else{return ""}
+    let rest=g.files[m.at.file].text[ast_start(g.files,ty)..ast_end(g.files,m.at)]
+    let prefix=std.text.join(m.modifiers," ")
+    if prefix==""{rest.clone()}else{"$prefix $rest"}
+}
+priv fn scalar_class_source(g:SemanticGraph,c:ClassInfo,fields:Vec<u64>,methods:Vec<u64>)->str{
+    let parts:Vec<str>=[]
+    let f=g.files[c.at.file]
+    for n in ast_named(g.files,Ref{file:c.at.file,node:f.root}){
+        if ast_kind(g.files,n)=="package_declaration"||ast_kind(g.files,n)=="import_declaration"{parts.push(ast_text(g.files,n))}
+    }
+    parts.push("class ${c.name} {")
+    let seen=Set.new<u64>()
+    for id in fields{
+        let declaration=g.fields[id].declaration
+        if !seen.contains(declaration.node){seen.insert(declaration.node);parts.push(ast_text(g.files,declaration))}
+    }
+    for id in methods{parts.push(scalar_method_text(g,g.methods[id]))}
+    parts.push("}")
+    std.text.join(parts,"\n")
+}
+pub fn retained_scalar_classes(g:SemanticGraph)->Vec<RetainedScalarClass>{
+    let out:Vec<RetainedScalarClass>=[]
+    if !g.complete_sources{return out}
+    let uses=collect_field_uses(g);let calls=collect_calls(g)
+    for c in g.classes{
+        if c.parent is .Some(_)||c.kind!="class_declaration"||c.mixin||c.superclass!=""||c.annotations.len()!=0||!scalar_class_name(c.name){continue}
+        // Initializers/constructors may have side effects independent of the
+        // selected fields. Do not replace them with a synthetic constructor.
+        let bad=false
+        for n in ast_named(g.files,c.body){
+            if one_of(["static_initializer","block","constructor_declaration","compact_constructor_declaration"],ast_kind(g.files,n)){bad=true;break}
+        }
+        if bad{continue}
+        let fields:Vec<u64>=[]
+        for id in c.fields{if scalar_field_candidate(g,g.fields[id]){fields.push(id)}}
+        if fields.len()==0||fields.len()>32{continue}
+        // A declaration group is kept exactly; no partial comma declarator
+        // reconstruction may accidentally introduce an unproved field.
+        for id in fields{
+            if state_reflective(g,id){bad=true;break}
+            for other in c.fields{if g.fields[other].declaration==g.fields[id].declaration&&!fields.contains(other){bad=true;break}}
+        }
+        if bad{continue}
+        let eligible:Vec<u64>=[]
+        for id in c.methods{if scalar_method_candidate(g,g.methods[id],fields,uses,calls){eligible.push(id)}}
+        let selected:Vec<u64>=[]
+        for u in uses{
+            if !fields.contains(u.field){continue}
+            let .Some(caller)=u.caller else{bad=true;break}
+            if !eligible.contains(caller){bad=true;break}
+            if !selected.contains(caller){selected.push(caller)}
+        }
+        if bad||selected.len()==0{continue}
+        // Direct callback lambda writes are contained in the installer method,
+        // which is ineligible. Every retained read/write therefore lies in a
+        // real standalone method that will appear in the emitted class.
+        // Close both method dependencies and caller-only useful methods.
+        for _pass in 0..33{
+            let old=selected.len()
+            for call in calls{
+                let .Some(caller)=call.caller else{continue}
+                let .Some(target)=call.method else{continue}
+                if selected.contains(caller){
+                    if !eligible.contains(target){bad=true;break}
+                    if !selected.contains(target){selected.push(target)}
+                }else if selected.contains(target)&&eligible.contains(caller){selected.push(caller)}
+            }
+            if bad||selected.len()>32{bad=true;break}
+            if selected.len()==old{break}
+        }
+        if bad{continue}
+        // A source-owned selected state mutator cannot run during another
+        // field initializer, even transitively through omitted methods:
+        // omitted initializer code would alter the class's initial state.
+        let reaches=selected.clone()
+        for _pass in 0..g.methods.len()+1{
+            let old=reaches.len()
+            for call in calls{
+                let .Some(target)=call.method else{continue}
+                if !reaches.contains(target){continue}
+                let .Some(caller)=call.caller else{bad=true;break}
+                if !reaches.contains(caller){reaches.push(caller)}
+            }
+            if bad||reaches.len()==old{break}
+        }
+        if bad{continue}
+        let names=Set.new<str>()
+        let method_names:Vec<str>=[]
+        // Preserve declaration order, not traversal/selection order.
+        let ordered:Vec<u64>=[]
+        for m in c.methods{
+            if !selected.contains(m){continue}
+            let rust=java_ast.class_variable(g.methods[m].name)
+            if names.contains(rust){bad=true;break};names.insert(rust.clone())
+            method_names.push(rust);ordered.push(m)
+        }
+        if bad{continue}
+        let omitted:Vec<str>=[]
+        for m in c.methods{if !selected.contains(m){omitted.push(g.methods[m].name.clone())}}
+        for id in c.fields{if !fields.contains(id){omitted.push("field ${g.fields[id].name}")}}
+        out.push(RetainedScalarClass{file:c.at.file,path:g.files[c.at.file].path.clone(),name:c.name.clone(),source:scalar_class_source(g,c,fields,ordered),methods:ordered,method_names,omitted})
+    }
+    out
+}

@@ -1,0 +1,274 @@
+namespace hopper.source.tests
+test "original upstream resource-selection fixture" {
+    let paths:Vec<str>=["demo/Main.class","assets/demo/icon.png","assets/demo/lang/de_de.json","assets/demo/textures/block/a.png","assets/demo/models/block/a.json","assets/minecraft/atlases/blocks.json","assets/minecraft/items/shield.json","data/demo/recipe/a.json","data/demo/tags/item/a.json","data/minecraft/tags/block/mineable/pickaxe.json"]
+    let .Some(o)=hopper.source.original.original(paths,true,.Horizon,"2026-11-24") else {assert false;return}
+    assert o.take==.Some(["assets/demo","assets/minecraft/atlases","data/demo/recipe"])
+    assert o.left==["data/demo/tags","data/minecraft/tags"]
+    assert hopper.source.original.original(paths,false,.Horizon,"2026-10-01")==.Some(hopper.source.original.Original{take:.None,left:[]})
+    assert hopper.source.original.original(paths,true,.Horizon,"2026-11-23")==.None
+    assert hopper.source.original.original(paths,true,.Sunrise,"2026-12-01")==.None
+    assert hopper.source.original.original(paths,false,.Sunrise,"2026-12-01") is .Some
+    assert hopper.source.original.original(paths[..3],true,.Horizon,"2026-11-24")==.None
+    assert hopper.source.original.original(paths[..3],false,.Horizon,"2026-11-24") is .Some
+    assert hopper.source.original.original(paths[..2],false,.Horizon,"2026-11-24")==.None
+    assert hopper.source.original.for_others(paths).len()==0
+}
+test "resource classification handles root sounds, obsolete folders, and other mods" {
+    assert hopper.source.original.folder("assets/demo/sounds.json")==.Some("assets/demo/sounds")
+    assert hopper.source.original.folder("data/demo/sounds.json")==.None
+    assert hopper.source.original.folder("assets/demo/icon.png")==.None
+    assert hopper.source.original.folder("assets/bad\"id/sounds.json")==.None
+    assert hopper.source.original.for_others(["data/demo/puffish_skills/a.json","assets/demo/optifine/cit/a.png","assets/demo/recipe/a.json"])==["assets/demo/optifine","assets/demo/recipe","data/demo/puffish_skills"]
+    assert hopper.source.original.for_others(["data/demo/neoforge/biome_modifier/a.json","data/demo/data_maps/item/a.json","data/demo/recipe/a.json","data/demo/recipes/a.json"]).len()==0
+    assert hopper.source.original.for_others(["data/demo/recipes/a.json"])==["data/demo/recipes"]
+    let .Some(sound)=hopper.source.original.original(["assets/demo/sounds.json"],true,.Horizon,"2026-12-01") else {assert false;return}
+    assert sound.take==.Some(["assets/demo"])
+}
+test "manifest external jar refs guard invalid metadata and leave dangerous resources disabled" {
+    let hash="0a".repeat(64)
+    let .Some(o)=hopper.source.original.original(["assets/demo/models/a.json","data/demo/recipe/a.json","data/demo/tags/item/a.json"],true,.Horizon,"2026-12-01")else{assert false;return}
+    let .Some(m)=o.manifest("demo","1.0",hash)else{assert false;return}
+    assert m.contains("#   \"data/demo/tags\"\n")
+    assert m.contains("take = [\"assets/demo\", \"data/demo/recipe\"]")
+    assert m.contains("sha512 = \"${hash}\"")
+    let .Some(r)=o.readme(.Horizon)else{assert false;return}
+    assert r.contains("cargo horizon-mod use-jar path/to/the-original.jar --take assets/demo --take data/demo/recipe")
+    assert o.manifest("Demo","1.0",hash)==.None
+    assert o.manifest("demo","",hash)==.None
+    assert o.manifest("demo","1.0","0a")==.None
+    assert o.manifest("demo","1.0","AA".repeat(64))==.None
+    assert o.manifest("1-a","1.0",hash)==.None
+    assert hopper.source.original.can_name("a-b","1.0")
+    let .Some(data)=hopper.source.original.original(["data/demo/tags/item/a.json"],true,.Horizon,"2026-12-01")else{assert false;return}
+    let .Some(off)=data.manifest("demo","1.0",hash)else{assert false;return}
+    for line in off.split("\n"){assert line=="" || line.starts_with("#")}
+    assert off.ends_with("# take = [\"data/demo/tags\"]\n")
+    assert data.readme(.Horizon)==.None
+    let .Some(full)=hopper.source.original.original(["assets/demo/lang/en_us.json"],false,.Sunrise,"2026-12-01")else{assert false;return}
+    assert full.readme(.Sunrise) is .Some(t) && t.contains("cargo sunrise-mod use-jar")
+}
+test "range reader short file, EOF, seek and invalid signed offsets" {
+    let r=hopper.source.remote.Remote.new(5)
+    assert r.size()==5
+    assert r.position()==0
+    let want=hopper.source.remote.Range{start:0,end:5}
+    assert r.request()==.Some(want)
+    let _=try r.read_cached(2)
+    r.supply(want,.Some([1u8,2u8,3u8,4u8,5u8]))?
+    assert r.read_cached(3)?==[1u8,2u8,3u8]
+    assert r.seek(.End(-2))?==3
+    assert r.read_cached(100)?==[4u8,5u8]
+    assert r.request()==.None && r.read_cached(1)?.len()==0 && !r.failed()
+    assert r.seek(.Start(100))?==100
+    assert r.read_cached(10)?.len()==0
+    assert (try r.seek(.Current(-101))) is .Err
+    assert r.position()==100
+    assert (try r.seek(.Current(std.i64.MIN))) is .Err
+    assert r.position()==100
+}
+test "range reader grows sequential requests from 1 to 2 to 4 MiB, and asks for tail" {
+    let p=hopper.source.remote.PART
+    let r=hopper.source.remote.Remote.new(8*p+123)
+    let .Some(a)=r.request()else{assert false;return}
+    assert a.start==0 && a.end==p
+    r.supply(a,.Some(Vec.filled<u8>(p,1)))?
+    assert r.seek(.Start(p))?==p
+    let .Some(b)=r.request()else{assert false;return}
+    assert b.start==p && b.end==3*p
+    r.supply(b,.Some(Vec.filled<u8>(2*p,2)))?
+    assert r.seek(.Start(3*p))?==3*p
+    let .Some(c)=r.request()else{assert false;return}
+    assert c.start==3*p && c.end==7*p
+    r.supply(c,.Some(Vec.filled<u8>(4*p,3)))?
+    assert r.seek(.Start(7*p))?==7*p
+    let .Some(d)=r.request()else{assert false;return}
+    assert d.start==7*p && d.end==8*p+123
+    let tail=hopper.source.remote.Remote.new(8*p+123)
+    assert tail.seek(.End(-5))?==8*p+118
+    assert tail.request()==.Some(hopper.source.remote.Range{start:7*p+123,end:8*p+123})
+}
+test "range malformed body, stale response and extreme size" {
+    let r=hopper.source.remote.Remote.new(3)
+    let ask=hopper.source.remote.Range{start:0,end:3}
+    assert (try r.supply(hopper.source.remote.Range{start:1,end:3},.Some([1u8,2u8]))) is .Err
+    assert !r.failed()
+    assert (try r.supply(ask,.Some([1u8,2u8]))) is .Err
+    assert r.failed()
+    r.supply(ask,.Some([1u8,2u8,3u8]))?
+    assert r.read_cached(4)?==[1u8,2u8,3u8] && r.failed()
+    let huge=hopper.source.remote.Remote.new(std.u64.MAX)
+    assert huge.seek(.End(-1))?==std.u64.MAX-1
+    assert huge.request() is .Some(a) && a.end==std.u64.MAX
+    assert (try huge.seek(.Current(2))) is .Err
+}
+test "archive kept and license file rules mirror Rust" {
+    assert hopper.source.archive.license_file("LiCeNcE.txt")
+    assert hopper.source.archive.license_file("COPYING-extra")
+    assert !hopper.source.archive.license_file("docs/LICENSE")
+    assert !hopper.source.archive.license_file("LICENSE.class")
+    assert hopper.source.archive.kept("a.class")
+    assert !hopper.source.archive.kept("META-INF/versions/9/a.class")
+    assert hopper.source.archive.kept("fabric.mod.json")
+    assert hopper.source.archive.kept("META-INF/services/Service")
+    assert hopper.source.archive.kept("assets/demo/lang/en_us.json")
+    assert !hopper.source.archive.kept("assets/demo/lang/fr_fr.json")
+    assert hopper.source.archive.own_code(["META-INF/versions/1/A.class","demo/Main.class"])
+    assert !hopper.source.archive.own_code(["META-INF/versions/1/A.class","assets/m.png"])
+}
+test "slim analysis keeps raw class/metadata and resource folder markers, omits actual textures" {
+    let a=zip.Archive.new()
+    a.put("fabric.mod.json",r#"{"id":"demo","version":"1.0","license":"MIT","mixins":["demo.mixin.json"]}"#,.Deflated)?
+    a.put("demo.mixin.json",r#"{"package":"demo","mixins":["A"]}"#,.Stored)?
+    a.put("demo/Main.class","class content is merely a fixture, not decompiled",.Deflated)?
+    a.put("demo/Main$$Inner.class","inner",.Stored)?
+    a.put("LICENSE.txt","fixture license",.Stored)?
+    a.put("assets/demo/textures/block/a.png",[1u8,2u8,3u8],.Stored)?
+    a.put("assets/demo/lang/en_us.json","{}",.Deflated)?
+    a.put("assets/demo/lang/de_de.json","{}",.Deflated)?
+    let input=a.to_bytes()
+    let slim=hopper.source.archive.slim_for_analysis(input,"MIT",false)?
+    let out=zip.Archive.from_bytes(slim)?
+    assert out.find("assets/demo/textures/") is .Some
+    assert out.find("assets/demo/textures/block/a.png")==.None
+    assert out.find("assets/demo/lang/de_de.json")==.None
+    assert out.find("demo.mixin.json") is .Some
+    assert out.find("LICENSE.txt") is .Some
+    let .Some(i)=a.find("demo/Main.class")else{assert false;return}
+    let .Some(j)=out.find("demo/Main.class")else{assert false;return}
+    assert a.entries()[i].raw_compressed==out.entries()[j].raw_compressed
+    assert hopper.source.archive.classes(slim,"MIT",false)?==["demo/Main"]
+    let denied:Option<Vec<u8>>=try hopper.source.archive.slim_for_analysis(input,"All rights reserved",false)
+    assert denied==.None
+}
+test "source selector strips top-level folder and excludes tests and other loaders" {
+    assert hopper.source.archive.other_loader_folder("neoforge",.Fabric)
+    assert !hopper.source.archive.other_loader_folder("quilt",.Fabric)
+    assert hopper.source.archive.other_loader_folder("quilt",.NeoForge)
+    assert !hopper.source.archive.other_loader_folder("neoforge",.NeoForge)
+    assert hopper.source.archive.java_path("repo-main/common/src/main/java/Foo.java",.Fabric,42)==.Some("common/src/main/java/Foo.java")
+    assert hopper.source.archive.java_path("repo-main/neoforge/src/Foo.java",.Fabric,42)==.None
+    assert hopper.source.archive.java_path("repo-main/src/tests/Foo.java",.Fabric,42)==.None
+    assert hopper.source.archive.java_path("repo-main/../Foo.java",.Fabric,42)==.None
+    assert hopper.source.archive.java_path("File.java",.Fabric,42)==.None
+    assert hopper.source.archive.java_path("repo/File.java",.Fabric,hopper.source.archive.MAX_SOURCE+1)==.None
+}
+test "source archive retains only licensed bounded UTF-8 Java source" {
+    let a=zip.Archive.new()
+    a.put("repo-main/common/Hello.java","class Hello {}",.Deflated)?
+    a.put("repo-main/fabric/Fab.java","class Fab {}",.Stored)?
+    a.put("repo-main/neoforge/Neo.java","class Neo {}",.Stored)?
+    a.put("repo-main/common/tests/Test.java","test",.Stored)?
+    a.put("repo-main/common/Invalid.java",[0xffu8],.Stored)?
+    a.put("repo-main/LICENSE","MIT fixture",.Stored)?
+    let bytes=a.to_bytes()
+    let found=hopper.source.archive.java_files(bytes,.Fabric,"MIT",false,hopper.source.archive.MAX_DOWNLOAD)?
+    assert found==[hopper.source.archive.JavaFile{path:"common/Hello.java",text:"class Hello {}"},hopper.source.archive.JavaFile{path:"fabric/Fab.java",text:"class Fab {}"}]
+    let denied:Option<Vec<hopper.source.archive.JavaFile>>=try hopper.source.archive.java_files(bytes,.Fabric,"All rights reserved",false,hopper.source.archive.MAX_DOWNLOAD)
+    assert denied==.None
+    let private:Option<Vec<hopper.source.archive.JavaFile>>=try hopper.source.archive.java_files(bytes,.Fabric,"MIT",true,hopper.source.archive.MAX_DOWNLOAD)
+    assert private==.None
+    let capped:Option<Vec<hopper.source.archive.JavaFile>>=try hopper.source.archive.java_files(bytes,.Fabric,"MIT",false,bytes.len())
+    assert capped==.None
+}
+
+test "slim retains owned nested classes but removes external dependency code" {
+    let own=zip.Archive.new()
+    own.put("fabric.mod.json",r#"{"id":"demo-common","version":"1","depends":{"minecraft":"26.3"}}"#,.Deflated)?
+    own.put("demo/Common.class","opaque",.Deflated)?
+    let other=zip.Archive.new()
+    other.put("fabric.mod.json",r#"{"id":"other","version":"1","depends":{"minecraft":"26.3"}}"#,.Stored)?
+    other.put("other/Dependency.class","opaque",.Stored)?
+    let main=zip.Archive.new()
+    main.put("fabric.mod.json",r#"{"id":"demo","version":"1","depends":{"minecraft":"~26.3"},"jars":[{"file":"META-INF/jars/demo-common.jar"},{"file":"META-INF/jars/other.jar"}]}"#,.Stored)?
+    main.put("demo/Main.class","opaque",.Stored)?
+    main.put("META-INF/jars/demo-common.jar",own.to_bytes(),.Stored)?
+    main.put("META-INF/jars/other.jar",other.to_bytes(),.Stored)?
+    let slim=hopper.source.archive.slim_for_analysis(main.to_bytes(),"MIT",false)?
+    let a=zip.Archive.from_bytes(slim)?
+    let retained=zip.Archive.from_bytes(a.bytes("META-INF/jars/demo-common.jar",zip.Options{})?)?
+    let reduced=zip.Archive.from_bytes(a.bytes("META-INF/jars/other.jar",zip.Options{})?)?
+    assert retained.find("demo/Common.class") is .Some
+    assert reduced.find("other/Dependency.class")==.None
+    assert reduced.find("fabric.mod.json") is .Some
+    assert hopper.source.archive.classes(slim,"MIT",false)?==["demo/Common","demo/Main"]
+}
+test "source ZIP rejects a symlink and an unsafe path rather than extracting" {
+    let a=zip.Archive.new()
+    a.put_entry(zip.Entry{path:"repo/A.java",method:.Stored,crc32:std.hash.crc32(b"link"),uncompressed_size:4,raw_compressed:std.bytes.of_str("link"),version_made_by:0x0314,external_attrs:0xa1ff0000})?
+    let symlink:Option<Vec<hopper.source.archive.JavaFile>>=try hopper.source.archive.java_files(a.to_bytes(),.Fabric,"MIT",false,hopper.source.archive.MAX_DOWNLOAD)
+    assert symlink==.None
+    let b=zip.Archive.new()
+    b.put("repo/../A.java","unsafe",.Stored)?
+    let traversal:Option<Vec<hopper.source.archive.JavaFile>>=try hopper.source.archive.java_files(b.to_bytes(),.Fabric,"MIT",false,hopper.source.archive.MAX_DOWNLOAD)
+    assert traversal==.None
+}
+
+
+test "source archive rejects contradictory root licences before returning Java" {
+    for notice in [std.bytes.of_str("All rights reserved. No copying."),[255u8,254u8,65u8,0u8,108u8,0u8,108u8,0u8,32u8,0u8,114u8,0u8,105u8,0u8,103u8,0u8,104u8,0u8,116u8,0u8,115u8,0u8,32u8,0u8,114u8,0u8,101u8,0u8,115u8,0u8,101u8,0u8,114u8,0u8,118u8,0u8,101u8,0u8,100u8,0u8]] {
+        let a=zip.Archive.new()
+        a.put("repo/common/Main.java","class Main {}",.Stored)?
+        a.put("repo/LICENCE.txt",notice,.Deflated)?
+        let denied:Option<Vec<hopper.source.archive.JavaFile>>=try hopper.source.archive.java_files(a.to_bytes(),.Fabric,"MIT",false,hopper.source.archive.MAX_DOWNLOAD)
+        assert denied==.None
+    }
+    let oversized=zip.Archive.new()
+    oversized.put("repo/Main.java","class Main {}",.Stored)?
+    oversized.put("repo/LICENSE",Vec.filled<u8>((512u64<<10)+1,65u8),.Deflated)?
+    let too_big:Option<Vec<hopper.source.archive.JavaFile>>=try hopper.source.archive.java_files(oversized.to_bytes(),.Fabric,"MIT",false,hopper.source.archive.MAX_DOWNLOAD)
+    assert too_big==.None
+    let valid=zip.Archive.new()
+    valid.put("repo/Main.java","class Main {}",.Stored)?
+    valid.put("repo/LICENSE","MIT fixture",.Stored)?
+    assert hopper.source.archive.java_files(valid.to_bytes(),.Fabric,"MIT",false,hopper.source.archive.MAX_DOWNLOAD)?.len()==1
+}
+
+test "reordered central records preserve physical Java source order for each loader" {
+    let original=zip.Archive.new()
+    original.put("repo/common/First.java","class First {}",.Stored)?
+    original.put("repo/fabric/Client.java","class Client {}",.Deflated)?
+    original.put("repo/neoforge/Client.java","class Neo {}",.Stored)?
+    original.put("repo/common/Last.java","class Last {}",.Deflated)?
+    let wire=original.to_bytes()
+    // Reorder only the directory of this known, comment-free classic test ZIP.
+    // Local offsets, names, compressed data and all validated lengths are intact.
+    let eocd=wire.len()-22u64
+    let cd=std.bytes.load_u32_le(wire,eocd+16u64).to_u64()
+    let at=cd
+    let records:Vec<Vec<u8>>=[]
+    for _ in 0u64..4u64 {
+        assert std.bytes.load_u32_le(wire,at)==0x02014b50u32
+        let end=at+46u64+std.bytes.load_u16_le(wire,at+28u64).to_u64()+std.bytes.load_u16_le(wire,at+30u64).to_u64()+std.bytes.load_u16_le(wire,at+32u64).to_u64()
+        records.push(wire[at..end].to_vec());at=end
+    }
+    assert at==eocd
+    let reversed:Vec<u8>=[]
+    reversed.push_bytes(wire[..cd])
+    for i in 0u64..4u64 {reversed.push_bytes(records[3u64-i])}
+    reversed.push_bytes(wire[eocd..])
+    let first=hopper.source.archive.JavaFile{path:"common/First.java",text:"class First {}"}
+    let last=hopper.source.archive.JavaFile{path:"common/Last.java",text:"class Last {}"}
+    let fabric=hopper.source.archive.java_files(reversed,.Fabric,"MIT",false,hopper.source.archive.MAX_DOWNLOAD)?
+    let neo=hopper.source.archive.java_files(reversed,.NeoForge,"MIT",false,hopper.source.archive.MAX_DOWNLOAD)?
+    assert fabric==[first.clone(),hopper.source.archive.JavaFile{path:"fabric/Client.java",text:"class Client {}"},last.clone()]
+    assert neo==[first,hopper.source.archive.JavaFile{path:"neoforge/Client.java",text:"class Neo {}"},last]
+}
+
+test "indexed slim charges only retained payload bytes and leaves limits sticky" {
+    // These are synthetic opaque bytes. No class body is interpreted.
+    let a=zip.Archive.new()
+    a.put("assets/demo/textures/discard.bin",Vec.filled<u8>(4096u64,5u8),.Stored)?
+    a.put("demo/Main.class",[9u8,8u8,7u8],.Stored)?
+    let input=a.to_bytes()
+    let fits=hopper.limits.Limits.default()
+    fits.unpacked=3
+    let slim=hopper.source.archive.slim_for_analysis_within(input,"MIT",false,mut fits)?
+    assert fits.unpacked==0
+    let result=zip.Archive.from_bytes(slim)?
+    assert result.entries().len()==2 && result.find("assets/demo/textures/") is .Some
+    assert result.bytes("demo/Main.class",zip.Options{})?==[9u8,8u8,7u8]
+    let short=hopper.limits.Limits.default()
+    short.unpacked=2
+    let refused:Option<Vec<u8>>=try hopper.source.archive.slim_for_analysis_within(input,"MIT",false,mut short)
+    assert refused==.None && (try short.check()) is .Err
+}

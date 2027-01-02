@@ -1,0 +1,3652 @@
+{
+  "official_exact_cases": 6,
+  "official_jvm_graph_rust_trace_exact": 6,
+  "generic_jdk_arithmetic_trace_exact": true,
+  "multi_callback_original_exact": true,
+  "semantic_bin_sha512": "68ba2e34ad62ebed82d206e3cbd208fa3bc2048ea4993d1096a06737443394d140cbefdd73ad380a50d8309a614efd627a5dfde6fa301837816c2ed20aaae521",
+  "upstream_oracle_sha512": "a56c325d24d4c8f07e1c0391d6187e02b8ffefcb55e23292374f089f47f39d555ceffd3a2ea8dd3dfeeddbbc0285f15dfdbc699be46e0b4c7ac28f6dc0a1b457",
+  "rows": [
+    {
+      "name": "counter",
+      "source_game": "26.3",
+      "manifest": {
+        "name": "counter",
+        "game_compiled": "26.3",
+        "games": [
+          "26.3",
+          "26.4.1"
+        ],
+        "modrinth_slug": "autoport-counter",
+        "source_url": "https://github.com/example/autoport-fixture-counter",
+        "synthetic": true,
+        "real_compile_classpath": true,
+        "runtime_recording_doubles_only": true,
+        "class_major": 69,
+        "static_counter": true,
+        "threshold": 3,
+        "sends_per_threshold": 1,
+        "normal_overflow_reachable": false,
+        "explicit_wrap_instrumentation": true,
+        "java_version": "openjdk version \"25.0.2\" 2026-01-20\nOpenJDK Runtime Environment (build 25.0.2+10-69)\nOpenJDK 64-Bit Server VM (build 25.0.2+10-69, mixed mode, sharing)",
+        "jar_sha512": "ab59bc17cedae10a8268d8912eea36fbca579ac77e21e18b9471eb4058906d5ac43f92c7c693b947c2201120a7f5a3d5804056f62571a474b77a05c9c6a71825",
+        "source_sha512": "a8f1c1d2dd152a1bee70f9bb61554e9672e93e6fc0c4af60c023b5a5f1ca5eaa367aabf243b8e2af32e0930678f0b7d74ff7ee5a2481d035db632778305a7ec4",
+        "classes": {
+          "demo/Main.class": "5b973af93f7273fae4b437dfdb06bbe5f20692ac7b4b7193f64616ba706fb1f9aae3b5429fc0e0160a4e3a1419072d8f3a2fe0407e599a991bc27aa7b14c20f4"
+        },
+        "sources": {
+          "src/main/java/demo/Main.java": "273fa52914cc51dd7971202f4b2a7cc0d5f514c9c00c936f74fc6ed7efed6d9aacd76d3ee4a1b93dae9189269783da4aba930a111f1a8b6ff00a30c33642fb40"
+        },
+        "trace": [
+          "registrations:1",
+          "initial",
+          "counter:0",
+          "tick:absent-start",
+          "counter:0",
+          "tick:present-1",
+          "counter:1",
+          "tick:absent-between",
+          "counter:1",
+          "tick:present-2",
+          "counter:2",
+          "tick:present-3",
+          "message:Autoport counter",
+          "counter:0",
+          "tick:present-cycle2-1",
+          "counter:1",
+          "tick:present-cycle2-2",
+          "counter:2",
+          "tick:absent-cycle2",
+          "counter:2",
+          "tick:present-cycle2-3",
+          "message:Autoport counter",
+          "counter:0",
+          "tick:before-second-factory",
+          "counter:1",
+          "factory:second",
+          "registrations:1",
+          "counter:1",
+          "tick:second-present-1",
+          "counter:2",
+          "tick:second-present-2",
+          "message:Autoport counter",
+          "counter:0",
+          "tick:second-present-3",
+          "counter:1",
+          "instrumentation:set-max",
+          "counter:2147483647",
+          "tick:instrumented-absent",
+          "counter:2147483647",
+          "tick:instrumented-wrap",
+          "counter:-2147483648",
+          "instrumentation:reset-zero",
+          "counter:0",
+          "tick:after-instrumentation",
+          "counter:1"
+        ],
+        "javac_warnings": "",
+        "stub_warnings": ""
+      },
+      "files": [
+        {
+          "path": "src/main/java/demo/Main.java",
+          "text": "package demo;\nimport net.fabricmc.api.ClientModInitializer;\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport net.minecraft.network.chat.Component;\npublic final class Main implements ClientModInitializer {\n    private static int ticks = 0;\n    @Override\n    public void onInitializeClient() {\n        ClientTickEvents.END_CLIENT_TICK.register(client -> {\n            if (client.player == null) return;\n            ticks++;\n            if (ticks == 3) {\n                client.player.sendSystemMessage(Component.literal(\"Autoport counter\"));\n                ticks = 0;\n            }\n        });\n    }\n}\n"
+        }
+      ],
+      "graph": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "src/main/java/demo/Main.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "TICKS.fetch_add(1, Relaxed);",
+                "if TICKS.load(Relaxed) == 3 {",
+                "    let _ = host.chat_line(Text::literal(\"Autoport counter\"));",
+                "    TICKS.store(0, Relaxed);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "statements": 6,
+        "converted": 6,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 99
+            },
+            "installer_method": 0,
+            "installer_owner": "demo.Main",
+            "installer_name": "onInitializeClient",
+            "callback_file": "src/main/java/demo/Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "client_tick_post",
+            "roles": [
+              "client"
+            ]
+          }
+        ],
+        "typed_callbacks": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 99
+            },
+            "body": {
+              "file": 0,
+              "node": 111
+            },
+            "hook": "client_tick_post",
+            "callback_file": "src/main/java/demo/Main.java",
+            "callback_method": null,
+            "expressions": [
+              {
+                "at": {
+                  "file": 0,
+                  "node": 117
+                },
+                "ty": "bool",
+                "op": "player_absent",
+                "args": [],
+                "field_id": null,
+                "binding_id": 0,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 129
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 1,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 138
+                },
+                "ty": "i32",
+                "op": "field_read",
+                "args": [],
+                "field_id": 0,
+                "binding_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 140
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 3,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 137
+                },
+                "ty": "bool",
+                "op": "eq",
+                "args": [
+                  2,
+                  3
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 154
+                },
+                "ty": "text",
+                "op": "text_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": "Autoport counter"
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 171
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              }
+            ],
+            "statements": [
+              {
+                "at": {
+                  "file": 0,
+                  "node": 125
+                },
+                "op": "return",
+                "expr": null,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 113
+                },
+                "op": "if",
+                "expr": 0,
+                "field_id": null,
+                "binding_id": null,
+                "body": [
+                  0
+                ],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 128
+                },
+                "op": "field_add",
+                "expr": 1,
+                "field_id": 0,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 144
+                },
+                "op": "chat",
+                "expr": 5,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 167
+                },
+                "op": "field_store",
+                "expr": 6,
+                "field_id": 0,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 133
+                },
+                "op": "if",
+                "expr": 4,
+                "field_id": null,
+                "binding_id": null,
+                "body": [
+                  3,
+                  4
+                ],
+                "otherwise": []
+              }
+            ],
+            "roots": [
+              1,
+              2,
+              5
+            ],
+            "state_fields": [
+              0
+            ]
+          }
+        ],
+        "state_variables": [
+          {
+            "field_id": 0,
+            "owner": "demo.Main",
+            "field_name": "ticks",
+            "declaration": {
+              "file": 0,
+              "node": 80
+            },
+            "ty": "i32",
+            "initial": 0,
+            "rust_name": "TICKS",
+            "rust_declaration": "/// `Main.ticks` in the original.\nstatic TICKS: AtomicI32 = AtomicI32::new(0);"
+          }
+        ],
+        "variables": [
+          [
+            "TICKS",
+            "/// `Main.ticks` in the original.\nstatic TICKS: AtomicI32 = AtomicI32::new(0);"
+          ]
+        ],
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "26.3",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "src/main/java/demo/Main.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "TICKS.fetch_add(1, Relaxed);",
+                "if TICKS.load(Relaxed) == 3 {",
+                "    let _ = host.chat_line(Text::literal(\"Autoport counter\"));",
+                "    TICKS.store(0, Relaxed);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "variables": [
+          [
+            "TICKS",
+            "/// `Main.ticks` in the original.\nstatic TICKS: AtomicI32 = AtomicI32::new(0);"
+          ]
+        ],
+        "statements": 6,
+        "converted": 6,
+        "kept": 0,
+        "keys": [],
+        "key_ids": {},
+        "key_defaults": {}
+      },
+      "compiled_graph_rust_trace": [
+        "registrations:1",
+        "initial",
+        "counter:0",
+        "tick:absent-start",
+        "counter:0",
+        "tick:present-1",
+        "counter:1",
+        "tick:absent-between",
+        "counter:1",
+        "tick:present-2",
+        "counter:2",
+        "tick:present-3",
+        "message:Autoport counter",
+        "counter:0",
+        "tick:present-cycle2-1",
+        "counter:1",
+        "tick:present-cycle2-2",
+        "counter:2",
+        "tick:absent-cycle2",
+        "counter:2",
+        "tick:present-cycle2-3",
+        "message:Autoport counter",
+        "counter:0",
+        "tick:before-second-factory",
+        "counter:1",
+        "factory:second",
+        "registrations:1",
+        "counter:1",
+        "tick:second-present-1",
+        "counter:2",
+        "tick:second-present-2",
+        "message:Autoport counter",
+        "counter:0",
+        "tick:second-present-3",
+        "counter:1",
+        "instrumentation:set-max",
+        "counter:2147483647",
+        "tick:instrumented-absent",
+        "counter:2147483647",
+        "tick:instrumented-wrap",
+        "counter:-2147483648",
+        "instrumentation:reset-zero",
+        "counter:0",
+        "tick:after-instrumentation",
+        "counter:1"
+      ],
+      "rust_source_sha512": "8251454730a97cfa7b7a34c885b151aad57bc49d83c29c87c193c6edf8e4edd297bd256f23371265b55617f2d11b6571668ec1d34bf07166086770f7ecc636ae"
+    },
+    {
+      "name": "counter",
+      "source_game": "26.4.1",
+      "manifest": {
+        "name": "counter",
+        "game_compiled": "26.4.1",
+        "games": [
+          "26.3",
+          "26.4.1"
+        ],
+        "modrinth_slug": "autoport-counter",
+        "source_url": "https://github.com/example/autoport-fixture-counter",
+        "synthetic": true,
+        "real_compile_classpath": true,
+        "runtime_recording_doubles_only": true,
+        "class_major": 69,
+        "static_counter": true,
+        "threshold": 3,
+        "sends_per_threshold": 1,
+        "normal_overflow_reachable": false,
+        "explicit_wrap_instrumentation": true,
+        "java_version": "openjdk version \"25.0.2\" 2026-01-20\nOpenJDK Runtime Environment (build 25.0.2+10-69)\nOpenJDK 64-Bit Server VM (build 25.0.2+10-69, mixed mode, sharing)",
+        "jar_sha512": "ab59bc17cedae10a8268d8912eea36fbca579ac77e21e18b9471eb4058906d5ac43f92c7c693b947c2201120a7f5a3d5804056f62571a474b77a05c9c6a71825",
+        "source_sha512": "a8f1c1d2dd152a1bee70f9bb61554e9672e93e6fc0c4af60c023b5a5f1ca5eaa367aabf243b8e2af32e0930678f0b7d74ff7ee5a2481d035db632778305a7ec4",
+        "classes": {
+          "demo/Main.class": "5b973af93f7273fae4b437dfdb06bbe5f20692ac7b4b7193f64616ba706fb1f9aae3b5429fc0e0160a4e3a1419072d8f3a2fe0407e599a991bc27aa7b14c20f4"
+        },
+        "sources": {
+          "src/main/java/demo/Main.java": "273fa52914cc51dd7971202f4b2a7cc0d5f514c9c00c936f74fc6ed7efed6d9aacd76d3ee4a1b93dae9189269783da4aba930a111f1a8b6ff00a30c33642fb40"
+        },
+        "trace": [
+          "registrations:1",
+          "initial",
+          "counter:0",
+          "tick:absent-start",
+          "counter:0",
+          "tick:present-1",
+          "counter:1",
+          "tick:absent-between",
+          "counter:1",
+          "tick:present-2",
+          "counter:2",
+          "tick:present-3",
+          "message:Autoport counter",
+          "counter:0",
+          "tick:present-cycle2-1",
+          "counter:1",
+          "tick:present-cycle2-2",
+          "counter:2",
+          "tick:absent-cycle2",
+          "counter:2",
+          "tick:present-cycle2-3",
+          "message:Autoport counter",
+          "counter:0",
+          "tick:before-second-factory",
+          "counter:1",
+          "factory:second",
+          "registrations:1",
+          "counter:1",
+          "tick:second-present-1",
+          "counter:2",
+          "tick:second-present-2",
+          "message:Autoport counter",
+          "counter:0",
+          "tick:second-present-3",
+          "counter:1",
+          "instrumentation:set-max",
+          "counter:2147483647",
+          "tick:instrumented-absent",
+          "counter:2147483647",
+          "tick:instrumented-wrap",
+          "counter:-2147483648",
+          "instrumentation:reset-zero",
+          "counter:0",
+          "tick:after-instrumentation",
+          "counter:1"
+        ],
+        "javac_warnings": "",
+        "stub_warnings": ""
+      },
+      "files": [
+        {
+          "path": "src/main/java/demo/Main.java",
+          "text": "package demo;\nimport net.fabricmc.api.ClientModInitializer;\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport net.minecraft.network.chat.Component;\npublic final class Main implements ClientModInitializer {\n    private static int ticks = 0;\n    @Override\n    public void onInitializeClient() {\n        ClientTickEvents.END_CLIENT_TICK.register(client -> {\n            if (client.player == null) return;\n            ticks++;\n            if (ticks == 3) {\n                client.player.sendSystemMessage(Component.literal(\"Autoport counter\"));\n                ticks = 0;\n            }\n        });\n    }\n}\n"
+        }
+      ],
+      "graph": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "src/main/java/demo/Main.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "TICKS.fetch_add(1, Relaxed);",
+                "if TICKS.load(Relaxed) == 3 {",
+                "    let _ = host.chat_line(Text::literal(\"Autoport counter\"));",
+                "    TICKS.store(0, Relaxed);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "statements": 6,
+        "converted": 6,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 99
+            },
+            "installer_method": 0,
+            "installer_owner": "demo.Main",
+            "installer_name": "onInitializeClient",
+            "callback_file": "src/main/java/demo/Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "client_tick_post",
+            "roles": [
+              "client"
+            ]
+          }
+        ],
+        "typed_callbacks": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 99
+            },
+            "body": {
+              "file": 0,
+              "node": 111
+            },
+            "hook": "client_tick_post",
+            "callback_file": "src/main/java/demo/Main.java",
+            "callback_method": null,
+            "expressions": [
+              {
+                "at": {
+                  "file": 0,
+                  "node": 117
+                },
+                "ty": "bool",
+                "op": "player_absent",
+                "args": [],
+                "field_id": null,
+                "binding_id": 0,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 129
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 1,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 138
+                },
+                "ty": "i32",
+                "op": "field_read",
+                "args": [],
+                "field_id": 0,
+                "binding_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 140
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 3,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 137
+                },
+                "ty": "bool",
+                "op": "eq",
+                "args": [
+                  2,
+                  3
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 154
+                },
+                "ty": "text",
+                "op": "text_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": "Autoport counter"
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 171
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              }
+            ],
+            "statements": [
+              {
+                "at": {
+                  "file": 0,
+                  "node": 125
+                },
+                "op": "return",
+                "expr": null,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 113
+                },
+                "op": "if",
+                "expr": 0,
+                "field_id": null,
+                "binding_id": null,
+                "body": [
+                  0
+                ],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 128
+                },
+                "op": "field_add",
+                "expr": 1,
+                "field_id": 0,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 144
+                },
+                "op": "chat",
+                "expr": 5,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 167
+                },
+                "op": "field_store",
+                "expr": 6,
+                "field_id": 0,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 133
+                },
+                "op": "if",
+                "expr": 4,
+                "field_id": null,
+                "binding_id": null,
+                "body": [
+                  3,
+                  4
+                ],
+                "otherwise": []
+              }
+            ],
+            "roots": [
+              1,
+              2,
+              5
+            ],
+            "state_fields": [
+              0
+            ]
+          }
+        ],
+        "state_variables": [
+          {
+            "field_id": 0,
+            "owner": "demo.Main",
+            "field_name": "ticks",
+            "declaration": {
+              "file": 0,
+              "node": 80
+            },
+            "ty": "i32",
+            "initial": 0,
+            "rust_name": "TICKS",
+            "rust_declaration": "/// `Main.ticks` in the original.\nstatic TICKS: AtomicI32 = AtomicI32::new(0);"
+          }
+        ],
+        "variables": [
+          [
+            "TICKS",
+            "/// `Main.ticks` in the original.\nstatic TICKS: AtomicI32 = AtomicI32::new(0);"
+          ]
+        ],
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "26.4.1",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "src/main/java/demo/Main.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "TICKS.fetch_add(1, Relaxed);",
+                "if TICKS.load(Relaxed) == 3 {",
+                "    let _ = host.chat_line(Text::literal(\"Autoport counter\"));",
+                "    TICKS.store(0, Relaxed);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "variables": [
+          [
+            "TICKS",
+            "/// `Main.ticks` in the original.\nstatic TICKS: AtomicI32 = AtomicI32::new(0);"
+          ]
+        ],
+        "statements": 6,
+        "converted": 6,
+        "kept": 0,
+        "keys": [],
+        "key_ids": {},
+        "key_defaults": {}
+      },
+      "compiled_graph_rust_trace": [
+        "registrations:1",
+        "initial",
+        "counter:0",
+        "tick:absent-start",
+        "counter:0",
+        "tick:present-1",
+        "counter:1",
+        "tick:absent-between",
+        "counter:1",
+        "tick:present-2",
+        "counter:2",
+        "tick:present-3",
+        "message:Autoport counter",
+        "counter:0",
+        "tick:present-cycle2-1",
+        "counter:1",
+        "tick:present-cycle2-2",
+        "counter:2",
+        "tick:absent-cycle2",
+        "counter:2",
+        "tick:present-cycle2-3",
+        "message:Autoport counter",
+        "counter:0",
+        "tick:before-second-factory",
+        "counter:1",
+        "factory:second",
+        "registrations:1",
+        "counter:1",
+        "tick:second-present-1",
+        "counter:2",
+        "tick:second-present-2",
+        "message:Autoport counter",
+        "counter:0",
+        "tick:second-present-3",
+        "counter:1",
+        "instrumentation:set-max",
+        "counter:2147483647",
+        "tick:instrumented-absent",
+        "counter:2147483647",
+        "tick:instrumented-wrap",
+        "counter:-2147483648",
+        "instrumentation:reset-zero",
+        "counter:0",
+        "tick:after-instrumentation",
+        "counter:1"
+      ],
+      "rust_source_sha512": "8251454730a97cfa7b7a34c885b151aad57bc49d83c29c87c193c6edf8e4edd297bd256f23371265b55617f2d11b6571668ec1d34bf07166086770f7ecc636ae"
+    },
+    {
+      "name": "counter-one",
+      "source_game": "26.3",
+      "manifest": {
+        "name": "counter-one",
+        "game_compiled": "26.3",
+        "games": [
+          "26.3",
+          "26.4.1"
+        ],
+        "modrinth_slug": "autoport-counter-one",
+        "source_url": "https://github.com/example/autoport-fixture-counter-one",
+        "synthetic": true,
+        "real_compile_classpath": true,
+        "runtime_recording_doubles_only": true,
+        "class_major": 69,
+        "static_counter": true,
+        "threshold": 1,
+        "sends_per_threshold": 1,
+        "normal_overflow_reachable": false,
+        "explicit_wrap_instrumentation": true,
+        "java_version": "openjdk version \"25.0.2\" 2026-01-20\nOpenJDK Runtime Environment (build 25.0.2+10-69)\nOpenJDK 64-Bit Server VM (build 25.0.2+10-69, mixed mode, sharing)",
+        "jar_sha512": "65863c7576a85a48678df308df6763d0eaa988102078d20dcf70bdc5f5d8e5c10eef923ebaca29717bfb0407ff5e67b51533a79e8d94f1ce539625ac568cd89f",
+        "source_sha512": "2c22af248a14afe817b2442bb3363c73be0e09b2723f5927ba3c08c3791a7e98f647f9a51aa76b3727b88dceeb7bcdb3888f8299c55680802ec94b66a4713666",
+        "classes": {
+          "demo/Main.class": "ff8927dda02c13fec783532cb93e0d3e74cae9d884d4808857339acdb2d3c45001f1914d1546dec24c76c86c7017a5493ecfe9837e00031f8ae69bd3260d230c"
+        },
+        "sources": {
+          "src/main/java/demo/Main.java": "a7a5c402d4b05e207e359c8882a1b54dd2599ddcd6c46943350e229a48b9342ab84ed3e62aceae42919ed632304e769c4851d065577e985d96891aeefc3864c0"
+        },
+        "trace": [
+          "registrations:1",
+          "initial",
+          "counter:0",
+          "tick:absent-start",
+          "counter:0",
+          "tick:present-1",
+          "message:Autoport counter",
+          "counter:0",
+          "tick:absent-between",
+          "counter:0",
+          "tick:present-2",
+          "message:Autoport counter",
+          "counter:0",
+          "tick:present-3",
+          "message:Autoport counter",
+          "counter:0",
+          "tick:present-cycle2-1",
+          "message:Autoport counter",
+          "counter:0",
+          "tick:present-cycle2-2",
+          "message:Autoport counter",
+          "counter:0",
+          "tick:absent-cycle2",
+          "counter:0",
+          "tick:present-cycle2-3",
+          "message:Autoport counter",
+          "counter:0",
+          "tick:before-second-factory",
+          "message:Autoport counter",
+          "counter:0",
+          "factory:second",
+          "registrations:1",
+          "counter:0",
+          "tick:second-present-1",
+          "message:Autoport counter",
+          "counter:0",
+          "tick:second-present-2",
+          "message:Autoport counter",
+          "counter:0",
+          "tick:second-present-3",
+          "message:Autoport counter",
+          "counter:0",
+          "instrumentation:set-max",
+          "counter:2147483647",
+          "tick:instrumented-absent",
+          "counter:2147483647",
+          "tick:instrumented-wrap",
+          "counter:-2147483648",
+          "instrumentation:reset-zero",
+          "counter:0",
+          "tick:after-instrumentation",
+          "message:Autoport counter",
+          "counter:0"
+        ],
+        "javac_warnings": "",
+        "stub_warnings": ""
+      },
+      "files": [
+        {
+          "path": "src/main/java/demo/Main.java",
+          "text": "package demo;\nimport net.fabricmc.api.ClientModInitializer;\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport net.minecraft.network.chat.Component;\npublic final class Main implements ClientModInitializer {\n    private static int ticks = 0;\n    @Override\n    public void onInitializeClient() {\n        ClientTickEvents.END_CLIENT_TICK.register(client -> {\n            if (client.player == null) return;\n            ticks++;\n            if (ticks == 1) {\n                client.player.sendSystemMessage(Component.literal(\"Autoport counter\"));\n                ticks = 0;\n            }\n        });\n    }\n}\n"
+        }
+      ],
+      "graph": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "src/main/java/demo/Main.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "TICKS.fetch_add(1, Relaxed);",
+                "if TICKS.load(Relaxed) == 1 {",
+                "    let _ = host.chat_line(Text::literal(\"Autoport counter\"));",
+                "    TICKS.store(0, Relaxed);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "statements": 6,
+        "converted": 6,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 99
+            },
+            "installer_method": 0,
+            "installer_owner": "demo.Main",
+            "installer_name": "onInitializeClient",
+            "callback_file": "src/main/java/demo/Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "client_tick_post",
+            "roles": [
+              "client"
+            ]
+          }
+        ],
+        "typed_callbacks": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 99
+            },
+            "body": {
+              "file": 0,
+              "node": 111
+            },
+            "hook": "client_tick_post",
+            "callback_file": "src/main/java/demo/Main.java",
+            "callback_method": null,
+            "expressions": [
+              {
+                "at": {
+                  "file": 0,
+                  "node": 117
+                },
+                "ty": "bool",
+                "op": "player_absent",
+                "args": [],
+                "field_id": null,
+                "binding_id": 0,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 129
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 1,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 138
+                },
+                "ty": "i32",
+                "op": "field_read",
+                "args": [],
+                "field_id": 0,
+                "binding_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 140
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 1,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 137
+                },
+                "ty": "bool",
+                "op": "eq",
+                "args": [
+                  2,
+                  3
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 154
+                },
+                "ty": "text",
+                "op": "text_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": "Autoport counter"
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 171
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              }
+            ],
+            "statements": [
+              {
+                "at": {
+                  "file": 0,
+                  "node": 125
+                },
+                "op": "return",
+                "expr": null,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 113
+                },
+                "op": "if",
+                "expr": 0,
+                "field_id": null,
+                "binding_id": null,
+                "body": [
+                  0
+                ],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 128
+                },
+                "op": "field_add",
+                "expr": 1,
+                "field_id": 0,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 144
+                },
+                "op": "chat",
+                "expr": 5,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 167
+                },
+                "op": "field_store",
+                "expr": 6,
+                "field_id": 0,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 133
+                },
+                "op": "if",
+                "expr": 4,
+                "field_id": null,
+                "binding_id": null,
+                "body": [
+                  3,
+                  4
+                ],
+                "otherwise": []
+              }
+            ],
+            "roots": [
+              1,
+              2,
+              5
+            ],
+            "state_fields": [
+              0
+            ]
+          }
+        ],
+        "state_variables": [
+          {
+            "field_id": 0,
+            "owner": "demo.Main",
+            "field_name": "ticks",
+            "declaration": {
+              "file": 0,
+              "node": 80
+            },
+            "ty": "i32",
+            "initial": 0,
+            "rust_name": "TICKS",
+            "rust_declaration": "/// `Main.ticks` in the original.\nstatic TICKS: AtomicI32 = AtomicI32::new(0);"
+          }
+        ],
+        "variables": [
+          [
+            "TICKS",
+            "/// `Main.ticks` in the original.\nstatic TICKS: AtomicI32 = AtomicI32::new(0);"
+          ]
+        ],
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "26.3",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "src/main/java/demo/Main.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "TICKS.fetch_add(1, Relaxed);",
+                "if TICKS.load(Relaxed) == 1 {",
+                "    let _ = host.chat_line(Text::literal(\"Autoport counter\"));",
+                "    TICKS.store(0, Relaxed);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "variables": [
+          [
+            "TICKS",
+            "/// `Main.ticks` in the original.\nstatic TICKS: AtomicI32 = AtomicI32::new(0);"
+          ]
+        ],
+        "statements": 6,
+        "converted": 6,
+        "kept": 0,
+        "keys": [],
+        "key_ids": {},
+        "key_defaults": {}
+      },
+      "compiled_graph_rust_trace": [
+        "registrations:1",
+        "initial",
+        "counter:0",
+        "tick:absent-start",
+        "counter:0",
+        "tick:present-1",
+        "message:Autoport counter",
+        "counter:0",
+        "tick:absent-between",
+        "counter:0",
+        "tick:present-2",
+        "message:Autoport counter",
+        "counter:0",
+        "tick:present-3",
+        "message:Autoport counter",
+        "counter:0",
+        "tick:present-cycle2-1",
+        "message:Autoport counter",
+        "counter:0",
+        "tick:present-cycle2-2",
+        "message:Autoport counter",
+        "counter:0",
+        "tick:absent-cycle2",
+        "counter:0",
+        "tick:present-cycle2-3",
+        "message:Autoport counter",
+        "counter:0",
+        "tick:before-second-factory",
+        "message:Autoport counter",
+        "counter:0",
+        "factory:second",
+        "registrations:1",
+        "counter:0",
+        "tick:second-present-1",
+        "message:Autoport counter",
+        "counter:0",
+        "tick:second-present-2",
+        "message:Autoport counter",
+        "counter:0",
+        "tick:second-present-3",
+        "message:Autoport counter",
+        "counter:0",
+        "instrumentation:set-max",
+        "counter:2147483647",
+        "tick:instrumented-absent",
+        "counter:2147483647",
+        "tick:instrumented-wrap",
+        "counter:-2147483648",
+        "instrumentation:reset-zero",
+        "counter:0",
+        "tick:after-instrumentation",
+        "message:Autoport counter",
+        "counter:0"
+      ],
+      "rust_source_sha512": "4632ab69c50b4486c81022fb82b90a517e2311dc51a76b68b8f81fa77b1bd8c40db48d2a5921d6608afcb092adf9d9ec2d7b6088592a46f450bae54ddd743cec"
+    },
+    {
+      "name": "counter-one",
+      "source_game": "26.4.1",
+      "manifest": {
+        "name": "counter-one",
+        "game_compiled": "26.4.1",
+        "games": [
+          "26.3",
+          "26.4.1"
+        ],
+        "modrinth_slug": "autoport-counter-one",
+        "source_url": "https://github.com/example/autoport-fixture-counter-one",
+        "synthetic": true,
+        "real_compile_classpath": true,
+        "runtime_recording_doubles_only": true,
+        "class_major": 69,
+        "static_counter": true,
+        "threshold": 1,
+        "sends_per_threshold": 1,
+        "normal_overflow_reachable": false,
+        "explicit_wrap_instrumentation": true,
+        "java_version": "openjdk version \"25.0.2\" 2026-01-20\nOpenJDK Runtime Environment (build 25.0.2+10-69)\nOpenJDK 64-Bit Server VM (build 25.0.2+10-69, mixed mode, sharing)",
+        "jar_sha512": "65863c7576a85a48678df308df6763d0eaa988102078d20dcf70bdc5f5d8e5c10eef923ebaca29717bfb0407ff5e67b51533a79e8d94f1ce539625ac568cd89f",
+        "source_sha512": "2c22af248a14afe817b2442bb3363c73be0e09b2723f5927ba3c08c3791a7e98f647f9a51aa76b3727b88dceeb7bcdb3888f8299c55680802ec94b66a4713666",
+        "classes": {
+          "demo/Main.class": "ff8927dda02c13fec783532cb93e0d3e74cae9d884d4808857339acdb2d3c45001f1914d1546dec24c76c86c7017a5493ecfe9837e00031f8ae69bd3260d230c"
+        },
+        "sources": {
+          "src/main/java/demo/Main.java": "a7a5c402d4b05e207e359c8882a1b54dd2599ddcd6c46943350e229a48b9342ab84ed3e62aceae42919ed632304e769c4851d065577e985d96891aeefc3864c0"
+        },
+        "trace": [
+          "registrations:1",
+          "initial",
+          "counter:0",
+          "tick:absent-start",
+          "counter:0",
+          "tick:present-1",
+          "message:Autoport counter",
+          "counter:0",
+          "tick:absent-between",
+          "counter:0",
+          "tick:present-2",
+          "message:Autoport counter",
+          "counter:0",
+          "tick:present-3",
+          "message:Autoport counter",
+          "counter:0",
+          "tick:present-cycle2-1",
+          "message:Autoport counter",
+          "counter:0",
+          "tick:present-cycle2-2",
+          "message:Autoport counter",
+          "counter:0",
+          "tick:absent-cycle2",
+          "counter:0",
+          "tick:present-cycle2-3",
+          "message:Autoport counter",
+          "counter:0",
+          "tick:before-second-factory",
+          "message:Autoport counter",
+          "counter:0",
+          "factory:second",
+          "registrations:1",
+          "counter:0",
+          "tick:second-present-1",
+          "message:Autoport counter",
+          "counter:0",
+          "tick:second-present-2",
+          "message:Autoport counter",
+          "counter:0",
+          "tick:second-present-3",
+          "message:Autoport counter",
+          "counter:0",
+          "instrumentation:set-max",
+          "counter:2147483647",
+          "tick:instrumented-absent",
+          "counter:2147483647",
+          "tick:instrumented-wrap",
+          "counter:-2147483648",
+          "instrumentation:reset-zero",
+          "counter:0",
+          "tick:after-instrumentation",
+          "message:Autoport counter",
+          "counter:0"
+        ],
+        "javac_warnings": "",
+        "stub_warnings": ""
+      },
+      "files": [
+        {
+          "path": "src/main/java/demo/Main.java",
+          "text": "package demo;\nimport net.fabricmc.api.ClientModInitializer;\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport net.minecraft.network.chat.Component;\npublic final class Main implements ClientModInitializer {\n    private static int ticks = 0;\n    @Override\n    public void onInitializeClient() {\n        ClientTickEvents.END_CLIENT_TICK.register(client -> {\n            if (client.player == null) return;\n            ticks++;\n            if (ticks == 1) {\n                client.player.sendSystemMessage(Component.literal(\"Autoport counter\"));\n                ticks = 0;\n            }\n        });\n    }\n}\n"
+        }
+      ],
+      "graph": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "src/main/java/demo/Main.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "TICKS.fetch_add(1, Relaxed);",
+                "if TICKS.load(Relaxed) == 1 {",
+                "    let _ = host.chat_line(Text::literal(\"Autoport counter\"));",
+                "    TICKS.store(0, Relaxed);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "statements": 6,
+        "converted": 6,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 99
+            },
+            "installer_method": 0,
+            "installer_owner": "demo.Main",
+            "installer_name": "onInitializeClient",
+            "callback_file": "src/main/java/demo/Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "client_tick_post",
+            "roles": [
+              "client"
+            ]
+          }
+        ],
+        "typed_callbacks": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 99
+            },
+            "body": {
+              "file": 0,
+              "node": 111
+            },
+            "hook": "client_tick_post",
+            "callback_file": "src/main/java/demo/Main.java",
+            "callback_method": null,
+            "expressions": [
+              {
+                "at": {
+                  "file": 0,
+                  "node": 117
+                },
+                "ty": "bool",
+                "op": "player_absent",
+                "args": [],
+                "field_id": null,
+                "binding_id": 0,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 129
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 1,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 138
+                },
+                "ty": "i32",
+                "op": "field_read",
+                "args": [],
+                "field_id": 0,
+                "binding_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 140
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 1,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 137
+                },
+                "ty": "bool",
+                "op": "eq",
+                "args": [
+                  2,
+                  3
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 154
+                },
+                "ty": "text",
+                "op": "text_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": "Autoport counter"
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 171
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              }
+            ],
+            "statements": [
+              {
+                "at": {
+                  "file": 0,
+                  "node": 125
+                },
+                "op": "return",
+                "expr": null,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 113
+                },
+                "op": "if",
+                "expr": 0,
+                "field_id": null,
+                "binding_id": null,
+                "body": [
+                  0
+                ],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 128
+                },
+                "op": "field_add",
+                "expr": 1,
+                "field_id": 0,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 144
+                },
+                "op": "chat",
+                "expr": 5,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 167
+                },
+                "op": "field_store",
+                "expr": 6,
+                "field_id": 0,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 133
+                },
+                "op": "if",
+                "expr": 4,
+                "field_id": null,
+                "binding_id": null,
+                "body": [
+                  3,
+                  4
+                ],
+                "otherwise": []
+              }
+            ],
+            "roots": [
+              1,
+              2,
+              5
+            ],
+            "state_fields": [
+              0
+            ]
+          }
+        ],
+        "state_variables": [
+          {
+            "field_id": 0,
+            "owner": "demo.Main",
+            "field_name": "ticks",
+            "declaration": {
+              "file": 0,
+              "node": 80
+            },
+            "ty": "i32",
+            "initial": 0,
+            "rust_name": "TICKS",
+            "rust_declaration": "/// `Main.ticks` in the original.\nstatic TICKS: AtomicI32 = AtomicI32::new(0);"
+          }
+        ],
+        "variables": [
+          [
+            "TICKS",
+            "/// `Main.ticks` in the original.\nstatic TICKS: AtomicI32 = AtomicI32::new(0);"
+          ]
+        ],
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "26.4.1",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "src/main/java/demo/Main.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "TICKS.fetch_add(1, Relaxed);",
+                "if TICKS.load(Relaxed) == 1 {",
+                "    let _ = host.chat_line(Text::literal(\"Autoport counter\"));",
+                "    TICKS.store(0, Relaxed);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "variables": [
+          [
+            "TICKS",
+            "/// `Main.ticks` in the original.\nstatic TICKS: AtomicI32 = AtomicI32::new(0);"
+          ]
+        ],
+        "statements": 6,
+        "converted": 6,
+        "kept": 0,
+        "keys": [],
+        "key_ids": {},
+        "key_defaults": {}
+      },
+      "compiled_graph_rust_trace": [
+        "registrations:1",
+        "initial",
+        "counter:0",
+        "tick:absent-start",
+        "counter:0",
+        "tick:present-1",
+        "message:Autoport counter",
+        "counter:0",
+        "tick:absent-between",
+        "counter:0",
+        "tick:present-2",
+        "message:Autoport counter",
+        "counter:0",
+        "tick:present-3",
+        "message:Autoport counter",
+        "counter:0",
+        "tick:present-cycle2-1",
+        "message:Autoport counter",
+        "counter:0",
+        "tick:present-cycle2-2",
+        "message:Autoport counter",
+        "counter:0",
+        "tick:absent-cycle2",
+        "counter:0",
+        "tick:present-cycle2-3",
+        "message:Autoport counter",
+        "counter:0",
+        "tick:before-second-factory",
+        "message:Autoport counter",
+        "counter:0",
+        "factory:second",
+        "registrations:1",
+        "counter:0",
+        "tick:second-present-1",
+        "message:Autoport counter",
+        "counter:0",
+        "tick:second-present-2",
+        "message:Autoport counter",
+        "counter:0",
+        "tick:second-present-3",
+        "message:Autoport counter",
+        "counter:0",
+        "instrumentation:set-max",
+        "counter:2147483647",
+        "tick:instrumented-absent",
+        "counter:2147483647",
+        "tick:instrumented-wrap",
+        "counter:-2147483648",
+        "instrumentation:reset-zero",
+        "counter:0",
+        "tick:after-instrumentation",
+        "message:Autoport counter",
+        "counter:0"
+      ],
+      "rust_source_sha512": "4632ab69c50b4486c81022fb82b90a517e2311dc51a76b68b8f81fa77b1bd8c40db48d2a5921d6608afcb092adf9d9ec2d7b6088592a46f450bae54ddd743cec"
+    },
+    {
+      "name": "counter-multi",
+      "source_game": "26.3",
+      "manifest": {
+        "name": "counter-multi",
+        "game_compiled": "26.3",
+        "games": [
+          "26.3",
+          "26.4.1"
+        ],
+        "modrinth_slug": "autoport-counter-multi",
+        "source_url": "https://github.com/example/autoport-fixture-counter-multi",
+        "synthetic": true,
+        "real_compile_classpath": true,
+        "runtime_recording_doubles_only": true,
+        "class_major": 69,
+        "static_counter": true,
+        "threshold": 3,
+        "sends_per_threshold": 3,
+        "normal_overflow_reachable": false,
+        "explicit_wrap_instrumentation": true,
+        "java_version": "openjdk version \"25.0.2\" 2026-01-20\nOpenJDK Runtime Environment (build 25.0.2+10-69)\nOpenJDK 64-Bit Server VM (build 25.0.2+10-69, mixed mode, sharing)",
+        "jar_sha512": "663023b432d26dddd06fc607b9d694b383be872bf2149c5dc5ccafa2f57688a90f52fde4c0d744a16645d504c815d17bd4bdd7ef67c98b0c376cae21041fa373",
+        "source_sha512": "2229a84687a44db9ad37aac4485d09e46f4c8dc5f0d089fb20bbd6aa8e7c799a83e13554fafed7f477884b645236fe7935431f64af67f10d6699a557cd80b36b",
+        "classes": {
+          "demo/Main.class": "502d2f76ce60fdefefae5eb43cea5b3bd9675c8cdd758d568558fe1fd672ec9cbdc2381bc0973d72340849aebbf9667d29f1be7cee511f0b376832a6c2a37477"
+        },
+        "sources": {
+          "src/main/java/demo/Main.java": "99fec6fe173bfea4e663c00752938d9b27de77332faed0b98a798e1967e0e640f7bd0c50fa126f9b8a52c8245dc3821874d28c74ef76c8ee02996ae4bd9d7ac5"
+        },
+        "trace": [
+          "registrations:1",
+          "initial",
+          "counter:0",
+          "tick:absent-start",
+          "counter:0",
+          "tick:present-1",
+          "counter:1",
+          "tick:absent-between",
+          "counter:1",
+          "tick:present-2",
+          "counter:2",
+          "tick:present-3",
+          "message:Autoport counter",
+          "message:Second line",
+          "message:Third line",
+          "counter:0",
+          "tick:present-cycle2-1",
+          "counter:1",
+          "tick:present-cycle2-2",
+          "counter:2",
+          "tick:absent-cycle2",
+          "counter:2",
+          "tick:present-cycle2-3",
+          "message:Autoport counter",
+          "message:Second line",
+          "message:Third line",
+          "counter:0",
+          "tick:before-second-factory",
+          "counter:1",
+          "factory:second",
+          "registrations:1",
+          "counter:1",
+          "tick:second-present-1",
+          "counter:2",
+          "tick:second-present-2",
+          "message:Autoport counter",
+          "message:Second line",
+          "message:Third line",
+          "counter:0",
+          "tick:second-present-3",
+          "counter:1",
+          "instrumentation:set-max",
+          "counter:2147483647",
+          "tick:instrumented-absent",
+          "counter:2147483647",
+          "tick:instrumented-wrap",
+          "counter:-2147483648",
+          "instrumentation:reset-zero",
+          "counter:0",
+          "tick:after-instrumentation",
+          "counter:1"
+        ],
+        "javac_warnings": "",
+        "stub_warnings": ""
+      },
+      "files": [
+        {
+          "path": "src/main/java/demo/Main.java",
+          "text": "package demo;\nimport net.fabricmc.api.ClientModInitializer;\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport net.minecraft.network.chat.Component;\npublic final class Main implements ClientModInitializer {\n    private static int ticks = 0;\n    @Override\n    public void onInitializeClient() {\n        ClientTickEvents.END_CLIENT_TICK.register(client -> {\n            if (client.player == null) return;\n            ticks++;\n            if (ticks == 3) {\n                client.player.sendSystemMessage(Component.literal(\"Autoport counter\"));\n                client.player.sendSystemMessage(Component.literal(\"Second line\"));\n                client.player.sendSystemMessage(Component.literal(\"Third line\"));\n                ticks = 0;\n            }\n        });\n    }\n}\n"
+        }
+      ],
+      "graph": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "src/main/java/demo/Main.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "TICKS.fetch_add(1, Relaxed);",
+                "if TICKS.load(Relaxed) == 3 {",
+                "    let _ = host.chat_line(Text::literal(\"Autoport counter\"));",
+                "    let _ = host.chat_line(Text::literal(\"Second line\"));",
+                "    let _ = host.chat_line(Text::literal(\"Third line\"));",
+                "    TICKS.store(0, Relaxed);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "statements": 8,
+        "converted": 8,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 99
+            },
+            "installer_method": 0,
+            "installer_owner": "demo.Main",
+            "installer_name": "onInitializeClient",
+            "callback_file": "src/main/java/demo/Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "client_tick_post",
+            "roles": [
+              "client"
+            ]
+          }
+        ],
+        "typed_callbacks": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 99
+            },
+            "body": {
+              "file": 0,
+              "node": 111
+            },
+            "hook": "client_tick_post",
+            "callback_file": "src/main/java/demo/Main.java",
+            "callback_method": null,
+            "expressions": [
+              {
+                "at": {
+                  "file": 0,
+                  "node": 117
+                },
+                "ty": "bool",
+                "op": "player_absent",
+                "args": [],
+                "field_id": null,
+                "binding_id": 0,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 129
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 1,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 138
+                },
+                "ty": "i32",
+                "op": "field_read",
+                "args": [],
+                "field_id": 0,
+                "binding_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 140
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 3,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 137
+                },
+                "ty": "bool",
+                "op": "eq",
+                "args": [
+                  2,
+                  3
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 154
+                },
+                "ty": "text",
+                "op": "text_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": "Autoport counter"
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 177
+                },
+                "ty": "text",
+                "op": "text_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": "Second line"
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 200
+                },
+                "ty": "text",
+                "op": "text_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": "Third line"
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 217
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              }
+            ],
+            "statements": [
+              {
+                "at": {
+                  "file": 0,
+                  "node": 125
+                },
+                "op": "return",
+                "expr": null,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 113
+                },
+                "op": "if",
+                "expr": 0,
+                "field_id": null,
+                "binding_id": null,
+                "body": [
+                  0
+                ],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 128
+                },
+                "op": "field_add",
+                "expr": 1,
+                "field_id": 0,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 144
+                },
+                "op": "chat",
+                "expr": 5,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 167
+                },
+                "op": "chat",
+                "expr": 6,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 190
+                },
+                "op": "chat",
+                "expr": 7,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 213
+                },
+                "op": "field_store",
+                "expr": 8,
+                "field_id": 0,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 133
+                },
+                "op": "if",
+                "expr": 4,
+                "field_id": null,
+                "binding_id": null,
+                "body": [
+                  3,
+                  4,
+                  5,
+                  6
+                ],
+                "otherwise": []
+              }
+            ],
+            "roots": [
+              1,
+              2,
+              7
+            ],
+            "state_fields": [
+              0
+            ]
+          }
+        ],
+        "state_variables": [
+          {
+            "field_id": 0,
+            "owner": "demo.Main",
+            "field_name": "ticks",
+            "declaration": {
+              "file": 0,
+              "node": 80
+            },
+            "ty": "i32",
+            "initial": 0,
+            "rust_name": "TICKS",
+            "rust_declaration": "/// `Main.ticks` in the original.\nstatic TICKS: AtomicI32 = AtomicI32::new(0);"
+          }
+        ],
+        "variables": [
+          [
+            "TICKS",
+            "/// `Main.ticks` in the original.\nstatic TICKS: AtomicI32 = AtomicI32::new(0);"
+          ]
+        ],
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "26.3",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "src/main/java/demo/Main.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "TICKS.fetch_add(1, Relaxed);",
+                "if TICKS.load(Relaxed) == 3 {",
+                "    let _ = host.chat_line(Text::literal(\"Autoport counter\"));",
+                "    let _ = host.chat_line(Text::literal(\"Second line\"));",
+                "    let _ = host.chat_line(Text::literal(\"Third line\"));",
+                "    TICKS.store(0, Relaxed);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "variables": [
+          [
+            "TICKS",
+            "/// `Main.ticks` in the original.\nstatic TICKS: AtomicI32 = AtomicI32::new(0);"
+          ]
+        ],
+        "statements": 8,
+        "converted": 8,
+        "kept": 0,
+        "keys": [],
+        "key_ids": {},
+        "key_defaults": {}
+      },
+      "compiled_graph_rust_trace": [
+        "registrations:1",
+        "initial",
+        "counter:0",
+        "tick:absent-start",
+        "counter:0",
+        "tick:present-1",
+        "counter:1",
+        "tick:absent-between",
+        "counter:1",
+        "tick:present-2",
+        "counter:2",
+        "tick:present-3",
+        "message:Autoport counter",
+        "message:Second line",
+        "message:Third line",
+        "counter:0",
+        "tick:present-cycle2-1",
+        "counter:1",
+        "tick:present-cycle2-2",
+        "counter:2",
+        "tick:absent-cycle2",
+        "counter:2",
+        "tick:present-cycle2-3",
+        "message:Autoport counter",
+        "message:Second line",
+        "message:Third line",
+        "counter:0",
+        "tick:before-second-factory",
+        "counter:1",
+        "factory:second",
+        "registrations:1",
+        "counter:1",
+        "tick:second-present-1",
+        "counter:2",
+        "tick:second-present-2",
+        "message:Autoport counter",
+        "message:Second line",
+        "message:Third line",
+        "counter:0",
+        "tick:second-present-3",
+        "counter:1",
+        "instrumentation:set-max",
+        "counter:2147483647",
+        "tick:instrumented-absent",
+        "counter:2147483647",
+        "tick:instrumented-wrap",
+        "counter:-2147483648",
+        "instrumentation:reset-zero",
+        "counter:0",
+        "tick:after-instrumentation",
+        "counter:1"
+      ],
+      "rust_source_sha512": "ef55599fe4cf1a2dc8c61847c261503047c0e37049ca168f37cb55c76aabf6cd8c943e282e9e5aa20e9b4121840b404c09eba5c8d4465a46598b102048107d21"
+    },
+    {
+      "name": "counter-multi",
+      "source_game": "26.4.1",
+      "manifest": {
+        "name": "counter-multi",
+        "game_compiled": "26.4.1",
+        "games": [
+          "26.3",
+          "26.4.1"
+        ],
+        "modrinth_slug": "autoport-counter-multi",
+        "source_url": "https://github.com/example/autoport-fixture-counter-multi",
+        "synthetic": true,
+        "real_compile_classpath": true,
+        "runtime_recording_doubles_only": true,
+        "class_major": 69,
+        "static_counter": true,
+        "threshold": 3,
+        "sends_per_threshold": 3,
+        "normal_overflow_reachable": false,
+        "explicit_wrap_instrumentation": true,
+        "java_version": "openjdk version \"25.0.2\" 2026-01-20\nOpenJDK Runtime Environment (build 25.0.2+10-69)\nOpenJDK 64-Bit Server VM (build 25.0.2+10-69, mixed mode, sharing)",
+        "jar_sha512": "663023b432d26dddd06fc607b9d694b383be872bf2149c5dc5ccafa2f57688a90f52fde4c0d744a16645d504c815d17bd4bdd7ef67c98b0c376cae21041fa373",
+        "source_sha512": "2229a84687a44db9ad37aac4485d09e46f4c8dc5f0d089fb20bbd6aa8e7c799a83e13554fafed7f477884b645236fe7935431f64af67f10d6699a557cd80b36b",
+        "classes": {
+          "demo/Main.class": "502d2f76ce60fdefefae5eb43cea5b3bd9675c8cdd758d568558fe1fd672ec9cbdc2381bc0973d72340849aebbf9667d29f1be7cee511f0b376832a6c2a37477"
+        },
+        "sources": {
+          "src/main/java/demo/Main.java": "99fec6fe173bfea4e663c00752938d9b27de77332faed0b98a798e1967e0e640f7bd0c50fa126f9b8a52c8245dc3821874d28c74ef76c8ee02996ae4bd9d7ac5"
+        },
+        "trace": [
+          "registrations:1",
+          "initial",
+          "counter:0",
+          "tick:absent-start",
+          "counter:0",
+          "tick:present-1",
+          "counter:1",
+          "tick:absent-between",
+          "counter:1",
+          "tick:present-2",
+          "counter:2",
+          "tick:present-3",
+          "message:Autoport counter",
+          "message:Second line",
+          "message:Third line",
+          "counter:0",
+          "tick:present-cycle2-1",
+          "counter:1",
+          "tick:present-cycle2-2",
+          "counter:2",
+          "tick:absent-cycle2",
+          "counter:2",
+          "tick:present-cycle2-3",
+          "message:Autoport counter",
+          "message:Second line",
+          "message:Third line",
+          "counter:0",
+          "tick:before-second-factory",
+          "counter:1",
+          "factory:second",
+          "registrations:1",
+          "counter:1",
+          "tick:second-present-1",
+          "counter:2",
+          "tick:second-present-2",
+          "message:Autoport counter",
+          "message:Second line",
+          "message:Third line",
+          "counter:0",
+          "tick:second-present-3",
+          "counter:1",
+          "instrumentation:set-max",
+          "counter:2147483647",
+          "tick:instrumented-absent",
+          "counter:2147483647",
+          "tick:instrumented-wrap",
+          "counter:-2147483648",
+          "instrumentation:reset-zero",
+          "counter:0",
+          "tick:after-instrumentation",
+          "counter:1"
+        ],
+        "javac_warnings": "",
+        "stub_warnings": ""
+      },
+      "files": [
+        {
+          "path": "src/main/java/demo/Main.java",
+          "text": "package demo;\nimport net.fabricmc.api.ClientModInitializer;\nimport net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;\nimport net.minecraft.network.chat.Component;\npublic final class Main implements ClientModInitializer {\n    private static int ticks = 0;\n    @Override\n    public void onInitializeClient() {\n        ClientTickEvents.END_CLIENT_TICK.register(client -> {\n            if (client.player == null) return;\n            ticks++;\n            if (ticks == 3) {\n                client.player.sendSystemMessage(Component.literal(\"Autoport counter\"));\n                client.player.sendSystemMessage(Component.literal(\"Second line\"));\n                client.player.sendSystemMessage(Component.literal(\"Third line\"));\n                ticks = 0;\n            }\n        });\n    }\n}\n"
+        }
+      ],
+      "graph": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "src/main/java/demo/Main.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "TICKS.fetch_add(1, Relaxed);",
+                "if TICKS.load(Relaxed) == 3 {",
+                "    let _ = host.chat_line(Text::literal(\"Autoport counter\"));",
+                "    let _ = host.chat_line(Text::literal(\"Second line\"));",
+                "    let _ = host.chat_line(Text::literal(\"Third line\"));",
+                "    TICKS.store(0, Relaxed);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "statements": 8,
+        "converted": 8,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 99
+            },
+            "installer_method": 0,
+            "installer_owner": "demo.Main",
+            "installer_name": "onInitializeClient",
+            "callback_file": "src/main/java/demo/Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "client_tick_post",
+            "roles": [
+              "client"
+            ]
+          }
+        ],
+        "typed_callbacks": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 99
+            },
+            "body": {
+              "file": 0,
+              "node": 111
+            },
+            "hook": "client_tick_post",
+            "callback_file": "src/main/java/demo/Main.java",
+            "callback_method": null,
+            "expressions": [
+              {
+                "at": {
+                  "file": 0,
+                  "node": 117
+                },
+                "ty": "bool",
+                "op": "player_absent",
+                "args": [],
+                "field_id": null,
+                "binding_id": 0,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 129
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 1,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 138
+                },
+                "ty": "i32",
+                "op": "field_read",
+                "args": [],
+                "field_id": 0,
+                "binding_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 140
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 3,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 137
+                },
+                "ty": "bool",
+                "op": "eq",
+                "args": [
+                  2,
+                  3
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 154
+                },
+                "ty": "text",
+                "op": "text_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": "Autoport counter"
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 177
+                },
+                "ty": "text",
+                "op": "text_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": "Second line"
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 200
+                },
+                "ty": "text",
+                "op": "text_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": "Third line"
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 217
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              }
+            ],
+            "statements": [
+              {
+                "at": {
+                  "file": 0,
+                  "node": 125
+                },
+                "op": "return",
+                "expr": null,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 113
+                },
+                "op": "if",
+                "expr": 0,
+                "field_id": null,
+                "binding_id": null,
+                "body": [
+                  0
+                ],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 128
+                },
+                "op": "field_add",
+                "expr": 1,
+                "field_id": 0,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 144
+                },
+                "op": "chat",
+                "expr": 5,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 167
+                },
+                "op": "chat",
+                "expr": 6,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 190
+                },
+                "op": "chat",
+                "expr": 7,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 213
+                },
+                "op": "field_store",
+                "expr": 8,
+                "field_id": 0,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 133
+                },
+                "op": "if",
+                "expr": 4,
+                "field_id": null,
+                "binding_id": null,
+                "body": [
+                  3,
+                  4,
+                  5,
+                  6
+                ],
+                "otherwise": []
+              }
+            ],
+            "roots": [
+              1,
+              2,
+              7
+            ],
+            "state_fields": [
+              0
+            ]
+          }
+        ],
+        "state_variables": [
+          {
+            "field_id": 0,
+            "owner": "demo.Main",
+            "field_name": "ticks",
+            "declaration": {
+              "file": 0,
+              "node": 80
+            },
+            "ty": "i32",
+            "initial": 0,
+            "rust_name": "TICKS",
+            "rust_declaration": "/// `Main.ticks` in the original.\nstatic TICKS: AtomicI32 = AtomicI32::new(0);"
+          }
+        ],
+        "variables": [
+          [
+            "TICKS",
+            "/// `Main.ticks` in the original.\nstatic TICKS: AtomicI32 = AtomicI32::new(0);"
+          ]
+        ],
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "26.4.1",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "src/main/java/demo/Main.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "TICKS.fetch_add(1, Relaxed);",
+                "if TICKS.load(Relaxed) == 3 {",
+                "    let _ = host.chat_line(Text::literal(\"Autoport counter\"));",
+                "    let _ = host.chat_line(Text::literal(\"Second line\"));",
+                "    let _ = host.chat_line(Text::literal(\"Third line\"));",
+                "    TICKS.store(0, Relaxed);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "variables": [
+          [
+            "TICKS",
+            "/// `Main.ticks` in the original.\nstatic TICKS: AtomicI32 = AtomicI32::new(0);"
+          ]
+        ],
+        "statements": 8,
+        "converted": 8,
+        "kept": 0,
+        "keys": [],
+        "key_ids": {},
+        "key_defaults": {}
+      },
+      "compiled_graph_rust_trace": [
+        "registrations:1",
+        "initial",
+        "counter:0",
+        "tick:absent-start",
+        "counter:0",
+        "tick:present-1",
+        "counter:1",
+        "tick:absent-between",
+        "counter:1",
+        "tick:present-2",
+        "counter:2",
+        "tick:present-3",
+        "message:Autoport counter",
+        "message:Second line",
+        "message:Third line",
+        "counter:0",
+        "tick:present-cycle2-1",
+        "counter:1",
+        "tick:present-cycle2-2",
+        "counter:2",
+        "tick:absent-cycle2",
+        "counter:2",
+        "tick:present-cycle2-3",
+        "message:Autoport counter",
+        "message:Second line",
+        "message:Third line",
+        "counter:0",
+        "tick:before-second-factory",
+        "counter:1",
+        "factory:second",
+        "registrations:1",
+        "counter:1",
+        "tick:second-present-1",
+        "counter:2",
+        "tick:second-present-2",
+        "message:Autoport counter",
+        "message:Second line",
+        "message:Third line",
+        "counter:0",
+        "tick:second-present-3",
+        "counter:1",
+        "instrumentation:set-max",
+        "counter:2147483647",
+        "tick:instrumented-absent",
+        "counter:2147483647",
+        "tick:instrumented-wrap",
+        "counter:-2147483648",
+        "instrumentation:reset-zero",
+        "counter:0",
+        "tick:after-instrumentation",
+        "counter:1"
+      ],
+      "rust_source_sha512": "ef55599fe4cf1a2dc8c61847c261503047c0e37049ca168f37cb55c76aabf6cd8c943e282e9e5aa20e9b4121840b404c09eba5c8d4465a46598b102048107d21"
+    }
+  ],
+  "generic": {
+    "java_source": "public final class Arithmetic {\n        private static int ticks=2147483647;\n        static void tick(boolean present) {\n            if(!present)return;\n            int value=ticks+1;\n            int doubled=value*2;\n            doubled-=1;\n            boolean yes=doubled==-1;\n            if(yes)System.out.println(\"message:Wrap\");\n            ticks=value;\n        }\n        public static void main(String[] args){\n            for(boolean present:new boolean[]{false,true,true,false,true}){\n                tick(present);System.out.println(\"counter:\"+ticks);\n            }\n        }\n    }",
+    "callback_source": "package demo; import net.fabricmc.api.ClientModInitializer; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.network.chat.Component; public final class Main implements ClientModInitializer {private static int ticks=2147483647; @Override public void onInitializeClient(){ClientTickEvents.END_CLIENT_TICK.register(client->{if(client.player==null)return; int value=ticks+1; int doubled=value*2; doubled-=1; boolean yes=doubled==-1; if(yes){client.player.sendSystemMessage(Component.literal(\"Wrap\"));} ticks=value;});}}",
+    "graph": {
+      "hooks": {
+        "client_tick_post": [
+          {
+            "file": "src/main/java/demo/Main.java",
+            "lines": [
+              "if host.local_player().is_none() {",
+              "    return;",
+              "}",
+              "let mut local_1: i32 = ((TICKS.load(Relaxed)) as i32).wrapping_add(1);",
+              "let mut local_2: i32 = ((local_1) as i32).wrapping_mul(2);",
+              "local_2 = local_2.wrapping_sub(1);",
+              "let mut local_3: bool = local_2 == -1;",
+              "if local_3 {",
+              "    let _ = host.chat_line(Text::literal(\"Wrap\"));",
+              "}",
+              "TICKS.store(local_1, Relaxed);"
+            ]
+          }
+        ]
+      },
+      "sunrise": {},
+      "statements": 9,
+      "converted": 9,
+      "kept": 0,
+      "keys": [],
+      "key_defaults": {},
+      "key_ids": {},
+      "key_bindings": [],
+      "hud_bindings": [],
+      "callback_bindings": [
+        {
+          "registration": {
+            "file": 0,
+            "node": 99
+          },
+          "installer_method": 0,
+          "installer_owner": "demo.Main",
+          "installer_name": "onInitializeClient",
+          "callback_file": "src/main/java/demo/Main.java",
+          "callback_method": null,
+          "callback_owner": "",
+          "callback_name": "",
+          "hook": "client_tick_post",
+          "roles": [
+            "client"
+          ]
+        }
+      ],
+      "typed_callbacks": [
+        {
+          "registration": {
+            "file": 0,
+            "node": 99
+          },
+          "body": {
+            "file": 0,
+            "node": 111
+          },
+          "hook": "client_tick_post",
+          "callback_file": "src/main/java/demo/Main.java",
+          "callback_method": null,
+          "expressions": [
+            {
+              "at": {
+                "file": 0,
+                "node": 117
+              },
+              "ty": "bool",
+              "op": "player_absent",
+              "args": [],
+              "field_id": null,
+              "binding_id": 0,
+              "integer": 0,
+              "boolean": false,
+              "text": ""
+            },
+            {
+              "at": {
+                "file": 0,
+                "node": 135
+              },
+              "ty": "i32",
+              "op": "field_read",
+              "args": [],
+              "field_id": 0,
+              "binding_id": null,
+              "integer": 0,
+              "boolean": false,
+              "text": ""
+            },
+            {
+              "at": {
+                "file": 0,
+                "node": 137
+              },
+              "ty": "i32",
+              "op": "int_literal",
+              "args": [],
+              "field_id": null,
+              "binding_id": null,
+              "integer": 1,
+              "boolean": false,
+              "text": ""
+            },
+            {
+              "at": {
+                "file": 0,
+                "node": 134
+              },
+              "ty": "i32",
+              "op": "add",
+              "args": [
+                1,
+                2
+              ],
+              "field_id": null,
+              "binding_id": null,
+              "integer": 0,
+              "boolean": false,
+              "text": ""
+            },
+            {
+              "at": {
+                "file": 0,
+                "node": 146
+              },
+              "ty": "i32",
+              "op": "local_read",
+              "args": [],
+              "field_id": null,
+              "binding_id": 1,
+              "integer": 0,
+              "boolean": false,
+              "text": ""
+            },
+            {
+              "at": {
+                "file": 0,
+                "node": 148
+              },
+              "ty": "i32",
+              "op": "int_literal",
+              "args": [],
+              "field_id": null,
+              "binding_id": null,
+              "integer": 2,
+              "boolean": false,
+              "text": ""
+            },
+            {
+              "at": {
+                "file": 0,
+                "node": 145
+              },
+              "ty": "i32",
+              "op": "mul",
+              "args": [
+                4,
+                5
+              ],
+              "field_id": null,
+              "binding_id": null,
+              "integer": 0,
+              "boolean": false,
+              "text": ""
+            },
+            {
+              "at": {
+                "file": 0,
+                "node": 154
+              },
+              "ty": "i32",
+              "op": "int_literal",
+              "args": [],
+              "field_id": null,
+              "binding_id": null,
+              "integer": 1,
+              "boolean": false,
+              "text": ""
+            },
+            {
+              "at": {
+                "file": 0,
+                "node": 162
+              },
+              "ty": "i32",
+              "op": "local_read",
+              "args": [],
+              "field_id": null,
+              "binding_id": 2,
+              "integer": 0,
+              "boolean": false,
+              "text": ""
+            },
+            {
+              "at": {
+                "file": 0,
+                "node": 164
+              },
+              "ty": "i32",
+              "op": "int_literal",
+              "args": [],
+              "field_id": null,
+              "binding_id": null,
+              "integer": -1,
+              "boolean": false,
+              "text": ""
+            },
+            {
+              "at": {
+                "file": 0,
+                "node": 161
+              },
+              "ty": "bool",
+              "op": "eq",
+              "args": [
+                8,
+                9
+              ],
+              "field_id": null,
+              "binding_id": null,
+              "integer": 0,
+              "boolean": false,
+              "text": ""
+            },
+            {
+              "at": {
+                "file": 0,
+                "node": 172
+              },
+              "ty": "bool",
+              "op": "local_read",
+              "args": [],
+              "field_id": null,
+              "binding_id": 3,
+              "integer": 0,
+              "boolean": false,
+              "text": ""
+            },
+            {
+              "at": {
+                "file": 0,
+                "node": 186
+              },
+              "ty": "text",
+              "op": "text_literal",
+              "args": [],
+              "field_id": null,
+              "binding_id": null,
+              "integer": 0,
+              "boolean": false,
+              "text": "Wrap"
+            },
+            {
+              "at": {
+                "file": 0,
+                "node": 204
+              },
+              "ty": "i32",
+              "op": "local_read",
+              "args": [],
+              "field_id": null,
+              "binding_id": 1,
+              "integer": 0,
+              "boolean": false,
+              "text": ""
+            }
+          ],
+          "statements": [
+            {
+              "at": {
+                "file": 0,
+                "node": 125
+              },
+              "op": "return",
+              "expr": null,
+              "field_id": null,
+              "binding_id": null,
+              "body": [],
+              "otherwise": []
+            },
+            {
+              "at": {
+                "file": 0,
+                "node": 113
+              },
+              "op": "if",
+              "expr": 0,
+              "field_id": null,
+              "binding_id": null,
+              "body": [
+                0
+              ],
+              "otherwise": []
+            },
+            {
+              "at": {
+                "file": 0,
+                "node": 128
+              },
+              "op": "local_decl",
+              "expr": 3,
+              "field_id": null,
+              "binding_id": 1,
+              "body": [],
+              "otherwise": []
+            },
+            {
+              "at": {
+                "file": 0,
+                "node": 139
+              },
+              "op": "local_decl",
+              "expr": 6,
+              "field_id": null,
+              "binding_id": 2,
+              "body": [],
+              "otherwise": []
+            },
+            {
+              "at": {
+                "file": 0,
+                "node": 150
+              },
+              "op": "local_sub",
+              "expr": 7,
+              "field_id": null,
+              "binding_id": 2,
+              "body": [],
+              "otherwise": []
+            },
+            {
+              "at": {
+                "file": 0,
+                "node": 156
+              },
+              "op": "local_decl",
+              "expr": 10,
+              "field_id": null,
+              "binding_id": 3,
+              "body": [],
+              "otherwise": []
+            },
+            {
+              "at": {
+                "file": 0,
+                "node": 176
+              },
+              "op": "chat",
+              "expr": 12,
+              "field_id": null,
+              "binding_id": null,
+              "body": [],
+              "otherwise": []
+            },
+            {
+              "at": {
+                "file": 0,
+                "node": 168
+              },
+              "op": "if",
+              "expr": 11,
+              "field_id": null,
+              "binding_id": null,
+              "body": [
+                6
+              ],
+              "otherwise": []
+            },
+            {
+              "at": {
+                "file": 0,
+                "node": 200
+              },
+              "op": "field_store",
+              "expr": 13,
+              "field_id": 0,
+              "binding_id": null,
+              "body": [],
+              "otherwise": []
+            }
+          ],
+          "roots": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            7,
+            8
+          ],
+          "state_fields": [
+            0
+          ]
+        }
+      ],
+      "state_variables": [
+        {
+          "field_id": 0,
+          "owner": "demo.Main",
+          "field_name": "ticks",
+          "declaration": {
+            "file": 0,
+            "node": 80
+          },
+          "ty": "i32",
+          "initial": 2147483647,
+          "rust_name": "TICKS",
+          "rust_declaration": "/// `Main.ticks` in the original.\nstatic TICKS: AtomicI32 = AtomicI32::new(2147483647);"
+        }
+      ],
+      "variables": [
+        [
+          "TICKS",
+          "/// `Main.ticks` in the original.\nstatic TICKS: AtomicI32 = AtomicI32::new(2147483647);"
+        ]
+      ],
+      "recognized": 1,
+      "emitted": 1,
+      "gaps": [],
+      "source_game": "26.3",
+      "complete": false
+    },
+    "upstream": {
+      "hooks": {
+        "client_tick_post": [
+          {
+            "file": "src/main/java/demo/Main.java",
+            "lines": [
+              "if host.local_player().is_none() {",
+              "    return;",
+              "}",
+              "let value = TICKS.load(Relaxed) + 1;",
+              "let mut doubled = value * 2;",
+              "doubled -= 1;",
+              "let yes = doubled == -1;",
+              "if yes {",
+              "    let _ = host.chat_line(Text::literal(\"Wrap\"));",
+              "}",
+              "TICKS.store(value, Relaxed);"
+            ]
+          }
+        ]
+      },
+      "sunrise": {},
+      "variables": [
+        [
+          "TICKS",
+          "/// `Main.ticks` in the original.\nstatic TICKS: AtomicI32 = AtomicI32::new(2147483647);"
+        ]
+      ],
+      "statements": 9,
+      "converted": 9,
+      "kept": 0,
+      "keys": [],
+      "key_ids": {},
+      "key_defaults": {}
+    },
+    "actual_jdk_trace": [
+      "counter:2147483647",
+      "message:Wrap",
+      "counter:-2147483648",
+      "counter:-2147483647",
+      "counter:-2147483647",
+      "counter:-2147483646"
+    ],
+    "compiled_graph_rust_trace": [
+      "counter:2147483647",
+      "message:Wrap",
+      "counter:-2147483648",
+      "counter:-2147483647",
+      "counter:-2147483647",
+      "counter:-2147483646"
+    ],
+    "rust_source_sha512": "2ead8a2f69a22cb4e9bfd80ba5991d4fdcf5feecbbbb00750287ffdd12bb84270f86c32f9822e2f550e599a101477b41cd9f5be24d7197c9031ee2f422bab05a",
+    "intentional_difference": "Java overflow is explicit wrapping Rust arithmetic; local names are unique graph binding IDs",
+    "multi_callback_exact": {
+      "source": "package demo; import net.fabricmc.api.ClientModInitializer; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.network.chat.Component; public final class Main implements ClientModInitializer {private static int ticks=0;@Override public void onInitializeClient(){ClientTickEvents.END_CLIENT_TICK.register(c->{ticks++;});ClientTickEvents.START_CLIENT_TICK.register(c->{if(ticks==3){c.player.sendSystemMessage(Component.literal(\"Three\"));ticks=0;}});}}",
+      "graph": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "src/main/java/demo/Main.java",
+              "lines": [
+                "TICKS.fetch_add(1, Relaxed);"
+              ]
+            }
+          ],
+          "client_tick_pre": [
+            {
+              "file": "src/main/java/demo/Main.java",
+              "lines": [
+                "if TICKS.load(Relaxed) == 3 {",
+                "    let _ = host.chat_line(Text::literal(\"Three\"));",
+                "    TICKS.store(0, Relaxed);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "statements": 4,
+        "converted": 4,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 99
+            },
+            "installer_method": 0,
+            "installer_owner": "demo.Main",
+            "installer_name": "onInitializeClient",
+            "callback_file": "src/main/java/demo/Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "client_tick_post",
+            "roles": [
+              "client"
+            ]
+          },
+          {
+            "registration": {
+              "file": 0,
+              "node": 122
+            },
+            "installer_method": 0,
+            "installer_owner": "demo.Main",
+            "installer_name": "onInitializeClient",
+            "callback_file": "src/main/java/demo/Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "client_tick_pre",
+            "roles": [
+              "client"
+            ]
+          }
+        ],
+        "typed_callbacks": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 99
+            },
+            "body": {
+              "file": 0,
+              "node": 111
+            },
+            "hook": "client_tick_post",
+            "callback_file": "src/main/java/demo/Main.java",
+            "callback_method": null,
+            "expressions": [
+              {
+                "at": {
+                  "file": 0,
+                  "node": 114
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 1,
+                "boolean": false,
+                "text": ""
+              }
+            ],
+            "statements": [
+              {
+                "at": {
+                  "file": 0,
+                  "node": 113
+                },
+                "op": "field_add",
+                "expr": 0,
+                "field_id": 0,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              }
+            ],
+            "roots": [
+              0
+            ],
+            "state_fields": [
+              0
+            ]
+          },
+          {
+            "registration": {
+              "file": 0,
+              "node": 122
+            },
+            "body": {
+              "file": 0,
+              "node": 134
+            },
+            "hook": "client_tick_pre",
+            "callback_file": "src/main/java/demo/Main.java",
+            "callback_method": null,
+            "expressions": [
+              {
+                "at": {
+                  "file": 0,
+                  "node": 141
+                },
+                "ty": "i32",
+                "op": "field_read",
+                "args": [],
+                "field_id": 0,
+                "binding_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 143
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 3,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 140
+                },
+                "ty": "bool",
+                "op": "eq",
+                "args": [
+                  0,
+                  1
+                ],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 157
+                },
+                "ty": "text",
+                "op": "text_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": "Three"
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 174
+                },
+                "ty": "i32",
+                "op": "int_literal",
+                "args": [],
+                "field_id": null,
+                "binding_id": null,
+                "integer": 0,
+                "boolean": false,
+                "text": ""
+              }
+            ],
+            "statements": [
+              {
+                "at": {
+                  "file": 0,
+                  "node": 147
+                },
+                "op": "chat",
+                "expr": 3,
+                "field_id": null,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 170
+                },
+                "op": "field_store",
+                "expr": 4,
+                "field_id": 0,
+                "binding_id": null,
+                "body": [],
+                "otherwise": []
+              },
+              {
+                "at": {
+                  "file": 0,
+                  "node": 136
+                },
+                "op": "if",
+                "expr": 2,
+                "field_id": null,
+                "binding_id": null,
+                "body": [
+                  0,
+                  1
+                ],
+                "otherwise": []
+              }
+            ],
+            "roots": [
+              2
+            ],
+            "state_fields": [
+              0
+            ]
+          }
+        ],
+        "state_variables": [
+          {
+            "field_id": 0,
+            "owner": "demo.Main",
+            "field_name": "ticks",
+            "declaration": {
+              "file": 0,
+              "node": 80
+            },
+            "ty": "i32",
+            "initial": 0,
+            "rust_name": "TICKS",
+            "rust_declaration": "/// `Main.ticks` in the original.\nstatic TICKS: AtomicI32 = AtomicI32::new(0);"
+          }
+        ],
+        "variables": [
+          [
+            "TICKS",
+            "/// `Main.ticks` in the original.\nstatic TICKS: AtomicI32 = AtomicI32::new(0);"
+          ]
+        ],
+        "recognized": 2,
+        "emitted": 2,
+        "gaps": [],
+        "source_game": "26.3",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "src/main/java/demo/Main.java",
+              "lines": [
+                "TICKS.fetch_add(1, Relaxed);"
+              ]
+            }
+          ],
+          "client_tick_pre": [
+            {
+              "file": "src/main/java/demo/Main.java",
+              "lines": [
+                "if TICKS.load(Relaxed) == 3 {",
+                "    let _ = host.chat_line(Text::literal(\"Three\"));",
+                "    TICKS.store(0, Relaxed);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "variables": [
+          [
+            "TICKS",
+            "/// `Main.ticks` in the original.\nstatic TICKS: AtomicI32 = AtomicI32::new(0);"
+          ]
+        ],
+        "statements": 4,
+        "converted": 4,
+        "kept": 0,
+        "keys": [],
+        "key_ids": {},
+        "key_defaults": {}
+      }
+    }
+  }
+}

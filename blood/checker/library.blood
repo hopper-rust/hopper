@@ -1,0 +1,527 @@
+namespace hopper.checker
+
+// Types follow core/src/library.rs; the class field preserves Hopper’s format.
+@derive(Copy, Eq, Ord, Show)
+pub enum Status { Direct, Partial, Missing }
+@derive(Copy, Eq, Show)
+pub enum Target { Horizon, Sunrise }
+@derive(Eq, Ord, Hash, Show, std.Json)
+pub struct Ref { class: str, member: Option<str> = .None }
+@derive(Eq, Show)
+pub struct From { loader: str, class: str, member: Option<str> = .None, aliases: Vec<str> = [] }
+@derive(Eq, Show)
+pub struct To {
+    hook: Option<str> = .None,
+    host: Option<str> = .None,
+    api: Option<str> = .None,
+    rust: Option<str> = .None,
+    missing: Option<str> = .None,
+}
+@derive(Eq, Show)
+pub struct Info {
+    status: Status,
+    notes: str,
+    since_api: str,
+    minor: bool = false,
+    seen_in: Vec<str> = [],
+}
+@derive(Eq, Show)
+pub struct Sunrise {
+    hook: Option<str> = .None,
+    host: Option<str> = .None,
+    api: Option<str> = .None,
+    rust: Option<str> = .None,
+    notes: str,
+    status: Option<Status> = .None,
+}
+@derive(Eq, Show)
+pub struct Entry { id: str, from: From, to: To, info: Info, sunrise: Option<Sunrise> = .None }
+@derive(Eq, Show)
+pub struct On { hook: Option<str>, host: Option<str>, shown: str, notes: str, status: Status }
+@derive(Show)
+pub struct LibraryError { path: str, message: str }
+
+// One flat exact key index. Avoid a separate heap vector per class or full
+// Ref; structural class/member sort and source index preserve lookup order.
+@derive(Eq, Ord, Show)
+struct NamedIndex {class:str,member:Option<str>,at:u64}
+pub struct Library {
+    entries: Vec<Entry>,
+    named: Vec<NamedIndex>,
+    // Filesystem mappings and sorted JSON need no duplicate ID hash table.
+    // Unsorted JSON preserves its original order and last-ID lookup via Map.
+    by_id: Option<Map<str,u64>>,
+    known: Vec<str>,
+}
+
+pub fn status_text(s: Status) -> str {
+    match s { .Direct => "direct", .Partial => "partial", .Missing => "missing" }
+}
+pub fn parse_status(s: str) -> Status fails { LibraryError } {
+    match s {
+        "direct" => .Direct,
+        "partial" => .Partial,
+        "missing" => .Missing,
+        _ => fail LibraryError { path: "", message: "unknown status: $s" },
+    }
+}
+pub fn target_name(t: Target) -> str { if t is .Horizon { "Horizon" } else { "Sunrise" } }
+pub fn parse_target(s: str) -> Option<Target> {
+    match std.text.lower(s.trim()) {
+        "" | "horizon" => .Some(.Horizon),
+        "sunrise" => .Some(.Sunrise),
+        _ => .None,
+    }
+}
+fn word_char(s: str) -> bool {
+    for c in s.chars() { return c == '_' || std.text.is_alphanumeric(c) }
+    false
+}
+pub fn target_words(t: Target, text: str) -> str {
+    if t is .Horizon { return text.clone() }
+    if !text.contains("Horizon")&&!text.contains("#[mod_api::horizon_mod]"){return text.clone()}
+    let input = text.replace("#[mod_api::horizon_mod]", "#[mod_api::sunrise_mod]")
+    let out: str = ""
+    let at: u64 = 0
+    let from: u64 = 0
+    while at < input.len {
+        let found = std.text.find_from(input, "Horizon", at) ?? input.len
+        if found == input.len { break }
+        let end = found + 7u64
+        let left = if found > 0u64 {
+            let start = std.text.char_start_before(input, found)
+            word_char(input[start..found])
+        } else { false }
+        let right = word_char(input[end..input.len])
+        if !left && !right {
+            out.push(input[from..found])
+            out.push("Sunrise")
+            from = end
+        }
+        at = end
+    }
+    out.push(input[from..input.len])
+    out
+}
+
+pub fn split_key(s: str) -> Ref {
+    if (try std.text.split_once(s, "#")) is .Ok(pair) {
+        Ref { class: pair.before.clone(), member: .Some(pair.after.clone()) }
+    } else { Ref { class: s.clone() } }
+}
+pub fn ref_name(r: Ref) -> str {
+    match r.member { .Some(m) => "${r.class}#$m", .None => r.class.clone() }
+}
+pub fn Entry.keys(e: Entry) -> Vec<Ref> {
+    let keys = [Ref { class: e.from.class.clone(), member: e.from.member.clone() }]
+    for a in e.from.aliases { keys.push(split_key(a)) }
+    keys
+}
+fn preferred(host: Option<str>, api: Option<str>) -> Option<str> {
+    if host is .Some { host.clone() } else { api.clone() }
+}
+pub fn Entry.target(e: Entry) -> str {
+    if e.to.hook is .Some(h) { return "hook $h" }
+    if preferred(e.to.host, e.to.api) is .Some(h) { return h }
+    if e.to.rust is .Some(r) { return "plain Rust: $r" }
+    match e.to.missing {
+        .Some(url) if url != "unrequested" => "no Horizon API yet ($url)",
+        _ => "no Horizon API yet",
+    }
+}
+pub fn Entry.on(e: Entry, target: Target) -> On {
+    let horizon = On {
+        hook: e.to.hook.clone(), host: preferred(e.to.host, e.to.api),
+        shown: e.target(), notes: e.info.notes.clone(), status: e.info.status,
+    }
+    if target is .Horizon { return horizon }
+    let status = match e.sunrise {
+        .Some(s) => s.status ?? e.info.status,
+        .None => e.info.status,
+    }
+    if status is .Missing {
+        let notes = match e.sunrise { .Some(s) => s.notes.clone(), .None => e.info.notes.clone() }
+        return On { hook: .None, host: .None, shown: "no Sunrise API yet", notes, status }
+    }
+    if e.sunrise is .Some(s) {
+        let notes = s.notes.clone()
+        if s.hook is .Some(h) { return On { hook: .Some(h.clone()), host: .None, shown: "hook $h", notes, status } }
+        if preferred(s.host, s.api) is .Some(h) {
+            return On { hook: .None, host: .Some(h.clone()), shown: h, notes, status }
+        }
+        if s.rust is .Some(r) { return On { hook: .None, host: .None, shown: "plain Rust: $r", notes, status } }
+        horizon.notes = notes
+        horizon.status = status
+    }
+    horizon
+}
+
+fn bad(field: str) -> LibraryError { LibraryError { path: "", message: "missing or invalid field $field" } }
+fn need_table(v: toml.Value, key: str) -> toml.Value fails { LibraryError } {
+    if v.get_table(key) is .Some(t) { t } else { fail bad(key) }
+}
+fn need_str(v: toml.Value, key: str) -> str fails { LibraryError } {
+    if v.get_str(key) is .Some(t) { t } else { fail bad(key) }
+}
+fn opt_str(v: toml.Value, key: str) -> Option<str> fails { LibraryError } {
+    if v.get(key) is .None { return .None }
+    .Some(need_str(v, key)?)
+}
+fn vec_str(v: toml.Value, key: str) -> Vec<str> fails { LibraryError } {
+    if v.get(key) is .None { return [] }
+    if v.get_array(key) is .Some(a) {
+        let out: Vec<str> = []
+        for item in a {
+            match item { .Str { v: text } => out.push(text.clone()), _ => fail bad(key) }
+        }
+        return out
+    }
+    fail bad(key)
+}
+fn get_bool(v: toml.Value, key: str) -> bool fails { LibraryError } {
+    if v.get(key) is .None { return false }
+    if v.get_bool(key) is .Some(b) { b } else { fail bad(key) }
+}
+fn parse_entry_table(v: toml.Value, id: str) -> Entry fails { LibraryError } {
+    let f = need_table(v, "from")?
+    let t = need_table(v, "to")?
+    let i = need_table(v, "info")?
+    let sr: Option<Sunrise> = .None
+    if v.get("sunrise") is .Some {
+        let s = need_table(v, "sunrise")?
+        let status: Option<Status> = if opt_str(s, "status")? is .Some(st) { .Some(parse_status(st)?) } else { .None }
+        sr = .Some(Sunrise {
+            hook: opt_str(s, "hook")?, host: opt_str(s, "host")?, api: opt_str(s, "api")?,
+            rust: opt_str(s, "rust")?, notes: need_str(s, "notes")?, status,
+        })
+    }
+    Entry {
+        id: id.clone(),
+        from: From { loader: need_str(f, "loader")?, class: need_str(f, "class")?,
+            member: opt_str(f, "member")?, aliases: vec_str(f, "aliases")? },
+        to: To { hook: opt_str(t, "hook")?, host: opt_str(t, "host")?, api: opt_str(t, "api")?,
+            rust: opt_str(t, "rust")?, missing: opt_str(t, "missing")? },
+        info: Info { status: parse_status(need_str(i, "status")?)?, notes: need_str(i, "notes")?,
+            since_api: need_str(i, "since_api")?, minor: get_bool(i, "minor")?, seen_in: vec_str(i, "seen_in")? },
+        sunrise: sr,
+    }
+}
+pub fn parse_entry(text: str, id: str) -> Entry fails { LibraryError } {
+    try {
+        let parsed = toml.parse(text)?
+        parse_entry_table(parsed, id)?
+    } catch {
+        toml.Error { line, col, msg, .. } => fail LibraryError { path: id.clone(), message: "$line:$col: $msg" },
+        LibraryError { message, .. } => fail LibraryError { path: id.clone(), message: message.clone() },
+    }
+}
+fn append_named(mut named:Vec<NamedIndex>,class:str,member:Option<str>,at:u64){
+    named.push(NamedIndex{class:class.clone(),member:member.clone(),at})
+}
+// Derive the exact existing known-class set from structural index rows, once
+// per unique class. No hash table retained beside the flat exact key index.
+// Nested Java class ancestors, including unusual dollar-name boundaries, are
+// still included exactly as before; sort/dedup yields deterministic lookup.
+fn known_from_named(named:Vec<NamedIndex>)->Vec<str>{
+    let known:Vec<str>=[]
+    let previous:Option<str>=.None
+    for row in named{
+        if previous is .Some(p)&&p==row.class{continue}
+        previous=.Some(row.class.clone())
+        let ancestor=row.class.clone()
+        loop{
+            known.push(ancestor.clone())
+            if (try std.text.rfind(ancestor,r#"$"#)) is .Ok(n){ancestor=ancestor[0u64..n].clone()}
+            else{break}
+        }
+    }
+    known.sort();known.dedup();known
+}
+pub fn Library.new(move entries: Vec<Entry>) -> Library {
+    let named:Vec<NamedIndex>=Vec.with_capacity(entries.len())
+    let sorted=true
+    for i in 1u64..entries.len(){if entries[i-1u64].id.cmp(entries[i].id) is .Greater{sorted=false;break}}
+    let by_id:Option<Map<str,u64>>=.None
+    if !sorted{
+        let ids=Map.new<str,u64>()
+        for at in 0u64..entries.len(){ids.insert(entries[at].id.clone(),at)}
+        by_id=.Some(move ids)
+    }
+    for at in 0u64..entries.len(){
+        let e=entries[at]
+        // Index primary and aliases directly, without building an Entry.keys
+        // temporary Vec for every parsed mapping. Global structural dedup
+        // removes repeated aliases of the same entry, not duplicate public IDs.
+        append_named(mut named,e.from.class,e.from.member,at)
+        for alias in e.from.aliases{
+            let key=split_key(alias)
+            append_named(mut named,key.class,key.member,at)
+        }
+    }
+    named.sort();named.dedup()
+    let known=known_from_named(named)
+    Library{entries,named,by_id,known}
+}
+pub fn Library.entry(l: Library, id: str) -> Option<Entry> {
+    if l.by_id is .Some(ids){
+        if ids.lookup(id) is .Some(at){return .Some(l.entries[at].clone())}
+        return .None
+    }
+    // Upper bound preserves Map.insert's last duplicate-id semantics.
+    let lo=0u64;let hi=l.entries.len()
+    while lo<hi{
+        let mid=lo+(hi-lo)/2u64
+        if l.entries[mid].id.cmp(id) is .Greater{hi=mid}else{lo=mid+1u64}
+    }
+    if lo>0u64&&l.entries[lo-1u64].id==id{.Some(l.entries[lo-1u64].clone())}else{.None}
+}
+pub fn Library.known_classes(l:Library)->Vec<str>{l.known.clone()}
+pub fn Library.is_known_class(l:Library,class:str)->bool{(try l.known.binary_search(class)) is .Ok}
+fn named(l: Library, class: str, member: Option<str>) -> Vec<u64> {
+    let out:Vec<u64>=[]
+    let lo=0u64;let hi=l.named.len()
+    while lo<hi{
+        let mid=lo+(hi-lo)/2u64
+        let k=l.named[mid]
+        let order=k.class.cmp(class)
+        if order is .Less||(order is .Equal&&k.member.cmp(member) is .Less){lo=mid+1u64}else{hi=mid}
+    }
+    let i=lo
+    while i<l.named.len(){
+        let k=l.named[i]
+        if k.class!=class||k.member!=member{break}
+        out.push(k.at);i+=1u64
+    }
+    out
+}
+pub fn Library.find_indices(l: Library, class: str, member: Option<str>) -> Vec<u64> {
+    let out = named(l, class, member)
+    if out.len() == 0u64 && member is .Some { named(l, class, .None) } else { out }
+}
+pub fn Library.find(l: Library, class: str, member: Option<str>) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    for at in l.find_indices(class, member) { out.push(l.entries[at].clone()) }
+    out
+}
+// Exact index rows already prove a primary/alias member match. Only a
+// class-only fallback for an absent member needs the original Missing filter.
+pub fn Entry.status_on(e:Entry,target:Target)->Status{
+    if target is .Horizon{return e.info.status}
+    if e.sunrise is .Some(s){return s.status??e.info.status}
+    e.info.status
+}
+pub fn Library.find_mixin_indices(l:Library,class:str,member:Option<str>,target:Target)->Vec<u64>{
+    let exact=named(l,class,member)
+    if member is .None||exact.len()>0u64{return exact}
+    let out:Vec<u64>=[]
+    for at in named(l,class,.None){
+        if l.entries[at].status_on(target) is .Missing{out.push(at)}
+    }
+    out
+}
+pub fn Library.find_mixin(l: Library, class: str, member: Option<str>, target: Target) -> Vec<Entry> {
+    let found = l.find(class, member)
+    if member is .None { return found }
+    let out: Vec<Entry> = []
+    for e in found {
+        if e.on(target).status is .Missing { out.push(e.clone()); continue }
+        for key in e.keys() {
+            if key.class == class && key.member == member { out.push(e.clone()); break }
+        }
+    }
+    out
+}
+// Both complete library loading and the conversion-only event projection
+// use the same UTF-8, TOML, required-field and relative-ID validation.
+fn read_library_entry(dir:str,path:str)->Entry needs {std.sys.Fs} fails {LibraryError}{
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { kind, .. } => fail LibraryError { path: path.clone(), message: "$kind" },
+        std.Malformed {} => fail LibraryError { path: path.clone(), message: "invalid UTF-8" },
+    }
+    let rel = std.path.relative(dir, path).replace("\\", "/")
+    let id = rel[0u64..rel.len - 5u64].clone()
+    parse_entry(text,id)?
+}
+// Collect in the same original directory traversal order, then validate
+// contiguous path shards in parallel. A saved listing error follows every
+// earlier file error, preserving the original sequential error precedence.
+struct LibraryPaths {files:Vec<str>,pending:Option<LibraryError>=.None}
+fn library_paths(dir:str)->LibraryPaths needs {std.sys.Fs}{
+    let stack:Vec<str>=[dir.clone()]
+    let paths:Vec<str>=[]
+    while stack.len()>0u64{
+        let d=stack.pop()??""
+        let listing:Result<Vec<std.sys.DirEntry>,std.sys.IoError>=try std.sys.Fs.list(d)
+        match move listing{
+            .Err(e)=>{return LibraryPaths{files:paths,pending:.Some(LibraryError{path:d.clone(),message:"${e.kind} ${e.path}"})}},
+            .Ok(items)=>{
+                for item in items{
+                    let path=std.path.join(d,item.name)
+                    if item.kind is .Dir{stack.push(path);continue}
+                    if item.name.ends_with(".toml"){paths.push(path)}
+                }
+            },
+        }
+    }
+    LibraryPaths{files:paths}
+}
+fn load_library_part(dir:str,files:[str],start:u64,end:u64)->Result<Vec<Entry>,LibraryError> needs {std.sys.Fs}{
+    let entries:Vec<Entry>=Vec.with_capacity(end-start)
+    for i in start..end{
+        let parsed:Result<Entry,LibraryError>=try read_library_entry(dir,files[i])
+        match move parsed{
+            .Err(e)=>return .Err(e),
+            .Ok(entry)=>entries.push(move entry),
+        }
+    }
+    .Ok(entries)
+}
+fn parallel_entries(dir:str)->Vec<Entry> needs {std.sys.Fs,std.tasks.Tasks} fails {LibraryError}{
+    let paths=library_paths(dir);let n=paths.files.len()
+    let entries:Vec<Entry>=Vec.with_capacity(n)
+    if n<128u64{
+        match load_library_part(dir,paths.files,0u64,n){
+            .Ok(rows)=>{for e in move rows{entries.push(move e)}},
+            .Err(e)=>fail e,
+        }
+    }else{
+        // Same eight-worker ceiling as original Rust and validated event lane.
+        // All valid mappings use exactly the same parser, including unrelated
+        // entries. Each shard stops at its own first error; shard collection
+        // is in discovery order, never completion order.
+        let parts={
+            let width=std.num.min(8u64,std.tasks.Tasks.width())
+            let workers=std.num.max(1u64,std.num.min(width,(n+127u64)/128u64))
+            std.tasks.run_workers(workers,|i:u64|->Result<Vec<Entry>,LibraryError>{
+                load_library_part(dir,paths.files,n*i/workers,n*(i+1u64)/workers)
+            })
+        }
+        for part in move parts{
+            match move part{
+                .Ok(rows)=>{for e in move rows{entries.push(move e)}},
+                .Err(e)=>fail e,
+            }
+        }
+    }
+    if paths.pending is .Some(e){fail e}
+    entries.sort_by_key { e => e.id.clone() }
+    move entries
+}
+pub fn Library.load_parallel(dir:str)->Library needs {std.sys.Fs,std.tasks.Tasks} fails {LibraryError}{
+    // Drop file path strings and completed shard vectors before index build.
+    Library.new(parallel_entries(dir)?)
+}
+
+pub fn Library.load(dir: str) -> Library needs { std.sys.Fs } fails { LibraryError } {
+    let stack: Vec<str> = [dir.clone()]
+    let entries: Vec<Entry> = []
+    while stack.len() > 0u64 {
+        let d = stack.pop() ?? ""
+        let listing = try { std.sys.Fs.list(d)? } catch {
+            std.sys.IoError { kind, path } => fail LibraryError { path: d.clone(), message: "$kind $path" },
+        }
+        for item in listing {
+            let path = std.path.join(d, item.name)
+            if item.kind is .Dir { stack.push(path); continue }
+            if !item.name.ends_with(".toml") { continue }
+            entries.push(read_library_entry(dir,path)?)
+        }
+    }
+    entries.sort_by_key { e => e.id.clone() }
+    Library.new(move entries)
+}
+
+// The /api/library/full JSON list preserves order and identifiers, unlike file-based loading.
+fn json_as_toml(v: std.json.Value) -> toml.Value fails { LibraryError } {
+    match v {
+        .Str { value } => .Str { v: value.clone() },
+        .Bool { value } => .Bool { v: value },
+        .List { items } => {
+            let out: Vec<toml.Value> = []
+            for i in 0u64..items.len() { out.push(json_as_toml(items[i])?) }
+            .Array { items: out }
+        },
+        .Object { keys, values } => {
+            let out: Vec<toml.Entry> = []
+            for i in 0u64..keys.len() {
+                if values[i] is .Null { continue }
+                out.push(toml.Entry { key: keys[i].clone(), value: json_as_toml(values[i])? })
+            }
+            .Table { entries: out }
+        },
+        .Number { .. } => if v.as_i64() is .Some(n) { .Int { v: n } }
+            else if v.as_f64() is .Some(n) { .Float { v: n } }
+            else { fail bad("number") },
+        .Null => fail bad("null"),
+    }
+}
+// serde_json::from_value accepts both object and positional sequence forms for
+// structs. A sequence must supply every non-default field, including Option
+// fields; only #[serde(default)] trailing positions may be omitted. The JSON
+// API normally emits objects, but the original public Library::from_json also
+// accepts these sequence representations. Keep this normalization confined to
+// the JSON adapter; TOML parsing continues to require tables.
+fn struct_fields(v:std.json.Value, names:Vec<str>, minimum:u64, label:str)->Vec<(str,std.json.Value)> fails {LibraryError} {
+    let checked:Vec<(str,std.json.Value)>=[]
+    if v.is_object() {
+        for key in names {
+            if (try v.get(key)) is .Ok(field) {checked.push((key.clone(),field.clone()))}
+        }
+    }else if v.is_array() {
+        if v.len()<minimum || v.len()>names.len(){fail bad(label)}
+        for at in 0u64..v.len() {
+            let field=v.at(at) ?? std.json.Value.Null
+            checked.push((names[at].clone(),field))
+        }
+    }else{fail bad(label)}
+    checked
+}
+// Ignore unknown fields before conversion, even if their subtree cannot be
+// represented by TOML; serde_json Value uses the last occurrence of each key.
+fn mapping_json_as_toml(v: std.json.Value) -> toml.Value fails { LibraryError } {
+    let sections: Vec<toml.Entry> = []
+    for (section,table) in struct_fields(v,["from","to","info","sunrise"],3u64,"entry")? {
+        if table.is_null() {continue}
+        let allowed:Vec<str> = match section {
+            "from" => ["loader", "class", "member", "aliases"],
+            "to" => ["hook", "host", "api", "rust", "missing"],
+            "info" => ["status", "notes", "since_api", "minor", "seen_in"],
+            _ => ["hook", "host", "api", "rust", "notes", "status"],
+        }
+        let minimum=match section {"from"|"info"=>3u64,"to"=>5u64,_=>6u64}
+        let fields: Vec<toml.Entry> = []
+        for (key,field) in struct_fields(table,allowed,minimum,section)? {
+            if field.is_null() {
+                // Missing aliases/seen_in/minor default; explicit null is not
+                // their default value. Required fields will fail the table reader.
+                if (section=="from" && key=="aliases") || (section=="info" && (key=="minor" || key=="seen_in")){fail bad(key)}
+                continue
+            }
+            fields.push(toml.Entry {key:key.clone(),value:json_as_toml(field)?})
+        }
+        sections.push(toml.Entry {key:section.clone(),value:.Table{entries:fields}})
+    }
+    .Table { entries: sections }
+}
+pub fn Library.from_json(text: str) -> Library fails { LibraryError } {
+    // serde_json rejects isolated UTF-16 surrogates and trailing JSON content.
+    let parser = std.json.Pull.with_surrogates(text, .Reject)
+    let value = try { parser.decode<std.json.Value>()? } catch { _ => fail bad("JSON") }
+    if !parser.at_end() { fail bad("JSON") }
+    if value is .List { items } {
+        let entries: Vec<Entry> = []
+        for i in 0u64..items.len() {
+            let v = items[i]
+            let id: str = ""
+            if (try v.get("id")) is .Ok(raw) { id = raw.as_str() ?? "" }
+            let entry = try {
+                parse_entry_table(mapping_json_as_toml(v)?, id)?
+            } catch {
+                LibraryError { message, .. } => fail LibraryError { path: id.clone(), message: message.clone() },
+            }
+            entries.push(entry)
+        }
+        return Library.new(move entries)
+    }
+    fail bad("JSON list")
+}

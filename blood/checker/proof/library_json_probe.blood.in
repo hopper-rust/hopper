@@ -1,0 +1,43 @@
+namespace hopper.checker
+// Disposable proof entry point. Serialize every field using the original wire shape.
+fn probe_to(t:To)->str {
+    "{\"hook\":${std.json.encode(t.hook)},\"host\":${std.json.encode(t.host)},\"api\":${std.json.encode(t.api)},\"rust\":${std.json.encode(t.rust)},\"missing\":${std.json.encode(t.missing)}}"
+}
+fn probe_entry(e:Entry)->str {
+    let out="{\"id\":${std.json.encode(e.id)},\"from\":{\"loader\":${std.json.encode(e.from.loader)},\"class\":${std.json.encode(e.from.class)},\"member\":${std.json.encode(e.from.member)},\"aliases\":${std.json.encode(e.from.aliases)}},\"to\":${probe_to(e.to)},\"info\":{\"status\":${std.json.encode(status_text(e.info.status))},\"notes\":${std.json.encode(e.info.notes)},\"since_api\":${std.json.encode(e.info.since_api)},\"seen_in\":${std.json.encode(e.info.seen_in)}"
+    if e.info.minor {out.push(r#", "minor":true"#)}
+    out.push("}")
+    if e.sunrise is .Some(s) {
+        let status:Option<str>=if s.status is .Some(v){.Some(status_text(v))}else{.None}
+        out.push(",\"sunrise\":{\"hook\":${std.json.encode(s.hook)},\"host\":${std.json.encode(s.host)},\"api\":${std.json.encode(s.api)},\"rust\":${std.json.encode(s.rust)},\"notes\":${std.json.encode(s.notes)},\"status\":${std.json.encode(status)}}")
+    }
+    out.push("}");out
+}
+fn probe_result(l:Library)->str {
+    let entries:Vec<str>=[]
+    for entry in l.entries{entries.push(probe_entry(entry))}
+    "{\"ok\":true,\"entries\":[${std.text.join(entries,",")}],\"known_classes\":${std.json.encode(l.known_classes())}}"
+}
+fn probe_json(s:str)->str {
+    match try Library.from_json(s) {
+        .Ok(l)=>probe_result(l),
+        .Err(e)=>"{\"ok\":false,\"error\":${std.json.encode("${e.path}: ${e.message}")}}",
+    }
+}
+pub fn library_probe_main()->u8 needs {std.sys.Env,std.sys.Stdio,std.sys.Fs} {
+    try {
+        let .Some(path)=std.sys.Env.arg(0u64) else{return 2u8}
+        if path=="--load" {
+            let .Some(dir)=std.sys.Env.arg(1u64) else{return 2u8}
+            let result=match try load_library(dir) {
+                .Ok(l)=>probe_result(l),
+                .Err(e)=>"{\"ok\":false,\"error\":${std.json.encode("${e.path}: ${e.message}")}}",
+            }
+            std.sys.Stdio.write_out("$result\n")?;return 0u8
+        }
+        let cases=std.json.decode<Vec<str>>(std.sys.Fs.read_text(path)?)?
+        let result:Vec<str>=[]
+        for s in cases{result.push(probe_json(s))}
+        std.sys.Stdio.write_out("[${std.text.join(result,",")}]\n")?;0u8
+    }catch{_=>{std.sys.Stdio.eprintln("Could not run library probe");1u8}}
+}

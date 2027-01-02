@@ -1,0 +1,165 @@
+namespace semantic
+
+// Reusable Java primitive operation table; unsupported operators never
+// acquire target text. Java int32 shift counts are masked to five bits and
+// division/remainder are only emitted for a proved nonzero literal divisor.
+priv fn binary_op(op:str,ty:str)->Option<(str,str)>{
+    if op=="=="||op=="!="{if ty!="i32"&&ty!="bool"{return .None};return .Some((if op=="=="{"eq"}else{"ne"},"bool"))}
+    if one_of(["<","<=",">",">="],op)&&ty=="i32"{
+        return .Some((match op{"<"=>"lt","<="=>"le",">"=>"gt",_=>"ge"},"bool"))
+    }
+    if one_of(["&&","||"],op)&&ty=="bool"{return .Some((if op=="&&"{"and"}else{"or"},"bool"))}
+    if one_of(["&","|","^"],op)&&one_of(["bool","i32"],ty){
+        return .Some((match op{"&"=>"bit_and","|"=>"bit_or",_=>"bit_xor"},ty.clone()))
+    }
+    if ty=="i32"{
+        let code=match op{"+"=>"add","-"=>"sub","*"=>"mul","/"=>"div","%"=>"rem","<<"=>"shl",">>"=>"shr",">>>"=>"ushr",_=>""}
+        if code!=""{return .Some((code,"i32"))}
+    }
+    .None
+}
+priv fn compound_action(op:str,ty:str)->Option<str>{
+    if op=="="{return .Some("store")}
+    if op.len()<2||!op.ends_with("="){return .None}
+    let b=op[..op.len()-1].clone()
+    let (code,result)=binary_op(b,ty)?
+    if result!=ty||one_of(["eq","ne","lt","le","gt","ge","and","or"],code){return .None}
+    .Some(code)
+}
+priv fn nonzero_divisor(ir:TypedCallback,id:u64)->bool{
+    id<ir.expressions.len()&&ir.expressions[id].op=="int_literal"&&ir.expressions[id].integer!=0
+}
+priv fn valid_binary_rhs(ir:TypedCallback,op:str,id:u64)->bool{
+    !one_of(["div","rem"],op)||nonzero_divisor(ir,id)
+}
+priv fn target_writeable(g:SemanticGraph,t:TypedTarget)->bool{
+    if t.field_id is .Some(_){return true}
+    if t.binding_id is .Some(id){
+        let b=g.bindings[id]
+        if b.kind=="parameter"{return !one_of(ast_modifiers(g.files,b.at),"final")}
+        if b.kind!="local"{return false}
+        if ast_parent(g.files,b.at) is .Some(decl){return !one_of(ast_modifiers(g.files,decl),"final")}
+    }
+    false
+}
+priv fn update_kind(g:SemanticGraph,r:Ref)->Option<str>{
+    let children=g.files[r.file].nodes[r.node].children
+    if children.len()!=2{return .None}
+    let first=g.files[r.file].nodes[children[0]].kind
+    let second=g.files[r.file].nodes[children[1]].kind
+    if first=="++"{return .Some("pre_inc")}
+    if first=="--"{return .Some("pre_dec")}
+    if second=="++"{return .Some("post_inc")}
+    if second=="--"{return .Some("post_dec")}
+    .None
+}
+priv fn mutation_prefix(t:TypedTarget)->str{if t.field_id is .Some(_){"field"}else{"local"}}
+priv fn mutation_expr(g:SemanticGraph,r:Ref,mut c:TypedContext,depth:u64)->Option<u64>{
+    if depth>=32{return .None}
+    let kind=ast_kind(g.files,r)
+    let dest=if kind=="assignment_expression"{ast_field(g.files,r,"left")?}else if kind=="update_expression"{let a=ast_named(g.files,r);if a.len()!=1{return .None};a[0]}else{return .None}
+    let t=target_of(g,dest,c)?
+    if !target_writeable(g,t){return .None}
+    if t.field_id is .Some(id){note_field(mut c,id)}
+    let prefix=mutation_prefix(t)
+    if kind=="update_expression"{
+        if t.ty!="i32"{return .None}
+        let op=update_kind(g,r)?
+        return expr_add(mut c,TypedExpr{at:r,ty:t.ty.clone(),op:"${prefix}_$op",field_id:t.field_id,binding_id:t.binding_id})
+    }
+    let action=compound_action(named(g,r,"operator"),t.ty)?
+    let rhs=typed_expr(g,ast_field(g.files,r,"right")?,mut c,depth+1)?
+    if c.ir.expressions[rhs].ty!=t.ty||!valid_binary_rhs(c.ir,action,rhs){return .None}
+    expr_add(mut c,TypedExpr{at:r,ty:t.ty.clone(),op:"${prefix}_${action}_value",args:[rhs],field_id:t.field_id,binding_id:t.binding_id})
+}
+priv fn expression_effectful(ir:TypedCallback,id:u64,depth:u64)->bool{
+    if id>=ir.expressions.len()||depth>=32{return true}
+    let e=ir.expressions[id]
+    if e.op.ends_with("_value")||one_of(["field_pre_inc","field_pre_dec","field_post_inc","field_post_dec","local_pre_inc","local_pre_dec","local_post_inc","local_post_dec"],e.op){return true}
+    for child in e.args{if expression_effectful(ir,child,depth+1){return true}}
+    false
+}
+priv fn primitive_rust(op:str,ty:str,a:str,b:str)->Option<str>{
+    if ty=="i32"&&one_of(["add","sub","mul","div","rem"],op){return .Some("(($a) as i32).wrapping_$op($b)")}
+    if ty=="i32"&&op=="shl"{return .Some("(($a) as i32).wrapping_shl(((($b) as i32) as u32) & 31)")}
+    if ty=="i32"&&op=="shr"{return .Some("(($a) as i32).wrapping_shr(((($b) as i32) as u32) & 31)")}
+    if ty=="i32"&&op=="ushr"{return .Some("(((($a) as i32) as u32).wrapping_shr(((($b) as i32) as u32) & 31) as i32)")}
+    if one_of(["i32","bool"],ty)&&one_of(["bit_and","bit_or","bit_xor"],op){
+        let symbol=match op{"bit_and"=>"&","bit_or"=>"|",_=>"^"}
+        return .Some("($a) $symbol ($b)")
+    }
+    .None
+}
+priv fn mutate_action(op:str,prefix:str)->Option<str>{
+    let start="${prefix}_"
+    if !op.starts_with(start)||!op.ends_with("_value")||op.len()<=start.len()+6{return .None}
+    .Some(op[start.len()..op.len()-6].clone())
+}
+priv fn value_mutation_rust(ir:TypedCallback,states:Vec<StateVariable>,id:u64,depth:u64)->Option<str>{
+    let e=ir.expressions[id]
+    let prefix=if e.field_id is .Some(_){"field"}else if e.binding_id is .Some(_){"local"}else{return .None}
+    let name=if prefix=="field"{state_slot(states,e.field_id?)?.rust_name}else{"local_${e.binding_id?}"}
+    let suffix=if e.op.starts_with("${prefix}_"){e.op[prefix.len()+1..].clone()}else{return .None}
+    let old="__hopper_old_$id";let rhs="__hopper_rhs_$id";let now="__hopper_value_$id"
+    if one_of(["pre_inc","pre_dec","post_inc","post_dec"],suffix){
+        if e.ty!="i32"||e.args.len()!=0{return .None}
+        let op=if suffix.ends_with("inc"){"add"}else{"sub"}
+        if prefix=="field"{
+            let fetch="$name.fetch_$op(1, Relaxed)"
+            return .Some(if suffix.starts_with("pre_"){"$fetch.wrapping_$op(1)"}else{fetch})
+        }
+        return .Some("{ let $old: i32 = $name; $name = $old.wrapping_$op(1); ${if suffix.starts_with("pre_"){name}else{old}} }")
+    }
+    let action=mutate_action(e.op,prefix)?
+    if e.args.len()!=1{return .None}
+    let b=expr_rust(ir,states,e.args[0],depth+1)?
+    let read=if prefix=="field"{"$name.load(Relaxed)"}else{name.clone()}
+    let written=if prefix=="field"{"$name.store($now, Relaxed);"}else{"$name = $now;"}
+    if action=="store"{return .Some("{ let $now: ${e.ty} = $b; $written $now }")}
+    let value=primitive_rust(action,e.ty,old,rhs)?
+    // JLS compound assignment captures the previous LHS value BEFORE RHS
+    // evaluation, even when RHS itself mutates that same variable.
+    .Some("{ let $old: ${e.ty} = $read; let $rhs: ${e.ty} = $b; let $now: ${e.ty} = $value; $written $now }")
+}
+priv fn literal_base_i32(raw:str)->Option<i64>{
+    if raw.len()<2{return .None}
+    let start:u64=0;let base:u64=10
+    if raw.starts_with("0x")||raw.starts_with("0X"){base=16;start=2}
+    else if raw.starts_with("0b")||raw.starts_with("0B"){base=2;start=2}
+    else if raw.starts_with("0")&&raw.len()>1{base=8;start=1}
+    else{return .None}
+    if start>=raw.len()||raw.len()>64{return .None}
+    let out:u64=0;let last_digit=false
+    for i in start..raw.len(){
+        let b=raw.byte(i)
+        if b=='_'{
+            if i==start||i==raw.len()-1{return .None};last_digit=false;continue
+        }
+        let digit=if b>='0'&&b<='9'{(b-48u8).to_u64()}else if b>='a'&&b<='f'{(b-97u8).to_u64()+10}else if b>='A'&&b<='F'{(b-65u8).to_u64()+10}else{return .None}
+        if digit>=base||out>(4294967295u64-digit)/base{return .None}
+        out=out*base+digit;last_digit=true
+    }
+    if !last_digit{return .None}
+    .Some(if out>=2147483648u64{out.to_i64()-4294967296i64}else{out.to_i64()})
+}
+
+// Original generate.rs isolates listener-local return from later listeners.
+// The raw HookBlocks remain intact for original-converter differential.
+priv fn tick_dispatch_projection(blocks:Vec<HookBlock>)->Vec<str>{
+    let out:Vec<str>=[]
+    for i in 0..blocks.len(){
+        let block=blocks[i]
+        let early=false
+        if i+1<blocks.len(){for line in block.lines{if line.trim()=="return;"{early=true;break}}}
+        if early{out.push("'listener${i}: {")}
+        for line in block.lines{
+            if early&&line.trim()=="return;"{
+                let prefix=line[..line.len()-7].clone()
+                out.push("    ${prefix}break 'listener${i};")
+            }else if early{out.push("    $line")}
+            else{out.push(line.clone())}
+        }
+        if early{out.push("}")}
+    }
+    out
+}

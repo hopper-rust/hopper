@@ -1,0 +1,66 @@
+namespace hopper.checker
+
+// Same public envelope as mod_page::Checked, built from captured Modrinth JSON
+// and the exact local JAR. No network request is sent, and matching a supplied
+// digest does not authenticate the person or source that supplied the capture.
+@derive(std.Json)
+pub struct CheckedFile {
+    slug: str, title: str, icon_url: Option<str>, version: Option<str>, file: Option<str>,
+    @std.Json(omit_empty: true) games: Vec<str>,
+    report: UpstreamReport,
+}
+pub fn checked_stopped(p: hopper.modrinth.Project, private_requested: bool) -> Option<CheckedFile> {
+    let l = hopper_metadata.license.check(p.license)
+    if !(l.verdict is .Stop) || (private_requested && l.private) { return .None }
+    .Some(CheckedFile { slug:p.slug.clone(), title:p.title.clone(), icon_url:p.icon_url.clone(),
+        version:.None, file:.None, games:[], report:as_upstream_report(refused_report(l)) })
+}
+pub fn checked_with_version(p: hopper.modrinth.Project,v: hopper.modrinth.Version,r: JarJson) -> CheckedFile {
+    CheckedFile {slug:p.slug.clone(),title:p.title.clone(),icon_url:p.icon_url.clone(),version:.Some(v.number.clone()),
+        file:.Some(v.file_name.clone()),games:v.games.clone(),report:as_upstream_report(r)}
+}
+/// Native local counterpart of mod_page::report. All actual checker and
+/// embedded-license safeguards are retained; no network or hash claim is made
+/// by this function itself. Captured inputs bind bytes before calling it.
+pub fn checked_report(library:Library,p:hopper.modrinth.Project,v:hopper.modrinth.Version,jar:[u8],private_requested:bool,input:JarInput=.PublishedArchive)->CheckedFile
+    fails {hopper.limits.LimitError,zip.Error,ScanError}{
+    let l=hopper_metadata.license.check(p.license)
+    let private_port=l.verdict is .Stop&&private_requested&&l.private
+    let r=report_for_bytes(library,jar,p.license,private_port,input)?
+    CheckedFile {slug:p.slug.clone(),title:p.title.clone(),icon_url:p.icon_url.clone(),version:.Some(v.number.clone()),
+        file:.Some(v.file_name.clone()),games:v.games.clone(),report:as_upstream_report_owned(move r)}
+}
+pub fn verify_captured(v: hopper.modrinth.Version, bytes: [u8]) fails { ScanError } {
+    let .Some(expected) = v.sha512 else { fail ScanError { message:"the selected file has no SHA-512 digest; cannot bind it to a local JAR" } }
+    if expected.len != 128u64 || !std.text.is_ascii(expected) || expected.ascii_lower_str() != std.enc.hex_str(std.crypto.sha512(bytes)) {
+        fail ScanError { message:"the local JAR does not match the captured file's SHA-512 digest" }
+    }
+    if v.size > 0u64 && v.size != bytes.len() { fail ScanError { message:"the local JAR does not match the captured file's size" } }
+}
+pub fn run_captured_check(root: str,path: str,source: str,private_requested: bool) -> u8
+    needs {std.sys.Fs,std.sys.Stdio,std.tasks.Tasks}
+    fails {std.sys.IoError,LibraryError,ScanError,hopper.modrinth.Error,hopper.limits.LimitError,zip.Error} {
+    let captured = std.sys.Fs.read_regular_bounded(source,16u64 << 20)?
+    let text = captured.to_str() catch { _ => fail ScanError {message:"captured JSON must be UTF-8"} }
+    let input = hopper.modrinth.parse_response(text)?
+    let raw = input.get("project") ?? .Null
+    let requested = (input.get("slug") ?? .Null).as_str() ?? ""
+    let .Some(slug) = hopper.modrinth.slug(requested) else { fail ScanError {message:"captured project slug is invalid"} }
+    let p = hopper.modrinth.read_project(raw,slug)?
+    // Closed licenses stop before selecting any version, loading the mapping library,
+    // opening a JAR, or validating one of its bytes.
+    if checked_stopped(p,private_requested) is .Some(blocked) {
+        std.sys.Stdio.write_out("${std.json.encode(blocked)}\n")?
+        return 0u8
+    }
+    let raw_game = input.get("game") ?? .Null
+    let game = raw_game.as_str()
+    if !raw_game.is_null() && game is .None { fail ScanError {message:"capture game must be a string or null"} }
+    if game is .Some(g) && !hopper.modrinth.game_ok(g) { fail ScanError {message:"invalid Minecraft version in capture"} }
+    let usable = hopper.modrinth.plan(raw,p,input.get("versions") ?? .Null,game,200u64 << 20)?
+    let bytes = std.sys.Fs.read_regular_bounded(path,200u64 << 20)?
+    verify_captured(usable.version,bytes)?
+    let result=checked_report(load_library_parallel(root)?,p,usable.version,bytes,private_requested)?
+    std.sys.Stdio.write_out("${std.json.encode(result)}\n")?
+    0u8
+}

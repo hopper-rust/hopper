@@ -1,0 +1,23 @@
+namespace java_coverage
+
+test "strict START-only guarded callback independently accounts for phase and all AST nodes" {
+    provide {java_ast.ParserC} {
+        let end=example()
+        let start=end.replace("END_CLIENT_TICK","START_CLIENT_TICK")
+        let input=files(start)
+        let .Ok(c)=certify_fabric_start(input) else {assert false;return}
+        let .Ok(ast)=java_ast.parse_project(input) else {assert false;return}
+        assert c.class_name=="demo.Main" && c.class_path=="demo/Main" && c.messages==["hi"]
+        assert c.coverage.profile=="fabric.start-guarded-literal-chat.v1" && c.coverage.source_complete
+        assert c.coverage.claims.len()==ast.files[0].nodes.len() && c.coverage.files[0].leaf_bytes+c.coverage.files[0].whitespace_bytes==input[0].text.len()
+        assert verify_claims(ast,c.coverage.profile,c.coverage.claims,fingerprints(c.coverage)) is .Ok(_)
+        assert certify_fabric(input) is .Err(_)
+        assert certify_fabric_start(files(end)) is .Err(_)
+        let multi=start.replace("Component.literal(\"hi\"));","Component.literal(\"hi\")); client.player.sendSystemMessage(Component.literal(\"\"));")
+        let .Ok(m)=certify_fabric_start(files(multi)) else {assert false;return}
+        assert m.messages==["hi",""]
+        for bad in [start.replace("START_CLIENT_TICK","START_WORLD_TICK"),start.replace("== null","!= null"),start.replace("return;","return; System.out.println(\"extra\");"),start.replace("}); } }","}); ClientTickEvents.END_CLIENT_TICK.register(client -> {if(client.player==null)return;client.player.sendSystemMessage(Component.literal(\"other\"));}); } }"),start.replace("public final class Main","public final class Component"),start.replace("Component.literal","Component.translatable")] {
+            assert certify_fabric_start(files(bad)) is .Err(_)
+        }
+    }
+}

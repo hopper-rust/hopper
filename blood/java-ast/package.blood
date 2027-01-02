@@ -1,0 +1,16 @@
+Package {
+    name: "hopper.java_ast",
+    version: "0.1.0",
+    ffi: Ffi {
+        symbols: ["hopper_java_parse", "hopper_java_close", "hopper_java_count", "hopper_java_node"],
+        common: Link {
+            c_sources: [
+                "parser_shim.c",
+                "vendor/tree-sitter/src/lib.c",
+                "vendor/java/src/parser.c"
+            ],
+            include_dirs: ["vendor/tree-sitter/include", "vendor/tree-sitter/src", "vendor/tree-sitter/src/wasm"],
+            c_flags: ["-std=c11", "-D_POSIX_C_SOURCE=200112L", "-D_DEFAULT_SOURCE", "-D_DARWIN_C_SOURCE"]
+        }
+    }
+}

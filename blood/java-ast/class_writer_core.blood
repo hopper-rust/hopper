@@ -1,0 +1,1330 @@
+namespace java_ast
+
+// Direct class-writer expression core over the production OriginalTy and AST
+// arena. This is distinct from the lexical converter: it never substitutes
+// an untyped expression or treats unsupported Java as converted Rust.
+pub const CW_ATOM:u64=20
+pub const CW_UNARY:u64=15
+pub const CW_CAST:u64=14
+pub const CW_MUL:u64=13
+pub const CW_ADD:u64=12
+pub const CW_SHIFT:u64=11
+pub const CW_AND:u64=10
+pub const CW_XOR:u64=9
+pub const CW_OR:u64=8
+pub const CW_COMPARE:u64=7
+pub const CW_BOTH:u64=6
+pub const CW_EITHER:u64=5
+pub const CW_LOOSE:u64=0
+
+pub struct CWType {
+    pub desc:OriginalTy
+    // The original boxed Ty child values are stored structurally, not
+    // reconstructed by parsing Rust's rendered type or Debug strings.
+    pub items:Vec<CWType>=[]
+}
+@derive(Copy,Eq)
+pub enum CWForm {New,Kept,Lent,Read}
+pub struct CWEx {
+    pub code:str,pub ty:CWType,pub tight:u64=CW_ATOM,
+    pub form:CWForm=.New,pub literal:bool=false
+}
+pub struct CWVar {pub rust:str,pub ty:CWType,pub form:CWForm,pub there:bool=false,pub primitive_index:bool=false}
+// A source-node-keyed binding supplied only after the semantic graph has
+// verified a concrete class method or the precisely bound hook receiver.
+pub struct CWBoundCall {pub node:u64,pub path:str,pub method:CWSignature,pub item:u64}
+pub struct CWArraySizeProof{pub node:u64,pub length:u64}
+pub struct CWContext {
+    pub vars:std.BTreeMap<str,CWVar>,
+    pub assigned:std.BTreeSet<str>,
+    pub changed:std.BTreeSet<str>,
+    pub method_names:Vec<std.BTreeSet<str>>=[],
+    pub gives:Option<CWType>=.None,
+    pub loops:Vec<Option<Vec<str>>>=[],
+    pub alone:Option<(u64,u64)>=.None,
+    pub wraps:bool=false,
+    pub left:u64=50000,pub info:CWClass=CWClass{},pub receiver:str="",
+    pub hook_bindings:Option<Vec<CWBoundCall>>=.None,pub hook_used:Vec<u64>=[],pub array_sizes:Vec<CWArraySizeProof>=[],
+    pub stateful:bool=false,pub state_fields:Vec<CWStateField>=[],pub state_calls:Vec<CWStateCall>=[]
+}
+pub fn cw_no<T>(why:str)->Result<T,str>{.Err(why.clone())}
+pub fn cw_leaf(desc:OriginalTy)->CWType{CWType{desc:desc.clone()}}
+pub fn cw_type(written:str)->Option<CWType>{
+    if primitive_ty(written) is .Some(t){return .Some(cw_leaf(t))}
+    if written=="String"||written=="java.lang.String"{return .Some(cw_leaf(string_ty()))}
+    .None
+}
+pub fn cw_int()->CWType{cw_leaf(number_ty("Int","i32",true))}
+pub fn cw_long()->CWType{cw_leaf(number_ty("Long","i64",true))}
+pub fn cw_float()->CWType{cw_leaf(number_ty("Float","f32",false))}
+pub fn cw_double()->CWType{cw_leaf(number_ty("Double","f64",false))}
+pub fn cw_bool()->CWType{cw_leaf(OriginalTy{tag:"Bool",debug:"Bool",rust:"bool",borrowed:"bool",copy:true,key:true,zero:.Some("false")})}
+pub fn cw_str()->CWType{cw_leaf(string_ty())}
+pub fn cw_maybe(ty:CWType)->CWType{
+    let desc=maybe_type(ty.desc)
+    if desc.tag==ty.desc.tag{return ty.clone()}
+    CWType{desc,items:[ty.clone()]}
+}
+pub fn cw_container(tag:str,item:CWType)->Option<CWType>{
+    if tag!="Array"&&tag!="List"&&tag!="Set"{return .None}
+    .Some(CWType{desc:list_type(tag,item.desc),items:[item.clone()]})
+}
+pub fn cw_map(key:CWType,item:CWType)->CWType{CWType{desc:map_type(key.desc,item.desc),items:[key.clone(),item.clone()]}}
+priv fn cw_eq(a:CWType,b:CWType)->bool{a.desc.debug==b.desc.debug}
+priv fn cw_tag(t:CWType,tag:str)->bool{t.desc.tag==tag}
+priv fn cw_inner(t:CWType)->Option<CWType>{if t.items.len()==1{.Some(t.items[0].clone())}else{.None}}
+priv fn cw_rank(t:CWType)->u64{enum_rank(t.desc.tag)}
+pub fn cw_promoted(a:CWType,b:CWType)->Result<CWType,str>{
+    if !a.desc.number||!b.desc.number{return .Err("a cast")}
+    .Ok(match std.num.max(3u64,std.num.max(cw_rank(a),cw_rank(b))){3=>cw_int(),4=>cw_long(),5=>cw_float(),_=>cw_double()})
+}
+
+pub fn cw_ex_new(code:str,ty:CWType,tight:u64)->CWEx{CWEx{code:code.clone(),ty:ty.clone(),tight}}
+pub fn cw_ex_atom(code:str,ty:CWType)->CWEx{cw_ex_new(code,ty,CW_ATOM)}
+pub fn cw_ex_number(code:str,ty:CWType)->CWEx{CWEx{code:code.clone(),ty:ty.clone(),literal:true}}
+pub fn cw_ex_form(e:CWEx,form:CWForm)->CWEx{let out=e.clone();out.form=form;out}
+pub fn cw_ex_known(code:str,ty:CWType)->CWEx{
+    let word=(!code.starts_with("!")&&!code.contains(" "))||(code.starts_with("(")&&code.ends_with(")"))
+    cw_ex_new(code,ty,if word{CW_ATOM}else{CW_LOOSE})
+}
+pub fn cw_ex_at(e:CWEx,tight:u64)->str{if e.tight<tight{"(${e.code})"}else{e.code.clone()}}
+pub fn cw_ex_typed(e:CWEx)->CWEx{
+    let out=e.clone()
+    if e.literal&&e.ty.desc.tag!="Int"&&e.ty.desc.tag!="Double"{out.code="${e.code}_${e.ty.desc.rust}"}
+    out.literal=false
+    out
+}
+pub fn cw_ex_object(e:CWEx)->str{
+    if e.literal{"(${e.code}_${e.ty.desc.rust})"}else{cw_ex_at(e,CW_ATOM)}
+}
+pub fn cw_ex_method(e:CWEx,name:str,args:str)->str{
+    if e.tight==CW_ATOM{return "${cw_ex_object(e)}.$name($args)"}
+    let tail=if args==""{""}else{", $args"}
+    "${e.ty.desc.rust}::$name(${e.code}$tail)"
+}
+pub fn cw_ex_then(e:CWEx,code:str)->CWEx{
+    let out=e.clone();out.code="${cw_ex_object(e)}$code";out.tight=CW_ATOM;out.literal=false;out
+}
+pub fn cw_ex_there(e:CWEx)->CWEx{
+    if !cw_tag(e.ty,"Maybe"){return e.clone()}
+    let .Some(of)=cw_inner(e.ty) else{return e.clone()}
+    let copied=of.desc.copy||e.form==.New
+    let look=if copied{""}else if cw_tag(of,"Str")||cw_tag(of,"List")||cw_tag(of,"Array"){".as_deref()"}else{".as_ref()"}
+    cw_ex_form(cw_ex_atom("${cw_ex_object(e)}$look.unwrap()",of),if copied{.New}else{.Lent})
+}
+pub fn cw_ex_lent(e:CWEx)->str{
+    if e.ty.desc.copy||e.form==.Lent{e.code.clone()}else{"&${cw_ex_at(e,CW_UNARY)}"}
+}
+pub fn cw_ex_key(e:CWEx)->str{
+    if cw_tag(e.ty,"Str"){cw_ex_lent(e)}else{"&${cw_ex_at(cw_ex_typed(e),CW_UNARY)}"}
+}
+
+pub fn cw_context(wraps:bool)->CWContext{
+    CWContext{vars:std.BTreeMap.new<str,CWVar>(),assigned:std.BTreeSet.new<str>(),changed:std.BTreeSet.new<str>(),wraps}
+}
+pub fn cw_changed_text(w:CWContext,e:CWEx)->bool{
+    if e.ty.desc.debug!="Game(Text)"||e.form!=.Kept{return false}
+    for java in w.vars.keys_cloned(){
+        if w.changed.contains(java)&&w.vars.get_cloned(java) is .Some(v)&&v.rust==e.code{return true}
+    }
+    false
+}
+pub fn cw_cast(e:CWEx,ty:CWType)->Result<CWEx,str>{
+    if !e.ty.desc.number||!ty.desc.number{return .Err("a cast")}
+    if e.literal&&e.ty.desc.whole&&!e.code.contains("x"){
+        let n:Option<i64>=try std.num.parse_i64(e.code)
+        let fits=match ty.desc.tag{
+            "Byte"=>if n is .Some(v){v>=-128i64&&v<=127i64}else{false},
+            "Short"=>if n is .Some(v){v>=-32768i64&&v<=32767i64}else{false},
+            "Int"=>if n is .Some(v){v>=-2147483648i64&&v<=2147483647i64}else{false},
+            _=>true
+        }
+        if fits{
+            let out=e.clone();out.code=if ty.desc.whole{e.code.clone()}else{"${e.code}.0"};out.ty=ty.clone();return .Ok(out)
+        }
+    }
+    if e.literal&&e.ty.desc.whole{return .Ok(cw_ex_new("${e.code}_${e.ty.desc.rust} as ${ty.desc.rust}",ty,CW_CAST))}
+    let a=if !e.ty.desc.whole&&(cw_tag(ty,"Byte")||cw_tag(ty,"Short")){cw_cast(e,cw_int())?}else{cw_ex_typed(e)}
+    .Ok(cw_ex_new("${cw_ex_at(a,CW_CAST)} as ${ty.desc.rust}",ty,CW_CAST))
+}
+pub fn cw_as_type(w:CWContext,e:CWEx,ty:CWType)->Result<CWEx,str>{
+    if ty.desc.lent||e.ty.desc.lent{return .Err("another name for what draws")}
+    if cw_tag(ty,"Maybe")&&!cw_eq(e.ty,ty){
+        let .Some(of)=cw_inner(ty) else{return .Err("a cast")}
+        if e.ty.desc.number&&!cw_eq(of,e.ty){return .Err("a cast")}
+        let a=cw_as_type(w,e,of)?
+        return .Ok(cw_ex_atom("Some(${cw_ex_typed(a).code})",ty))
+    }
+    if cw_tag(e.ty,"Maybe"){
+        if cw_inner(e.ty) is .Some(of)&&(of.desc.number||cw_tag(of,"Bool")){return cw_as_type(w,cw_ex_there(e),ty)}
+    }
+    if cw_eq(e.ty,ty){
+        if ty.desc.copy||e.form==.New{return .Ok(e.clone())}
+        if cw_changed_text(w,e){return .Err("a shared text")}
+        if ty.desc.shared{return .Err("a shared list")}
+        let name=if (e.form==.Lent||e.form==.Read)&&cw_tag(ty,"Str"){"to_string"}else{"clone"}
+        return .Ok(cw_ex_atom("${cw_ex_at(e,CW_ATOM)}.$name()",ty))
+    }
+    if !e.ty.desc.number||!ty.desc.number||cw_rank(e.ty)>=cw_rank(ty){return .Err("a cast")}
+    cw_cast(e,ty)
+}
+pub fn cw_give(w:CWContext,e:CWEx,ty:CWType)->Result<str,str>{
+    let a=cw_as_type(w,e,ty)?
+    .Ok(a.code.clone())
+}
+pub fn cw_pair(w:CWContext,a:CWEx,b:CWEx,ty:CWType)->Result<(CWEx,CWEx),str>{
+    let left=cw_as_type(w,a,ty)?
+    let right=cw_as_type(w,b,ty)?
+    if left.literal&&right.literal{.Ok((cw_ex_typed(left),cw_ex_typed(right)))}else{.Ok((left,right))}
+}
+pub fn cw_has_method(w:CWContext,class:u64,name:str)->bool{
+    class<w.method_names.len()&&w.method_names[class].contains(name)
+}
+pub fn cw_shown(w:CWContext,e:CWEx)->Result<str,str>{
+    let tag=e.ty.desc.tag
+    if tag=="Str"||tag=="Builder"||tag=="Bool"||e.ty.desc.whole||e.ty.desc.debug=="Game(Id)"{return .Ok(cw_ex_typed(e).code)}
+    if tag=="Enum"&&e.ty.desc.class_id is .Some(c)&&!cw_has_method(w,c,"toString"){return .Ok("${cw_ex_at(e,CW_ATOM)}.name()")}
+    if tag=="Maybe"&&cw_inner(e.ty) is .Some(t)&&cw_tag(t,"Str"){return .Ok("${cw_ex_at(e,CW_ATOM)}.as_deref().unwrap_or(\"null\")")}
+    if tag=="Float"||tag=="Double"{return .Err("a fraction as text")}
+    .Err("toString")
+}
+pub fn cw_end_of_text(code:str)->Option<u64>{
+    let skip=false
+    for (i,c) in code.char_indices(){
+        let end=!skip&&c==34u32
+        skip=!skip&&c==92u32
+        if end{return .Some(i)}
+    }
+    .None
+}
+pub fn cw_indent(line:str)->str{
+    let out:Vec<str>=[]
+    for l in line.split("\n"){out.push(if l==""{""}else{"    $l"})}
+    std.text.join(out,"\n")
+}
+pub fn cw_in_condition(code:str)->str{if code.contains(" { "){"($code)"}else{code.clone()}}
+pub fn cw_arguments_text(code:str)->Vec<str>{
+    let out:Vec<str>=[]
+    let open=0i64
+    let start=0u64
+    let skip=0u64
+    for (i,c) in code.char_indices(){
+        if i<skip{continue}
+        match c{
+            34u32=>{skip=i+2u64+(cw_end_of_text(code[i+1u64..].clone())??code.len())},
+            40u32|91u32|123u32=>open+=1i64,
+            41u32|93u32|125u32=>open-=1i64,
+            44u32=>{if open==0{out.push(rust_trim(code[start..i].clone()));start=i+1u64}},
+            _=>{}
+        }
+    }
+    out.push(rust_trim(code[start..].clone()))
+    out
+}
+pub fn cw_placed(line:str)->Option<(str,str,str)>{
+    let .Ok{value}=try std.text.split_once(line,"[") else{return .None}
+    let list=value.before.clone()
+    let rest=value.after.clone()
+    for c in list.chars(){if !(c<128u32&&std.text.is_ascii_alnum(c.to_u8()))&&c!=95u32&&c!=46u32{return .None}}
+    let open=1i64
+    let skip=0u64
+    for (i,c) in rest.char_indices(){
+        if i<skip{continue}
+        if c==34u32{
+            let .Some(end)=cw_end_of_text(rest[i+1u64..].clone()) else{return .None}
+            skip=i+2u64+end;continue
+        }
+        if c==91u32{open+=1i64}else if c==93u32{open-=1i64}
+        if open==0{
+            let a=rest[..i].clone()
+            let b=rest[i+1u64..].clone()
+            return .Some((list,a,b))
+        }
+    }
+    .None
+}
+pub fn cw_change_kept(of:str,change:str)->Option<str>{
+    if !change.contains("::")&&!change.contains(std.text.from_scalar(1u32))&&!change.contains("self."){return .Some("$of.change(|all| $change);")}
+    let call=""
+    let args:Vec<str>=[]
+    if change.starts_with("all["){
+        let set=change[4u64..].clone()
+        let .Ok{value}=try std.text.split_once(set,"] = ") else{return .None}
+        call="all[a] = b";args.push(value.before.clone());args.push(value.after.clone())
+    }else{
+        let .Ok{value}=try std.text.split_once(change,"(") else{return .None}
+        let tail=value.after.clone()
+        if !tail.ends_with(")"){return .None}
+        args=cw_arguments_text(tail[..tail.len()-1u64].clone())
+        if args.len()>2{return .None}
+        call="${value.before}(${if args.len()==0{""}else if args.len()==1{"a"}else{"a, b"}})"
+    }
+    for a in args{
+        if !a.starts_with("&")&&(a.ends_with(".trim_matches(")||a.ends_with(".namespace()")||a.ends_with(".path()")){return .None}
+    }
+    let lets=""
+    for i in 0..args.len(){lets.push("    let ${if i==0{"a"}else{"b"}} = ${args[i]};\n")}
+    .Some("{\n$lets    $of.change(|all| $call);\n}")
+}
+// Escape literal braces but leave already-encoded Rust escapes untouched.
+priv fn cw_escape_span(chars:[u32],start:u64)->u64{
+    if chars[start]!=92u32||start+1u64>=chars.len(){return start+1u64}
+    if chars[start+1u64]==117u32&&start+2u64<chars.len()&&chars[start+2u64]==123u32{
+        let end=start+3u64
+        while end<chars.len(){if chars[end]==125u32{return end+1u64};end+=1u64}
+    }
+    start+2u64
+}
+priv fn cw_escape_format_literal(s:str)->str{
+    let chars:Vec<u32>=[]
+    for c in s.chars(){let raw:u32=c;chars.push(raw)}
+    let i=0u64;let out=""
+    while i<chars.len(){
+        let c=chars[i]
+        if c==92u32{
+            let end=cw_escape_span(chars,i)
+            for j in i..end{std.text.push_scalar(mut out,chars[j])}
+            i=end;continue
+        }
+        i+=1u64
+        if c==123u32{out.push("{{")}
+        else if c==125u32{out.push("}}")}
+        else{std.text.push_scalar(mut out,c)}
+    }
+    out
+}
+pub fn cw_join(w:CWContext,parts:[CWEx])->Result<CWEx,str>{
+    let format=""
+    let args=""
+    for e in parts{
+        if cw_tag(e.ty,"Str")&&e.tight==CW_ATOM&&e.code.starts_with("format!(\"")&&e.code.ends_with(")"){
+            let inside=e.code[9u64..e.code.len()-1u64].clone()
+            if cw_end_of_text(inside) is .Some(end){
+                format.push(inside[..end].clone());args.push(inside[end+1u64..].clone());continue
+            }
+        }
+        if cw_tag(e.ty,"Str")&&e.form==.Lent&&e.code.starts_with("\"")&&e.code.ends_with("\"")&&e.code.len()>=2{
+            let s=e.code[1u64..e.code.len()-1u64].clone()
+            format.push(cw_escape_format_literal(s));continue
+        }
+        format.push("{}");args.push(", ${cw_shown(w,e)?}")
+    }
+    .Ok(cw_ex_atom("format!(\"$format\"$args)",cw_str()))
+}
+pub fn cw_formatted(w:CWContext,format:CWEx,rest:[CWEx])->Result<CWEx,str>{
+    if !format.code.starts_with("\"")||!format.code.ends_with("\"")||format.code.len()<2{return .Err("String.format")}
+    let written=format.code[1u64..format.code.len()-1u64].clone()
+    let chars:Vec<u32>=[]
+    for c in written.chars(){let raw:u32=c;chars.push(raw)}
+    let i=0u64;let next=0u64;let out="";let args=""
+    while i<chars.len(){
+        let c=chars[i]
+        if c==92u32{
+            let end=cw_escape_span(chars,i)
+            for j in i..end{std.text.push_scalar(mut out,chars[j])}
+            i=end;continue
+        }
+        i+=1u64
+        if c==123u32{out.push("{{");continue}
+        if c==125u32{out.push("}}");continue}
+        if c!=37u32{std.text.push_scalar(mut out,c);continue}
+        let width=""
+        while i<chars.len()&&chars[i]>=48u32&&chars[i]<=57u32{std.text.push_scalar(mut width,chars[i]);i+=1}
+        if i>=chars.len(){return .Err("String.format")}
+        let kind=chars[i];i+=1
+        if kind==37u32&&width==""{out.push("%");continue}
+        if next>=rest.len(){return .Err("String.format")}
+        let arg=rest[next];next+=1
+        if kind==115u32&&width==""{out.push("{}")}
+        else if kind==100u32&&arg.ty.desc.whole{
+            if width==""{out.push("{}")}
+            else if width.starts_with("0")&&width.len()==2{out.push("{:$width}")}
+            else{return .Err("String.format")}
+        }else{return .Err("String.format")}
+        args.push(", ${cw_shown(w,arg)?}")
+    }
+    if next!=rest.len(){return .Err("String.format")}
+    .Ok(cw_ex_atom("format!(\"$out\"$args)",cw_str()))
+}
+
+pub fn cw_shift(w:CWContext,op:str,a:CWEx,b:CWEx)->Result<CWEx,str>{
+    let ty=cw_promoted(a.ty,cw_int())?
+    let a=cw_as_type(w,a,ty)?
+    let bits=if cw_tag(ty,"Int"){32u64}else{64u64}
+    let unsigned=if bits==32{"u32"}else{"u64"}
+    let zeros=op==">>>"
+    let from=if zeros{cw_ex_new("${cw_ex_at(cw_ex_typed(a),CW_CAST)} as $unsigned",ty,CW_CAST)}else{a}
+    let n:Option<u64>=try std.num.parse_u64(b.code)
+    let shifted:CWEx=cw_ex_atom("",ty)
+    if b.literal&&n is .Some(i)&&i<bits{
+        let from=cw_ex_at(cw_ex_typed(from),if from.code.contains(" as "){CW_ATOM}else{CW_SHIFT})
+        shifted=cw_ex_new("$from ${if op=="<<"{"<<"}else{">>"}} $i",ty,CW_SHIFT)
+    }else{
+        let name=if op=="<<"{"wrapping_shl"}else{"wrapping_shr"}
+        let count="${cw_ex_at(cw_ex_typed(b),CW_CAST)} as u32"
+        let code=if zeros{"(${from.code}).$name($count)"}else{cw_ex_method(from,name,count)}
+        shifted=cw_ex_atom(code,ty)
+    }
+    if zeros{return .Ok(cw_ex_new("${cw_ex_at(shifted,CW_CAST)} as ${ty.desc.rust}",ty,CW_CAST))}
+    .Ok(shifted)
+}
+priv fn cw_text_like(e:CWEx)->bool{
+    if cw_tag(e.ty,"Str"){return true}
+    cw_tag(e.ty,"Maybe")&&cw_inner(e.ty) is .Some(t)&&cw_tag(t,"Str")
+}
+priv fn cw_unbox_number(e:CWEx)->CWEx{
+    if cw_tag(e.ty,"Maybe")&&cw_inner(e.ty) is .Some(t)&&(t.desc.number||cw_tag(t,"Bool")){cw_ex_there(e)}else{e.clone()}
+}
+pub fn cw_operate(w:CWContext,op:str,left:CWEx,right:CWEx)->Result<CWEx,str>{
+    let textual=cw_text_like(left)||cw_text_like(right)
+    let a=if textual{left.clone()}else{cw_unbox_number(left)}
+    let b=if textual{right.clone()}else{cw_unbox_number(right)}
+    let numbers=a.ty.desc.number&&b.ty.desc.number
+    let whole=a.ty.desc.whole&&b.ty.desc.whole
+    let booleans=cw_tag(a.ty,"Bool")&&cw_tag(b.ty,"Bool")
+    if (op=="&&"||op=="||")&&booleans{
+        let tight=if op=="&&"{CW_BOTH}else{CW_EITHER}
+        return .Ok(cw_ex_new("${cw_ex_at(a,tight)} $op ${cw_ex_at(b,tight+1u64)}",cw_bool(),tight))
+    }
+    if op=="+"&&textual{return cw_join(w,[a,b])}
+    if (op=="<<"||op==">>"||op==">>>")&&whole{return cw_shift(w,op,a,b)}
+    if (op=="&"||op=="|"||op=="^")&&(booleans||whole){
+        let ty=if booleans{cw_bool()}else{cw_promoted(a.ty,b.ty)?}
+        let p=cw_pair(w,a,b,ty)?
+        let tight=if op=="&"{CW_AND}else if op=="^"{CW_XOR}else{CW_OR}
+        return .Ok(cw_ex_new("${cw_ex_at(p.0,tight)} $op ${cw_ex_at(p.1,tight+1u64)}",ty,tight))
+    }
+    if (op=="+"||op=="-"||op=="*"||op=="/"||op=="%")&&numbers{
+        let ty=cw_promoted(a.ty,b.ty)?
+        if w.wraps&&ty.desc.whole&&(op=="+"||op=="-"||op=="*"){
+            let name=if op=="+"{"wrapping_add"}else if op=="-"{"wrapping_sub"}else{"wrapping_mul"}
+            let a=cw_as_type(w,a,ty)?
+            let b=cw_as_type(w,b,ty)?
+            return .Ok(cw_ex_atom(cw_ex_method(a,name,b.code),ty))
+        }
+        if ty.desc.whole&&(op=="/"||op=="%"){
+            // Rust panics on MIN/-1; Java wraps even when overflow checks are enabled.
+            let a=cw_as_type(w,a,ty)?
+            let b=cw_as_type(w,b,ty)?
+            let known:Option<i64>=if b.literal{try std.num.parse_i64(b.code)}else{.None}
+            if !(known is .Some(n)&&n!= -1i64&&n!=0i64){
+                let name=if op=="/"{"wrapping_div"}else{"wrapping_rem"}
+                return .Ok(cw_ex_atom(cw_ex_method(a,name,b.code),ty))
+            }
+        }
+        let p=cw_pair(w,a,b,ty)?
+        let tight=if op=="+"||op=="-"{CW_ADD}else{CW_MUL}
+        return .Ok(cw_ex_new("${cw_ex_at(p.0,tight)} $op ${cw_ex_at(p.1,tight+1u64)}",ty,tight))
+    }
+    if (op=="<"||op==">"||op=="<="||op==">="||op=="=="||op=="!=")&&numbers{
+        let ty=cw_promoted(a.ty,b.ty)?
+        let p=cw_pair(w,a,b,ty)?
+        let tight=if op.starts_with("<")&&p.0.code.contains(" as "){CW_ATOM}else{CW_COMPARE+1u64}
+        return .Ok(cw_ex_new("${cw_ex_at(p.0,tight)} $op ${cw_ex_at(p.1,CW_COMPARE+1u64)}",cw_bool(),CW_COMPARE))
+    }
+    if (op=="=="||op=="!=")&&cw_eq(a.ty,b.ty)&&(booleans||cw_tag(a.ty,"Enum")||a.ty.desc.debug=="Game(Direction)"){
+        return .Ok(cw_ex_new("${cw_ex_at(a,CW_COMPARE+1u64)} $op ${cw_ex_at(b,CW_COMPARE+1u64)}",cw_bool(),CW_COMPARE))
+    }
+    .Err(op.clone())
+}
+pub fn cw_same(w:CWContext,a:CWEx,b:CWEx)->Result<CWEx,str>{
+    if cw_tag(a.ty,"Game")&&cw_eq(a.ty,b.ty){
+        if a.ty.desc.debug=="Game(Text)"||a.ty.desc.lent||a.ty.desc.known{return .Err("equals()")}
+        let code=if a.ty.desc.debug=="Game(Vec)"{"${cw_ex_object(a)}.map(f64::to_bits) == ${cw_ex_object(b)}.map(f64::to_bits)"}
+            else if a.ty.desc.copy{"${cw_ex_at(a,8)} == ${cw_ex_at(b,8)}"}
+            else{"${cw_ex_lent(a)} == ${cw_ex_lent(b)}"}
+        return .Ok(cw_ex_new(code,cw_bool(),CW_COMPARE))
+    }
+    if !cw_eq(a.ty,b.ty)||!a.ty.desc.key{return .Err("equals()")}
+    if !cw_tag(a.ty,"Str"){
+        let p=cw_pair(w,a,b,a.ty)?
+        return .Ok(cw_ex_new("${cw_ex_at(p.0,CW_COMPARE+1u64)} == ${cw_ex_at(p.1,CW_COMPARE+1u64)}",cw_bool(),CW_COMPARE))
+    }
+    let left=if a.form==.Lent{cw_ex_at(a,CW_COMPARE+1u64)}else{"${cw_ex_at(a,CW_ATOM)}.as_str()"}
+    let right=if b.form==.Lent{cw_ex_at(b,CW_COMPARE+1u64)}else{"${cw_ex_at(b,CW_ATOM)}.as_str()"}
+    .Ok(cw_ex_new("$left == $right",cw_bool(),CW_COMPARE))
+}
+pub fn cw_combined(w:CWContext,now:CWEx,op:str,value:CWEx)->Result<CWEx,str>{
+    if cw_tag(now.ty,"Str")&&op=="+"{return cw_join(w,[now.clone(),value.clone()])}
+    let result=cw_operate(w,op,now,value)?
+    if cw_eq(result.ty,now.ty){.Ok(result)}else{cw_cast(result,now.ty)}
+}
+pub fn cw_combine_kept(w:CWContext,of:str,now:CWEx,op:str,value:CWEx,mut out:Vec<str>)->Result<(),str>{
+    let result=cw_combined(w,now,op,value)?
+    out.push("$of.set(${result.code});")
+    .Ok(())
+}
+pub fn cw_combine(w:CWContext,to:CWEx,op:str,value:CWEx,mut out:Vec<str>)->Result<(),str>{
+    if cw_tag(to.ty,"Str")&&op=="+"{
+        // Do not mutably borrow a string while reading it as the RHS.
+        if to.code==value.code{
+            out.push("${to.code} = ${cw_join(w,[to.clone(),value.clone()])?.code};")
+            return .Ok(())
+        }
+        let text=if cw_tag(value.ty,"Str"){cw_ex_lent(value)}else{"&${cw_join(w,[value.clone()])?.code}"}
+        out.push("${to.code}.push_str($text);");return .Ok(())
+    }
+    let result=cw_operate(w,op,to,value)?
+    let narrow=cw_tag(to.ty,"Byte")||cw_tag(to.ty,"Short")||op=="<<"||op==">>"||op==">>>"||(to.ty.desc.whole&&(op=="/"||op=="%")&&result.code.contains(".wrapping_"))||(to.ty.desc.whole&&(op=="/"||op=="%")&&result.code.contains("::wrapping_"))
+    if cw_eq(result.ty,to.ty)&&!narrow&&!(w.wraps&&to.ty.desc.whole&&(op=="+"||op=="-"||op=="*")){
+        out.push("${to.code} ${op}= ${cw_give(w,value,to.ty)?};");return .Ok(())
+    }
+    let result=if cw_eq(result.ty,to.ty){result}else{cw_cast(result,to.ty)?}
+    out.push("${to.code} = ${result.code};")
+    .Ok(())
+}
+priv fn cw_color_whole(w:CWContext,e:CWEx)->Result<str,str>{.Ok(cw_ex_at(cw_as_type(w,e,cw_int())?,CW_CAST+1u64))}
+priv fn cw_color_alpha(w:CWContext,e:CWEx)->Result<str,str>{
+    if cw_tag(e.ty,"Float"){return .Ok("(f32::floor(${cw_ex_at(cw_ex_typed(e),CW_CAST+1u64)} * 255.0) as i32)")}
+    cw_color_whole(w,e)
+}
+pub fn cw_color(w:CWContext,name:str,given:[CWEx])->Result<CWEx,str>{
+    let code=""
+    if name=="color"&&given.len()==3{
+        let r=cw_color_whole(w,given[0])?;let g=cw_color_whole(w,given[1])?;let b=cw_color_whole(w,given[2])?
+        code="-0x1000000 | (($r & 255) << 16) | (($g & 255) << 8) | ($b & 255)"
+    }else if name=="color"&&given.len()==4{
+        let a=cw_color_whole(w,given[0])?;let r=cw_color_whole(w,given[1])?;let g=cw_color_whole(w,given[2])?;let b=cw_color_whole(w,given[3])?
+        code="($a << 24) | (($r & 255) << 16) | (($g & 255) << 8) | ($b & 255)"
+    }else if name=="color"&&given.len()==2{
+        code="(${cw_color_alpha(w,given[0])?} << 24) | (${cw_color_whole(w,given[1])?} & 0xFFFFFF)"
+    }else if given.len()==1{
+        let e=given[0]
+        if name=="white"{code="(${cw_color_alpha(w,e)?} << 24) | 0xFFFFFF"}
+        else if name=="black"{code="${cw_color_alpha(w,e)?} << 24"}
+        else if name=="opaque"{code="${cw_color_whole(w,e)?} | -0x1000000"}
+        else if name=="blue"{code="${cw_color_whole(w,e)?} & 255"}
+        else if name=="alpha"||name=="red"||name=="green"{
+            let by=if name=="alpha"{24u64}else if name=="red"{16u64}else{8u64}
+            code="(${cw_color_whole(w,e)?} >> $by) & 255"
+        }else{return .Err("ARGB.$name")}
+    }else{return .Err("ARGB.$name")}
+    .Ok(cw_ex_new(code,cw_int(),CW_LOOSE))
+}
+
+pub fn cw_linked(code:str)->Vec<u64>{
+    let out:Vec<u64>=[]
+    let pieces=code.split(std.text.from_scalar(1u32))
+    for i in 1..pieces.len(){
+        let part=pieces[i].split(std.text.from_scalar(2u32))[0]
+        let n:Option<u64>=try std.num.parse_u64(part)
+        if n is .Some(id){out.push(id)}
+    }
+    out
+}
+pub fn cw_written(names:std.BTreeMap<u64,str>,code:str)->str{
+    let parts=code.split(std.text.from_scalar(1u32))
+    let out=parts[0].clone()
+    for i in 1..parts.len(){
+        let part=parts[i]
+        match try std.text.split_once(part,std.text.from_scalar(2u32)){
+            .Ok{value}=>{
+                let n:Option<u64>=try std.num.parse_u64(value.before)
+                if n is .Some(id){out.push(names.get_cloned(id)??"")}
+                out.push(value.after)
+            },
+            .Err{..}=>out.push(part)
+        }
+    }
+    out.replace("super::Graphics","classes::Graphics").replace("super::Font","classes::Font").replace("super::Client","classes::Client")
+}
+pub fn cw_field_method(java:str,method_names:std.BTreeSet<str>)->str{
+    let name=class_variable(java)
+    if name!="name"&&!method_names.contains(name){return name}
+    while name.ends_with("_"){name=name[..name.len()-1u64].clone()}
+    "${name}_field"
+}
+
+priv fn cw_need<T:std.Clone>(v:Option<T>,why:str)->Result<T,str>{
+    match v{.Some(x)=>.Ok(x.clone()),.None=>.Err(why.clone())}
+}
+priv fn cw_hex_value(s:str)->Option<u64>{
+    if s.len()==0{return .None}
+    let value=0u64
+    for b in std.bytes.of_str(s){
+        let d=if b>=48u8&&b<=57u8{(b-48u8).to_u64()}else if b>=65u8&&b<=70u8{(b-55u8).to_u64()}else if b>=97u8&&b<=102u8{(b-87u8).to_u64()}else{return .None}
+        if value>(std.u64.MAX-d)/16u64{return .None}
+        value=value*16u64+d
+    }
+    .Some(value)
+}
+priv fn cw_hex_text(n:u32)->str{
+    let text=""
+    let value=n
+    let digits="0123456789abcdef"
+    loop{
+        let d=(value%16u32).to_u64()
+        text="${digits[d..d+1u64]}$text"
+        value=value/16u32
+        if value==0{break}
+    }
+    text
+}
+pub fn cw_whole(f:AstFile,e:u64)->Result<CWEx,str>{
+    let written=source_text(f,e).replace("_","")
+    let ty=if written.ends_with("l")||written.ends_with("L"){written=written[..written.len()-1u64].clone();cw_long()}else{cw_int()}
+    if written.starts_with("0x")||written.starts_with("0X"){
+        let hex=written[2u64..].clone()
+        let value=cw_need(cw_hex_value(hex),"hex literal")?
+        let most=if cw_tag(ty,"Int"){2147483647u64}else{9223372036854775807u64}
+        let wide=if cw_tag(ty,"Int"){"u32"}else{"u64"}
+        if value<=most{return .Ok(cw_ex_number("0x$hex",ty))}
+        return .Ok(cw_ex_new("0x${hex}_$wide as ${ty.desc.rust}",ty,CW_CAST))
+    }
+    if written.len()>1&&written.starts_with("0"){return .Err(written)}
+    let n:Option<i64>=try std.num.parse_i64(written)
+    let v=cw_need(n,written)?
+    if cw_tag(ty,"Int")&&(v < -2147483648i64||v>2147483647i64){return .Err(written)}
+    .Ok(cw_ex_number(written,ty))
+}
+pub fn cw_quoted(f:AstFile,e:u64)->Result<CWEx,str>{
+    let written=source_text(f,e)
+    if written.len()<2||!written.starts_with("\"")||!written.ends_with("\"")||written.starts_with("\"\"\""){return .Err("a text block")}
+    let plain=written[1u64..written.len()-1u64].clone()
+    let chars:Vec<u32>=[]
+    for c in plain.chars(){let n:u32=c;chars.push(n)}
+    let i=0u64
+    let out=""
+    while i<chars.len(){
+        let c=chars[i];i+=1
+        if c!=92u32{std.text.push_scalar(mut out,c);continue}
+        if i>=chars.len(){return .Err("\\")}
+        let x=chars[i];i+=1
+        match x{
+            110u32|116u32|114u32|34u32|92u32=>{out.push("\\");std.text.push_scalar(mut out,x)},
+            39u32=>out.push("'"),
+            117u32=>{
+                if i+4u64>chars.len(){return .Err("\\u")}
+                let hex=""
+                for j in i..i+4u64{std.text.push_scalar(mut hex,chars[j])}
+                i+=4u64
+                let value=cw_need(cw_hex_value(hex),"\\u")?
+                if value>=55296u64&&value<=57343u64{return .Err("\\u")}
+                let value=value.to_u32()
+                // Match Rust's char::escape_default for control characters.
+                if value==9u32{out.push("\\t")}else if value==10u32{out.push("\\n")}else if value==13u32{out.push("\\r")}
+                else if value<32u32||(value>=127u32&&value<=159u32){out.push("\\u{${cw_hex_text(value)}}")}
+                else if value==34u32||value==92u32{return .Err("\\u")}
+                else{std.text.push_scalar(mut out,value)}
+            },
+            _=>return .Err("\\")
+        }
+    }
+    .Ok(cw_ex_form(cw_ex_atom("\"$out\"",cw_str()),.Lent))
+}
+priv fn cw_float_literal(f:AstFile,e:u64)->CWEx{
+    let digits=std.text.ascii_lower_str(source_text(f,e).replace("_",""))
+    let ty=if digits.ends_with("f"){digits=digits[..digits.len()-1u64].clone();cw_float()}else{
+        if digits.ends_with("d"){digits=digits[..digits.len()-1u64].clone()};cw_double()
+    }
+    let power=""
+    let number=digits.clone()
+    if (try std.text.split_once(digits,"e")) is .Ok{value}{number=value.before.clone();power="e${value.after}"}
+    let whole=number.clone();let rest=""
+    if (try std.text.split_once(number,".")) is .Ok{value}{whole=value.before.clone();rest=value.after.clone()}
+    if whole==""{whole="0"};if rest==""{rest="0"}
+    cw_ex_number("$whole.$rest$power",ty)
+}
+pub fn cw_arguments(f:AstFile,e:u64)->Vec<u64>{
+    if child_by_field(f,e,"arguments") is .Some(n){class_children(f,n)}else{[]}
+}
+priv fn cw_type_at(f:AstFile,n:u64)->Result<CWType,str>{
+    let name=source_text(f,n)
+    if name=="String"&&original_imports(f).get_cloned("String") is .Some(full)&&full!="java.lang.String"{return .Err(name)}
+    if cw_owned_type(f,n) is .Some(ty){return .Ok(ty.clone())}
+    cw_need(cw_type(name),name)
+}
+pub fn cw_declare(mut w:CWContext,java:str,ty:CWType,form:CWForm,primitive_index:bool=false)->Result<str,str>{
+    let rust=class_variable(java)
+    if !enum_rust_ident(rust){return .Err(java.clone())}
+    for other in w.vars.keys_cloned(){
+        if other!=java&&w.vars.get_cloned(other) is .Some(v)&&v.rust==rust{return .Err(java.clone())}
+    }
+    w.vars.insert(java.clone(),CWVar{rust:rust.clone(),ty:ty.clone(),form,primitive_index})
+    .Ok(rust)
+}
+pub fn cw_param(mut w:CWContext,java:str,ty:CWType,mut lines:Vec<str>)->Result<str,str>{
+    let form=if ty.desc.copy{CWForm.Kept}else{CWForm.Lent}
+    let rust=cw_declare(mut w,java,ty,form,cw_tag(ty,"Int")||cw_tag(ty,"Short")||cw_tag(ty,"Byte"))?
+    if w.assigned.contains(java){
+        if ty.desc.copy{lines.push("let mut $rust = $rust;")}
+        else if cw_tag(ty,"Str"){lines.push("let mut $rust = $rust.to_string();");let _=cw_declare(mut w,java,cw_str(),.Kept)?}
+        else{return .Err(java.clone())}
+    }
+    .Ok("$rust: ${ty.desc.borrowed}")
+}
+pub fn cw_there(mut w:CWContext,known:[str])->Vec<str>{
+    let out:Vec<str>=[]
+    for name in known{
+        if w.vars.get_cloned(name) is .Some(v)&&!v.there&&cw_tag(v.ty,"Maybe"){
+            let v=v.clone();v.there=true;w.vars.insert(name.clone(),v);out.push(name.clone())
+        }
+    }
+    out
+}
+pub fn cw_with<T>(mut w:CWContext,known:[str],write:(mut CWContext)->Result<T,str>)->Result<T,str>{
+    let before=cw_there(mut w,known)
+    let done=write(mut w)
+    for name in before{
+        if w.vars.get_cloned(name) is .Some(v){let v=v.clone();v.there=false;w.vars.insert(name.clone(),v)}
+    }
+    done
+}
+priv fn cw_local_name(w:CWContext,name:str)->Result<CWEx,str>{
+    let .Some(v)=w.vars.get_cloned(name) else{return .Err(name.clone())}
+    let e=cw_ex_form(cw_ex_atom(v.rust,v.ty),v.form)
+    .Ok(if v.there{cw_ex_there(e)}else{e})
+}
+pub fn cw_place(e:CWEx)->Result<str,str>{
+    if !cw_tag(e.ty,"Int")&&!cw_tag(e.ty,"Short")&&!cw_tag(e.ty,"Byte"){return .Err("an index")}
+    if e.literal&&!e.code.starts_with("-"){return .Ok(e.code.clone())}
+    .Ok("${cw_ex_at(cw_ex_typed(e),CW_CAST)} as usize")
+}
+pub fn cw_unary(f:AstFile,e:u64,mut w:CWContext)->Result<CWEx,str>{
+    let op=source_text(f,class_part(f,e,"operator")?)
+    let operand=class_inner(f,class_part(f,e,"operand")?)
+    if op=="-"&&source_text(f,operand)=="2147483648"{return .Ok(cw_ex_atom("i32::MIN",cw_int()))}
+    let value=cw_expr(f,operand,mut w)?
+    if op=="!"&&cw_tag(value.ty,"Bool"){return .Ok(cw_ex_new("!${cw_ex_at(value,CW_UNARY)}",cw_bool(),CW_UNARY))}
+    let ty=cw_promoted(value.ty,cw_int())?
+    let value=cw_as_type(w,value,ty)?
+    if op=="~"&&ty.desc.whole{return .Ok(cw_ex_new("!${cw_ex_at(cw_ex_typed(value),CW_UNARY)}",ty,CW_UNARY))}
+    if op=="+"{return .Ok(value)}
+    if op=="-"{
+        if value.code.starts_with("-"){return .Ok(cw_ex_new("-(${cw_ex_typed(value).code})",ty,CW_UNARY))}
+        if ty.desc.whole&&w.wraps&&!value.literal{return .Ok(cw_ex_atom(cw_ex_method(value,"wrapping_neg",""),ty))}
+        let out=cw_ex_new("-${cw_ex_at(value,CW_UNARY)}",ty,CW_UNARY);out.literal=value.literal;return .Ok(out)
+    }
+    .Err(op)
+}
+priv fn cw_plain_call(w:CWContext,ty:CWType,name:str,args:[CWEx])->Result<CWEx,str>{
+    let rendered:Vec<str>=[]
+    for a in args{rendered.push(cw_give(w,a,ty)?)}
+    .Ok(cw_ex_atom("${ty.desc.rust}::$name(${std.text.join(rendered,", ")})",ty))
+}
+priv fn cw_of_java(f:AstFile,mut w:CWContext,class:str,name:str,args:[u64])->Result<Option<CWEx>,str>{
+    if w.vars.contains(class)||cw_has_field(w.info,class,false){return .Ok(.None)}
+    let import=original_imports(f).get_cloned(class)
+    let standard=class=="Math"||class=="StrictMath"||class=="String"||class=="Integer"||class=="Long"||class=="Boolean"||class=="Float"||class=="Double"
+    if standard&&import is .Some(full)&&full!="java.lang.$class"{return .Ok(.None)}
+    if class=="Mth"&&import!=.Some("net.minecraft.util.Mth"){return .Ok(.None)}
+    if class=="ARGB"&&import!=.Some("net.minecraft.util.ARGB"){return .Ok(.None)}
+    if class=="Objects"&&import!=.Some("java.util.Objects"){return .Ok(.None)}
+    if !standard&&class!="Mth"&&class!="ARGB"&&class!="Objects"{return .Ok(.None)}
+    let given:Vec<CWEx>=[]
+    for arg in args{given.push(cw_expr(f,arg,mut w)?)}
+    if class=="ARGB"{return .Ok(.Some(cw_color(w,name,given)?))}
+    if class=="String"&&name=="format"&&given.len()>=1{
+        return .Ok(.Some(cw_formatted(w,given[0],given[1u64..])?))
+    }
+    if class=="Objects"&&name=="equals"&&given.len()==2{return .Ok(.Some(cw_same(w,given[0],given[1])?))}
+    if given.len()==1&&(name=="valueOf"||name=="toString"){
+        let a=given[0]
+        let tag=a.ty.desc.tag
+        let known=(class=="String"&&name=="valueOf"&&(tag=="Int"||tag=="Long"||tag=="Bool"))
+            ||(name=="toString"&&((class=="Integer"&&tag=="Int")||(class=="Long"&&(tag=="Int"||tag=="Long"))||(class=="Boolean"&&tag=="Bool")))
+        if known{return .Ok(.Some(cw_ex_atom("${cw_ex_object(a)}.to_string()",cw_str())))}
+    }
+    let math=class=="Math"||class=="StrictMath"
+    let mth=class=="Mth"
+    let numbers=true;let widest=cw_int()
+    for a in given{
+        if !a.ty.desc.number{numbers=false;break}
+        widest=cw_promoted(widest,a.ty)?
+    }
+    if !numbers{return .Err("$class.$name")}
+    if given.len()==2&&(name=="max"||name=="min"){
+        let ty=match class{"Integer"=>cw_int(),"Long"=>cw_long(),"Float"=>cw_float(),"Double"=>cw_double(),_=>{if !math{return .Err("$class.$name")};widest}}
+        if !ty.desc.whole{
+            let a=cw_give(w,given[0],ty)?;let b=cw_give(w,given[1],ty)?
+            let rust=ty.desc.rust
+            // Evaluate both operands once and propagate NaN. Rust min/max
+            // otherwise ignore a single NaN and have unspecified zero ties.
+            let tie=if name=="min"{"if a.is_sign_negative() { a } else { b }"}else{"if a.is_sign_positive() { a } else { b }"}
+            let order=if name=="min"{"<"}else{">"}
+            return .Ok(.Some(cw_ex_atom("{ let (a, b): ($rust, $rust) = ($a, $b); if a.is_nan() { a } else if b.is_nan() { b } else if a == 0.0 && b == 0.0 { $tie } else if a $order b { a } else { b } }",ty)))
+        }
+        return .Ok(.Some(cw_plain_call(w,ty,name,given)?))
+    }
+    if given.len()==1&&name=="abs"&&(math||mth){
+        return .Ok(.Some(cw_plain_call(w,widest,if widest.desc.whole{"wrapping_abs"}else{"abs"},given)?))
+    }
+    if math&&given.len()==1{
+        let method=match name{"sqrt"|"sin"|"cos"|"tan"|"asin"|"acos"|"atan"|"exp"|"floor"|"ceil"|"cbrt"|"log10"=>name.clone(),"log"=>"ln",_=>""}
+        if method!=""{return .Ok(.Some(cw_plain_call(w,cw_double(),method,given)?))}
+        if name=="round"&&(cw_tag(given[0].ty,"Float")||cw_tag(given[0].ty,"Double")){
+            let a=given[0]
+            let to=if cw_tag(a.ty,"Double"){cw_long()}else{cw_int()}
+            // Comparing fractional remainder avoids the rounding error caused
+            // by adding one half before flooring (e.g. next_down(0.5)).
+            return .Ok(.Some(cw_ex_atom("{ let value: ${a.ty.desc.rust} = ${a.code}; let floor = value.floor(); (if value - floor >= 0.5 { floor + 1.0 } else { floor }) as ${to.desc.rust} }",to)))
+        }
+    }
+    if math&&given.len()==2&&(name=="pow"||name=="atan2"||name=="hypot"){
+        return .Ok(.Some(cw_plain_call(w,cw_double(),if name=="pow"{"powf"}else{name.clone()},given)?))
+    }
+    if math&&given.len()==3&&name=="clamp"{
+        let a=given[0];let b=given[1];let c=given[2]
+        if cw_eq(a.ty,b.ty)&&cw_eq(b.ty,c.ty)&&(cw_tag(a.ty,"Int")||cw_tag(a.ty,"Float")||cw_tag(a.ty,"Double")){
+            return .Ok(.Some(cw_ex_atom("${a.ty.desc.rust}::clamp(${a.code}, ${b.code}, ${c.code})",a.ty)))
+        }
+    }
+    if mth&&given.len()==3&&name=="clamp"{
+        let raised=cw_plain_call(w,widest,"max",[given[0].clone(),given[1].clone()])?
+        return .Ok(.Some(cw_plain_call(w,widest,"min",[raised,given[2].clone()])?))
+    }
+    if mth&&given.len()==1{
+        let a=given[0]
+        if (name=="floor"||name=="ceil")&&(cw_tag(a.ty,"Float")||cw_tag(a.ty,"Double")){
+            return .Ok(.Some(cw_ex_new("${cw_plain_call(w,a.ty,name,given)?.code} as i32",cw_int(),CW_CAST)))
+        }
+        if name=="sqrt"&&!cw_tag(a.ty,"Double"){return .Ok(.Some(cw_plain_call(w,cw_float(),name,given)?))}
+        if name=="square"&&a.tight==CW_ATOM&&!a.code.contains("(")&&!cw_tag(a.ty,"Byte")&&!cw_tag(a.ty,"Short"){
+            return .Ok(.Some(cw_operate(w,"*",a,a)?))
+        }
+    }
+    if mth&&given.len()==3&&name=="lerp"&&given[1].tight==CW_ATOM&&!given[1].code.contains("("){
+        let ty=if cw_rank(widest)<cw_rank(cw_float()){cw_float()}else{widest}
+        let p=cw_as_type(w,given[0],ty)?;let a=cw_as_type(w,given[1],ty)?;let b=cw_as_type(w,given[2],ty)?
+        let way=cw_operate(w,"-",b,a)?
+        let way=cw_operate(w,"*",p,way)?
+        return .Ok(.Some(cw_operate(w,"+",a,way)?))
+    }
+    .Err("$class.$name")
+}
+pub fn cw_of_value(w:CWContext,of:CWEx,name:str,given:[CWEx])->Result<CWEx,str>{
+    let o=cw_ex_at(cw_ex_typed(of),CW_ATOM)
+    let tag=of.ty.desc.tag
+    let text=true
+    for a in given{if !cw_tag(a.ty,"Str"){text=false}}
+    if (tag=="Str"||tag=="Builder")&&name=="length"&&given.len()==0{return .Ok(cw_ex_new("$o.encode_utf16().count() as i32",cw_int(),CW_CAST))}
+    if (tag=="Str"||tag=="Builder"||tag=="List"||tag=="Set"||tag=="Map")&&name=="isEmpty"&&given.len()==0{return .Ok(cw_ex_atom("$o.is_empty()",cw_bool()))}
+    if (tag=="Str"||tag=="Enum")&&name=="equals"&&given.len()==1{return cw_same(w,of,given[0])}
+    if tag=="Str"{
+        if text&&given.len()==1&&(name=="contains"||name=="startsWith"||name=="endsWith"){
+            let method=if name=="startsWith"{"starts_with"}else if name=="endsWith"{"ends_with"}else{"contains"}
+            return .Ok(cw_ex_atom("$o.$method(${cw_ex_lent(given[0])})",cw_bool()))
+        }
+        if given.len()==0&&(name=="toLowerCase"||name=="toUpperCase"){
+            return .Ok(cw_ex_atom("$o.${if name=="toLowerCase"{"to_lowercase"}else{"to_uppercase"}}()",cw_str()))
+        }
+        if text&&name=="replace"&&given.len()==2{return .Ok(cw_ex_atom("$o.replace(${cw_ex_lent(given[0])}, ${cw_ex_lent(given[1])})",cw_str()))}
+        if text&&name=="concat"&&given.len()==1{return cw_join(w,[of.clone(),given[0].clone()])}
+        if name=="repeat"&&given.len()==1{return .Ok(cw_ex_atom("$o.repeat(${cw_place(given[0])?})",cw_str()))}
+        if name=="toString"&&given.len()==0{return .Ok(of.clone())}
+        if name=="trim"&&given.len()==0{return .Ok(cw_ex_form(cw_ex_atom("$o.trim_matches(|c: char| c <= ' ')",cw_str()),.Lent))}
+    }
+    if tag=="Builder"&&name=="toString"&&given.len()==0{return .Ok(cw_ex_atom("$o.clone()",cw_str()))}
+    if (tag=="List"||tag=="Set"||tag=="Map")&&name=="size"&&given.len()==0{return .Ok(cw_ex_new("$o.len() as i32",cw_int(),CW_CAST))}
+    if (tag=="List"||tag=="Set")&&cw_inner(of.ty) is .Some(item)&&given.len()==1{
+        let b=given[0]
+        if tag=="List"&&name=="get"{return .Ok(cw_ex_form(cw_ex_atom("$o[${cw_place(b)?}]",item),.Kept))}
+        if name=="contains"{
+            if tag=="List"&&cw_tag(item,"Str")&&text{return .Ok(cw_ex_atom("$o.iter().any(|x| x == ${cw_ex_lent(b)})",cw_bool()))}
+            if cw_eq(item,b.ty)&&b.ty.desc.key{return .Ok(cw_ex_atom("$o.contains(${cw_ex_key(b)})",cw_bool()))}
+        }
+    }
+    if tag=="Map"&&of.ty.items.len()==2&&given.len()>=1&&cw_eq(of.ty.items[0],given[0].ty){
+        let b=given[0];let item=of.ty.items[1]
+        if name=="containsKey"&&given.len()==1{return .Ok(cw_ex_atom("$o.contains_key(${cw_ex_key(b)})",cw_bool()))}
+        if name=="get"&&given.len()==1&&!item.desc.shared&&!cw_tag(item,"Maybe"){return .Ok(cw_ex_atom("$o.get(${cw_ex_key(b)}).cloned()",cw_maybe(item)))}
+        if name=="getOrDefault"&&given.len()==2&&!item.desc.shared{return .Ok(cw_ex_atom("$o.get(${cw_ex_key(b)}).cloned().unwrap_or(${cw_give(w,given[1],item)?})",item))}
+    }
+    .Err(".$name()")
+}
+priv fn cw_call(f:AstFile,e:u64,mut w:CWContext)->Result<CWEx,str>{
+    if w.hook_bindings is .Some(bindings){
+        for b in bindings {
+            if b.node!=e{continue}
+            let given=cw_given(f,mut w,b.method,cw_arguments(f,e))?
+            if !w.hook_used.contains(b.item){w.hook_used.push(b.item)}
+            let ty=if b.method.gives is .Some(t){t.clone()}else{cw_leaf(OriginalTy{tag:"Void",debug:"Void",rust:"()",borrowed:"()",copy:true})}
+            return .Ok(cw_ex_atom("${b.path}($given)",ty))
+        }
+        return .Err("unproved hook call")
+    }
+    let name=source_text(f,class_part(f,e,"name")?)
+    if cw_own_call(f,e,mut w)? is .Some(done){return .Ok(done.clone())}
+    let object=class_part(f,e,"object")?
+    let args=cw_arguments(f,e)
+    if cw_of_java(f,mut w,source_text(f,object),name,args)? is .Some(done){return .Ok(done.clone())}
+    let of=cw_ex_there(cw_expr(f,object,mut w)?)
+    let given:Vec<CWEx>=[]
+    for a in args{given.push(cw_expr(f,a,mut w)?)}
+    cw_of_value(w,of,name,given)
+}
+pub fn cw_truth(f:AstFile,e:u64,mut w:CWContext)->Result<str,str>{
+    let value=cw_ex_there(cw_expr(f,e,mut w)?)
+    if !cw_tag(value.ty,"Bool"){return .Err("a condition")}
+    .Ok(value.code.clone())
+}
+pub fn cw_index(f:AstFile,e:u64,mut w:CWContext)->Result<str,str>{cw_place(cw_ex_there(cw_expr(f,e,mut w)?))}
+pub fn cw_array(f:AstFile,node:u64,ty:CWType,mut w:CWContext)->Result<CWEx,str>{
+    if !cw_tag(ty,"Array"){return .Err("{}")}
+    let of=cw_need(cw_inner(ty),"{}")?
+    let items:Vec<str>=[]
+    for x in class_children(f,node){items.push(cw_value_for(f,x,of,mut w)?.code.clone())}
+    .Ok(cw_ex_atom(if items.len()==0{"Vec::new()"}else{"vec![${std.text.join(items,", ")}]"},ty))
+}
+pub fn cw_expr(f:AstFile,e:u64,mut w:CWContext)->Result<CWEx,str>{
+    if w.left==0{return .Err("code too long")};w.left-=1
+    cw_value(f,e,mut w)
+}
+pub fn cw_value(f:AstFile,e:u64,mut w:CWContext)->Result<CWEx,str>{
+    if w.stateful&&cw_state_expr(f,e,mut w)? is .Some(value){return .Ok(value.clone())}
+    let k=f.nodes[e].kind
+    match k{
+        "parenthesized_expression"=>cw_expr(f,class_inner(f,e),mut w),
+        "decimal_integer_literal"|"hex_integer_literal"=>cw_whole(f,e),
+        "decimal_floating_point_literal"=>.Ok(cw_float_literal(f,e)),
+        "true"|"false"=>.Ok(cw_ex_atom(source_text(f,e),cw_bool())),
+        "string_literal"=>cw_quoted(f,e),
+        "identifier"=>cw_name(w,source_text(f,e)),
+        "field_access"=>cw_member_field(f,e,mut w),
+        "unary_expression"=>cw_unary(f,e,mut w),
+        "binary_expression"=>{
+            let op=source_text(f,class_part(f,e,"operator")?)
+            let a=cw_expr(f,class_part(f,e,"left")?,mut w)?
+            let b=cw_expr(f,class_part(f,e,"right")?,mut w)?
+            cw_operate(w,op,a,b)
+        },
+        "ternary_expression"=>{
+            let condition=cw_in_condition(cw_truth(f,class_part(f,e,"condition")?,mut w)?)
+            let a=cw_expr(f,class_part(f,e,"consequence")?,mut w)?
+            let b=cw_expr(f,class_part(f,e,"alternative")?,mut w)?
+            let lent=cw_tag(a.ty,"Str")&&cw_tag(b.ty,"Str")&&a.form==.Lent&&b.form==.Lent
+            if lent{return .Ok(cw_ex_form(cw_ex_new("if $condition { ${a.code} } else { ${b.code} }",cw_str(),CW_LOOSE),.Lent))}
+            if !cw_eq(a.ty,b.ty)&&(cw_tag(a.ty,"Byte")||cw_tag(a.ty,"Short")||cw_tag(b.ty,"Byte")||cw_tag(b.ty,"Short")){return .Err("a cast")}
+            let ty=if cw_eq(a.ty,b.ty){a.ty.clone()}else{cw_promoted(a.ty,b.ty)?}
+            let a=cw_ex_typed(cw_as_type(w,a,ty)?)
+            let b=cw_ex_typed(cw_as_type(w,b,ty)?)
+            .Ok(cw_ex_new("if $condition { ${a.code} } else { ${b.code} }",ty,CW_LOOSE))
+        },
+        "cast_expression"=>{
+            let ty=cw_type_at(f,class_part(f,e,"type")?)?
+            let a=cw_expr(f,class_part(f,e,"value")?,mut w)?
+            if cw_eq(a.ty,ty){.Ok(a)}else{cw_cast(a,ty)}
+        },
+        "array_access"=>{
+            let a=cw_ex_there(cw_expr(f,class_part(f,e,"array")?,mut w)?)
+            if !cw_tag(a.ty,"Array"){return .Err("[]")}
+            let item=cw_need(cw_inner(a.ty),"[]")?
+            let at=cw_index(f,class_part(f,e,"index")?,mut w)?
+            .Ok(cw_ex_form(cw_ex_atom("${cw_ex_at(a,CW_ATOM)}[$at]",item),.Kept))
+        },
+        "method_invocation"=>cw_call(f,e,mut w),
+        "switch_expression"=>cw_switch_value(f,e,mut w),
+        "object_creation_expression"=>cw_creation(f,e,mut w),
+        "array_creation_expression"=>cw_array_creation(f,e,mut w),
+        "null_literal"=>.Err("null"),
+        "character_literal"=>.Err("char"),
+        "lambda_expression"|"method_reference"=>.Err("->"),
+        _=>.Err(k.replace("_"," "))
+    }
+}
+pub fn cw_value_for(f:AstFile,e:u64,ty:CWType,mut w:CWContext)->Result<CWEx,str>{
+    let n=class_inner(f,e)
+    if cw_tag(ty,"Maybe")&&f.nodes[n].kind=="null_literal"{return .Ok(cw_ex_atom("None",ty))}
+    if cw_made(f,n,ty,mut w)? is .Some(m){return .Ok(m.clone())}
+    let a=cw_expr(f,n,mut w)?
+    if a.literal&&cw_tag(a.ty,"Int")&&(cw_tag(ty,"Byte")||cw_tag(ty,"Short")){return cw_cast(a,ty)}
+    cw_as_type(w,a,ty)
+}
+pub fn cw_whole_value(f:AstFile,e:u64,ty:CWType,mut w:CWContext)->Result<CWEx,str>{
+    let n=class_inner(f,e)
+    w.alone=.Some((f.nodes[n].start,f.nodes[n].end))
+    let a=cw_value_for(f,n,ty,mut w)
+    w.alone=.None
+    a
+}
+
+priv fn cw_written_vars(f:AstFile,nodes:[u64])->std.BTreeSet<str>{
+    let out=std.BTreeSet.new<str>()
+    for n in nodes{
+        let to:Option<u64>=.None
+        let k=f.nodes[n].kind
+        if k=="assignment_expression"{to=child_by_field(f,n,"left")}
+        else if k=="update_expression"{let kids=class_children(f,n);if kids.len()>0{to=.Some(kids[0])}}
+        if to is .Some(at){
+            let at=class_inner(f,at)
+            if f.nodes[at].kind=="identifier"{out.insert(source_text(f,at))}
+        }
+    }
+    out
+}
+priv fn cw_from_body(f:AstFile,body:u64)->CWContext{
+    let nodes=class_all_nodes(f,body)
+    let wraps=false
+    for n in nodes{
+        let k=f.nodes[n].kind
+        if k=="hex_integer_literal"{wraps=true;break}
+        if k=="decimal_integer_literal"{
+            let raw=source_text(f,n).replace("_","")
+            while raw.ends_with("l")||raw.ends_with("L"){raw=raw[..raw.len()-1u64].clone()}
+            let value:Option<i64>=try std.num.parse_i64(raw)
+            if value is .Some(x)&&x>65535i64{wraps=true;break}
+        }
+        if k=="binary_expression"||k=="assignment_expression"{
+            if child_by_field(f,n,"operator") is .Some(op){
+                let text=source_text(f,op)
+                if text=="<<"||text==">>>"||text=="^"||text=="<<="||text==">>>="||text=="^="{wraps=true;break}
+            }
+        }
+    }
+    let w=cw_context(wraps);w.assigned=cw_written_vars(f,nodes);w.changed=cw_collection_mutations(f,nodes)
+    w
+}
+pub fn cw_hook_frame(f:AstFile,body:u64,bindings:Vec<CWBoundCall>)->CWContext{
+    let w=cw_from_body(f,body)
+    w.hook_bindings=.Some(bindings.clone())
+    w
+}
+pub fn cw_array_frame(f:AstFile,body:u64,bindings:Vec<CWBoundCall>,sizes:Vec<CWArraySizeProof>)->CWContext{
+    let w=cw_hook_frame(f,body,bindings)
+    w.array_sizes=sizes.clone()
+    w
+}
+pub fn cw_module_name(path:str)->Option<str>{enum_module(path)}
+pub fn cw_original_class_name(name:str)->Option<str>{
+    let c=if name.len()>0&&name.byte(0)>=65u8&&name.byte(0)<=90u8&&!name.contains("_"){name.clone()}else{class_pascal(name)}
+    if !enum_ident(c)||enum_reserved(c){return .None}
+    .Some(c)
+}
+pub fn cw_can_be_typed(f:AstFile,s:u64)->bool{
+    if s>=f.nodes.len(){return false}
+    let k=f.nodes[s].kind
+    k!="line_comment"&&k!="block_comment"&&k!="break_statement"&&k!="continue_statement"
+}
+pub fn cw_closed_class_name(name:str)->Option<str>{
+    let c=class_pascal(name)
+    if !enum_ident(c)||enum_reserved(c){return .None}
+    .Some(c)
+}
+pub fn cw_target(f:AstFile,e:u64,mut w:CWContext)->Result<CWEx,str>{
+    let n=class_inner(f,e)
+    let k=f.nodes[n].kind
+    if k=="array_access"{
+        if !cw_is_own(f,cw_collection_root(f,n),mut w)?{return .Err("a shared list")}
+        return cw_expr(f,n,mut w)
+    }
+    if k!="identifier"&&k!="field_access"{return .Err(source_text(f,n))}
+    let a=cw_expr(f,n,mut w)?
+    if k=="identifier"&&!w.vars.contains(source_text(f,n))||k=="field_access"{
+        if w.receiver==""||!a.code.starts_with("${w.receiver}.")||a.form!=.Kept{return .Err(source_text(f,n))}
+    }
+    if !a.ty.desc.copy&&a.form!=.Kept{return .Err(source_text(f,n))}
+    .Ok(a)
+}
+pub fn cw_act(f:AstFile,e:u64,mut w:CWContext,mut out:Vec<str>)->Result<(),str>{
+    if w.stateful&&cw_state_act(f,e,mut w,mut out)?{return .Ok(())}
+    let k=f.nodes[e].kind
+    if k=="assignment_expression"{
+        let op=source_text(f,class_part(f,e,"operator")?)
+        let rhs=class_part(f,e,"right")?
+        let to=cw_target(f,class_part(f,e,"left")?,mut w)?
+        if op=="="{
+            let value=cw_whole_value(f,rhs,to.ty,mut w)?
+            out.push("${to.code} = ${value.code};")
+        }else{
+            if !op.ends_with("="){return .Err(op)}
+            let value=cw_expr(f,rhs,mut w)?
+            cw_combine(w,to,op[..op.len()-1u64].clone(),value,mut out)?
+        }
+        return .Ok(())
+    }
+    if k=="update_expression"{
+        let children=class_children(f,e)
+        if children.len()==0{return .Err("++")}
+        let to=cw_target(f,children[0],mut w)?
+        let op=if source_text(f,e).contains("++"){ "+" }else{"-"}
+        let one=if to.ty.desc.whole{cw_ex_number("1",cw_int())}else{cw_ex_number("1.0",to.ty)}
+        return cw_combine(w,to,op,one,mut out)
+    }
+    if k=="method_invocation"{
+        if cw_changes_list(f,e,mut w,mut out)?{return .Ok(())}
+        w.alone=.Some((f.nodes[e].start,f.nodes[e].end))
+        let value=cw_call(f,e,mut w)?
+        w.alone=.None
+        out.push("${value.code};")
+        return .Ok(())
+    }
+    .Err(k.replace("_"," "))
+}
+priv fn cw_word_edge(s:str,i:u64,left:bool)->bool{
+    if left&&i==0||!left&&i==s.len(){return true}
+    let b=if left{s.byte(i-1u64)}else{s.byte(i)}
+    !(std.text.is_ascii_alnum(b)||b==95u8)
+}
+priv fn cw_has_word(line:str,name:str)->bool{
+    if name==""{return false}
+    let start=0u64
+    while start<=line.len(){
+        let .Ok{value}=try std.text.find_from(line,name,start) else{break}
+        let end=value+name.len()
+        if cw_word_edge(line,value,true)&&cw_word_edge(line,end,false){return true}
+        start=end
+    }
+    false
+}
+pub fn cw_done(f:AstFile,e:u64,mut w:CWContext,mut out:Vec<str>)->Result<(),str>{
+    let start=out.len()
+    cw_act(f,e,mut w,mut out)?
+    for i in start..out.len(){
+        if cw_placed(out[i]) is .Some(p){
+            // For plain assignment, Rust evaluates the RHS first. Java
+            // captures an index before the RHS, which may change its state.
+            let literal:Option<u64>=try std.num.parse_u64(p.1)
+            let needs_order=f.nodes[e].kind=="assignment_expression"&&source_text(f,class_part(f,e,"operator")?)=="="&&literal is .None
+            if needs_order||cw_has_word(p.1,p.0){
+                let name="at";let suffix=0u64
+                while cw_has_word(out[i],name){
+                    suffix+=1u64;name="at_$suffix"
+                }
+                out[i]="{\n    let $name = ${p.1};\n    ${p.0}[$name]${p.2}\n}"
+            }
+        }
+    }
+    .Ok(())
+}
+pub fn cw_local(f:AstFile,s:u64,mut w:CWContext,mut out:Vec<str>)->Result<(),str>{
+    let written=class_part(f,s,"type")?
+    for own in class_children(f,s){
+        if f.nodes[own].kind!="variable_declarator"{continue}
+        let java=source_text(f,class_part(f,own,"name")?)
+        if child_by_field(f,own,"dimensions") is .Some(_)||w.vars.contains(java){return .Err(java)}
+        let value=class_part(f,own,"value")?
+        let ty=if source_text(f,written)=="var"{cw_expr(f,class_inner(f,value),mut w)?.ty.clone()}else{cw_type_at(f,written)?}
+        let a=cw_whole_value(f,value,ty,mut w)?
+        let mutable=if w.assigned.contains(java)||w.changed.contains(java){"mut "}else{""}
+        let declared=source_text(f,written)
+        let rust=cw_declare(mut w,java,ty,.Kept,declared=="int"||declared=="short"||declared=="byte")?
+        let said=(a.literal&&!cw_tag(ty,"Int")&&!cw_tag(ty,"Double"))||(w.wraps&&ty.desc.whole)||a.code.ends_with("::new()")||a.code.contains("None")
+        let annotation=if said{": ${ty.desc.rust}"}else{""}
+        out.push("let $mutable$rust$annotation = ${a.code};")
+    }
+    .Ok(())
+}
+pub fn cw_nested(f:AstFile,node:u64,mut w:CWContext,mut out:Vec<str>)->Result<(),str>{
+    let vars=w.vars.clone()
+    let lines:Vec<str>=[]
+    let list:Vec<u64>=if f.nodes[node].kind=="block"{class_children(f,node)}else{[node]}
+    let done:Result<(),str>=.Ok(())
+    for s in list{
+        done=cw_statement(f,s,mut w,mut lines)
+        if done is .Err(_){break}
+    }
+    w.vars=vars
+    for line in lines{out.push(cw_indent(line))}
+    done
+}
+pub fn cw_looped(f:AstFile,next:Vec<str>,body:u64,mut w:CWContext,mut out:Vec<str>)->Result<(),str>{
+    w.loops.push(.Some(next.clone()))
+    let done=cw_nested(f,body,mut w,mut out)
+    let _=w.loops.pop()??.None
+    done
+}
+pub fn cw_statement(f:AstFile,s:u64,mut w:CWContext,mut out:Vec<str>)->Result<(),str>{
+    let k=f.nodes[s].kind
+    match k{
+        "local_variable_declaration"=>cw_local(f,s,mut w,mut out),
+        "expression_statement"=>{
+            let children=class_children(f,s)
+            if children.len()==0{return .Err("nothing")}
+            cw_done(f,class_inner(f,children[0]),mut w,mut out)
+        },
+        "block"=>{
+            out.push("{");cw_nested(f,s,mut w,mut out)?;out.push("}");.Ok(())
+        },
+        "if_statement"=>{
+            let node=s
+            let start="if"
+            loop{
+                let condition_node=class_part(f,node,"condition")?
+                let condition=cw_truth(f,condition_node,mut w)?
+                out.push("$start ${cw_in_condition(condition)} {")
+                cw_nested(f,class_part(f,node,"consequence")?,mut w,mut out)?
+                let .Some(other)=child_by_field(f,node,"alternative") else{break}
+                if f.nodes[other].kind!="if_statement"{out.push("} else {");cw_nested(f,other,mut w,mut out)?;break}
+                node=other;start="} else if"
+            }
+            out.push("}");.Ok(())
+        },
+        "while_statement"=>{
+            let condition=class_inner(f,class_part(f,s,"condition")?)
+            if source_text(f,condition)=="true"{out.push("loop {")}
+            else{out.push("while ${cw_in_condition(cw_truth(f,condition,mut w)?)} {")}
+            cw_looped(f,[],class_part(f,s,"body")?,mut w,mut out)?
+            out.push("}");.Ok(())
+        },
+        "do_statement"=>{
+            let body=class_part(f,s,"body")?
+            for n in class_all_nodes(f,body){if f.nodes[n].kind=="continue_statement"{return .Err("continue in do")}}
+            out.push("loop {");cw_looped(f,[],body,mut w,mut out)?
+            let cond=cw_expr(f,class_part(f,s,"condition")?,mut w)?
+            if !cw_tag(cond.ty,"Bool"){return .Err("a condition")}
+            out.push("    if !${cw_ex_at(cond,CW_ATOM)} {");out.push("        break;");out.push("    }");out.push("}")
+            .Ok(())
+        },
+        "return_statement"=>{
+            let children=class_children(f,s)
+            if children.len()==0{if w.gives is .Some(_){return .Err("return")};out.push("return;");return .Ok(())}
+            let ty=cw_need(w.gives,"return")?
+            let value=cw_whole_value(f,children[0],ty,mut w)?
+            out.push("return ${value.code};");.Ok(())
+        },
+        "break_statement"|"continue_statement"=>{
+            if class_children(f,s).len()!=0{return .Err("a label")}
+            let follow:Option<Vec<str>>=.None
+            if k=="break_statement"{
+                if w.loops.len()>0&&w.loops[w.loops.len()-1u64] is .Some(_){follow=.Some([])}
+            }else{
+                let i=w.loops.len()
+                while i>0{i-=1;if w.loops[i] is .Some(next){follow=.Some(next.clone());break}}
+            }
+            let next=cw_need(follow,"break")?
+            for line in next{out.push(line.clone())}
+            out.push(if k=="break_statement"{"break;"}else{"continue;"});.Ok(())
+        },
+        "for_statement"=>cw_counted(f,s,mut w,mut out),
+        "enhanced_for_statement"=>cw_each(f,s,mut w,mut out),
+        "switch_expression"|"switch_statement"=>cw_switch(f,s,mut w,mut out),
+        "throw_statement"=>{
+            let children=class_children(f,s)
+            if children.len()==0{return .Err("throw")}
+            let e=class_inner(f,children[0])
+            if f.nodes[e].kind!="object_creation_expression"{return .Err("throw")}
+            let ty=source_text(f,class_part(f,e,"type")?)
+            let known=ty=="AssertionError"||ty=="IllegalArgumentException"||ty=="IllegalStateException"||ty=="IndexOutOfBoundsException"||ty=="RuntimeException"||ty=="UnsupportedOperationException"
+            let args=cw_arguments(f,e)
+            if !known||args.len()>1{return .Err("throw")}
+            if args.len()==0{out.push("panic!();");return .Ok(())}
+            let value=cw_expr(f,args[0],mut w)?
+            if !cw_tag(value.ty,"Str"){return .Err("throw")}
+            if value.code.starts_with("format!("){out.push("panic!(${value.code[8u64..]};")}
+            else{out.push("panic!(\"{}\", ${value.code});")}
+            .Ok(())
+        },
+        ";"=>.Ok(()),
+        _=>.Err(k.replace("_"," "))
+    }
+}
+
+pub fn cw_plain_text(why:str)->str{
+    let out=""
+    let count=0u64
+    for c in why.chars(){
+        if count>=60{break};count+=1
+        if c<32u32||(c>=127u32&&c<=159u32)||c==96u32{out.push(" ")}else{out.push_char(c)}
+    }
+    rust_trim(out)
+}
+priv fn cw_returns(f:AstFile,s:u64)->bool{
+    let k=f.nodes[s].kind
+    if k=="return_statement"||k=="throw_statement"{return true}
+    if k=="block"{
+        for n in class_children(f,s){if cw_returns(f,n){return true}}
+        return false
+    }
+    if k=="if_statement"&&child_by_field(f,s,"consequence") is .Some(a)&&child_by_field(f,s,"alternative") is .Some(b){
+        return cw_returns(f,a)&&cw_returns(f,b)
+    }
+    false
+}
+pub struct CWMethodEmission{pub name:str,pub code:str,pub statements:u64,pub works:bool,pub used:Vec<u64>=[]}
+// Optional exact bindings are supplied only by a checked source graph. Existing
+// lexical own-class method lowering remains unchanged without them.
+pub fn cw_method(f:AstFile,node:u64,info:CWClass,method:CWSignature,bindings:Option<Vec<CWBoundCall>>=.None)->Result<CWMethodEmission,str>{
+    if f.nodes[node].kind!="method_declaration"&&f.nodes[node].kind!="constructor_declaration"{return cw_no("method")}
+    let body=class_part(f,node,"body")?
+    if java_height(f,body,150u64)>=150u64{return cw_no("code too deep")}
+    let nodes=class_all_nodes(f,body)
+    // Nullable flow, cross-class identity, mixins and renderer operations
+    // remain with the existing converter until the complete state is wired.
+    for n in nodes{
+        if f.nodes[n].kind=="null_literal"||f.nodes[n].has_error{return cw_no("unproved nullable or parse recovery")}
+    }
+    let w=cw_from_body(f,body);w.info=info.clone();w.gives=method.gives.clone();w.hook_bindings=bindings.clone()
+    if method.gives is .Some(_)&&!cw_returns(f,body){return .Err("return")}
+    let signature:Vec<str>=[]
+    let lines:Vec<str>=[]
+    if !method.static_&&!method.constructor{
+        w.receiver="self"
+        signature.push(if method.changes{"&mut self"}else{"&self"})
+    }
+    for p in class_children(f,class_part(f,node,"parameters")?){
+        if f.nodes[p].kind!="formal_parameter"||child_by_field(f,p,"dimensions") is .Some(_){return .Err("parameter")}
+        let java=source_text(f,class_part(f,p,"name")?)
+        let ty=cw_type_at(f,class_part(f,p,"type")?)?
+        signature.push(cw_param(mut w,java,ty,mut lines)?)
+    }
+    if method.constructor{
+        for n in nodes{if f.nodes[n].kind=="return_statement"||f.nodes[n].kind=="explicit_constructor_invocation"{return .Err("constructor flow")}}
+        cw_begin(f,mut w,mut lines)?
+    }
+    for s in class_children(f,body){cw_statement(f,s,mut w,mut lines)?}
+    if lines.len()>0{
+        let last=lines[lines.len()-1u64]
+        if last.starts_with("return ")&&last.ends_with(";"){lines[lines.len()-1u64]=last[7u64..last.len()-1u64].clone()}
+    }
+    if method.constructor{lines.push("this")}
+    let gives=if method.constructor{" -> Self"}else if w.gives is .Some(ty){" -> ${ty.desc.rust}"}else{""}
+    let name=method.rust.clone()
+    if !enum_rust_ident(name){return .Err(name)}
+    let statements=0u64;let busy=false
+    for n in nodes{
+        let k=f.nodes[n].kind
+        if k.ends_with("_statement")||k=="local_variable_declaration"{statements+=1}
+        if k=="binary_expression"||k=="ternary_expression"||k=="switch_expression"||k=="update_expression"||k=="method_invocation"{busy=true}
+    }
+    let rendered:Vec<str>=[]
+    for line in lines{rendered.push(cw_indent(line))}
+    .Ok(CWMethodEmission{name:name.clone(),code:"pub fn $name(${std.text.join(signature,", ")})$gives {\n${std.text.join(rendered,"\n")}\n}",statements,works:!method.constructor&&(statements>1||busy),used:w.hook_used.clone()})
+}
+pub fn original_core_classes(files:[AstFile])->Vec<EnumClassEmission>{
+    let out:Vec<EnumClassEmission>=[]
+    // Initial closed static-utility route, exactly one source and class. No
+    // external class/field dependency can silently escape the writer.
+    if files.len()!=1{return out}
+    let classes=original_classes(files)
+    if classes.len()!=1{return out}
+    let c=classes[0]
+    let f=files[c.file]
+    if c.outer is .Some(_)||c.interface||c.main||c.mixin||c.extends||f.nodes[c.node].kind!="class_declaration"||f.nodes[c.node].has_error{return out}
+    let .Some(body)=child_by_field(f,c.node,"body") else{return out}
+    let class_name=class_pascal(c.written)
+    let .Some(module)=enum_module(f.path) else{return out}
+    if !enum_ident(class_name)||enum_reserved(class_name)||class_name=="String"||class_name=="Math"||class_name=="Objects"{return out}
+    let .Ok(info)=cw_member_info(f,c.node,c.written) else{return out}
+    let fields:Vec<str>=[]
+    let methods:Vec<str>=[]
+    let names=std.BTreeSet.new<str>()
+    let statements=0u64;let works=false;let constructor=false
+    for field in info.fields{
+        if field.static_{
+            let .Ok(code)=cw_field_constant(f,field,info) else{return []}
+            methods.push(cw_indent(code))
+        }else{fields.push("    pub ${field.rust}: ${field.ty.desc.rust},")}
+    }
+    for member in class_children(f,body){
+        let k=f.nodes[member].kind
+        if k=="line_comment"||k=="block_comment"||k=="field_declaration"{continue}
+        if k!="method_declaration"&&k!="constructor_declaration"{return []}
+    }
+    for m in info.methods{
+        let .Ok(method)=cw_method(f,m.node,info,m) else{return []}
+        if names.contains(method.name){return []}
+        names.insert(method.name.clone());methods.push(cw_indent(method.code));statements+=method.statements;works=works||method.works
+        constructor=constructor||m.constructor
+    }
+    if methods.len()==0||!works{return out}
+    if !constructor&&fields.len()>0{
+        if names.contains("new"){return []}
+        let .Ok(code)=cw_default_new(f,info) else{return []}
+        methods.push(cw_indent(code))
+    }
+    let body=if fields.len()==0{"{}"}else{"{\n${std.text.join(fields,"\n")}\n}"}
+    let code="#[derive(Debug, Clone)]\npub struct $class_name $body\n\nimpl $class_name {\n${std.text.join(methods,"\n\n")}\n}\n"
+    if code.len()>=ORIGINAL_MAX_CODE{return out}
+    out.push(EnumClassEmission{file:c.file,class_node:c.node,class_name,module,code,methods:info.methods.len(),statements})
+    out
+}

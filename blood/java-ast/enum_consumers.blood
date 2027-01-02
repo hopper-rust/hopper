@@ -1,0 +1,342 @@
+namespace java_ast
+
+// Closed static consumers of actual, already emitted Java enum/record types.
+// AST identities, not source-token or generated-Rust marker substitution.
+priv struct ECField{java:str,rust:str,ty:CWType}
+priv struct ECMethod{java:str,rust:str,ty:CWType}
+priv struct ECProvider{id:u64,java:str,rust:str,module:str,kind:str,actual:str,variants:Vec<EnumValue>=[],fields:Vec<ECField>=[],methods:Vec<ECMethod>=[],external:bool=false}
+priv struct ECContext{owner:u64,resolution:TypeContext,providers:Vec<ECProvider>,vars:std.BTreeMap<str,CWEx>,locals:Set<str>,used:bool=false}
+priv fn ec_type(p:ECProvider)->CWType{
+    let desc=own_ty(p.kind,p.id)
+    desc.rust=p.rust.clone();desc.borrowed=if p.kind=="Enum"{p.rust.clone()}else{"&${p.rust}"}
+    cw_leaf(desc)
+}
+priv fn ec_by_type(w:ECContext,ty:CWType)->Option<ECProvider>{
+    for p in w.providers{if ty.desc.class_id==.Some(p.id)&&ty.desc.tag==p.kind{return .Some(p.clone())}}
+    .None
+}
+priv fn ec_provider(w:ECContext,written:str)->Option<ECProvider>{
+    let id=type_class(w.resolution,w.owner,written)?
+    for p in w.providers{if p.id==id&&p.java==written{return .Some(p.clone())}}
+    .None
+}
+priv fn ec_scalar_or_type(w:ECContext,s:str)->Option<CWType>{
+    if s=="int"{return .Some(cw_int())}
+    if s=="boolean"{return .Some(cw_bool())}
+    .Some(ec_type(ec_provider(w,s)?))
+}
+priv fn ec_enum(p:ECProvider,java:str)->Option<CWEx>{
+    for v in p.variants{if v.java==java{return .Some(cw_ex_atom("${p.rust}::${v.rust}",ec_type(p)))}}
+    .None
+}
+priv fn ec_int_literal(f:AstFile,n:u64)->Option<CWEx>{
+    let lit=enum_literal(f,n)?
+    if lit.tag=="Int"{return .Some(CWEx{code:lit.code.clone(),ty:cw_int(),tight:lit.tight,literal:lit.literal})}
+    if lit.tag=="Bool"{return .Some(cw_ex_atom(lit.code,cw_bool()))}
+    .None
+}
+priv fn ec_expr(f:AstFile,raw:u64,mut w:ECContext,depth:u64)->Option<CWEx>{
+    if depth>64{return .None}
+    let n=class_inner(f,raw);let k=f.nodes[n].kind
+    if ec_int_literal(f,n) is .Some(lit){return .Some(lit)}
+    if k=="identifier"{return w.vars.get_cloned(source_text(f,n))}
+    if k=="field_access"{
+        let ob=child_by_field(f,n,"object")?;let name=field_text(f,n,"field")
+        if f.nodes[ob].kind=="identifier"{
+            let java=source_text(f,ob)
+            if !w.vars.contains(java)&&ec_provider(w,java) is .Some(p)&&p.kind=="Enum"{
+                w.used=true;return ec_enum(p,name)
+            }
+        }
+        let value=ec_expr(f,ob,mut w,depth+1)?;let p=ec_by_type(w,value.ty)?
+        for field in p.fields{
+            if field.java!=name{continue}
+            if p.kind=="Enum"{w.used=true;return .Some(cw_ex_atom(cw_ex_method(value,field.rust,""),field.ty))}
+            if !p.external{return .Some(cw_ex_atom("${cw_ex_at(value,CW_ATOM)}.${field.rust}",field.ty))}
+        }
+        return .None
+    }
+    if k=="method_invocation"{
+        let ob=child_by_field(f,n,"object")?
+        if cw_arguments(f,n).len()!=0{return .None}
+        let value=ec_expr(f,ob,mut w,depth+1)?;let p=ec_by_type(w,value.ty)?
+        let name=field_text(f,n,"name")
+        if p.kind=="Enum"{
+            for m in p.methods{if m.java==name{w.used=true;return .Some(cw_ex_atom(cw_ex_method(value,m.rust,""),m.ty))}}
+        }else{
+            for field in p.fields{if field.java==name{return .Some(cw_ex_atom("${cw_ex_at(value,CW_ATOM)}.${field.rust}",field.ty))}}
+        }
+        return .None
+    }
+    if k=="object_creation_expression"{
+        let p=ec_provider(w,field_text(f,n,"type"))?
+        if p.kind!="Value"{return .None}
+        for c in class_children(f,n){if f.nodes[c].kind=="class_body"{return .None}}
+        let args=cw_arguments(f,n)
+        if args.len()!=p.fields.len(){return .None}
+        let fields:Vec<str>=[]
+        for i in 0..args.len(){
+            let v=ec_expr(f,args[i],mut w,depth+1)?
+            if !cw_eq(v.ty,p.fields[i].ty){return .None}
+            fields.push("${p.fields[i].rust}: ${v.code}")
+        }
+        return .Some(cw_ex_atom("${p.rust} { ${std.text.join(fields,", ")} }",ec_type(p)))
+    }
+    if k=="binary_expression"{
+        let op=field_text(f,n,"operator")
+        if op!="+"&&op!="-"&&op!="*"&&op!="=="&&op!="!="&&op!="<"&&op!=">"&&op!="<="&&op!=">="&&op!="&&"&&op!="||"{return .None}
+        let left=ec_expr(f,child_by_field(f,n,"left")?,mut w,depth+1)?
+        let right=ec_expr(f,child_by_field(f,n,"right")?,mut w,depth+1)?
+        if left.ty.desc.tag=="Value"||right.ty.desc.tag=="Value"{return .None}
+        let .Ok(value)=cw_operate(cw_context(true),op,left,right) else{return .None}
+        return .Some(value)
+    }
+    if k=="switch_expression"{
+        let selected=ec_expr(f,child_by_field(f,n,"condition")?,mut w,depth+1)?
+        let p=ec_by_type(w,selected.ty)?
+        if p.kind!="Enum"{return .None}
+        let seen=Set.new<str>();let cases:Vec<str>=[];let gives:Option<CWType>=.None
+        for rule in class_field_children(f,n,"body"){
+            let children=class_children(f,rule)
+            if f.nodes[rule].kind!="switch_rule"||children.len()!=2||f.nodes[children[0]].kind!="switch_label"||f.nodes[children[1]].kind!="expression_statement"{return .None}
+            let labels:Vec<str>=[]
+            for label in class_children(f,children[0]){
+                if f.nodes[label].kind!="identifier"{return .None}
+                let name=source_text(f,label)
+                if seen.contains(name){return .None}
+                let v=ec_enum(p,name)?
+                labels.push(v.code.clone());seen.insert(name)
+            }
+            if labels.len()==0{return .None}
+            let expressions=class_children(f,children[1])
+            if expressions.len()!=1{return .None}
+            let value=ec_expr(f,expressions[0],mut w,depth+1)?
+            if value.ty.desc.tag!="Int"&&value.ty.desc.tag!="Bool"&&value.ty.desc.tag!="Enum"{return .None}
+            if gives is .Some(ty)&&!cw_eq(ty,value.ty){return .None}
+            gives=.Some(value.ty.clone())
+            cases.push("    ${std.text.join(labels," | ")} => ${value.code},")
+        }
+        if seen.len()!=p.variants.len()||cases.len()==0{return .None}
+        w.used=true
+        return .Some(cw_ex_new("match ${cw_in_condition(selected.code)} {\n${std.text.join(cases,"\n")}\n}",gives?,CW_LOOSE))
+    }
+    .None
+}
+priv fn ec_local(w:ECContext,name:str,rust:str)->bool{
+    if !enum_ident(name)||!enum_rust_ident(rust)||w.vars.contains(name)||rust=="self"{return false}
+    for other in w.vars.keys_cloned(){if w.vars.get_cloned(other) is .Some(v)&&v.code==rust{return false}}
+    for p in w.providers{if p.java==name||p.rust==rust{return false}}
+    true
+}
+priv fn ec_statement(f:AstFile,node:u64,mut w:ECContext,mut out:Vec<str>,depth:u64)->Option<bool>{
+    if depth>32{return .None}
+    let k=f.nodes[node].kind
+    if k=="local_variable_declaration"{
+        if field_text(f,node,"type")!="int"||own_is(f,node,"final"){return .None}
+        let declarations=0u64
+        for d in class_children(f,node){
+            if f.nodes[d].kind!="variable_declarator"{continue}
+            let name=field_text(f,d,"name");let rust=class_variable(name)
+            if !ec_local(w,name,rust){return .None}
+            let v=ec_expr(f,child_by_field(f,d,"value")?,mut w,0)?
+            if !cw_tag(v.ty,"Int"){return .None}
+            out.push("let mut $rust: i32 = ${v.code};")
+            w.vars.insert(name.clone(),cw_ex_atom(rust,cw_int()));w.locals.insert(name);declarations+=1
+        }
+        if declarations==0{return .None}
+        return .Some(true)
+    }
+    if k=="expression_statement"{
+        let inside=class_children(f,node)
+        if inside.len()!=1||f.nodes[inside[0]].kind!="assignment_expression"{return .None}
+        let a=inside[0];let left=child_by_field(f,a,"left")?
+        if f.nodes[left].kind!="identifier"{return .None}
+        let name=source_text(f,left)
+        if !w.locals.contains(name){return .None}
+        let v=w.vars.get_cloned(name)?;let rhs=ec_expr(f,child_by_field(f,a,"right")?,mut w,0)?
+        if !cw_tag(rhs.ty,"Int"){return .None}
+        let op=field_text(f,a,"operator")
+        let value=rhs.clone()
+        if op!="="{
+            let b=match op{"+="=>"+","-="=>"-","*="=>"*",_=>return .None}
+            let .Ok(combined)=cw_operate(cw_context(true),b,v,rhs) else{return .None}
+            value=combined
+        }
+        out.push("${v.code} = ${value.code};")
+        return .Some(true)
+    }
+    if k=="enhanced_for_statement"{
+        let provider=ec_provider(w,field_text(f,node,"type"))?
+        if provider.kind!="Enum"{return .None}
+        let name=field_text(f,node,"name");let rust=class_variable(name)
+        if !ec_local(w,name,rust){return .None}
+        let values=child_by_field(f,node,"value")?
+        if f.nodes[values].kind!="method_invocation"||field_text(f,values,"name")!="values"||cw_arguments(f,values).len()!=0{return .None}
+        let ob=child_by_field(f,values,"object")?;let source=source_text(f,ob)
+        if f.nodes[ob].kind!="identifier"||w.vars.contains(source){return .None}
+        let p=ec_provider(w,source)?
+        if p.id!=provider.id{return .None}
+        let before=w.vars.clone();let locals=w.locals.clone()
+        w.vars.insert(name,cw_ex_atom(rust,ec_type(p)));w.used=true
+        let body=child_by_field(f,node,"body")?;let lines:Vec<str>=[]
+        let statements:Vec<u64>=if f.nodes[body].kind=="block"{class_children(f,body)}else{[body]}
+        for s in statements{let _=ec_statement(f,s,mut w,mut lines,depth+1)?}
+        w.vars=before;w.locals=locals
+        out.push("for $rust in ${p.rust}::ALL.iter().copied() {")
+        for line in lines{out.push(cw_indent(line))}
+        out.push("}")
+        return .Some(true)
+    }
+    .None
+}
+priv fn ec_method(f:AstFile,node:u64,mut w:ECContext)->Option<(str,u64)>{
+    if !own_is(f,node,"static")||own_is(f,node,"synchronized")||own_is(f,node,"native")||enum_annotation(f,node){return .None}
+    if child_by_field(f,node,"type_parameters") is .Some(_)||child_by_field(f,node,"dimensions") is .Some(_){return .None}
+    let name=class_variable(field_text(f,node,"name"))
+    if !enum_rust_ident(name){return .None}
+    let gives=ec_scalar_or_type(w,field_text(f,node,"type"))?
+    if gives.desc.tag=="Value"{return .None}
+    let sig:Vec<str>=[]
+    for p in class_field_children(f,node,"parameters"){
+        if f.nodes[p].kind!="formal_parameter"||child_by_field(f,p,"dimensions") is .Some(_)||enum_annotation(f,p){return .None}
+        let java=field_text(f,p,"name");let rust=class_variable(java)
+        if !ec_local(w,java,rust){return .None}
+        let ty=ec_scalar_or_type(w,field_text(f,p,"type"))?
+        w.vars.insert(java,cw_ex_atom(rust,ty));sig.push("$rust: ${ty.desc.borrowed}")
+    }
+    let body=child_by_field(f,node,"body")?
+    if java_height(f,body,150)>=150{return .None}
+    let statements=class_children(f,body)
+    if statements.len()==0||f.nodes[statements[statements.len()-1u64]].kind!="return_statement"{return .None}
+    let out:Vec<str>=[]
+    for i in 0..statements.len()-1u64{let _=ec_statement(f,statements[i],mut w,mut out,0)?}
+    let values=class_children(f,statements[statements.len()-1u64])
+    if values.len()!=1{return .None}
+    let value=ec_expr(f,values[0],mut w,0)?
+    if !cw_eq(value.ty,gives){return .None}
+    out.push(value.code.clone())
+    let lines:Vec<str>=[]
+    for line in out{lines.push(cw_indent(line))}
+    let count=0u64
+    for n in original_walk(f,body){let k=f.nodes[n].kind;if k.ends_with("_statement")||k=="local_variable_declaration"{count+=1}}
+    .Some(("pub fn $name(${std.text.join(sig,", ")}) -> ${gives.desc.rust} {\n${std.text.join(lines,"\n")}\n}",count))
+}
+priv fn ec_clean_imports(f:AstFile)->bool{
+    let used=Set.new<str>()
+    for n in class_children(f,f.root){
+        if f.nodes[n].kind!="import_declaration"{continue}
+        let s=rust_without_space(source_text(f,n))
+        if s.starts_with("importstatic")||s.ends_with(".*;")||!s.ends_with(";"){return false}
+        let full=s[6..s.len()-1u64].clone();let parts=full.split(".");let last=parts[parts.len()-1u64].clone()
+        if used.contains(last){return false};used.insert(last)
+    }
+    true
+}
+priv fn ec_provider_inventory(files:[AstFile],ctx:TypeContext,layouts:Vec<ClassLayout>,typed:Vec<TypedOriginalClass>,shapes:Vec<str>,emitted:Vec<EnumClassEmission>,owner:u64)->Vec<ECProvider>{
+    let out:Vec<ECProvider>=[];let caller=ctx.classes[owner]
+    for id in 0..ctx.classes.len(){
+        let c=ctx.classes[id];let f=files[c.file]
+        let .Some(parent)=c.outer else{continue}
+        if ctx.classes[parent].outer is .Some(_)||c.extends||c.open||c.interface||c.mixin||f.nodes[f.root].has_error||enum_annotation(f,c.node){continue}
+        let e:Option<EnumClassEmission>=.None
+        for candidate in emitted{if candidate.file==c.file&&candidate.class_node==c.node{e=.Some(candidate.clone());break}}
+        let .Some(piece)=e else{continue}
+        let external=c.file!=caller.file
+        if external{
+            if !own_is(f,c.node,"public")||!own_is(f,ctx.classes[parent].node,"public")||ctx.imports[caller.file].get_cloned(c.written)!=.Some(c.name.clone()){continue}
+        }else if parent!=owner{continue}
+        let rust=if external{"HopperEnumValue$id"}else{piece.class_name.clone()}
+        if !enum_ident(rust)||cw_original_class_name(caller.written)==.Some(rust.clone()){continue}
+        let collision=false
+        if external{for old in emitted{if old.file==caller.file&&old.class_name==rust{collision=true;break}}}
+        if collision{continue}
+        let layout=layouts[id].layout;let kind=f.nodes[c.node].kind
+        if kind=="enum_declaration"&&shapes[id]=="Enum"{
+            let p=ECProvider{id,java:c.written.clone(),rust,module:piece.module.clone(),actual:piece.class_name.clone(),kind:"Enum",variants:layout.values.clone(),external}
+            if p.variants.len()==0||!piece.code.contains("pub const ALL:"){continue}
+            let members:Vec<u64>=[]
+            for n in class_field_children(f,c.node,"body"){if f.nodes[n].kind=="enum_body_declarations"{for m in class_children(f,n){members.push(m)}}}
+            let .Some(methods)=enum_methods(files,ctx,shapes,id,members) else{continue}
+            for i in 0..layout.fields.len(){
+                let field=layout.fields[i]
+                if !field.fixed||field.of_class{continue}
+                let .Some(ty)=typed[id].fields[i].ty else{continue}
+                if ty.tag!="Int"&&ty.tag!="Bool"{continue}
+                let visible=!external
+                for d in c.declared{if d.java==field.java&&own_is(f,d.declaration,"public"){visible=true}}
+                if !visible{continue}
+                let name=enum_field_name(field.java,field.rust,methods)
+                if piece.code.contains("pub fn $name("){p.fields.push(ECField{java:field.java.clone(),rust:name,ty:cw_leaf(ty)})}
+            }
+            for m in methods{
+                if m.constructor||m.static_||m.params.len()!=0||external&&!own_is(f,m.node,"public"){continue}
+                let .Some(ty)=m.gives else{continue}
+                if !piece.code.contains("pub fn ${m.rust}("){continue}
+                let t=if ty.class_id==.Some(id)&&ty.tag=="Enum"{ec_type(p)}else if ty.tag=="Int"||ty.tag=="Bool"{cw_leaf(ty)}else{continue}
+                p.methods.push(ECMethod{java:m.java.clone(),rust:m.rust.clone(),ty:t})
+            }
+            out.push(p)
+        }else if kind=="record_declaration"&&shapes[id]=="Value"&&layout.components.len()>0&&layout.fields.len()==layout.components.len(){
+            let p=ECProvider{id,java:c.written.clone(),rust,module:piece.module.clone(),actual:piece.class_name.clone(),kind:"Value",external}
+            let ok=true
+            for component in layout.components{
+                if source_text(f,component.ty)!="int"{ok=false;break}
+                let field=class_variable(component.name)
+                if !piece.code.contains("pub $field: i32,"){ok=false;break}
+                p.fields.push(ECField{java:component.name.clone(),rust:field,ty:cw_int()})
+            }
+            // Implicit canonical constructor/accessors only, never custom initialization.
+            for m in class_field_children(f,c.node,"body"){
+                if f.nodes[m].kind!="method_declaration"{ok=false;break}
+                for field in p.fields{if field.java==field_text(f,m,"name"){ok=false}}
+            }
+            if ok{out.push(p)}
+        }
+    }
+    out
+}
+pub fn original_enum_consumers(files:[AstFile],emitted:Vec<EnumClassEmission>)->Vec<EnumClassEmission>{
+    let out:Vec<EnumClassEmission>=[]
+    if emitted.len()==0{return out}
+    let layouts=original_layouts(files,false);let typed=original_typed_classes(files,false)
+    if layouts.len()!=typed.len(){return out}
+    let classes:Vec<OriginalClass>=[];let shapes:Vec<str>=[]
+    for i in 0..layouts.len(){classes.push(layouts[i].class.clone());shapes.push(typed[i].shape.clone())}
+    let ctx=create_type_context(files,classes)
+    for id in 0..classes.len(){
+        let c=classes[id];let f=files[c.file]
+        if c.outer is .Some(_)||c.extends||c.open||c.mixin||c.main||c.interface||f.nodes[f.root].has_error||f.nodes[c.node].kind!="class_declaration"||enum_annotation(f,c.node)||!ec_clean_imports(f){continue}
+        let existing=false
+        for e in emitted{if e.file==c.file&&e.class_node==c.node{existing=true}}
+        if existing{continue}
+        let providers=ec_provider_inventory(files,ctx,layouts,typed,shapes,emitted,id)
+        let has_enum=false
+        for p in providers{if p.kind=="Enum"{has_enum=true}}
+        if !has_enum{continue}
+        let .Some(module)=enum_module(f.path) else{continue}
+        let .Some(class_name)=cw_original_class_name(c.written) else{continue}
+        let code:Vec<str>=[];let names=Set.new<str>();let count=0u64;let statements=0u64;let used=false;let ok=true
+        for m in class_field_children(f,c.node,"body"){
+            let k=f.nodes[m].kind
+            if k=="enum_declaration"||k=="record_declaration"||k=="class_declaration"{continue}
+            if k!="method_declaration"{ok=false;break}
+            let w=ECContext{owner:id,resolution:ctx.clone(),providers:providers.clone(),vars:std.BTreeMap.new<str,CWEx>(),locals:Set.new<str>()}
+            let name=class_variable(field_text(f,m,"name"))
+            if names.contains(name){ok=false;break}
+            names.insert(name)
+            let .Some(result)=ec_method(f,m,mut w) else{ok=false;break}
+            used=used||w.used;statements+=result.1;count+=1;code.push(cw_indent(result.0))
+        }
+        if !ok||!used||count==0{continue}
+        let methods=std.text.join(code,"\n\n")
+        let imports:Vec<str>=[]
+        for p in providers{
+            if p.external&&methods.contains(p.rust){imports.push("use super::${p.module}::${p.actual} as ${p.rust};\n")}
+        }
+        let pre=if imports.len()==0{""}else{"${std.text.join(imports,"")}\n"}
+        let body="${pre}#[derive(Debug, Clone)]\npub struct $class_name {}\n\nimpl $class_name {\n$methods\n}\n"
+        if body.len()>=ORIGINAL_MAX_CODE{continue}
+        out.push(EnumClassEmission{file:c.file,class_node:c.node,class_name,module,code:body,methods:count,statements})
+    }
+    out
+}

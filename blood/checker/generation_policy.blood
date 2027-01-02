@@ -1,0 +1,249 @@
+namespace hopper.checker
+
+// Read-only generation policy. No build, source emission, SDK fetch or mod installation.
+// Token helpers classify the upstream names as data; do not evaluate the Rust text.
+@derive(std.Json)
+struct GenerationQuery {
+    op:str, target:str="horizon", build:str="", name:str="", text:str="", other:str="",
+    strings:Vec<str>=[], extra:Vec<str>=[], environment:str="*", id:str="demo", url:str="",
+    source_code:Option<str>=.None, license:str="MIT", private:bool=false,
+}
+fn generation_word(b:u8)->bool {std.text.is_ascii_alnum(b)||b==95u8}
+fn generation_leading(text:str)->str {
+    let i=0u64
+    while i<text.len && generation_word(text.byte(i)){i+=1u64}
+    text[..i].clone()
+}
+fn generation_part_call(part:str)->str {
+    let out=""
+    for c in part.chars() {
+        if 'A'<=c&&c<='Z' {if out.len>0u64{out.push("_")};out.push_char(std.text.lower_char(c))}
+        else {out.push_char(c)}
+    }
+    move out
+}
+fn generation_owner(part:str)->str {
+    match part{"BlockPart"=>"each block","BlockEntityPart"=>"each block entity type","ItemPart"=>"each item","MenuPart"=>"each menu type","FluidPart"=>"each fluid","MobEffectPart"=>"each mob effect",_=>"each entity type"}
+}
+fn generation_handle(before:str,after:str)->Vec<str> {
+    let i=before.len
+    while i>0u64 && generation_word(before.byte(i-1u64)){i-=1u64}
+    let kind=before[i..].clone()
+    if !kind.ends_with("Ref")&&!kind.ends_with("Key")&&!kind.ends_with("Ticket"){return []}
+    let method=generation_leading(after)
+    if method.len==0u64||!std.text.is_ascii_lower(method.byte(0u64)){return []}
+    let base=if kind.ends_with("Ref"){kind[..kind.len-3u64].clone()}else{kind.clone()}
+    ["${generation_part_call(base)}_$method","${kind}::${method}"]
+}
+fn generation_calls(line:str)->Vec<str> {
+    let out:Vec<str>=[]
+    for prefix in ["host.","draw.","::"] {
+        let at=0u64
+        while at<line.len {
+            let hit:Option<u64>=try std.text.find(line[at..],prefix)
+            let .Some(n)=hit else {break}
+            let i=at+n
+            at=i+prefix.len
+            if prefix=="::" {for key in generation_handle(line[..i],line[at..]){out.push(key.clone())}}
+            else {let key=generation_leading(line[at..]);if key.len>0u64{out.push(move key)}}
+        }
+    }
+    if line.contains("Command::new(")&&!line.contains(".executes_client("){out.push("Command::new")}
+    move out
+}
+fn generation_params(sig:str)->Vec<str> {
+    let left:Option<u64>=try std.text.find(sig,"(")
+    let right:Option<u64>=try std.text.rfind(sig,")")
+    if left is .None || right is .None {return []}
+    let a=left??0u64
+    let end=right??0u64
+    if end<=a{return []}
+    let from=a+1u64
+    let depth=0i64
+    let names:Vec<str>=[]
+    for i in from..end+1u64 {
+        let b=if i==end{44u8}else{sig.byte(i)}
+        if b==60u8||b==40u8||b==91u8{depth+=1i64}
+        else if b==62u8||b==41u8||b==93u8{depth-=1i64}
+        else if b==44u8&&depth==0i64{
+            let raw=sig[from..i]
+            if (try std.text.split_once(raw,":")) is .Ok(pair){names.push(pair.before.trim().clone())}
+            from=i+1u64
+        }
+    }
+    move names
+}
+fn generation_imports(signatures:Vec<str>,extra:Vec<str>)->str {
+    let names:Vec<str>=[]
+    for n in extra {if !names.contains(n){names.push(n.clone())}}
+    let rust:Vec<str>=["Self","Option","Vec","Result","String","Box"]
+    for sig in signatures {
+        let i=0u64
+        while i<sig.len{
+            if !generation_word(sig.byte(i)){i+=1u64;continue}
+            let start=i
+            while i<sig.len&&generation_word(sig.byte(i)){i+=1u64}
+            if std.text.is_ascii_upper(sig.byte(start)){
+                let w=sig[start..i].clone()
+                if !rust.contains(w)&&!names.contains(w){names.push(move w)}
+            }
+        }
+    }
+    names.sort()
+    "use mod_api::{self, ${std.text.join(names,", ")}};"
+}
+fn generation_default(sig:str)->Option<str> {
+    let at:Option<u64>=try std.text.rfind(sig," -> ")
+    let .Some(i)=at else {return .None}
+    let rest=sig[i+4u64..].clone()
+    let ty=rest.split("<")[0].clone()
+    .Some(match ty{"Flow"=>"Flow::Continue","bool"=>"false","Vec"=>"Vec::new()",_=>"None"})
+}
+fn generation_sunrise_keys(line:str)->str{
+    let out=line.clone()
+    for method in ["consume_click","is_down"]{
+        let from="host.${method}(ID, "
+        while true {
+            let found:Option<u64>=try std.text.find(out,from)
+            let .Some(i)=found else {break}
+            let rest=i+from.len
+            let stop:Option<u64>=try std.text.find(out[rest..],")")
+            let .Some(end)=stop else {break}
+            out="${out[..i]}host.mod_key_mapping(ID, ${out[rest..rest+end]}).and_then(|k| k.${method}(host)).unwrap_or(false)${out[rest+end+1u64..]}"
+        }
+    }
+    move out
+}
+fn generation_toml(s:str)->str{
+    let out="\""
+    for c in s.chars(){if c=='"'{out.push("\\\"")}else if c=='\\'{out.push("\\\\")}else if c=='\n'{out.push("\\n")}else if !(c<32u32||(c>=127u32&&c<=159u32)){out.push_char(c)}}
+    out.push("\"")
+    move out
+}
+fn generation_key_read(t:Target,action:str)->str{
+    let original="host.consume_click(ID, ${generation_toml(action)})"
+    if t is .Horizon {move original} else {generation_sunrise_keys(original)}
+}
+fn generation_link(name:str,url:str)->str{if url==""{name.clone()}else{"[$name]($url)"}}
+fn generation_install(t:Target)->str{if t is .Horizon{"cargo install --locked --git https://github.com/horizon-rust/horizon cargo-horizon-mod"}else{"cargo install --locked --git https://github.com/sunrise-org/sunrise cargo-sunrise-mod"}}
+fn generation_path_word(b:u8)->bool{generation_word(b)||b==58u8}
+fn generation_apis(text:str)->Vec<(str,str)>{
+    let out:Vec<(str,str)>=[]
+    let at=0u64
+    while at<text.len{
+        if !generation_path_word(text.byte(at)){at+=1u64;continue}
+        let start=at
+        while at<text.len&&generation_path_word(text.byte(at)){at+=1u64}
+        let a=start;let b=at
+        while a<b&&text.byte(a)==58u8{a+=1u64}
+        while b>a&&text.byte(b-1u64)==58u8{b-=1u64}
+        let path=text[a..b].clone()
+        if start>0u64&&text.byte(start-1u64)==46u8{
+            let before=text[..start-1u64].clone()
+            let j=before.len
+            while j>0u64&&generation_path_word(before.byte(j-1u64)){j-=1u64}
+            let on=before[j..].clone()
+            let m=generation_leading(path)
+            if before.ends_with("client_session()"){out.push(("ClientSession::$m","client_session().$m"))}
+            else if on=="host"||on=="draw"{out.push((m.clone(),"$on.$m"))}
+            else if on=="r"||on=="cx"{let k=if on=="r"{"Registrar"}else{"GoalContext"};out.push(("${k}::${m}","$on.$m"))}
+            else if text[at..].starts_with("(host"){
+                let k=match on{"be"=>"BlockEntityRef","chunk"=>"ChunkRef","entity"=>"EntityRef","item"=>"ItemEntityRef","level"=>"LevelRef","living"=>"LivingRef","menu"=>"MenuRef","merchant"=>"MerchantRef","mob"=>"MobRef","player"=>"PlayerRef","sound"=>"SoundRef","team"=>"TeamRef",_=>""}
+                if k!=""{for key in generation_handle(k,m){out.push((key.clone(),"$on.$m"))}}
+            }
+            continue
+        }
+        let member=at+1u64<text.len&&text.byte(at)==46u8&&std.text.is_ascii_alnum(text.byte(at+1u64))
+        let j=start
+        while j>0u64&&text.byte(j-1u64)==96u8{j-=1u64}
+        if member||text[..j].ends_with("vanilla's "){continue}
+        let parts=path.split("::")
+        for i in 0u64..parts.len(){
+            let k=parts[i]
+            let looks=k.contains("_")||for pos in 1u64..k.len{if std.text.is_ascii_upper(k.byte(pos)){break true}}else{false}
+            if looks{out.push((k.clone(),k.clone()))}
+            if i+1u64<parts.len(){
+                let m=parts[i+1u64]
+                let shown="${k}::${m}"
+                for key in generation_handle(k,m){out.push((key.clone(),shown.clone()))}
+                out.push((shown.clone(),shown.clone()))
+            }
+        }
+    }
+    move out
+}
+fn generation_note(note:str,t:Target,b:CatalogBuild)->str{
+    let newer:Vec<str>=[]
+    if t is .Horizon&&b.lacks.len()>0u64{
+        for (name,shown) in generation_apis(note){
+            let said=for n in newer{if n==shown||shown.starts_with("${n}::"){break true}}else{false}
+            if !said&&!b.has(name){newer.push(shown.clone())}
+        }
+    }
+    let s=target_words(t,note)
+    if newer.len()==0u64{return move s}
+    let names:Vec<str>=[]
+    for n in newer{names.push("`$n`")}
+    "${s.trim_end()} Newer than this Horizon build: ${std.text.join(names,", ")}."
+}
+fn generation_newer(lines:Vec<str>,b:CatalogBuild)->Vec<str>{
+    let names:Vec<str>=[]
+    for l in lines{for n in generation_calls(l){if !b.has(n)&&!names.contains(n){names.push(n.clone())}}}
+    names.sort()
+    move names
+}
+fn generation_answer(q:GenerationQuery,c:BuildCatalog,t:Target)->str fails {ScanError}{
+    let i=if q.build==""{c.newest()}else{
+        let .Some(at)=c.find(q.build) else {fail ScanError{message:"unknown pinned generator build"}}
+        at
+    }
+    let b=c.builds[i]
+    match q.op{
+        "leading-name"=>std.json.encode(generation_leading(q.text)),
+        "handle-method"=>std.json.encode(generation_handle(q.text,q.other)),
+        "calls"=>std.json.encode(generation_calls(q.text)),
+        "apis"=>std.json.encode(generation_apis(q.text)),
+        "side-fits"=>std.json.encode(q.environment!="server"||!c.client_hook(q.name,q.text)),
+        "params"=>std.json.encode(generation_params(q.text)),
+        "imports"=>std.json.encode(generation_imports(q.strings,q.extra)),
+        "default"=>std.json.encode(generation_default(q.text)),
+        "owner"=>std.json.encode(generation_owner(q.text)),
+        "part-call"=>std.json.encode(generation_part_call(q.text)),
+        "sunrise-keys"=>std.json.encode(generation_sunrise_keys(q.text)),
+        "key-read"=>std.json.encode(generation_key_read(t,q.text)),
+        "link"=>std.json.encode(generation_link(q.name,q.url)),
+        "install"=>std.json.encode(generation_install(t)),
+        "build-steps"=>std.json.encode(generation_steps(q.id,t)),
+        "for-target"=>std.json.encode(target_words(t,q.text)),
+        "note-for"=>std.json.encode(generation_note(q.text,t,b)),
+        "too-new"=>std.json.encode(generation_newer(q.strings,b)),
+        "agent-notes"=>{
+            let l=hopper_metadata.license.check(q.license)
+            if l.verdict is .Stop&&!(q.private&&l.private){fail ScanError{message:"license does not permit generating these notes"}}
+            if q.private&&!(l.verdict is .Stop){fail ScanError{message:"private-port exception requires an eligible license"}}
+            std.json.encode(generation_agents(q,t,b))
+        },
+        _=>fail ScanError{message:"unknown generation policy operation: ${q.op}"},
+    }
+}
+pub fn run_generation_policy(root:str,path:str)->u8 needs {std.sys.Fs,std.sys.Stdio}
+    fails {LibraryError,std.json.Bad,std.sys.IoError,std.Malformed,ScanError}{
+    let raw=std.sys.Fs.read_regular_bounded_nofollow(path,4u64<<20)?
+    let qs=std.json.decode<Vec<GenerationQuery>>(raw.to_str()?)?
+    if qs.len()>4096u64 {fail ScanError{message:"generation policy input exceeds 4096 rows"}}
+    let h=load_catalog(root,.Horizon)?
+    let s=load_catalog(root,.Sunrise)?
+    let out=std.bytes.Bytes.new()
+    out.push_str("[")
+    for i in 0u64..qs.len(){
+        let q=qs[i]
+        let .Some(t)=parse_target(q.target) else {fail ScanError{message:"unknown target: ${q.target}"}}
+        if q.text.len>65536u64||q.strings.len()>2048u64 {fail ScanError{message:"generation policy input exceeds one-row limit"}}
+        if i>0u64{out.push_str(",")}
+        out.push_str(if t is .Sunrise{generation_answer(q,s,t)?}else{generation_answer(q,h,t)?})
+        if out.len()>32u64<<20{fail ScanError{message:"generation policy output exceeds 32 MiB"}}
+    }
+    out.push_str("]\n")
+    std.sys.Stdio.write_out(out.to_str()?)?
+    0u8
+}

@@ -1,0 +1,111 @@
+namespace semantic
+
+priv fn state_source(fields:str,init:str,others:str="")->Vec<java_ast.SourceFile>{
+    let imports="package demo; import net.fabricmc.api.ClientModInitializer; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.network.chat.Component;"
+    [java_ast.SourceFile{path:"src/main/java/demo/Main.java",text:"$imports public final class Main implements ClientModInitializer {$fields @Override public void onInitializeClient(){$init}$others}"}]
+}
+test "Typed static counter uses exact field declaration, ordered typed nodes and original atomic output"{
+    provide {java_ast.ParserC}{
+        let fields="private static int ticks=0;"
+        let body="ClientTickEvents.END_CLIENT_TICK.register(client->{if(client.player==null)return;ticks++;if(ticks==3){client.player.sendSystemMessage(Component.literal(\"Autoport counter\"));ticks=0;}});"
+        for version in ["26.3","26.4.1"]{
+            let .Ok(e)=emit_sources_for_game(state_source(fields,body),version) else{assert false;return}
+            assert e.emitted==1&&e.converted==6&&e.statements==6&&e.gaps.len()==0&&e.typed_callbacks.len()==1&&e.state_variables.len()==1
+            let v=e.state_variables[0]
+            assert v.owner=="demo.Main"&&v.field_name=="ticks"&&v.ty=="i32"&&v.initial==0&&v.rust_name=="TICKS"
+            assert v.rust_declaration=="/// `Main.ticks` in the original.\nstatic TICKS: AtomicI32 = AtomicI32::new(0);"
+            let t=e.typed_callbacks[0]
+            assert t.state_fields==[v.field_id]&&t.roots.len()==3
+            let guard=t.statements[t.roots[0]];let add=t.statements[t.roots[1]];let compare=t.statements[t.roots[2]]
+            assert guard.op=="if"&&guard.body.len()==1&&t.statements[guard.body[0]].op=="return"&&t.expressions[guard.expr??0u64].op=="player_absent"
+            assert add.op=="field_add"&&add.field_id==.Some(v.field_id)&&t.expressions[add.expr??0u64].integer==1
+            let condition=t.expressions[compare.expr??0u64]
+            assert condition.op=="eq"&&condition.args.len()==2&&t.expressions[condition.args[0]].field_id==.Some(v.field_id)&&t.expressions[condition.args[1]].integer==3
+            assert compare.body.len()==2&&t.statements[compare.body[0]].op=="chat"&&t.statements[compare.body[1]].op=="field_store"
+            let h=e.hooks.get_cloned("client_tick_post")??[]
+            assert h.len()==1&&h[0].lines==["if host.local_player().is_none() {","    return;","}","TICKS.fetch_add(1, Relaxed);","if TICKS.load(Relaxed) == 3 {","    let _ = host.chat_line(Text::literal(\"Autoport counter\"));","    TICKS.store(0, Relaxed);","}"]
+        }
+    }
+}
+test "Two callbacks share one exact static field and preserve separate hook order"{
+    provide {java_ast.ParserC}{
+        let init="ClientTickEvents.END_CLIENT_TICK.register(c->{ticks++;});ClientTickEvents.START_CLIENT_TICK.register(c->{if(ticks==3){c.player.sendSystemMessage(Component.literal(\"Three\"));ticks=0;}});"
+        let .Ok(e)=emit_sources(state_source("private static int ticks=0;",init)) else{assert false;return}
+        assert e.emitted==2&&e.typed_callbacks.len()==2&&e.state_variables.len()==1&&e.converted==4
+        let post=e.hooks.get_cloned("client_tick_post")??[]
+        let pre=e.hooks.get_cloned("client_tick_pre")??[]
+        assert post[0].lines==["TICKS.fetch_add(1, Relaxed);"]&&pre[0].lines[0]=="if TICKS.load(Relaxed) == 3 {"
+        assert e.typed_callbacks[0].state_fields==e.typed_callbacks[1].state_fields
+    }
+}
+test "Two distinct static fields have deterministic original declarations and graph IDs"{
+    provide {java_ast.ParserC}{
+        let init="ClientTickEvents.END_CLIENT_TICK.register(c->{z++;a+=2;if(z==a){c.player.sendSystemMessage(Component.literal(\"Equal\"));a=0;}});"
+        let .Ok(e)=emit_sources(state_source("private static int z=0,a=1;",init)) else{assert false;return}
+        assert e.emitted==1&&e.state_variables.len()==2&&e.state_variables[0].field_name=="a"&&e.state_variables[1].field_name=="z"
+        assert e.state_variables[0].field_id!=e.state_variables[1].field_id
+        let h=e.hooks.get_cloned("client_tick_post")??[]
+        assert h[0].lines[0]=="Z.fetch_add(1, Relaxed);"&&h[0].lines[1]=="A.fetch_add(2, Relaxed);"&&h[0].lines[2]=="if Z.load(Relaxed) == A.load(Relaxed) {"
+    }
+}
+test "Local shadowing and int32 wrapping arithmetic use graph local binding rather than same-name static field"{
+    provide {java_ast.ParserC}{
+        let init="ClientTickEvents.END_CLIENT_TICK.register(c->{int ticks=2147483647;ticks++;boolean yes=ticks==-2147483648;if(yes){c.player.sendSystemMessage(Component.literal(\"Wrap\"));} });"
+        let .Ok(e)=emit_sources(state_source("private static int ticks=5;",init)) else{assert false;return}
+        assert e.emitted==1&&e.typed_callbacks.len()==1&&e.state_variables.len()==0&&e.variables.len()==0
+        let t=e.typed_callbacks[0]
+        assert t.state_fields.len()==0
+        let decl=t.statements[t.roots[0]];let add=t.statements[t.roots[1]]
+        assert decl.op=="local_decl"&&add.op=="local_add"&&decl.binding_id==add.binding_id&&add.field_id==.None
+        let h=e.hooks.get_cloned("client_tick_post")??[]
+        assert h[0].lines[1].contains(".wrapping_add(1)")&&h[0].lines[2].contains("== -2147483648")
+    }
+}
+test "State expression lowering uses explicit Java wrapping arithmetic rather than Rust debug overflow"{
+    provide {java_ast.ParserC}{
+        let init="ClientTickEvents.END_CLIENT_TICK.register(c->{ticks=ticks+1;int local=ticks*2;local-=1;if(local== -1){c.player.sendSystemMessage(Component.literal(\"Wrap\"));}});"
+        let .Ok(e)=emit_sources(state_source("private static int ticks=2147483647;",init)) else{assert false;return}
+        assert e.emitted==1&&e.state_variables[0].initial==2147483647
+        let h=e.hooks.get_cloned("client_tick_post")??[]
+        assert h[0].lines[0].contains(".wrapping_add(1)")&&h[0].lines[1].contains(".wrapping_mul(2)")&&h[0].lines[2].contains(".wrapping_sub(1)")
+    }
+}
+test "State escapes in retained method invalidate every sharing callback"{
+    provide {java_ast.ParserC}{
+        let init="ClientTickEvents.END_CLIENT_TICK.register(c->{ticks++;});ClientTickEvents.START_CLIENT_TICK.register(c->{ticks+=2;});"
+        let .Ok(e)=emit_sources(state_source("private static int ticks=0;",init,"private static int get(){return ticks;}")) else{assert false;return}
+        assert e.recognized==2&&e.emitted==0&&e.gaps.len()==2&&e.typed_callbacks.len()==0&&e.state_variables.len()==0
+    }
+}
+test "Unsupported second callback removes connected shared-state plans by fixed point"{
+    provide {java_ast.ParserC}{
+        let init="ClientTickEvents.END_CLIENT_TICK.register(c->{a++;b++;});ClientTickEvents.END_CLIENT_TICK.register(c->{b++;Unknown.call();});ClientTickEvents.START_CLIENT_TICK.register(c->{a++;});"
+        let .Ok(e)=emit_sources(state_source("private static int a=0,b=0;",init)) else{assert false;return}
+        assert e.recognized==3&&e.emitted==0&&e.gaps.len()==3&&e.state_variables.len()==0
+    }
+}
+test "Unproved instance state, volatile fields, class reflection and unknown arithmetic refuse rather than substitute"{
+    provide {java_ast.ParserC}{
+        let tick="ClientTickEvents.END_CLIENT_TICK.register(c->{ticks++;});"
+        for fields in ["private int ticks=0;","private static volatile int ticks=0;","private static long ticks=0;"]{
+            let .Ok(e)=emit_sources(state_source(fields,tick)) else{assert false;return}
+            assert e.emitted==0&&e.gaps.len()==1&&e.state_variables.len()==0
+        }
+        let .Ok(reflect)=emit_sources(state_source("private static int ticks=0;",tick,"void unknown(){Unknown.inspect(Main.class);}")) else{assert false;return}
+        assert reflect.emitted==0&&reflect.gaps.len()==1
+        let .Ok(div)=emit_sources(state_source("private static int ticks=0;","ClientTickEvents.END_CLIENT_TICK.register(c->{ticks=ticks/ticks;});")) else{assert false;return}
+        assert div.emitted==0&&div.gaps.len()==1
+    }
+}
+test "Typed arena pure Rust projection uses wrapping and exact field identity"{
+    let at=Ref{file:0,node:1}
+    let state=StateVariable{field_id:7,owner:"demo.Main",field_name:"ticks",declaration:at,ty:"i32",initial:0,rust_name:"TICKS",rust_declaration:"static TICKS: AtomicI32 = AtomicI32::new(0);"}
+    let ir=TypedCallback{registration:at,body:at,hook:"client_tick_post",callback_file:"Main.java",callback_method:.None,
+        expressions:[TypedExpr{at,ty:"i32",op:"field_read",field_id:.Some(7u64)},TypedExpr{at,ty:"i32",op:"int_literal",integer:1},TypedExpr{at,ty:"i32",op:"add",args:[0u64,1u64]},TypedExpr{at,ty:"i32",op:"int_literal",integer:0},TypedExpr{at,ty:"bool",op:"eq",args:[2u64,3u64]},TypedExpr{at,ty:"bool",op:"bool_literal",boolean:true},TypedExpr{at,ty:"bool",op:"eq",args:[4u64,5u64]}],
+        statements:[TypedStatement{at,op:"field_store",field_id:.Some(7u64),expr:.Some(2u64)}],roots:[0u64],state_fields:[7u64]}
+    assert expr_rust(ir,[state.clone()],2,0)==.Some("((TICKS.load(Relaxed)) as i32).wrapping_add(1)")
+    assert expr_rust(ir,[state.clone()],6,0)==.Some("(((TICKS.load(Relaxed)) as i32).wrapping_add(1) == 0) == (true)")
+    let .Some(body)=block_rust(ir,[state.clone()],ir.roots,0) else{assert false;return}
+    assert body.lines==["TICKS.store(((TICKS.load(Relaxed)) as i32).wrapping_add(1), Relaxed);"]&&body.count==1
+    assert expr_rust(ir,[],2,0)==.None
+}

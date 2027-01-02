@@ -1,0 +1,88 @@
+namespace semantic
+
+@derive(std.Json)
+priv struct WrittenAction {op:str,checkpoint:Option<WrittenLen>=.None,other:Option<StateWritten>=.None}
+@derive(std.Json)
+priv struct WrittenRequest {mode:str,written:StateWritten,actions:Vec<WrittenAction>}
+@derive(std.Json,Eq)
+pub struct WrittenStep {pub op:str,pub before:WrittenLen,pub after:StateWritten,pub suffix:Option<StateWritten>=.None}
+priv fn written_trace(request:WrittenRequest)->Option<Vec<WrittenStep>>{
+    if request.actions.len()>1024{return .None}
+    let w=request.written.clone();let out:Vec<WrittenStep>=[]
+    for action in request.actions{
+        let before=written_len(w)
+        let suffix:Option<StateWritten>=.None
+        if action.op=="cut"{written_cut(mut w,action.checkpoint?)}
+        else if action.op=="split"{suffix=.Some(written_split(mut w,action.checkpoint?)?)}
+        else if action.op=="add"{written_add(mut w,action.other?)}
+        else if action.op!="len"{return .None}
+        out.push(WrittenStep{op:action.op.clone(),before,after:w.clone(),suffix})
+    }
+    .Some(out)
+}
+@derive(std.Json)
+priv struct StatePassRequest {
+    mode:str,files:Vec<java_ast.SourceFile>,written:StateWritten,ready:StateReady,
+    variables:Vec<u64>=[],stale:Vec<u64>=[],round:u64=0,queries:Vec<Ref>=[],
+    project_ready:bool=false,retained_methods:Vec<u64>=[],retained_fields:Vec<ReadyFieldPolicy>=[]
+}
+@derive(std.Json,Eq)
+pub struct SiteQuery {pub node:Ref,pub converted:bool,pub runs_converted:bool}
+@derive(std.Json,Eq)
+pub struct FieldQuery {pub field_id:u64,pub only_converted:bool}
+@derive(std.Json)
+pub struct StatePassReport {
+    pub nodes:Vec<Vec<Ref>>,pub fields:Vec<FieldInfo>,pub methods:Vec<MethodInfo>,
+    pub ready:StateReady,pub projected:bool,pub needed:Vec<StateItem>,pub changing:Vec<StateChanged>,pub method_ranges:Vec<StateRange>,
+    pub stale:Vec<u64>,pub round:StateRound,pub site_queries:Vec<SiteQuery>,pub field_queries:Vec<FieldQuery>,pub field_sites:Vec<FieldSites>
+}
+priv fn state_request(request:StatePassRequest)->Result<StatePassReport,str> needs {java_ast.ParserC}{
+    if request.round>1024||request.queries.len()>4096||request.variables.len()>50000{return .Err("state request budget")}
+    let parsed=java_ast.parse_project(request.files)
+    let batch=match parsed{.Ok(p)=>p.clone(),.Err(e)=>return .Err(e.clone())}
+    let graph=build(move batch)
+    let .Some(g)=graph else{return .Err("invalid semantic graph")}
+    if !g.complete_sources{return .Err("incomplete Java sources")}
+    let ready=request.ready.clone()
+    if request.project_ready{
+        let projection=ready_from_graph(g,request.retained_methods,request.retained_fields)
+        let .Some(p)=projection else{return .Err("retained Ready dependency or mutation projection unproved")}
+        ready=p.clone()
+    }
+    if !checked_ready(g,ready){return .Err("invalid Ready inventory")}
+    let methods=ready_methods(g,ready)
+    let c=state_check_new(g,request.written,methods)
+    let queries:Vec<SiteQuery>=[]
+    for r in request.queries{
+        if !valid_ref(g,r){return .Err("query node out of range")}
+        queries.push(SiteQuery{node:r,converted:state_is_converted(g,c,r),runs_converted:state_runs_converted(g,c,r)})
+    }
+    let plain=state_check_new(g,request.written,[])
+    let fields:Vec<FieldQuery>=[]
+    for f in request.variables{
+        if f>=g.fields.len(){return .Err("field ID out of range")}
+        fields.push(FieldQuery{field_id:f,only_converted:state_only_converted(g,plain,f)})
+    }
+    let field_sites:Vec<FieldSites>=[]
+    for policy in request.retained_fields{
+        let sites=ready_field_sites(g,policy)
+        let .Some(value)=sites else{return .Err("invalid retained field site query")}
+        field_sites.push(value.clone())
+    }
+    let stale=state_stale(g,request.written,ready)
+    let next_round=state_round(g,request.variables,request.stale,request.round,request.written,ready)
+    if stale is .None{return .Err("state pass refused")}
+    let .Some(round)=next_round else{return .Err("state round refused")}
+    .Ok(StatePassReport{nodes:state_nodes(g),fields:g.fields.clone(),methods:g.methods.clone(),ready:ready.clone(),projected:request.project_ready,needed:ready_all_needed(ready,request.written.used),changing:ready_changing(ready,request.written.used),method_ranges:methods,stale:stale??[],round:round,site_queries:queries,field_queries:fields,field_sites})
+}
+
+@derive(std.Json)
+priv struct StateFixpointRequest {mode:str,files:Vec<java_ast.SourceFile>,variables:Vec<u64>,evidence:Vec<StateRoundEvidence>}
+priv fn fixpoint_request(request:StateFixpointRequest)->Result<StateFixpoint,str> needs {java_ast.ParserC}{
+    let parsed=java_ast.parse_project(request.files)
+    let batch=match parsed{.Ok(p)=>p.clone(),.Err(e)=>return .Err(e.clone())}
+    let .Some(g)=build(move batch) else{return .Err("invalid semantic graph")}
+    if !g.complete_sources{return .Err("incomplete Java sources")}
+    let .Some(result)=state_fixpoint(g,request.variables,request.evidence) else{return .Err("state fixpoint refused")}
+    .Ok(result)
+}

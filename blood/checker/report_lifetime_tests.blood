@@ -1,0 +1,51 @@
+namespace hopper.checker
+
+test "owned classification projection is byte-equivalent for mapped and unknown rows on both games" {
+    let base=entry("first","net.minecraft.New",.Some("call"),["net.minecraft.New#alias"],.Partial)
+    base.info.seen_in=["example one","example two"]
+    base.sunrise=.Some(Sunrise{api:.Some("sun.call"),notes:"Sunrise-specific",status:.Some(.Direct)})
+    let l=Library.new([base])
+    let refs:Vec<Ref>=[Ref{class:"net.minecraft.Other",member:.Some("nothing")},Ref{class:"net.minecraft.New",member:.Some("alias")}]
+    let x=Input{refs,own_classes:["ZOwn","AOwn"],mixin_targets:["example.External#tick","net.minecraft.Unmapped#foo"]}
+    let c=classify(l,x)
+    let expected=std.json.encode(classification_wire(c))
+    let owned=classification_wire_owned(move c)
+    assert std.json.encode(owned)==expected
+    assert owned.mapped.len()==1u64&&owned.sunrise.mapped.len()==1u64
+    assert owned.mapped[0u64].seen_in==["example one","example two"]
+    assert owned.sunrise.mapped[0u64].seen_in.len()==0u64
+    assert owned.unknown.len()==1u64&&owned.compat_mixins==["example.External#tick"]
+}
+
+test "owned upstream projection preserves entire borrowed report, including optional and refused fields" {
+    let l=Library.new([])
+    let ar=zip.Archive.new()
+    ar.put("fabric.mod.json",r#"{"id":"demo","version":"1.0","license":"MIT"}"#,.Stored)?
+    ar.put("data/demo/recipe/sample.json","{}",.Stored)?
+    let r=report_for_bytes(l,ar.to_bytes(),"MIT",false)?
+    let expected=std.json.encode(as_upstream_report(r))
+    assert std.json.encode(as_upstream_report_owned(move r))==expected
+    let private_report=report_for_bytes(l,ar.to_bytes(),"MIT",true)?
+    let private_expected=std.json.encode(as_upstream_report(private_report))
+    assert std.json.encode(as_upstream_report_owned(move private_report))==private_expected
+    let stopped=refused_report(hopper_metadata.license.check("All Rights Reserved"))
+    let refused_expected=std.json.encode(as_upstream_report(stopped))
+    assert std.json.encode(as_upstream_report_owned(move stopped))==refused_expected
+}
+
+test "legacy names retain original earliest refusal and exact mixed-version removal" {
+    let read=Reading{}
+    read.refs.insert(Ref{class:"net.minecraft.class_20",member:.Some("call")},true)
+    read.refs.insert(Ref{class:"net.minecraft.class_10"},true)
+    read.refs.insert(Ref{class:"net.minecraft.server.Main"},true)
+    read.mixin_targets.insert("net.minecraft.class_01#tick",true)
+    assert leave_out_old_names(mut read)==.Some("class_01")
+    assert read.refs.len()==3u64&&read.mixin_targets.len()==1u64
+    read.refs.insert(Ref{class:"net.minecraft.New"},true)
+    read.mixin_targets.insert("example.Outside#tick",true)
+    assert leave_out_old_names(mut read) is .None
+    assert read.refs.len()==2u64&&read.refs.contains(Ref{class:"net.minecraft.New"})
+    assert read.refs.contains(Ref{class:"net.minecraft.server.Main"})
+    assert read.mixin_targets.keys_cloned()==["example.Outside#tick"]
+    assert leave_out_old_names(mut read) is .None
+}

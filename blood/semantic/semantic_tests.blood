@@ -1,0 +1,248 @@
+namespace semantic
+
+priv fn from_source(files:[java_ast.SourceFile])->Option<SemanticGraph> needs {java_ast.ParserC}{
+    let parsed=java_ast.parse_project(files)
+    let .Ok(project)=parsed else{return .None}
+    build(project.clone())
+}
+priv fn call_named(r:SemanticReport,text:str)->Option<CallInfo>{
+    for c in r.calls{if c.text==text{return .Some(c.clone())}}
+    .None
+}
+test "Actual parser multi-file typed local and field shadow resolution"{
+    provide {java_ast.ParserC}{
+        let g=from_source([
+            java_ast.SourceFile{path:"demo/Main.java",text:"package demo; import demo.util.Helper; class Main {int value; void run(int n){int value=2; Helper h=new Helper(); Helper.twice(n); h.read(); this.value++; value++;}}"},
+            java_ast.SourceFile{path:"demo/util/Helper.java",text:"package demo.util; public final class Helper {public static int twice(int n){return n*2;} public int read(){return 7;}}"}
+        ])
+        let .Some(graph)=g else{assert false;return}
+        let r=report(graph)
+        assert r.classes.len()==2&&r.fields.len()==1&&r.methods.len()==3
+        let .Some(call)=call_named(r,"h.read()") else{assert false;return}
+        assert call.method is .Some(_) && call.proof=="final value receiver"
+        assert r.field_uses.len()==1&&r.field_uses[0].access=="read_write"
+        assert r.effects[0].direct_writes==[0u64]
+        assert r.effects[0].calls.len()==2
+    }
+}
+test "Method arity and inherited virtual dispatch remain conservative"{
+    provide {java_ast.ParserC}{
+        let .Some(g)=from_source([
+            java_ast.SourceFile{path:"Base.java",text:"class Base {void go(){} final void sure(){}}"},
+            java_ast.SourceFile{path:"Sub.java",text:"class Sub extends Base {void go(){}}"},
+            java_ast.SourceFile{path:"Main.java",text:"class Main {Base base; void f(int n){} void f(String n){} void run(){base.go();base.sure();f(1);}}"}
+        ]) else{assert false;return}
+        let r=report(g)
+        let .Some(a)=call_named(r,"base.go()") else{assert false;return}
+        let .Some(b)=call_named(r,"base.sure()") else{assert false;return}
+        let .Some(c)=call_named(r,"f(1)") else{assert false;return}
+        assert a.method==.None&&a.reason=="virtual dispatch is not proved"
+        assert b.method is .Some(_) && b.proof=="final method"
+        assert c.method==.None&&c.reason=="ambiguous overload arity"
+    }
+}
+test "Known method reference arity resolves exact private overload"{
+    provide {java_ast.ParserC}{
+        let .Some(g)=from_source([java_ast.SourceFile{path:"Demo.java",text:"class Demo{private void run(){} private void run(int a){} void init(){Runnable x=this::run;}}"}]) else{assert false;return}
+        let r=report(g)
+        let .Some(ref)=call_named(r,"this::run") else{assert false;return}
+        assert ref.method==.None
+        let selected=resolve_reference(g,ref.at,.Some(0))
+        assert selected.method is .Some(_) && selected.proof=="private method"
+    }
+}
+test "Duplicate full names do not resolve by insertion order"{
+    provide {java_ast.ParserC}{
+        let .Some(g)=from_source([
+            java_ast.SourceFile{path:"one/A.java",text:"package demo; class A {}"},
+            java_ast.SourceFile{path:"two/A.java",text:"package demo; class A {}"},
+            java_ast.SourceFile{path:"Main.java",text:"package demo; class Main {}"}
+        ]) else{assert false;return}
+        assert resolve_class(g,2,.None,"A")==.None
+    }
+}
+test "Malformed root is excluded and cannot prove closed-source virtual dispatch"{
+    provide {java_ast.ParserC}{
+        let .Some(g)=from_source([
+            java_ast.SourceFile{path:"Broken.java",text:"class Broken {int = ;"},
+            java_ast.SourceFile{path:"Main.java",text:"class Main {void f(){} static void g(){} void run(){f();g();}}"}
+        ]) else{assert false;return}
+        let r=report(g)
+        assert !r.complete_sources&&r.classes.len()==1&&r.diagnostics.len()==1
+        let .Some(a)=call_named(r,"f()") else{assert false;return}
+        let .Some(b)=call_named(r,"g()") else{assert false;return}
+        assert a.method==.None&&b.method is .Some(_)
+    }
+}
+test "Exact lexical scope restores field after inner local shadow"{
+    provide {java_ast.ParserC}{
+        let .Some(g)=from_source([java_ast.SourceFile{path:"Main.java",text:"class Main {int x; void run(){{int x=1;x++;} x++;}}"}]) else{assert false;return}
+        let r=report(g)
+        assert r.bindings.len()==1&&r.field_uses.len()==1
+        let use=r.field_uses[0]
+        assert ast_text(g.files,use.at)=="x"&&use.access=="read_write"
+        assert ast_start(g.files,use.at)>=r.bindings[0].visible_end
+    }
+}
+test "Transitive owned method writes and external unknown effects are conservative"{
+    provide {java_ast.ParserC}{
+        let .Some(g)=from_source([java_ast.SourceFile{path:"Main.java",text:"class Main {private static int x; static void write(){x++;} static void next(){write();} static void finalStep(){next();Unknown.sideEffect();}}"}]) else{assert false;return}
+        let r=report(g)
+        assert r.effects.len()==3
+        assert r.effects[0].direct_writes==[0u64]
+        assert r.effects[1].transitive_writes==[0u64]
+        assert r.effects[2].transitive_writes==[0u64]&&r.effects[2].transitive_unknown
+    }
+}
+test "Record components and implicit canonical constructor have semantic identities"{
+    provide {java_ast.ParserC}{
+        let .Some(g)=from_source([
+            java_ast.SourceFile{path:"Point.java",text:"record Point(int x,int y){int sum(){return x+y;}}"},
+            java_ast.SourceFile{path:"Demo.java",text:"class Demo{int f(){return new Point(1,2).x();}}"}
+        ]) else{assert false;return}
+        let r=report(g)
+        assert r.fields.len()==2&&r.fields[0].record_component&&r.fields[1].record_component
+        let .Some(a)=call_named(r,"new Point(1,2)") else{assert false;return}
+        let .Some(b)=call_named(r,"new Point(1,2).x()") else{assert false;return}
+        assert a.proof=="implicit canonical record constructor"
+        assert b.field is .Some(_) && b.proof=="implicit record accessor"
+    }
+}
+test "Malformed normalized AST ranges do not reach semantic lookup"{
+    provide {java_ast.ParserC}{
+        let .Ok(p)=java_ast.parse_project([java_ast.SourceFile{path:"Name.java",text:"class Démo {}"}]) else{assert false;return}
+        let files=p.files.clone()
+        assert validate(files)==.None
+        files[0].nodes[1].start=99999
+        assert validate(files) is .Some(_)
+    }
+}
+test "Array element writes and receiver effects remain explicit"{
+    provide {java_ast.ParserC}{
+        let .Some(g)=from_source([java_ast.SourceFile{path:"Main.java",text:"import java.util.List; class Main {int[] a; List<Integer> b; void run(){a[0]++; b.add(1);}}"}]) else{assert false;return}
+        let r=report(g)
+        assert r.field_uses.len()==2
+        assert r.field_uses[0].access=="element_read_write"&&r.field_uses[1].access=="possible_receiver_effect"
+        assert r.effects[0].direct_writes==[0u64]&&r.effects[0].receiver_effects==[1u64]
+        assert r.effects[0].transitive_unknown
+    }
+}
+
+test "Review: postfix dimensions belong to each declaration"{
+    provide {java_ast.ParserC}{
+        let .Some(g)=from_source([java_ast.SourceFile{path:"Main.java",text:"final class Value {int read(){return 7;}} class Main {Value a[], b; void run(Value p[]){Value[] v[] = null; Value x[] = null; a[0].read();p[0].read();v[0][0].read();x[0].read();}}" }]) else{assert false;return}
+        let r=report(g)
+        assert g.fields[0].ty.dimensions==1u64&&g.fields[1].ty.dimensions==0u64
+        assert g.methods[1].params[0].ty.dimensions==1u64
+        for name in ["a[0].read()","p[0].read()","v[0][0].read()","x[0].read()"]{
+            let .Some(call)=call_named(r,name) else{assert false;return}
+            assert call.method==.Some(0u64)
+        }
+    }
+}
+test "Review: same package simple name wins over unnamed package"{
+    provide {java_ast.ParserC}{
+        let .Some(g)=from_source([
+            java_ast.SourceFile{path:"Helper.java",text:"class Helper {static int f(){return 1;}}"},
+            java_ast.SourceFile{path:"demo/Helper.java",text:"package demo; class Helper {static int f(){return 2;}}"},
+            java_ast.SourceFile{path:"demo/Main.java",text:"package demo; class Main {int go(){return Helper.f();}}"},
+            java_ast.SourceFile{path:"other/Other.java",text:"package other; class Other {int go(){return Helper.f();}}"}
+        ]) else{assert false;return}
+        assert resolve_class(g,2,.None,"Helper")==.Some(1u64)
+        assert resolve_class(g,3,.None,"Helper") is .None
+        let r=report(g)
+        assert r.calls[0].method==.Some(1u64)&&r.calls[1].method is .None
+    }
+}
+test "Review: class and method type parameters cannot resolve like source classes"{
+    provide {java_ast.ParserC}{
+        let .Some(g)=from_source([java_ast.SourceFile{path:"Main.java",text:"final class Target {int read(){return 1;}} class Other {int read(){return 2;}} class Main<Target extends Other> {int go(Target h){return h.read();}} class More {<Target extends Other> int run(Target p){Target local=p;return local.read();}}"}]) else{assert false;return}
+        let r=report(g)
+        assert g.methods[2].params[0].ty.class_id is .None&&g.methods[2].params[0].ty.canonical==""
+        assert g.methods[3].params[0].ty.class_id is .None&&g.methods[3].params[0].ty.canonical==""
+        let .Some(a)=call_named(r,"h.read()") else{assert false;return}
+        let .Some(b)=call_named(r,"local.read()") else{assert false;return}
+        assert a.method is .None&&b.method is .None
+    }
+}
+test "Review: inherited overload set is not assumed from subclass methods"{
+    provide {java_ast.ParserC}{
+        let .Some(g)=from_source([java_ast.SourceFile{path:"Main.java",text:"class Base {static void f(String s){}} class Sub extends Base {static void f(Object o){}} class Main {void go(){Sub.f(\"x\");}}"}]) else{assert false;return}
+        let r=report(g)
+        let .Some(a)=call_named(r,"Sub.f(\"x\")") else{assert false;return}
+        assert a.method is .None&&a.reason=="inherited overload set is not proved"
+    }
+}
+test "Review: string literal and inferred var must never resolve shadow source String"{
+    provide {java_ast.ParserC}{
+        let .Some(g)=from_source([java_ast.SourceFile{path:"Main.java",text:"class String {int length(){return 99;}} class Main {int direct(){return \"x\".length();} int viaVar(){var s=\"x\"; return s.length();}}"}]) else{assert false;return}
+        let r=report(g)
+        let .Some(a)=call_named(r,"\"x\".length()") else{assert false;return}
+        let .Some(b)=call_named(r,"s.length()") else{assert false;return}
+        assert a.method is .None&&b.method is .None
+        assert r.bindings[0].ty.canonical=="java.lang.String"&&r.bindings[0].ty.class_id is .None
+    }
+}
+test "Review: implicit and explicit constructors leave initialization effects unknown"{
+    provide {java_ast.ParserC}{
+        let .Some(g)=from_source([java_ast.SourceFile{path:"Main.java",text:"class C {static int count;int n=++count;} class D {static int count;int n=++count;D(){}} class Main {void f(){new C();} void g(){new D();}}"}]) else{assert false;return}
+        let r=report(g)
+        assert r.effects[1].transitive_unknown&&r.effects[2].transitive_unknown
+        assert r.effects[2].calls==[0u64]
+    }
+}
+
+test "Rereview: inherited member types never fall back to package or imported class"{
+    provide {java_ast.ParserC}{
+        let prefix="class Helper {static int f(){return 1;}} class Base {static class Helper {static int f(){return 2;}}} interface I {class Helper {static int f(){return 3;}}} interface Mid extends I {}"
+        for declaration in [
+            "class Main extends Base {int go(){return Helper.f();}}",
+            "class Main implements Mid {int go(){return Helper.f();}}",
+            "class Main implements Missing {int go(){return Helper.f();}}",
+            "class Main extends Base {class Nested {int go(){return Helper.f();}}}",
+            "class Main extends Missing {int go(){return Helper.f();}}"
+        ]{
+            let .Some(g)=from_source([java_ast.SourceFile{path:"Main.java",text:"$prefix $declaration"}]) else{assert false;return}
+            let r=report(g)
+            let .Some(a)=call_named(r,"Helper.f()") else{assert false;return}
+            assert a.method is .None
+        }
+        let .Some(g)=from_source([java_ast.SourceFile{path:"Main.java",text:"$prefix class Main {int go(){return Helper.f();}}"}]) else{assert false;return}
+        let .Some(a)=call_named(report(g),"Helper.f()") else{assert false;return}
+        assert a.method is .Some(_)
+    }
+}
+test "Rereview: inherited interface overloads and unknown parents refuse method proof"{
+    provide {java_ast.ParserC}{
+        let prefix="interface I {default int f(String s){return 1;}} interface Mid extends I {} interface Clean {} class Base implements Mid {}"
+        for declaration in [
+            "final class C implements I {public int f(Object o){return 2;}}",
+            "final class C implements Mid {public int f(Object o){return 2;}}",
+            "final class C extends Base {public int f(Object o){return 2;}}",
+            "final class C implements Missing {public int f(Object o){return 2;}}"
+        ]{
+            let .Some(g)=from_source([java_ast.SourceFile{path:"Main.java",text:"$prefix $declaration class Main {int go(){return new C().f(\"x\");}}"}]) else{assert false;return}
+            let .Some(a)=call_named(report(g),"new C().f(\"x\")") else{assert false;return}
+            assert a.method is .None&&a.reason=="inherited overload set is not proved"
+        }
+        let .Some(g)=from_source([java_ast.SourceFile{path:"Main.java",text:"$prefix final class C implements Clean {public int f(Object o){return 2;}} class Main {int go(){return new C().f(\"x\");}}"}]) else{assert false;return}
+        let .Some(a)=call_named(report(g),"new C().f(\"x\")") else{assert false;return}
+        assert a.method is .Some(_)
+    }
+}
+
+test "Rereview: verified ConfigData contract does not mask inherited nested type or default method"{
+    provide {java_ast.ParserC}{
+        let src="import me.shedaniel.autoconfig.ConfigData; class ValidationException {static int f(){return 1;}} final class C implements ConfigData {static int get(){return 2;} public void validatePostLoad(){} int go(){return ValidationException.f();}} class Main {void go(){C.get();new C().validatePostLoad();}}"
+        let .Some(g)=from_source([java_ast.SourceFile{path:"Main.java",text:src}]) else{assert false;return}
+        let r=report(g)
+        let .Some(a)=call_named(r,"ValidationException.f()") else{assert false;return}
+        let .Some(b)=call_named(r,"C.get()") else{assert false;return}
+        let .Some(c)=call_named(r,"new C().validatePostLoad()") else{assert false;return}
+        assert a.method is .None&&b.method is .Some(_)&&c.method is .None
+        assert c.reason=="inherited overload set is not proved"
+        let .Some(other)=from_source([java_ast.SourceFile{path:"Main.java",text:"import other.ConfigData; final class C implements ConfigData { static int get(){return 2;} } class Main{void go(){C.get();}}"}]) else{assert false;return}
+        let .Some(d)=call_named(report(other),"C.get()") else{assert false;return}
+        assert d.method is .None&&d.reason=="inherited overload set is not proved"
+    }
+}

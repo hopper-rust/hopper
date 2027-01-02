@@ -1,0 +1,2488 @@
+{
+  "summary": {
+    "conservative_refusal": 15,
+    "exact": 19,
+    "new_verified_api_shape": 1
+  },
+  "input_protocol": "{mode:emit,source_game,files}",
+  "blood_bin_sha256": "2ea408b43fed4c3b3fcab8603145190b76dadd2f325d8c58683b6e7a8125ad1a",
+  "rust_oracle_bin_sha256": "497786708650ae5272641626e7435aeed4434836098b663b38d38ea3ca09859f",
+  "cases": [
+    {
+      "case": "start",
+      "status": "exact",
+      "source_game": "",
+      "files": [
+        {
+          "path": "Main.java",
+          "text": "import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.client.Minecraft; import net.minecraft.network.chat.Component; class Main { void init(){ClientTickEvents.START_CLIENT_TICK.register(client->{client.player.sendSystemMessage(Component.literal(\"Hello\"));});}}"
+        }
+      ],
+      "blood": {
+        "hooks": {
+          "client_tick_pre": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let _ = host.chat_line(Text::literal(\"Hello\"));"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "statements": 1,
+        "converted": 1,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 72
+            },
+            "installer_method": 0,
+            "installer_owner": "Main",
+            "installer_name": "init",
+            "callback_file": "Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "client_tick_pre",
+            "roles": [
+              "client"
+            ]
+          }
+        ],
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {
+          "client_tick_pre": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let _ = host.chat_line(Text::literal(\"Hello\"));"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "converted": 1,
+        "statements": 1,
+        "kept": 0
+      }
+    },
+    {
+      "case": "three_actions",
+      "status": "exact",
+      "source_game": "",
+      "files": [
+        {
+          "path": "Main.java",
+          "text": "import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.client.Minecraft; import net.minecraft.network.chat.Component; class Main { void init(){ClientTickEvents.END_CLIENT_TICK.register(client->{client.player.sendOverlayMessage(Component.literal(\"Overlay\"));client.gui.setOverlayMessage(Component.literal(\"Again\"),false);client.getConnection().sendChat(\"Hi\");client.gui.setScreen(null);});}}"
+        }
+      ],
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let _ = host.show_action_bar(Text::literal(\"Overlay\"));",
+                "let _ = host.show_action_bar(Text::literal(\"Again\"));",
+                "let _ = host.send_chat(&\"Hi\");",
+                "host.close_screen();"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "statements": 4,
+        "converted": 4,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 72
+            },
+            "installer_method": 0,
+            "installer_owner": "Main",
+            "installer_name": "init",
+            "callback_file": "Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "client_tick_post",
+            "roles": [
+              "client"
+            ]
+          }
+        ],
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let _ = host.show_action_bar(Text::literal(\"Overlay\"));",
+                "let _ = host.show_action_bar(Text::literal(\"Again\"));",
+                "let _ = host.send_chat(&\"Hi\");",
+                "host.close_screen();"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "converted": 4,
+        "statements": 4,
+        "kept": 0
+      }
+    },
+    {
+      "case": "guard",
+      "status": "exact",
+      "source_game": "",
+      "files": [
+        {
+          "path": "Main.java",
+          "text": "import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.client.Minecraft; import net.minecraft.network.chat.Component; class Main { void init(){ClientTickEvents.END_CLIENT_TICK.register(client->{if(client.player!=null){client.player.sendSystemMessage(Component.literal(\"Hi\"));}});}}"
+        }
+      ],
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "if host.local_player().is_some() {",
+                "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "statements": 2,
+        "converted": 2,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 72
+            },
+            "installer_method": 0,
+            "installer_owner": "Main",
+            "installer_name": "init",
+            "callback_file": "Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "client_tick_post",
+            "roles": [
+              "client"
+            ]
+          }
+        ],
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "if host.local_player().is_some() {",
+                "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "converted": 2,
+        "statements": 2,
+        "kept": 0
+      }
+    },
+    {
+      "case": "guard_else",
+      "status": "exact",
+      "source_game": "",
+      "files": [
+        {
+          "path": "Main.java",
+          "text": "import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.client.Minecraft; import net.minecraft.network.chat.Component; class Main { void init(){ClientTickEvents.END_CLIENT_TICK.register(client->{if(client.player==null){client.getConnection().sendChat(\"Hi\");}else{client.player.sendSystemMessage(Component.literal(\"Else\"));}});}}"
+        }
+      ],
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    let _ = host.send_chat(&\"Hi\");",
+                "} else {",
+                "    let _ = host.chat_line(Text::literal(\"Else\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "statements": 3,
+        "converted": 3,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 72
+            },
+            "installer_method": 0,
+            "installer_owner": "Main",
+            "installer_name": "init",
+            "callback_file": "Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "client_tick_post",
+            "roles": [
+              "client"
+            ]
+          }
+        ],
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    let _ = host.send_chat(&\"Hi\");",
+                "} else {",
+                "    let _ = host.chat_line(Text::literal(\"Else\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "converted": 3,
+        "statements": 3,
+        "kept": 0
+      }
+    },
+    {
+      "case": "early",
+      "status": "exact",
+      "source_game": "",
+      "files": [
+        {
+          "path": "Main.java",
+          "text": "import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.client.Minecraft; import net.minecraft.network.chat.Component; class Main { void init(){ClientTickEvents.END_CLIENT_TICK.register(client->{if(client.player==null)return;client.player.sendSystemMessage(Component.literal(\"Hi\"));});}}"
+        }
+      ],
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "let _ = host.chat_line(Text::literal(\"Hi\"));"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "statements": 3,
+        "converted": 3,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 72
+            },
+            "installer_method": 0,
+            "installer_owner": "Main",
+            "installer_name": "init",
+            "callback_file": "Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "client_tick_post",
+            "roles": [
+              "client"
+            ]
+          }
+        ],
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "if host.local_player().is_none() {",
+                "    return;",
+                "}",
+                "let _ = host.chat_line(Text::literal(\"Hi\"));"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "converted": 3,
+        "statements": 3,
+        "kept": 0
+      }
+    },
+    {
+      "case": "this-ref",
+      "status": "exact",
+      "source_game": "",
+      "files": [
+        {
+          "path": "Main.java",
+          "text": "import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.client.Minecraft; import net.minecraft.network.chat.Component; class Main {private void callback(Minecraft client){client.player.sendSystemMessage(Component.literal(\"Hi\"));} void init(){ClientTickEvents.END_CLIENT_TICK.register(this::callback);}}"
+        }
+      ],
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let _ = host.chat_line(Text::literal(\"Hi\"));"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "statements": 1,
+        "converted": 1,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 109
+            },
+            "installer_method": 1,
+            "installer_owner": "Main",
+            "installer_name": "init",
+            "callback_file": "Main.java",
+            "callback_method": 0,
+            "callback_owner": "Main",
+            "callback_name": "callback",
+            "hook": "client_tick_post",
+            "roles": [
+              "client"
+            ]
+          }
+        ],
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let _ = host.chat_line(Text::literal(\"Hi\"));"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "converted": 1,
+        "statements": 1,
+        "kept": 0
+      }
+    },
+    {
+      "case": "static-local",
+      "status": "exact",
+      "source_game": "",
+      "files": [
+        {
+          "path": "Main.java",
+          "text": "import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.client.Minecraft; import net.minecraft.network.chat.Component; class Main {static void callback(Minecraft client){client.player.sendSystemMessage(Component.literal(\"Hi\"));} void init(){ClientTickEvents.END_CLIENT_TICK.register(Main::callback);}}"
+        }
+      ],
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let _ = host.chat_line(Text::literal(\"Hi\"));"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "statements": 1,
+        "converted": 1,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 109
+            },
+            "installer_method": 1,
+            "installer_owner": "Main",
+            "installer_name": "init",
+            "callback_file": "Main.java",
+            "callback_method": 0,
+            "callback_owner": "Main",
+            "callback_name": "callback",
+            "hook": "client_tick_post",
+            "roles": [
+              "client"
+            ]
+          }
+        ],
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let _ = host.chat_line(Text::literal(\"Hi\"));"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "converted": 1,
+        "statements": 1,
+        "kept": 0
+      }
+    },
+    {
+      "case": "negative",
+      "status": "exact",
+      "source_game": "",
+      "files": [
+        {
+          "path": "Main.java",
+          "text": "import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry; import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements; import net.minecraft.resources.Identifier; import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback; import net.minecraft.client.gui.GuiGraphicsExtractor; import net.minecraft.client.DeltaTracker; class Main {void init(){HudRenderCallback.EVENT.register((g,d)->{g.fill(-1,2,4,9,0xFF123456);});}}"
+        }
+      ],
+      "blood": {
+        "hooks": {
+          "render_gui_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "event.draw.fill([(-1) as f32, (2) as f32, (4) as f32 - (-1) as f32, (9) as f32 - (2) as f32], 0xFF123456);"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "statements": 1,
+        "converted": 1,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 138
+            },
+            "installer_method": 0,
+            "installer_owner": "Main",
+            "installer_name": "init",
+            "callback_file": "Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "render_gui_post",
+            "roles": [
+              "draw",
+              "other"
+            ]
+          }
+        ],
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {
+          "render_gui_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "event.draw.fill([(-1) as f32, (2) as f32, (4) as f32 - (-1) as f32, (9) as f32 - (2) as f32], 0xFF123456);"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "converted": 1,
+        "statements": 1,
+        "kept": 0
+      }
+    },
+    {
+      "case": "before_chat",
+      "status": "exact",
+      "source_game": "",
+      "files": [
+        {
+          "path": "Main.java",
+          "text": "import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry; import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements; import net.minecraft.resources.Identifier; import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback; import net.minecraft.client.gui.GuiGraphicsExtractor; import net.minecraft.client.DeltaTracker; class Main {void init(){HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT,Identifier.fromNamespaceAndPath(\"x\",\"a\"), (g,d)->{g.fill(0,0,4,4,0xFF000000);});}}"
+        }
+      ],
+      "blood": {
+        "hooks": {
+          "gui_layer_pre": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "if event.layer.ends_with(\"chat\") {",
+                "    event.draw.fill([(0) as f32, (0) as f32, (4) as f32 - (0) as f32, (4) as f32 - (0) as f32], 0xFF000000);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "statements": 1,
+        "converted": 1,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 138
+            },
+            "installer_method": 0,
+            "callback_file": "Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "anchor": "CHAT",
+            "placement": "before",
+            "namespace_": "x",
+            "path": "a"
+          }
+        ],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 138
+            },
+            "installer_method": 0,
+            "installer_owner": "Main",
+            "installer_name": "init",
+            "callback_file": "Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "gui_layer_pre",
+            "roles": [
+              "draw",
+              "other"
+            ]
+          }
+        ],
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {
+          "gui_layer_pre": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "if event.layer.ends_with(\"chat\") {",
+                "    event.draw.fill([(0) as f32, (0) as f32, (4) as f32 - (0) as f32, (4) as f32 - (0) as f32], 0xFF000000);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "converted": 1,
+        "statements": 1,
+        "kept": 0
+      }
+    },
+    {
+      "case": "addFirst",
+      "status": "exact",
+      "source_game": "",
+      "files": [
+        {
+          "path": "Main.java",
+          "text": "import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry; import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements; import net.minecraft.resources.Identifier; import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback; import net.minecraft.client.gui.GuiGraphicsExtractor; import net.minecraft.client.DeltaTracker; class Main {void init(){HudElementRegistry.addFirst(Identifier.fromNamespaceAndPath(\"x\",\"a\"), (g,d)->{g.fill(0,0,4,4,0xFF000000);});}}"
+        }
+      ],
+      "blood": {
+        "hooks": {
+          "gui_layer_pre": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "if event.layer.ends_with(\"crosshair\") {",
+                "    event.draw.fill([(0) as f32, (0) as f32, (4) as f32 - (0) as f32, (4) as f32 - (0) as f32], 0xFF000000);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "statements": 1,
+        "converted": 1,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 138
+            },
+            "installer_method": 0,
+            "callback_file": "Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "anchor": "",
+            "placement": "first",
+            "namespace_": "x",
+            "path": "a"
+          }
+        ],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 138
+            },
+            "installer_method": 0,
+            "installer_owner": "Main",
+            "installer_name": "init",
+            "callback_file": "Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "gui_layer_pre",
+            "roles": [
+              "draw",
+              "other"
+            ]
+          }
+        ],
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {
+          "gui_layer_pre": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "if event.layer.ends_with(\"crosshair\") {",
+                "    event.draw.fill([(0) as f32, (0) as f32, (4) as f32 - (0) as f32, (4) as f32 - (0) as f32], 0xFF000000);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "converted": 1,
+        "statements": 1,
+        "kept": 0
+      }
+    },
+    {
+      "case": "addLast",
+      "status": "exact",
+      "source_game": "",
+      "files": [
+        {
+          "path": "Main.java",
+          "text": "import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry; import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements; import net.minecraft.resources.Identifier; import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback; import net.minecraft.client.gui.GuiGraphicsExtractor; import net.minecraft.client.DeltaTracker; class Main {void init(){HudElementRegistry.addLast(Identifier.fromNamespaceAndPath(\"x\",\"a\"), (g,d)->{g.fill(0,0,4,4,0xFF000000);});}}"
+        }
+      ],
+      "blood": {
+        "hooks": {
+          "render_gui_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "event.draw.fill([(0) as f32, (0) as f32, (4) as f32 - (0) as f32, (4) as f32 - (0) as f32], 0xFF000000);"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "statements": 1,
+        "converted": 1,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 138
+            },
+            "installer_method": 0,
+            "callback_file": "Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "anchor": "",
+            "placement": "last",
+            "namespace_": "x",
+            "path": "a"
+          }
+        ],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 138
+            },
+            "installer_method": 0,
+            "installer_owner": "Main",
+            "installer_name": "init",
+            "callback_file": "Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "render_gui_post",
+            "roles": [
+              "draw",
+              "other"
+            ]
+          }
+        ],
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {
+          "render_gui_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "event.draw.fill([(0) as f32, (0) as f32, (4) as f32 - (0) as f32, (4) as f32 - (0) as f32], 0xFF000000);"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "converted": 1,
+        "statements": 1,
+        "kept": 0
+      }
+    },
+    {
+      "case": "id_parse",
+      "status": "exact",
+      "source_game": "",
+      "files": [
+        {
+          "path": "Main.java",
+          "text": "import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry; import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements; import net.minecraft.resources.Identifier; import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback; import net.minecraft.client.gui.GuiGraphicsExtractor; import net.minecraft.client.DeltaTracker; class Main {void init(){HudElementRegistry.attachElementAfter(VanillaHudElements.FOOD_BAR,Identifier.parse(\"x:a\"), (g,d)->{g.fill(0,0,4,4,0xFF000000);});}}"
+        }
+      ],
+      "blood": {
+        "hooks": {
+          "gui_layer_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "if event.layer.ends_with(\"player_health\") {",
+                "    event.draw.fill([(0) as f32, (0) as f32, (4) as f32 - (0) as f32, (4) as f32 - (0) as f32], 0xFF000000);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {
+          "gui_layer_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "if event.layer.ends_with(\"food_level\") {",
+                "    event.draw.fill([(0) as f32, (0) as f32, (4) as f32 - (0) as f32, (4) as f32 - (0) as f32], 0xFF000000);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "statements": 1,
+        "converted": 1,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 138
+            },
+            "installer_method": 0,
+            "callback_file": "Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "anchor": "FOOD_BAR",
+            "placement": "after",
+            "namespace_": "x",
+            "path": "a"
+          }
+        ],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 138
+            },
+            "installer_method": 0,
+            "installer_owner": "Main",
+            "installer_name": "init",
+            "callback_file": "Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "gui_layer_post",
+            "roles": [
+              "draw",
+              "other"
+            ]
+          }
+        ],
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {
+          "gui_layer_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "if event.layer.ends_with(\"player_health\") {",
+                "    event.draw.fill([(0) as f32, (0) as f32, (4) as f32 - (0) as f32, (4) as f32 - (0) as f32], 0xFF000000);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {
+          "gui_layer_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "if event.layer.ends_with(\"food_level\") {",
+                "    event.draw.fill([(0) as f32, (0) as f32, (4) as f32 - (0) as f32, (4) as f32 - (0) as f32], 0xFF000000);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "converted": 1,
+        "statements": 1,
+        "kept": 0
+      }
+    },
+    {
+      "case": "mixed_layer",
+      "status": "exact",
+      "source_game": "",
+      "files": [
+        {
+          "path": "Main.java",
+          "text": "import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry; import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements; import net.minecraft.resources.Identifier; import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback; import net.minecraft.client.gui.GuiGraphicsExtractor; import net.minecraft.client.DeltaTracker; class Main {void init(){HudElementRegistry.attachElementAfter(VanillaHudElements.ARMOR_BAR,Identifier.fromNamespaceAndPath(\"x\",\"a\"), (g,d)->{g.fill(0,0,4,4,0xFF000000);});HudElementRegistry.attachElementAfter(VanillaHudElements.CHAT,Identifier.fromNamespaceAndPath(\"x\",\"a\"), (g,d)->{g.fill(0,0,4,4,0xFF000000);});}}"
+        }
+      ],
+      "blood": {
+        "hooks": {
+          "gui_layer_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "if event.layer.ends_with(\"player_health\") {",
+                "    event.draw.fill([(0) as f32, (0) as f32, (4) as f32 - (0) as f32, (4) as f32 - (0) as f32], 0xFF000000);",
+                "}"
+              ]
+            },
+            {
+              "file": "Main.java",
+              "lines": [
+                "if event.layer.ends_with(\"chat\") {",
+                "    event.draw.fill([(0) as f32, (0) as f32, (4) as f32 - (0) as f32, (4) as f32 - (0) as f32], 0xFF000000);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {
+          "gui_layer_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "if event.layer.ends_with(\"armor_level\") {",
+                "    event.draw.fill([(0) as f32, (0) as f32, (4) as f32 - (0) as f32, (4) as f32 - (0) as f32], 0xFF000000);",
+                "}"
+              ]
+            },
+            {
+              "file": "Main.java",
+              "lines": [
+                "if event.layer.ends_with(\"chat\") {",
+                "    event.draw.fill([(0) as f32, (0) as f32, (4) as f32 - (0) as f32, (4) as f32 - (0) as f32], 0xFF000000);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "statements": 2,
+        "converted": 2,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 138
+            },
+            "installer_method": 0,
+            "callback_file": "Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "anchor": "ARMOR_BAR",
+            "placement": "after",
+            "namespace_": "x",
+            "path": "a"
+          },
+          {
+            "registration": {
+              "file": 0,
+              "node": 198
+            },
+            "installer_method": 0,
+            "callback_file": "Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "anchor": "CHAT",
+            "placement": "after",
+            "namespace_": "x",
+            "path": "a"
+          }
+        ],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 138
+            },
+            "installer_method": 0,
+            "installer_owner": "Main",
+            "installer_name": "init",
+            "callback_file": "Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "gui_layer_post",
+            "roles": [
+              "draw",
+              "other"
+            ]
+          },
+          {
+            "registration": {
+              "file": 0,
+              "node": 198
+            },
+            "installer_method": 0,
+            "installer_owner": "Main",
+            "installer_name": "init",
+            "callback_file": "Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "gui_layer_post",
+            "roles": [
+              "draw",
+              "other"
+            ]
+          }
+        ],
+        "recognized": 2,
+        "emitted": 2,
+        "gaps": [],
+        "source_game": "",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {
+          "gui_layer_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "if event.layer.ends_with(\"player_health\") {",
+                "    event.draw.fill([(0) as f32, (0) as f32, (4) as f32 - (0) as f32, (4) as f32 - (0) as f32], 0xFF000000);",
+                "}"
+              ]
+            },
+            {
+              "file": "Main.java",
+              "lines": [
+                "if event.layer.ends_with(\"chat\") {",
+                "    event.draw.fill([(0) as f32, (0) as f32, (4) as f32 - (0) as f32, (4) as f32 - (0) as f32], 0xFF000000);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {
+          "gui_layer_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "if event.layer.ends_with(\"armor_level\") {",
+                "    event.draw.fill([(0) as f32, (0) as f32, (4) as f32 - (0) as f32, (4) as f32 - (0) as f32], 0xFF000000);",
+                "}"
+              ]
+            },
+            {
+              "file": "Main.java",
+              "lines": [
+                "if event.layer.ends_with(\"chat\") {",
+                "    event.draw.fill([(0) as f32, (0) as f32, (4) as f32 - (0) as f32, (4) as f32 - (0) as f32], 0xFF000000);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "converted": 2,
+        "statements": 2,
+        "kept": 0
+      }
+    },
+    {
+      "case": "expr_lambda",
+      "status": "exact",
+      "source_game": "",
+      "files": [
+        {
+          "path": "Main.java",
+          "text": "import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry; import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements; import net.minecraft.resources.Identifier; import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback; import net.minecraft.client.gui.GuiGraphicsExtractor; import net.minecraft.client.DeltaTracker; class Main {void init(){HudRenderCallback.EVENT.register((g,d)->g.fill(1,2,4,8,0xFF000000));}}"
+        }
+      ],
+      "blood": {
+        "hooks": {
+          "render_gui_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "event.draw.fill([(1) as f32, (2) as f32, (4) as f32 - (1) as f32, (8) as f32 - (2) as f32], 0xFF000000);"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "statements": 1,
+        "converted": 1,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 138
+            },
+            "installer_method": 0,
+            "installer_owner": "Main",
+            "installer_name": "init",
+            "callback_file": "Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "render_gui_post",
+            "roles": [
+              "draw",
+              "other"
+            ]
+          }
+        ],
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {
+          "render_gui_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "event.draw.fill([(1) as f32, (2) as f32, (4) as f32 - (1) as f32, (8) as f32 - (2) as f32], 0xFF000000);"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "converted": 1,
+        "statements": 1,
+        "kept": 0
+      }
+    },
+    {
+      "case": "typed_lambda",
+      "status": "exact",
+      "source_game": "",
+      "files": [
+        {
+          "path": "Main.java",
+          "text": "import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry; import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements; import net.minecraft.resources.Identifier; import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback; import net.minecraft.client.gui.GuiGraphicsExtractor; import net.minecraft.client.DeltaTracker; class Main {void init(){HudRenderCallback.EVENT.register((GuiGraphicsExtractor g,DeltaTracker d)->{g.fill(1,2,4,8,0xFF000000);});}}"
+        }
+      ],
+      "blood": {
+        "hooks": {
+          "render_gui_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "event.draw.fill([(1) as f32, (2) as f32, (4) as f32 - (1) as f32, (8) as f32 - (2) as f32], 0xFF000000);"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "statements": 1,
+        "converted": 1,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 138
+            },
+            "installer_method": 0,
+            "installer_owner": "Main",
+            "installer_name": "init",
+            "callback_file": "Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "render_gui_post",
+            "roles": [
+              "draw",
+              "other"
+            ]
+          }
+        ],
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {
+          "render_gui_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "event.draw.fill([(1) as f32, (2) as f32, (4) as f32 - (1) as f32, (8) as f32 - (2) as f32], 0xFF000000);"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "converted": 1,
+        "statements": 1,
+        "kept": 0
+      }
+    },
+    {
+      "case": "helper_args",
+      "status": "exact",
+      "source_game": "",
+      "files": [
+        {
+          "path": "Main.java",
+          "text": "import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.client.Minecraft; import net.minecraft.network.chat.Component; class Main {private void helper(Minecraft client,String s){client.player.sendSystemMessage(Component.literal(s));} void init(){ClientTickEvents.END_CLIENT_TICK.register(client->{helper(client,\"Hi\");});}}"
+        }
+      ],
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "// helper(client,\"Hi\"):",
+                "{",
+                "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "statements": 2,
+        "converted": 2,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 110
+            },
+            "installer_method": 1,
+            "installer_owner": "Main",
+            "installer_name": "init",
+            "callback_file": "Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "client_tick_post",
+            "roles": [
+              "client"
+            ]
+          }
+        ],
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "// helper(client,\"Hi\"):",
+                "{",
+                "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "converted": 2,
+        "statements": 2,
+        "kept": 0
+      }
+    },
+    {
+      "case": "unsupported",
+      "status": "conservative_refusal",
+      "source_game": "",
+      "files": [
+        {
+          "path": "Main.java",
+          "text": "import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.client.Minecraft; import net.minecraft.network.chat.Component; class Main { void init(){ClientTickEvents.END_CLIENT_TICK.register(client->{client.player.sendSystemMessage(Component.literal(\"Hi\"));Unknown.call();});}}"
+        }
+      ],
+      "blood": {
+        "hooks": {},
+        "sunrise": {},
+        "statements": 0,
+        "converted": 0,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [],
+        "recognized": 1,
+        "emitted": 0,
+        "gaps": [
+          {
+            "file": "Main.java",
+            "start": 184,
+            "end": 309,
+            "text": "ClientTickEvents.END_CLIENT_TICK.register(client->{client.player.sendSystemMessage(Component.literal(\"Hi\"));Unknown.call();})",
+            "reason": "whole callback body contains unsupported AST semantics"
+          }
+        ],
+        "source_game": "",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let _ = host.chat_line(Text::literal(\"Hi\"));",
+                "// TODO (Java): Unknown.call();"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "converted": 1,
+        "statements": 2,
+        "kept": 0
+      }
+    },
+    {
+      "case": "constructor_side_effect",
+      "status": "conservative_refusal",
+      "source_game": "",
+      "files": [
+        {
+          "path": "Main.java",
+          "text": "import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.client.Minecraft; import net.minecraft.network.chat.Component; class Main {void init(){ClientTickEvents.END_CLIENT_TICK.register(new Main()::callback);} private void callback(Minecraft client){client.player.sendSystemMessage(Component.literal(\"Hi\"));}}"
+        }
+      ],
+      "blood": {
+        "hooks": {},
+        "sunrise": {},
+        "statements": 0,
+        "converted": 0,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [],
+        "recognized": 1,
+        "emitted": 0,
+        "gaps": [
+          {
+            "file": "Main.java",
+            "start": 183,
+            "end": 246,
+            "text": "ClientTickEvents.END_CLIENT_TICK.register(new Main()::callback)",
+            "reason": "listener target or parameter roles not proved by semantic graph"
+          }
+        ],
+        "source_game": "",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let _ = host.chat_line(Text::literal(\"Hi\"));"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "converted": 1,
+        "statements": 1,
+        "kept": 0
+      }
+    },
+    {
+      "case": "static_init",
+      "status": "conservative_refusal",
+      "source_game": "",
+      "files": [
+        {
+          "path": "Main.java",
+          "text": "import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.client.Minecraft; import net.minecraft.network.chat.Component; class Main {static{Unknown.call();} static void callback(Minecraft client){client.player.sendSystemMessage(Component.literal(\"Hi\"));} void init(){ClientTickEvents.END_CLIENT_TICK.register(Main::callback);}}"
+        }
+      ],
+      "blood": {
+        "hooks": {},
+        "sunrise": {},
+        "statements": 0,
+        "converted": 0,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [],
+        "recognized": 1,
+        "emitted": 0,
+        "gaps": [
+          {
+            "file": "Main.java",
+            "start": 305,
+            "end": 362,
+            "text": "ClientTickEvents.END_CLIENT_TICK.register(Main::callback)",
+            "reason": "listener target or parameter roles not proved by semantic graph"
+          }
+        ],
+        "source_game": "",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let _ = host.chat_line(Text::literal(\"Hi\"));"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "converted": 1,
+        "statements": 1,
+        "kept": 0
+      }
+    },
+    {
+      "case": "conditional",
+      "status": "conservative_refusal",
+      "source_game": "",
+      "files": [
+        {
+          "path": "Main.java",
+          "text": "import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.client.Minecraft; import net.minecraft.network.chat.Component; class Main {void init(boolean yes){if(yes){ClientTickEvents.END_CLIENT_TICK.register(client->{client.player.sendSystemMessage(Component.literal(\"Hi\"));});}}}"
+        }
+      ],
+      "blood": {
+        "hooks": {},
+        "sunrise": {},
+        "statements": 0,
+        "converted": 0,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [],
+        "recognized": 1,
+        "emitted": 0,
+        "gaps": [
+          {
+            "file": "Main.java",
+            "start": 202,
+            "end": 312,
+            "text": "ClientTickEvents.END_CLIENT_TICK.register(client->{client.player.sendSystemMessage(Component.literal(\"Hi\"));})",
+            "reason": "unsupported or conditional Fabric registration shape"
+          }
+        ],
+        "source_game": "",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "// TODO (Java): if(yes){ClientTickEvents.END_CLIENT_TICK.register(client->{client.player.sendSystemMessage(Component.literal(\"Hi\"));});}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "converted": 0,
+        "statements": 1,
+        "kept": 0
+      }
+    },
+    {
+      "case": "wrong_import",
+      "status": "conservative_refusal",
+      "source_game": "",
+      "files": [
+        {
+          "path": "Main.java",
+          "text": "import fake.ClientTickEvents; import net.minecraft.network.chat.Component; class Main {void init(){ClientTickEvents.END_CLIENT_TICK.register(client->{client.player.sendSystemMessage(Component.literal(\"Hi\"));});}}"
+        }
+      ],
+      "blood": {
+        "hooks": {},
+        "sunrise": {},
+        "statements": 0,
+        "converted": 0,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [],
+        "recognized": 0,
+        "emitted": 0,
+        "gaps": [],
+        "source_game": "",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {},
+        "sunrise": {},
+        "converted": 0,
+        "statements": 0,
+        "kept": 0
+      }
+    },
+    {
+      "case": "overload",
+      "status": "conservative_refusal",
+      "source_game": "",
+      "files": [
+        {
+          "path": "Main.java",
+          "text": "import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.client.Minecraft; import net.minecraft.network.chat.Component; class Main {private void draw(Minecraft c){c.player.sendSystemMessage(Component.literal(\"x\"));} private void draw(String c){} void init(){ClientTickEvents.END_CLIENT_TICK.register(this::draw);}}"
+        }
+      ],
+      "blood": {
+        "hooks": {},
+        "sunrise": {},
+        "statements": 0,
+        "converted": 0,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [],
+        "recognized": 1,
+        "emitted": 0,
+        "gaps": [
+          {
+            "file": "Main.java",
+            "start": 297,
+            "end": 350,
+            "text": "ClientTickEvents.END_CLIENT_TICK.register(this::draw)",
+            "reason": "listener target or parameter roles not proved by semantic graph"
+          }
+        ],
+        "source_game": "",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {},
+        "sunrise": {},
+        "converted": 0,
+        "statements": 0,
+        "kept": 0
+      }
+    },
+    {
+      "case": "complex_rect",
+      "status": "conservative_refusal",
+      "source_game": "",
+      "files": [
+        {
+          "path": "Main.java",
+          "text": "import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry; import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements; import net.minecraft.resources.Identifier; import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback; import net.minecraft.client.gui.GuiGraphicsExtractor; import net.minecraft.client.DeltaTracker; class Main {void init(){HudRenderCallback.EVENT.register((g,d)->{g.fill(1+2,2,4,8,0xFF000000);});}}"
+        }
+      ],
+      "blood": {
+        "hooks": {},
+        "sunrise": {},
+        "statements": 0,
+        "converted": 0,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [],
+        "recognized": 1,
+        "emitted": 0,
+        "gaps": [
+          {
+            "file": "Main.java",
+            "start": 383,
+            "end": 455,
+            "text": "HudRenderCallback.EVENT.register((g,d)->{g.fill(1+2,2,4,8,0xFF000000);})",
+            "reason": "whole callback body contains unsupported AST semantics"
+          }
+        ],
+        "source_game": "",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {
+          "render_gui_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "event.draw.fill([(1 + 2) as f32, (2) as f32, (4) as f32 - (1 + 2) as f32, (8) as f32 - (2) as f32], 0xFF000000);"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "converted": 1,
+        "statements": 1,
+        "kept": 0
+      }
+    },
+    {
+      "case": "recursive",
+      "status": "conservative_refusal",
+      "source_game": "",
+      "files": [
+        {
+          "path": "Main.java",
+          "text": "import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.client.Minecraft; import net.minecraft.network.chat.Component; class Main {private void loop(Minecraft c){loop(c);} void init(){ClientTickEvents.END_CLIENT_TICK.register(client->{loop(client);});}}"
+        }
+      ],
+      "blood": {
+        "hooks": {},
+        "sunrise": {},
+        "statements": 0,
+        "converted": 0,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [],
+        "recognized": 1,
+        "emitted": 0,
+        "gaps": [
+          {
+            "file": "Main.java",
+            "start": 224,
+            "end": 290,
+            "text": "ClientTickEvents.END_CLIENT_TICK.register(client->{loop(client);})",
+            "reason": "whole callback body contains unsupported AST semantics"
+          }
+        ],
+        "source_game": "",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "// TODO (Java): loop(client);"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "converted": 0,
+        "statements": 1,
+        "kept": 0
+      }
+    },
+    {
+      "case": "cross_file_26_3",
+      "status": "exact",
+      "source_game": "26.3",
+      "files": [
+        {
+          "path": "demo/Main.java",
+          "text": "package demo; import net.fabricmc.api.ClientModInitializer; import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry; import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements; import net.minecraft.resources.Identifier; import demo.util.Helper; public final class Main implements ClientModInitializer {@Override public void onInitializeClient(){HudElementRegistry.attachElementAfter(VanillaHudElements.ARMOR_BAR,Identifier.fromNamespaceAndPath(\"x\",\"a\"),Helper::draw);}}"
+        },
+        {
+          "path": "demo/util/Helper.java",
+          "text": "package demo.util; import net.minecraft.client.gui.GuiGraphicsExtractor; import net.minecraft.client.DeltaTracker; public final class Helper {public static void draw(GuiGraphicsExtractor graphics,DeltaTracker delta){graphics.fill(0,0,4,4,0xFF000000);}}"
+        }
+      ],
+      "blood": {
+        "hooks": {
+          "gui_layer_post": [
+            {
+              "file": "demo/util/Helper.java",
+              "lines": [
+                "if event.layer.ends_with(\"player_health\") {",
+                "    event.draw.fill([(0) as f32, (0) as f32, (4) as f32 - (0) as f32, (4) as f32 - (0) as f32], 0xFF000000);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {
+          "gui_layer_post": [
+            {
+              "file": "demo/util/Helper.java",
+              "lines": [
+                "if event.layer.ends_with(\"armor_level\") {",
+                "    event.draw.fill([(0) as f32, (0) as f32, (4) as f32 - (0) as f32, (4) as f32 - (0) as f32], 0xFF000000);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "statements": 1,
+        "converted": 1,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 123
+            },
+            "installer_method": 0,
+            "callback_file": "demo/util/Helper.java",
+            "callback_method": 1,
+            "callback_owner": "demo.util.Helper",
+            "callback_name": "draw",
+            "anchor": "ARMOR_BAR",
+            "placement": "after",
+            "namespace_": "x",
+            "path": "a"
+          }
+        ],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 123
+            },
+            "installer_method": 0,
+            "installer_owner": "demo.Main",
+            "installer_name": "onInitializeClient",
+            "callback_file": "demo/util/Helper.java",
+            "callback_method": 1,
+            "callback_owner": "demo.util.Helper",
+            "callback_name": "draw",
+            "hook": "gui_layer_post",
+            "roles": [
+              "draw",
+              "other"
+            ]
+          }
+        ],
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "26.3",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {
+          "gui_layer_post": [
+            {
+              "file": "demo/util/Helper.java",
+              "lines": [
+                "if event.layer.ends_with(\"player_health\") {",
+                "    event.draw.fill([(0) as f32, (0) as f32, (4) as f32 - (0) as f32, (4) as f32 - (0) as f32], 0xFF000000);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {
+          "gui_layer_post": [
+            {
+              "file": "demo/util/Helper.java",
+              "lines": [
+                "if event.layer.ends_with(\"armor_level\") {",
+                "    event.draw.fill([(0) as f32, (0) as f32, (4) as f32 - (0) as f32, (4) as f32 - (0) as f32], 0xFF000000);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "converted": 1,
+        "statements": 1,
+        "kept": 0
+      }
+    },
+    {
+      "case": "cross_file_tick",
+      "status": "exact",
+      "source_game": "",
+      "files": [
+        {
+          "path": "demo/Main.java",
+          "text": "package demo; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import demo.util.Helper; import net.minecraft.client.Minecraft; import net.minecraft.network.chat.Component; class Main {private void greet(Minecraft mc,String text){if(mc.player==null)return; mc.player.sendSystemMessage(Component.literal(text));} void init(){ClientTickEvents.END_CLIENT_TICK.register(client->{greet(client,\"Hi\");Helper.more(client);});}}"
+        },
+        {
+          "path": "demo/util/Helper.java",
+          "text": "package demo.util; import net.minecraft.client.Minecraft; import net.minecraft.network.chat.Component; public final class Helper {public static void more(Minecraft client){client.player.sendSystemMessage(Component.literal(\"More\"));}}"
+        }
+      ],
+      "blood": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "// greet(client,\"Hi\"):",
+                "'in_greet: {",
+                "    if host.local_player().is_none() {",
+                "        break 'in_greet;",
+                "    }",
+                "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+                "}",
+                "// Helper.more(client), from demo/util/Helper.java:",
+                "{",
+                "    let _ = host.chat_line(Text::literal(\"More\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "statements": 6,
+        "converted": 6,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 139
+            },
+            "installer_method": 1,
+            "installer_owner": "demo.Main",
+            "installer_name": "init",
+            "callback_file": "demo/Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "client_tick_post",
+            "roles": [
+              "client"
+            ]
+          }
+        ],
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "demo/Main.java",
+              "lines": [
+                "// greet(client,\"Hi\"):",
+                "'in_greet: {",
+                "    if host.local_player().is_none() {",
+                "        break 'in_greet;",
+                "    }",
+                "    let _ = host.chat_line(Text::literal(\"Hi\"));",
+                "}",
+                "// Helper.more(client), from demo/util/Helper.java:",
+                "{",
+                "    let _ = host.chat_line(Text::literal(\"More\"));",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "converted": 6,
+        "statements": 6,
+        "kept": 0
+      }
+    },
+    {
+      "case": "plain_hud_lambda",
+      "status": "exact",
+      "source_game": "",
+      "files": [
+        {
+          "path": "Main.java",
+          "text": "import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry; import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements; import net.minecraft.resources.Identifier; import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback; import net.minecraft.client.gui.GuiGraphicsExtractor; import net.minecraft.client.DeltaTracker; class Main {void init(){HudRenderCallback.EVENT.register((g,d)->{g.fill(1,2,11,12,0xFF000000);});}}"
+        }
+      ],
+      "blood": {
+        "hooks": {
+          "render_gui_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "event.draw.fill([(1) as f32, (2) as f32, (11) as f32 - (1) as f32, (12) as f32 - (2) as f32], 0xFF000000);"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "statements": 1,
+        "converted": 1,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 138
+            },
+            "installer_method": 0,
+            "installer_owner": "Main",
+            "installer_name": "init",
+            "callback_file": "Main.java",
+            "callback_method": null,
+            "callback_owner": "",
+            "callback_name": "",
+            "hook": "render_gui_post",
+            "roles": [
+              "draw",
+              "other"
+            ]
+          }
+        ],
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {
+          "render_gui_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "event.draw.fill([(1) as f32, (2) as f32, (11) as f32 - (1) as f32, (12) as f32 - (2) as f32], 0xFF000000);"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "converted": 1,
+        "statements": 1,
+        "kept": 0
+      }
+    },
+    {
+      "case": "shadowed_component",
+      "status": "conservative_refusal",
+      "source_game": "",
+      "files": [
+        {
+          "path": "Main.java",
+          "text": "import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.client.Minecraft; import net.minecraft.network.chat.Component; class Main {static class Component{static Component literal(String x){return null;}} void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{c.player.sendSystemMessage(Component.literal(\"Hi\"));});}}"
+        }
+      ],
+      "blood": {
+        "hooks": {},
+        "sunrise": {},
+        "statements": 0,
+        "converted": 0,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [],
+        "recognized": 1,
+        "emitted": 0,
+        "gaps": [
+          {
+            "file": "Main.java",
+            "start": 256,
+            "end": 356,
+            "text": "ClientTickEvents.END_CLIENT_TICK.register(c->{c.player.sendSystemMessage(Component.literal(\"Hi\"));})",
+            "reason": "whole callback body contains unsupported AST semantics"
+          }
+        ],
+        "source_game": "",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let _ = host.chat_line(Text::literal(\"Hi\"));"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "converted": 1,
+        "statements": 1,
+        "kept": 0
+      }
+    },
+    {
+      "case": "shadowed_registry",
+      "status": "conservative_refusal",
+      "source_game": "",
+      "files": [
+        {
+          "path": "Main.java",
+          "text": "import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.client.Minecraft; import net.minecraft.network.chat.Component; class Main {class X{void register(Object o){}} class Events{X END_CLIENT_TICK;} Events ClientTickEvents; void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{c.player.sendSystemMessage(Component.literal(\"Hi\"));});}}"
+        }
+      ],
+      "blood": {
+        "hooks": {},
+        "sunrise": {},
+        "statements": 0,
+        "converted": 0,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [],
+        "recognized": 0,
+        "emitted": 0,
+        "gaps": [],
+        "source_game": "",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {
+          "client_tick_post": [
+            {
+              "file": "Main.java",
+              "lines": [
+                "let _ = host.chat_line(Text::literal(\"Hi\"));"
+              ]
+            }
+          ]
+        },
+        "sunrise": {},
+        "converted": 1,
+        "statements": 1,
+        "kept": 0
+      }
+    },
+    {
+      "case": "cross_file_26_4_1_unary",
+      "status": "new_verified_api_shape",
+      "source_game": "26.4.1",
+      "files": [
+        {
+          "path": "demo/Main.java",
+          "text": "package demo; import net.fabricmc.api.ClientModInitializer; import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry; import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements; import net.minecraft.resources.Identifier; import demo.util.Helper; public final class Main implements ClientModInitializer {@Override public void onInitializeClient(){HudElementRegistry.attachElementAfter(VanillaHudElements.ARMOR_BAR,Identifier.fromNamespaceAndPath(\"x\",\"a\"),Helper::draw);}}"
+        },
+        {
+          "path": "demo/util/Helper.java",
+          "text": "package demo.util; import net.minecraft.client.gui.GuiGraphicsExtractor; public final class Helper {public static void draw(GuiGraphicsExtractor graphics){graphics.fill(0,0,4,4,0xFF000000);}}"
+        }
+      ],
+      "blood": {
+        "hooks": {
+          "gui_layer_post": [
+            {
+              "file": "demo/util/Helper.java",
+              "lines": [
+                "if event.layer.ends_with(\"player_health\") {",
+                "    event.draw.fill([(0) as f32, (0) as f32, (4) as f32 - (0) as f32, (4) as f32 - (0) as f32], 0xFF000000);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "sunrise": {
+          "gui_layer_post": [
+            {
+              "file": "demo/util/Helper.java",
+              "lines": [
+                "if event.layer.ends_with(\"armor_level\") {",
+                "    event.draw.fill([(0) as f32, (0) as f32, (4) as f32 - (0) as f32, (4) as f32 - (0) as f32], 0xFF000000);",
+                "}"
+              ]
+            }
+          ]
+        },
+        "statements": 1,
+        "converted": 1,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 123
+            },
+            "installer_method": 0,
+            "callback_file": "demo/util/Helper.java",
+            "callback_method": 1,
+            "callback_owner": "demo.util.Helper",
+            "callback_name": "draw",
+            "anchor": "ARMOR_BAR",
+            "placement": "after",
+            "namespace_": "x",
+            "path": "a"
+          }
+        ],
+        "callback_bindings": [
+          {
+            "registration": {
+              "file": 0,
+              "node": 123
+            },
+            "installer_method": 0,
+            "installer_owner": "demo.Main",
+            "installer_name": "onInitializeClient",
+            "callback_file": "demo/util/Helper.java",
+            "callback_method": 1,
+            "callback_owner": "demo.util.Helper",
+            "callback_name": "draw",
+            "hook": "gui_layer_post",
+            "roles": [
+              "draw"
+            ]
+          }
+        ],
+        "recognized": 1,
+        "emitted": 1,
+        "gaps": [],
+        "source_game": "26.4.1",
+        "complete": false
+      },
+      "upstream": {
+        "hooks": {},
+        "sunrise": {},
+        "converted": 0,
+        "statements": 0,
+        "kept": 0
+      }
+    },
+    {
+      "case": "binary_on_26_4_1",
+      "status": "conservative_refusal",
+      "source_game": "26.4.1",
+      "files": [
+        {
+          "path": "demo/Main.java",
+          "text": "package demo; import net.fabricmc.api.ClientModInitializer; import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry; import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements; import net.minecraft.resources.Identifier; import demo.util.Helper; public final class Main implements ClientModInitializer {@Override public void onInitializeClient(){HudElementRegistry.attachElementAfter(VanillaHudElements.ARMOR_BAR,Identifier.fromNamespaceAndPath(\"x\",\"a\"),Helper::draw);}}"
+        },
+        {
+          "path": "demo/util/Helper.java",
+          "text": "package demo.util; import net.minecraft.client.gui.GuiGraphicsExtractor; import net.minecraft.client.DeltaTracker; public final class Helper {public static void draw(GuiGraphicsExtractor graphics,DeltaTracker delta){graphics.fill(0,0,4,4,0xFF000000);}}"
+        }
+      ],
+      "blood": {
+        "hooks": {},
+        "sunrise": {},
+        "statements": 0,
+        "converted": 0,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [],
+        "recognized": 1,
+        "emitted": 0,
+        "gaps": [
+          {
+            "file": "demo/Main.java",
+            "start": 378,
+            "end": 499,
+            "text": "HudElementRegistry.attachElementAfter(VanillaHudElements.ARMOR_BAR,Identifier.fromNamespaceAndPath(\"x\",\"a\"),Helper::draw)",
+            "reason": "listener target or parameter roles not proved by semantic graph"
+          }
+        ],
+        "source_game": "26.4.1",
+        "complete": false
+      }
+    },
+    {
+      "case": "unary_on_26_3",
+      "status": "conservative_refusal",
+      "source_game": "26.3",
+      "files": [
+        {
+          "path": "demo/Main.java",
+          "text": "package demo; import net.fabricmc.api.ClientModInitializer; import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry; import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements; import net.minecraft.resources.Identifier; import demo.util.Helper; public final class Main implements ClientModInitializer {@Override public void onInitializeClient(){HudElementRegistry.attachElementAfter(VanillaHudElements.ARMOR_BAR,Identifier.fromNamespaceAndPath(\"x\",\"a\"),Helper::draw);}}"
+        },
+        {
+          "path": "demo/util/Helper.java",
+          "text": "package demo.util; import net.minecraft.client.gui.GuiGraphicsExtractor; public final class Helper {public static void draw(GuiGraphicsExtractor graphics){graphics.fill(0,0,4,4,0xFF000000);}}"
+        }
+      ],
+      "blood": {
+        "hooks": {},
+        "sunrise": {},
+        "statements": 0,
+        "converted": 0,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [],
+        "recognized": 1,
+        "emitted": 0,
+        "gaps": [
+          {
+            "file": "demo/Main.java",
+            "start": 378,
+            "end": 499,
+            "text": "HudElementRegistry.attachElementAfter(VanillaHudElements.ARMOR_BAR,Identifier.fromNamespaceAndPath(\"x\",\"a\"),Helper::draw)",
+            "reason": "listener target or parameter roles not proved by semantic graph"
+          }
+        ],
+        "source_game": "26.3",
+        "complete": false
+      }
+    },
+    {
+      "case": "unverified_source_game",
+      "status": "conservative_refusal",
+      "source_game": "99",
+      "files": [
+        {
+          "path": "demo/Main.java",
+          "text": "package demo; import net.fabricmc.api.ClientModInitializer; import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry; import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements; import net.minecraft.resources.Identifier; import demo.util.Helper; public final class Main implements ClientModInitializer {@Override public void onInitializeClient(){HudElementRegistry.attachElementAfter(VanillaHudElements.ARMOR_BAR,Identifier.fromNamespaceAndPath(\"x\",\"a\"),Helper::draw);}}"
+        },
+        {
+          "path": "demo/util/Helper.java",
+          "text": "package demo.util; import net.minecraft.client.gui.GuiGraphicsExtractor; public final class Helper {public static void draw(GuiGraphicsExtractor graphics){graphics.fill(0,0,4,4,0xFF000000);}}"
+        }
+      ],
+      "blood": {
+        "hooks": {},
+        "sunrise": {},
+        "statements": 0,
+        "converted": 0,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [],
+        "recognized": 1,
+        "emitted": 0,
+        "gaps": [
+          {
+            "file": "demo/Main.java",
+            "start": 378,
+            "end": 499,
+            "text": "HudElementRegistry.attachElementAfter(VanillaHudElements.ARMOR_BAR,Identifier.fromNamespaceAndPath(\"x\",\"a\"),Helper::draw)",
+            "reason": "listener target or parameter roles not proved by semantic graph"
+          }
+        ],
+        "source_game": "99",
+        "complete": false
+      }
+    },
+    {
+      "case": "malformed_source",
+      "status": "conservative_refusal",
+      "source_game": "",
+      "files": [
+        {
+          "path": "Main.java",
+          "text": "import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.client.Minecraft; import net.minecraft.network.chat.Component; class Main {void init(){ClientTickEvents.END_CLIENT_TICK.register(c->{c.player.sendSystemMessage(Component.literal(\"Hi\"));});}"
+        }
+      ],
+      "blood": {
+        "hooks": {},
+        "sunrise": {},
+        "statements": 0,
+        "converted": 0,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [],
+        "recognized": 0,
+        "emitted": 0,
+        "gaps": [
+          {
+            "file": "Main.java",
+            "start": 0,
+            "end": 0,
+            "text": "",
+            "reason": "source has parser errors; excluded from semantic declaration graph"
+          }
+        ],
+        "source_game": "",
+        "complete": false
+      }
+    },
+    {
+      "case": "overload_requires_source_game",
+      "status": "conservative_refusal",
+      "files": [
+        {
+          "path": "demo/Main.java",
+          "text": "package demo; import net.fabricmc.api.ClientModInitializer; import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry; import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements; import net.minecraft.resources.Identifier; import demo.util.Helper; public final class Main implements ClientModInitializer {@Override public void onInitializeClient(){HudElementRegistry.attachElementAfter(VanillaHudElements.ARMOR_BAR,Identifier.fromNamespaceAndPath(\"x\",\"a\"),Helper::draw);}}"
+        },
+        {
+          "path": "demo/util/Helper.java",
+          "text": "package demo.util; import net.minecraft.client.gui.GuiGraphicsExtractor; import net.minecraft.client.DeltaTracker; public final class Helper {public static void draw(GuiGraphicsExtractor g){g.fill(0,0,4,4,0xFF000000);}public static void draw(GuiGraphicsExtractor g,DeltaTracker d){g.fill(1,1,4,4,0xFF000000);}}"
+        }
+      ],
+      "blood": {
+        "hooks": {},
+        "sunrise": {},
+        "statements": 0,
+        "converted": 0,
+        "kept": 0,
+        "keys": [],
+        "key_defaults": {},
+        "key_ids": {},
+        "key_bindings": [],
+        "hud_bindings": [],
+        "callback_bindings": [],
+        "recognized": 1,
+        "emitted": 0,
+        "gaps": [
+          {
+            "file": "demo/Main.java",
+            "start": 378,
+            "end": 499,
+            "text": "HudElementRegistry.attachElementAfter(VanillaHudElements.ARMOR_BAR,Identifier.fromNamespaceAndPath(\"x\",\"a\"),Helper::draw)",
+            "reason": "listener target or parameter roles not proved by semantic graph"
+          }
+        ],
+        "source_game": "",
+        "complete": false
+      }
+    }
+  ]
+}

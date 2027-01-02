@@ -1,0 +1,160 @@
+namespace java_coverage
+
+priv fn typed_counter_text()->str {
+    "package demo; import net.fabricmc.api.ClientModInitializer; import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents; import net.minecraft.network.chat.Component; public final class Main implements ClientModInitializer {private static int ticks=0; @Override public void onInitializeClient(){ClientTickEvents.END_CLIENT_TICK.register(client->{if(client.player==null)return; ticks++; if(ticks==3){client.player.sendSystemMessage(Component.literal(\"Autoport counter\"));ticks=0;}});}}"
+}
+priv fn typed_files(src:str)->Vec<java_ast.SourceFile> {[java_ast.SourceFile{path:"src/main/java/demo/Main.java",text:src.clone()}]}
+
+test "strict counter source gate separates typed field and exact operation arena" {
+    provide {java_ast.ParserC} {
+        let input=typed_files(typed_counter_text())
+        for game in ["26.3","26.4.1"] {
+            let .Ok(typed)=classify_fabric_typed_tick(input,game) else {assert false;return}
+            let .Ok(cert)=certify_fabric_counter_tick(input,game) else {assert false;return}
+            assert !typed.counter_admitted
+            assert cert.fields==typed.fields && cert.operations==typed.operations && cert.roots==typed.roots
+            assert cert.fields.len()==1 && cert.fields[0].is_static && cert.fields[0].type_name=="int" && cert.fields[0].owner=="demo.Main"
+            assert cert.field_name=="ticks" && cert.initial==0 && cert.threshold==3 && cert.reset==0
+            assert cert.coverage.source_complete && cert.coverage.files[0].nodes==179
+            assert cert.coverage.claims.len()==179
+            assert cert.roots==[0,2,3]
+            assert cert.operations.len()==6
+            assert cert.operations[0].kind=="if" && cert.operations[0].operator=="player_absent" && cert.operations[0].children==[1]
+            assert cert.operations[1].kind=="return"
+            assert cert.operations[2].kind=="field_add" && cert.operations[2].operator=="++post" && cert.operations[2].field_id==.Some(0) && cert.operations[2].value==.Some(1)
+            assert cert.operations[3].kind=="if" && cert.operations[3].operator=="==" && cert.operations[3].value==.Some(3) && cert.operations[3].children==[4,5]
+            assert cert.operations[4].kind=="chat" && cert.operations[4].message==.Some("Autoport counter")
+            assert cert.operations[5].kind=="field_store" && cert.operations[5].operator=="=" && cert.operations[5].value==.Some(0)
+            assert cert.messages==["Autoport counter"]
+        }
+    }
+}
+test "typed classifier can classify broader known static int32 operations without admitting a counter" {
+    provide {java_ast.ParserC} {
+        let src=typed_counter_text().replace("private static int ticks=0;","private static int ticks=-2147483648; private static int other=7;")
+            .replace("ticks++; if(ticks==3){","++ticks; other-=2; if(ticks>=-1){")
+            .replace("ticks=0;","ticks+=-3; --other;")
+        let .Ok(c)=classify_fabric_typed_tick(typed_files(src),"26.4.1") else {assert false;return}
+        assert c.fields.len()==2 && c.fields[0].initial== -2147483648i64 && c.fields[1].initial==7
+        assert !c.counter_admitted && c.coverage.source_complete
+        assert c.roots.len()==4 && c.operations[2].operator=="++pre"
+        assert c.operations[3].kind=="field_sub" && c.operations[3].operator=="-=" && c.operations[3].value==.Some(2)
+        assert c.operations[4].kind=="if" && c.operations[4].operator==">=" && c.operations[4].value==.Some(-1)
+        assert c.operations[6].kind=="field_add" && c.operations[6].value==.Some(-3) && c.operations[6].operator=="+="
+        assert c.operations[7].kind=="field_sub" && c.operations[7].operator=="--pre"
+        assert certify_fabric_counter_tick(typed_files(src),"26.4.1") is .Err(_)
+    }
+}
+test "counter thresholds and literal boundaries remain exact while broader recognized profiles are refused" {
+    provide {java_ast.ParserC} {
+        let src=typed_counter_text()
+        let .Ok(one)=certify_fabric_counter_tick(typed_files(src.replace("ticks==3","ticks==1")),"26.3") else {assert false;return}
+        assert one.threshold==1
+        let .Ok(max)=certify_fabric_counter_tick(typed_files(src.replace("ticks==3","ticks==2147483647")),"26.4.1") else {assert false;return}
+        assert max.threshold==2147483647
+        let .Ok(multi)=certify_fabric_counter_tick(typed_files(src.replace("Component.literal(\"Autoport counter\"));","Component.literal(\"first\"));client.player.sendSystemMessage(Component.literal(\"\"));")),"26.3") else {assert false;return}
+        assert multi.messages==["first",""]
+        let broader:Vec<str>=[
+            src.replace("private static int ticks=0;","private static int ticks=1;"),
+            src.replace("ticks==3","ticks==0"),
+            src.replace("ticks==3","ticks==-1"),
+            src.replace("ticks==3","ticks!=3"),
+            src.replace("ticks++","++ticks"),
+            src.replace("ticks++","ticks+=1"),
+            src.replace("ticks++","ticks--"),
+            src.replace("ticks=0;}","ticks=1;}"),
+            src.replace("ticks=0;}","ticks=-0;}"),
+            src.replace("ticks=0;}","ticks=0; ticks++;}"),
+            src.replace("ticks++; if","ticks+=2; if")
+        ]
+        for item in broader {
+            assert classify_fabric_typed_tick(typed_files(item),"26.3") is .Ok(_)
+            assert certify_fabric_counter_tick(typed_files(item),"26.3") is .Err(_)
+        }
+    }
+}
+test "unsupported semantics and source declarations are not classified" {
+    provide {java_ast.ParserC} {
+        let src=typed_counter_text()
+        let bad:Vec<str>=[
+            src.replace("private static int ticks","private int ticks"),
+            src.replace("private static int ticks","private static final int ticks"),
+            src.replace("private static int ticks","private static long ticks"),
+            src.replace("ticks=0; @Override","ticks=2147483648; @Override"),
+            src.replace("ticks=0; @Override","ticks=-2147483649; @Override"),
+            src.replace("ticks=0; @Override","ticks=0x0; @Override"),
+            src.replace("ticks++","other++"),
+            src.replace("ticks++","this.ticks++"),
+            src.replace("ticks++","ticks*=2"),
+            src.replace("ticks==3","ticks==other"),
+            src.replace("ticks==3","ticks==2+1"),
+            src.replace("ticks++;","System.out.println(1); ticks++;"),
+            src.replace("ticks++;","int tmp=3; ticks++;"),
+            src.replace("ticks++;","while(true){ticks++;}"),
+            src.replace("ticks++;","if(true)ticks++;"),
+            src.replace("ticks=0;}}","ticks=0;}else{ticks=1;}}"),
+            src.replace("@Override","static{ticks=1;} @Override"),
+            src.replace("@Override","void other(){ticks++;} @Override"),
+            src.replace("client->","ticks->").replace("client.player","ticks.player"),
+            src.replace("Component.literal","Component.translatable"),
+            src.replace("Autoport counter","x\\ny")
+        ]
+        for item in bad {assert classify_fabric_typed_tick(typed_files(item),"26.3") is .Err(_)}
+    }
+}
+test "source hash and typed arena guard every callback statement" {
+    provide {java_ast.ParserC} {
+        let src=typed_counter_text()
+        let input=typed_files(src)
+        let .Ok(c)=certify_fabric_counter_tick(input,"26.3") else {assert false;return}
+        let .Ok(project)=java_ast.parse_project(input) else {assert false;return}
+        assert verify_claims(project,c.coverage.profile,c.coverage.claims,fingerprints(c.coverage)) is .Ok(_)
+        let .Ok(changed)=java_ast.parse_project(typed_files(src.replace("ticks==3","ticks==4"))) else {assert false;return}
+        assert changed.files[0].nodes.len()==project.files[0].nodes.len()
+        assert verify_claims(changed,c.coverage.profile,c.coverage.claims,fingerprints(c.coverage)) is .Err(_)
+    }
+}
+
+test "strict stride source gate admits only exact canonical compound addition" {
+    provide {java_ast.ParserC} {
+        let src=typed_counter_text()
+        for game in ["26.3","26.4.1"] {
+            for n in [2i64,127i64,128i64,32768i64,2147483647i64] {
+                let input=typed_files(src.replace("ticks++","ticks += $n"))
+                let .Ok(c)=certify_fabric_stride_tick(input,game) else {assert false;return}
+                assert c.coverage.source_complete && c.coverage.profile=="fabric.stateful-static-stride-counter-tick.$game.v1"
+                assert c.operations[c.roots[1]].value==.Some(n) && c.operations[c.roots[1]].operator=="+="
+                assert c.operations[c.roots[1]].value_node is .Some
+                assert certify_fabric_counter_tick(input,game) is .Err(_)
+            }
+            for replacement in ["ticks++","ticks += 1","ticks += 0","ticks += -2","ticks += 2147483648","ticks += 02","ticks += 0x2","ticks += 1+1","ticks -= 2","other += 2"] {
+                assert certify_fabric_stride_tick(typed_files(src.replace("ticks++",replacement)),game) is .Err(_)
+            }
+        }
+    }
+}
+
+test "strict ordered counter gates preserve signed upper comparisons and independent mutation" {
+    provide {java_ast.ParserC} {
+        let src=typed_counter_text()
+        for game in ["26.3","26.4.1"] {
+            for comparison in [">=",">"] {
+                for mutation in ["ticks++","ticks += 2","ticks += 2147483647"] {
+                    let text=src.replace("ticks++",mutation).replace("ticks==3","ticks${comparison}3")
+                    let files=typed_files(text)
+                    let .Ok(c)=certify_fabric_ordered_counter_tick(files,game) else {assert false;return}
+                    assert c.coverage.source_complete && c.coverage.profile=="fabric.stateful-static-ordered-counter-tick.$game.v1"
+                    assert c.operations[c.roots[2]].operator==comparison && c.operations[c.roots[2]].field_id==.Some(c.field_id) && c.threshold==3i64
+                    assert c.operations[c.roots[1]].value==.Some(if mutation=="ticks++"{1i64}else if mutation=="ticks += 2"{2i64}else{2147483647i64})
+                    assert certify_fabric_counter_tick(files,game) is .Err(_)
+                    assert certify_fabric_stride_tick(files,game) is .Err(_)
+                }
+            }
+            for cmp in ["==","!=","<","<="] {assert certify_fabric_ordered_counter_tick(typed_files(src.replace("ticks==3","ticks${cmp}3")),game) is .Err(_)}
+            let ordered=src.replace("ticks==3","ticks>=3")
+            for mutation in ["ticks += 1","ticks += 0","ticks += -2","ticks--","ticks -= 2","ticks += 01","ticks += 1+1"] {assert certify_fabric_ordered_counter_tick(typed_files(ordered.replace("ticks++",mutation)),game) is .Err(_)}
+            for threshold in ["0","-1","2147483648","03","1+2"] {assert certify_fabric_ordered_counter_tick(typed_files(ordered.replace("ticks>=3","ticks>=$threshold")),game) is .Err(_)}
+            assert certify_fabric_ordered_counter_tick(typed_files(ordered.replace("ticks=0;}","ticks=1;}")),game) is .Err(_)
+        }
+    }
+}
