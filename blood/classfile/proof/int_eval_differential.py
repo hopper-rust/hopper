@@ -89,8 +89,10 @@ public final class RunIntFixture {
               {"name":"mix","args":[0,1,2147483648],"budget":100},{"name":"missing","args":[0],"budget":100}]
     res=subprocess.check_output([a.binary],input=json.dumps({"class_hex":raw.hex(),"queries":negative}),text=True,timeout=30)
     refused=json.loads(res)
+    assert isinstance(refused,list),refused
     assert len(refused)==len(negative),(len(refused),len(negative))
-    assert all(not x["ok"] for x in refused),refused
+    assert all(isinstance(x,dict) and x.get("ok") is False and
+               isinstance(x.get("error"),str) and x["error"] for x in refused),refused
     result={"class_sha256":hashlib.sha256(raw).hexdigest(),"source_sha256":hashlib.sha256(fixture.read_bytes()).hexdigest(),
             "jdk":subprocess.check_output([a.jdk/"bin/javac","-version"],text=True).strip(),
             "scope":"authored pure static int methods; bounded differential, not whole-program verification",
