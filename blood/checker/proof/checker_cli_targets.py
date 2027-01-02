@@ -29,15 +29,16 @@ def run(mapping, *args):
 with tempfile.TemporaryDirectory() as tmp:
     mapping = Path(tmp) / "library.json"
     mapping.write_text(json.dumps([entry]), encoding="utf-8")
-    default, explicit, sunrise = (
-        run(mapping), run(mapping, "horizon"), run(mapping, "sunrise")
+    # Rust Target::parse explicitly defines an empty/blank spelling as Horizon.
+    default, explicit, sunrise, empty = (
+        run(mapping), run(mapping, "horizon"), run(mapping, "sunrise"), run(mapping, "")
     )
-    if any(r.returncode != 0 for r in (default, explicit, sunrise)):
+    if any(r.returncode != 0 for r in (default, explicit, sunrise, empty)):
         raise SystemExit("Valid target selection failed")
-    d, h, s = (json.loads(r.stdout) for r in (default, explicit, sunrise))
-    if len(d) != 1 or len(s) != 1 or d != h or d[0]["status"] != "direct" or s[0]["status"] != "missing":
+    d, h, s, e = (json.loads(r.stdout) for r in (default, explicit, sunrise, empty))
+    if len(d) != 1 or len(s) != 1 or d != h or e != h or d[0]["status"] != "direct" or s[0]["status"] != "missing":
         raise SystemExit("Incorrect default or explicit target projection")
-    for target in ("sunrize", "", "unknown"):
+    for target in ("sunrize", "unknown"):
         r = run(mapping, target)
         if r.returncode != 2 or r.stdout or "horizon|sunrise" not in r.stderr:
             raise SystemExit(f"Invalid explicit target accepted: {target!r}")
