@@ -54,3 +54,14 @@ The [second CodeRabbit review](https://github.com/hopper-rust/hopper/pull/447#pu
 No stock Rust or mapping code is changed. These are narrower corrections and additional refusals, not a claim of arbitrary Java semantics or game parity.
 
 Combined second-review frozen compiler check passed; **397/397 native tests passed, zero skipped/refused/failed**. [Check](round2-check.log), [native receipt](round2-native.log), [guard proof](round2-checker-guards.json).
+
+# Third review response
+
+The [third CodeRabbit review](https://github.com/hopper-rust/hopper/pull/447#pullrequestreview-6588657783) raised two minor findings. Both are verified and corrected:
+
+- Refuse an enum if a fallback field accessor clashes with an emitted method name. The exact adverse fixture reproduced duplicate-method emission before the fix, and the positive simple accessor case still passes. All 12 focused native writer regression tests pass.
+- Preserve the conservative refusal for an unproved imported Fabric registration, but report an explicit source-location diagnostic for a syntactically recognizable supported registration. Do not attribute unrelated methods, local/field shadows, fake imports or unknown event shapes to the SDK. Verified 73/73 targeted native semantic tests, including valid registration and unrelated-call controls.
+
+While retesting part 2 with the previous semantic changes, two valid AutoConfig alias cases were uncovered. The correction narrowly recognizes the exact qualified or explicitly imported external me.shedaniel.autoconfig.ConfigData interface contract (no fields; declared validatePostLoad and nested ValidationException remain guarded). Verified identical official [v26.4 source](https://github.com/shedaniel/cloth-config/blob/v26.4/common/src/main/java/me/shedaniel/autoconfig/ConfigData.java) Git blob cb3c1059f3078de742b2e6b255e836990bfc975c at v8, v26.3 and v26.4; supplied source lookalikes and unproved other inherited paths still refuse. The focused downstream/native tests passed 7/7; the full cumulative stage suites before these final two review-only corrections passed 398/948/1080. No stock Rust or mapping change.
+
+Combined third-review frozen compiler check passed; **400/400 native tests passed, zero skipped/refused/failed**. [Check](round3-check.log), [native receipt](round3-native.log).
