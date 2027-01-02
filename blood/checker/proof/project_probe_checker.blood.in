@@ -12,7 +12,7 @@ pub fn private_query(q:PrivateQuery,dir:str)->str needs {std.sys.Fs} {
             for x in generation_license_files(data)?{rows.push("[${std.json.encode(x.name)},${std.json.encode(std.enc.hex_str(std.crypto.sha512(x.bytes)))},${x.bytes.len()}]")}
             return "[${std.text.join(rows,",")}]"
         }
-        if q.op=="closed-in"{let l=hopper.limits.Limits.default();let ar=hopper.limits.open(data,mut l)?;return std.json.encode(closed_in(ar,mut l)?)}
+        if q.op=="closed-in"{let l=hopper.limits.Limits.default();let ar=hopper.limits.open_indexed(data,mut l)?;return std.json.encode(closed_in(ar,data,mut l)?)}
         if q.op=="closed-owned"{return std.json.encode(scan_jar(Library.new([]),data)?.info.closed_license_file)}
         "null"
     }catch{ScanError{message}=>"{\"error\":${std.json.encode(message)}}",hopper.limits.LimitError{message}=>"{\"error\":${std.json.encode(message)}}",_=>"{\"error\":\"unreadable\"}"}
