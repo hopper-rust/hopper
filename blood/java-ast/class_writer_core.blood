@@ -407,7 +407,7 @@ pub fn cw_operate(w:CWContext,op:str,left:CWEx,right:CWEx)->Result<CWEx,str>{
             let a=cw_as_type(w,a,ty)?
             let b=cw_as_type(w,b,ty)?
             let known:Option<i64>=if b.literal{try std.num.parse_i64(b.code)}else{.None}
-            if !(known is .Some(n)&&n!= -1i64){
+            if !(known is .Some(n)&&n!= -1i64&&n!=0i64){
                 let name=if op=="/"{"wrapping_div"}else{"wrapping_rem"}
                 return .Ok(cw_ex_atom(cw_ex_method(a,name,b.code),ty))
             }

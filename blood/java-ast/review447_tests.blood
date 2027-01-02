@@ -22,6 +22,8 @@ test "review447 signed division and remainder use Java wrapping semantics" {
     assert rem.code=="x.wrapping_rem(y)"
     let .Ok(plain)=cw_operate(w,"/",cw_ex_atom("x",cw_int()),cw_ex_number("2",cw_int())) else{assert false;return}
     assert plain.code=="x / 2"
+    let .Ok(zero)=cw_operate(w,"/",cw_ex_atom("x",cw_int()),cw_ex_number("0",cw_int())) else{assert false;return}
+    assert zero.code=="x.wrapping_div(0)"
 }
 test "review447 string append to itself emits non-overlapping borrow" {
     let text=cw_ex_form(cw_ex_atom("s",cw_str()),.Kept)
