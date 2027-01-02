@@ -10,3 +10,14 @@ test "shared lang normalizer removes comments and escapes controls" {
     assert item.as_str()==.Some("line\nnext\t")
     assert plain_lang(b"invalid json")==b"invalid json".to_vec()
 }
+
+test "commented language JSON rejects lone surrogates rather than changing bytes" {
+    let high=b"{/*comment*/\"k\":\"\\ud800\"}"
+    let low=b"{// comment\n\"k\":\"\\udfff\"}"
+    let key=b"{/*comment*/\"\\ud800\":\"v\"}"
+    assert plain_lang(high)==high.to_vec()
+    assert plain_lang(low)==low.to_vec()
+    assert plain_lang(key)==key.to_vec()
+    let paired=b"{/*comment*/\"k\":\"\\ud83d\\ude00\"}"
+    assert plain_lang(paired)==b"{\"k\":\"\\ud83d\\ude00\"}".to_vec()
+}

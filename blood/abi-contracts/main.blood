@@ -1,5 +1,14 @@
 namespace hopper.abi_contracts
 
+// Include the terminating newline in the same on-disk byte budget used by
+// the digest-checked observation comparison. Refuse, rather than publish,
+// observations too large to read back.
+const OBSERVATION_REPORT_MAX:u64=8u64<<20
+fn observation_report_text(encoded:str)->str fails {AbiError} {
+    if encoded.len()>=OBSERVATION_REPORT_MAX {fail AbiError{message:"ABI observation report exceeds 8 MiB bound"}}
+    "$encoded\n"
+}
+
 @derive(std.Json)
 pub struct ClassQuery {pub owner:str,pub members:Vec<str>=[]}
 @derive(std.Json)
@@ -36,16 +45,30 @@ pub fn jar_declarations(data:[u8],expected_sha:str,q:Vec<ClassQuery>)->JarReport
     let limits=hopper.limits.Limits.default();let ar=hopper.limits.open(data,mut limits)?
     // Only explicitly requested .class entries are decompressed; no class is ever executed.
     let rows:Vec<ClassRow>=[]
+    // Check each row before retaining it so many queries cannot accumulate
+    // an oversized report. The exact final output (including envelope/newline)
+    // is checked by observation_report_text.
+    let encoded_rows:u64=0
     for row in q{
         let path="${row.owner}.class"
         let index:Option<u64>=.None
         for i in 0..ar.entries().len(){if ar.entries()[i].path==path{if index is .Some{fail AbiError{message:"Ambiguous duplicate class path"}};index=.Some(i)}}
-        let .Some(i)=index else{rows.push(ClassRow{owner:row.owner.clone(),requested_members:row.members.clone(),class_sha256:.None,declared:.None});continue}
+        let .Some(i)=index else{
+            let missing=ClassRow{owner:row.owner.clone(),requested_members:row.members.clone(),class_sha256:.None,declared:.None}
+            let n=std.json.encode(missing).len()
+            if n>OBSERVATION_REPORT_MAX-encoded_rows{fail AbiError{message:"ABI observation report exceeds 8 MiB bound"}}
+            encoded_rows+=n
+            rows.push(move missing);continue
+        }
         let b=hopper.limits.extract(ar,i,mut limits,8u64<<20)?
         let c=class_signature(b)?;if c.owner!=row.owner{fail AbiError{message:"Class owner does not match exact archive path"}}
         let h=std.enc.hex_str(std.crypto.sha256(b))
         let filtered=filter_class(c,row)
-        rows.push(ClassRow{owner:row.owner.clone(),requested_members:row.members.clone(),class_sha256:.Some(h),declared:.Some(filtered)})
+        let observed=ClassRow{owner:row.owner.clone(),requested_members:row.members.clone(),class_sha256:.Some(h),declared:.Some(filtered)}
+        let n=std.json.encode(observed).len()
+        if n>OBSERVATION_REPORT_MAX-encoded_rows{fail AbiError{message:"ABI observation report exceeds 8 MiB bound"}}
+        encoded_rows+=n
+        rows.push(move observed)
     }
     limits.check()?
     JarReport{jar_sha256:digest,classes:rows}
@@ -106,12 +129,12 @@ fn execute(qreq:Request)->u8 needs {std.sys.Fs,std.sys.Stdio} fails {AbiError,ho
         let data=std.sys.Fs.read_regular_bounded_nofollow(qreq.path,128u64<<20)?
         let q=std.json.decode<Vec<ClassQuery>>(qraw.to_str()?)?
         let r=jar_declarations(data.view_of(),qreq.sha,q)?
-        std.sys.Stdio.write_out("${std.json.encode(r)}\n")?
+        std.sys.Stdio.write_out(observation_report_text(std.json.encode(r))?)?
     }else if qreq.kind=="surface"{
         let data=std.sys.Fs.read_regular_bounded_nofollow(qreq.path,20u64<<20)?
         let ids=std.json.decode<Vec<str>>(qraw.to_str()?)?
         let r=signed_surface(data.view_of(),qreq.sha,ids)?
-        std.sys.Stdio.write_out("${std.json.encode(r)}\n")?
+        std.sys.Stdio.write_out(observation_report_text(std.json.encode(r))?)?
     }else{fail AbiError{message:"Expected jar or surface"}}
     0u8
 }

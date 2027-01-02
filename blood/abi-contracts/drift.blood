@@ -50,7 +50,7 @@ pub fn surface_drift(old:SurfaceReport,new:SurfaceReport)->SurfaceDrift fails {A
 }
 struct CompareRequest {kind:str,left:str,left_sha:str,right:str,right_sha:str}
 fn compare_files(q:CompareRequest)->u8 needs {std.sys.Fs,std.sys.Stdio} fails {AbiError,std.sys.IoError,std.json.Bad}{
-    let a=std.sys.Fs.read_regular_bounded_nofollow(q.left,8u64<<20)?;let b=std.sys.Fs.read_regular_bounded_nofollow(q.right,8u64<<20)?
+    let a=std.sys.Fs.read_regular_bounded_nofollow(q.left,OBSERVATION_REPORT_MAX)?;let b=std.sys.Fs.read_regular_bounded_nofollow(q.right,OBSERVATION_REPORT_MAX)?
     let _=trusted_digest(a.view_of(),q.left_sha)?;let _=trusted_digest(b.view_of(),q.right_sha)?
     if q.kind=="jar-diff"{
         let old=std.json.decode_bytes<JarReport>(a.view_of())?;let new=std.json.decode_bytes<JarReport>(b.view_of())?

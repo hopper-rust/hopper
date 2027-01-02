@@ -1,7 +1,10 @@
 namespace hopper_metadata.lang
 
 priv fn json_object(bytes: [u8]) -> bool {
-    try { let d = std.json.Doc.parse_bytes(bytes)?; d.root().is_object() } catch { std.json.Bad {..} => false }
+    try {
+        let d = std.json.Doc.parse_bytes_with(bytes,std.json.ParseOptions{surrogates:.Reject})?
+        d.root().is_object()
+    } catch { std.json.Bad {..} => false }
 }
 
 // Convert only the comments/control-characters variant of Minecraft lang JSON; preserve missing/bad files.

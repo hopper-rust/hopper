@@ -22,12 +22,12 @@ for token, source in [("ORIGINAL_RS", "original.rs"), ("REMOTE_RS", "remote.rs")
     path = repo / "core" / "src" / source
     if not path.is_file():
         raise SystemExit(f"Missing original Rust source: {path}")
-    template = template.replace(f'"{token}"', json.dumps(str(path)))
+    template = template.replace(f'"{token}"', json.dumps(str(path), ensure_ascii=False))
 
 with tempfile.TemporaryDirectory(prefix="hopper-source-parity-") as directory:
     work = Path(directory)
     harness = work / "rust_reference.rs"
-    harness.write_text(template)
+    harness.write_text(template, encoding="utf-8")
     reference = work / "rust-reference"
     subprocess.run([args.rustc, "--edition", "2024", str(harness), "-o", str(reference)], check=True)
     h = "0a" * 64

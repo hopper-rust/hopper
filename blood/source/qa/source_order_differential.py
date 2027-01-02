@@ -37,7 +37,7 @@ def make_reference(root, work, cargo):
         '[package]\nname="source-order-oracle"\nversion="0.1.0"\nedition="2024"\n'
         '[dependencies]\nzip={version="=' + zip_ver + '",default-features=false,features=["deflate"]}\n')
     (here / 'src/main.rs').write_text(
-        '#![allow(dead_code)]\nuse std::io::Read;\n#[path=' + json.dumps(str(limits)) + '] mod limits;\n'
+        '#![allow(dead_code)]\nuse std::io::Read;\n#[path=' + json.dumps(str(limits), ensure_ascii=False) + '] mod limits;\n'
         'use limits::Limits;\nmod meta { #[derive(Copy,Clone)] pub enum Loader { Fabric, NeoForge } }\n'
         + folder + '\n' + maximum + '\n' + java + '''
 fn main() {
@@ -46,7 +46,7 @@ fn main() {
     let result=java_files(std::fs::File::open(&args[1]).unwrap(),loader,200u64<<20).unwrap();
     for (path,text) in result {println!("{}\\t{}",path,text.len());}
 }
-''')
+''', encoding='utf-8')
     env = os.environ.copy()
     target = Path(env.get('CARGO_TARGET_DIR', here/'target')).absolute()
     env['CARGO_TARGET_DIR'] = str(target)

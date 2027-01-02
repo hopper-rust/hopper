@@ -13,7 +13,7 @@ fn main() {
     let out:Vec<_>=cases.iter().map(|q|{
         let name=q["file"].as_str().unwrap();let path=Path::new(&args[2]).join(name);let spdx=q["spdx"].as_str().unwrap();
         let private=q["private"].as_bool().unwrap_or(false);
-        let bytes=fs::read(path).unwrap_or_default();
+        let bytes=fs::read(&path).unwrap_or_else(|err| panic!("Cannot read fixture {}: {err}", path.display()));
         let bytes=if q["slim_first"].as_bool()==Some(true){hopper_core::mod_page::slim(std::io::Cursor::new(&bytes)).unwrap()}else{bytes};
         match hopper_core::check_for(&lib,spdx,Some(&bytes),private){
             Ok(r)=>{let r=if let Some(t)=q["target"].as_str(){r.for_game(Target::parse(t).unwrap())}else{r};json!({"file":name,"report":r,"error":null})}

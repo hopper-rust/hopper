@@ -6,6 +6,9 @@ mapping equivalence. All Java verification uses `javap -p -s` declarations only.
 """
 from __future__ import annotations
 import argparse,hashlib,json,pathlib,re,subprocess,zipfile,time,sys
+if not __debug__:
+    raise SystemExit("ABI catalogue verification requires Python assertions; remove -O/PYTHONOPTIMIZE")
+
 PINS={'horizon':('b7fad5b4222906033b3a3621924169e9256b1eee','26.4.1','85d471d8cb2225ef2cd1c7060df68a46eec96bed87d315d2fb0e12fb069027f5','bde3ccc4bf2d7320d183d7718fd5423215991eba0bd3ff19833a258233479250'), 'sunrise':('814d486a73389a36d02a4e5b1e04e43edd13a439','26.3','08589a4272d520da0ab78333d6b05504b0ac7e711e4d08aadc4996544ad13bff','438c2a0a9854b2709828aa4f9b9265520c5ef6233a8777544ab7292dff896e6f')}
 FAMILIES={'fabric-base':'fabric-api-base-', 'fabric-lifecycle':'fabric-lifecycle-events-v1-', 'fabric-key':'fabric-key-mapping-api-v1-', 'fabric-rendering':'fabric-rendering-v1-', 'fabric-loader':'fabric-loader-', 'fabric-networking':'fabric-networking-api-v1-', 'fabric-message':'fabric-message-api-v1-', 'minecraft-client':None}
 
@@ -95,7 +98,10 @@ def main():
         for v,rows in jload(extra).items():fabric[v].extend(rows)
     report={'schema':1,'basis':'read-only native Blood declared JVM signatures and exact signed SDK surface IDs; no method bodies, decompile, execution, or implied runtime equivalence','input_versions':['26.3','26.4.1'],'native_binary_sha256':hash_file(exe),'java_inputs':[],'target_inputs':[],'fixture_checks':[],'differences':[],'not_inspected':[]}
     def native(args,dest):
-        cp=subprocess.run([str(exe),*map(str,args)],capture_output=True,text=True);assert cp.returncode==0,(args,cp.stderr);x=json.loads(cp.stdout);jdump(dest,x);return x
+        cp=subprocess.run([str(exe),*map(str,args)],capture_output=True);assert cp.returncode==0,(args,cp.stderr)
+        # Compare the exact bounded observation bytes produced by the native CLI.
+        # Pretty-printing could make an otherwise permitted report exceed its read limit.
+        x=json.loads(cp.stdout);dest.write_bytes(cp.stdout);return x
     for family in FAMILIES:
         query_file=queries/(family+'.json');query=jload(query_file);paths={}
         for version in ['26.3','26.4.1']:

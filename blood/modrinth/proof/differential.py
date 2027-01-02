@@ -64,14 +64,14 @@ for n in range(150):
     add("settled",project=project,versions=vs[:rng.randrange(len(vs)+1)])
 
 path=p/"cases.json"
-path.write_text(json.dumps(cases,ensure_ascii=False,indent=2)+"\n")
+path.write_text(json.dumps(cases,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
 if len(sys.argv)==1:
     print(f"Wrote {len(cases)} cases.")
     sys.exit(0)
 if len(sys.argv)!=3:
     raise SystemExit("usage: differential.py BLOOD_PROBE RUST_PROBE")
 def probe(exe):
-    return json.loads(subprocess.check_output([exe,str(path)],text=True))
+    return json.loads(subprocess.check_output([exe,str(path)],encoding="utf-8"))
 blood=probe(sys.argv[1]); rust=probe(sys.argv[2])
 assert len(blood)==len(cases)==len(rust)
 differences=[]
@@ -79,8 +79,8 @@ for i,(c,b,r) in enumerate(zip(cases,blood,rust)):
     if b!=r:
         differences.append({"index":i,"input":c,"blood":b,"rust":r})
 out={"cases":len(cases),"matched":len(cases)-len(differences),"differences":differences}
-(p/"differential-results.json").write_text(json.dumps(out,ensure_ascii=False,indent=2)+"\n")
+(p/"differential-results.json").write_text(json.dumps(out,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
 print(json.dumps({"cases":out["cases"],"matched":out["matched"],"differences":len(differences)}))
 for d in differences[:8]:
-    print(json.dumps(d,ensure_ascii=False))
+    print(json.dumps(d))
 sys.exit(bool(differences))

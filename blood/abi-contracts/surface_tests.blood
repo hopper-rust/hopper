@@ -26,3 +26,11 @@ test "comparison refuses without same explicit query member selection" {
     let b=JarReport{jar_sha256:"right",classes:[ClassRow{owner:"demo/A",requested_members:["other"],class_sha256:.None,declared:.None}]}
     assert (try java_drift(a,b)) is .Err
 }
+
+test "observation generation includes newline in comparison byte bound" {
+    let encoded="x".repeat((OBSERVATION_REPORT_MAX-1u64))
+    let .Ok(wire)=try observation_report_text(encoded) else {assert false;return}
+    assert wire.len()==OBSERVATION_REPORT_MAX
+    assert wire.ends_with("\n")
+    assert (try observation_report_text(wire)) is .Err
+}

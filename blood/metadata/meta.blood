@@ -197,10 +197,10 @@ pub fn loader_in(names:[str])->Option<Loader> {let neo=false;for n in names {if 
 pub struct BundlePaths{loader:Loader,declared:Option<Vec<str>>}
 pub fn BundlePaths.new(l:Loader,s:str)->BundlePaths {
     let declared:Option<Vec<str>>=.None
-    if l==.Fabric {if lenient(s) is .Ok(v) {let jars=child(v,"jars");if jars.is_array() {let names:Vec<str>=[];for j in arr(jars) {if child(j,"file").as_str() is .Some(s) {names.push(s.clone())}};declared=.Some(move names)}}}
+    if l==.Fabric {if lenient(s) is .Ok(v) {let jars=child(v,"jars");if jars.is_array() {let names:Vec<str>=[];for j in arr(jars) {if child(j,"file").as_str() is .Some(s) {names.push(s.clone())}};names.sort();names.dedup();declared=.Some(move names)}}}
     BundlePaths{loader:l,declared}
 }
-pub fn BundlePaths.has(x:BundlePaths,n:str)->bool {if x.declared is .Some(paths) {return n.ends_with(".jar") && paths.contains(n)};x.loader.bundles(n)}
+pub fn BundlePaths.has(x:BundlePaths,n:str)->bool {if x.declared is .Some(paths) {return n.ends_with(".jar") && (try paths.binary_search(n)) is .Ok};x.loader.bundles(n)}
 
 
 fn numbers(version:str)->(Vec<u64>,bool) {
@@ -442,6 +442,10 @@ test "bundle paths and bundled ids" {
     assert BundlePaths.new(.Fabric,"{}").has("META-INF/jars/foo.jar")
     let p=BundlePaths.new(.Fabric,r#"{"jars":[{"file":"lib/a.jar"},{"file":"lib/b.txt"}]}"#)
     assert p.has("lib/a.jar") && !p.has("lib/b.txt") && !p.has("META-INF/jars/foo.jar")
+    assert !BundlePaths.new(.Fabric,r#"{"jars":[]}"#).has("META-INF/jars/foo.jar")
+    let repeated=BundlePaths.new(.Fabric,r#"{"jars":[{"file":"z.jar"},{"file":"a.jar"},{"file":"z.jar"},{"file":"b.jar"}]}"#)
+    assert repeated.declared==.Some(["a.jar","b.jar","z.jar"])
+    assert repeated.has("a.jar") && repeated.has("z.jar") && !repeated.has("missing.jar")
     assert BundlePaths.new(.NeoForge,"").has("META-INF/jarjar/a.jar")
     assert bundled_ids(.Fabric,r#"{"id":"demo","provides":["alias","",5]}"#)==["demo","alias"]
     assert bundled_ids(.NeoForge,"[[mods]]\nmodId=\"a\"\n[[mods]]\nmodId=\"b\"")==["a","b"]
