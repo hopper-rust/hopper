@@ -260,7 +260,17 @@ fn classify_calls<L:HorizonLookup>(l:L,refs:Vec<Ref>,own:Vec<str>)->CallRows {
 fn add_target_mixin(l:Library,r:Ref,name:str,mut rows:Vec<Mapped>,mut seen:std.Set<str>,mut unknown:Vec<str>,target:Target){
     let found=l.find_mixin(r.class,r.member,target)
     if found.len()==0u64{unknown.push(name.clone())}
-    add_rows(mut rows,mut seen,found,r,"mixin",target)
+    if target is .Sunrise {
+        // Matching and the unknown-target decision use the selected row. As
+        // in Rust's on_sunrise, project its public ID through the last entry.
+        for e in found {
+            if seen.insert(e.id.clone()) && l.entry(e.id) is .Some(projected) {
+                rows.push(row(projected,r,"mixin",target))
+            }
+        }
+    } else {
+        add_rows(mut rows,mut seen,found,r,"mixin",target)
+    }
 }
 fn classify_ordered(l:Library,input:Input,refs:Vec<Ref>,own:Vec<str>)->Classification {
     let CallRows{rows,seen_rows,unknown_rows}=move classify_calls(l,refs,own)

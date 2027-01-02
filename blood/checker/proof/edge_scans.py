@@ -43,8 +43,12 @@ with tempfile.TemporaryDirectory() as d:
     lib=tmp/'lib.json';lib.write_text('[]')
     spec=tmp/'input.json';spec.write_text(json.dumps([{'file':k+'.jar','spdx':'MIT'} for k in data]))
     r=subprocess.run([rb,lib,folder,spec],capture_output=True,text=True,check=True);expected=json.loads(r.stdout)
+    if not isinstance(expected,list) or len(expected)!=len(data):
+        raise SystemExit("Rust oracle must return exactly one row per input JAR")
+    if any(not isinstance(x,dict) or x.get('file')!=k+'.jar' for k,x in zip(data,expected,strict=True)):
+        raise SystemExit("Rust oracle returned rows in a different order from input JARs")
     equal=[];gated=[];diffs=[]
-    for (k,blob),x in zip(data.items(),expected):
+    for k,x in zip(data,expected,strict=True):
         b=subprocess.run([bb,lib,'--jar-report',folder/(k+'.jar'),'MIT'],capture_output=True,text=True)
         y={'file':k+'.jar','report':json.loads(b.stdout) if not b.returncode else None,'error':b.stderr.strip() if b.returncode else None}
         if x==y:equal.append(k)

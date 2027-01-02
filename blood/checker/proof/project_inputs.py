@@ -2,7 +2,8 @@
 """Differential original private Rust helpers and production Blood helpers, with a test-only CLI in private copies."""
 from pathlib import Path
 import argparse,collections,hashlib,io,itertools,json,os,random,shutil,subprocess,tempfile,tomllib,zipfile
-p=argparse.ArgumentParser();p.add_argument('--out',type=Path,required=True);p.add_argument('--work',type=Path);p.add_argument('--inspector',type=Path);a=p.parse_args();here=Path(__file__).resolve().parent;root=here.parents[2]
+from probe_workspace import install_probe
+p=argparse.ArgumentParser();p.add_argument('--out',type=Path,required=True);p.add_argument('--work',type=Path);p.add_argument('--inspector',type=Path);p.add_argument('--require-network',action='store_true',help='Fail unless the later network package is present and tested');a=p.parse_args();here=Path(__file__).resolve().parent;root=here.parents[2]
 def run(cmd,**kw):return subprocess.run(list(map(str,cmd)),capture_output=True,text=True,timeout=300,**kw)
 def ok(cmd,**kw):
  r=run(cmd,**kw)
@@ -21,7 +22,19 @@ with tempfile.TemporaryDirectory(prefix='hopper-project-helper-proof-') as temp:
  for n in ['Cargo.toml','Cargo.lock']:shutil.copy2(root/n,r/n)
  for mod,name in [('generate','project_generate_oracle.rs.in'),('port','project_port_oracle.rs.in')]:
   with (r/'core/src'/f'{mod}.rs').open('a') as f:f.write('\n'+(here/name).read_text())
- shutil.copy2(here/'project_probe_checker.blood.in',r/'blood/checker/private_probe.blood');shutil.copy2(here/'project_probe_entry.blood.in',r/'blood/apps/project_probe.blood')
+ shutil.copy2(here/'project_probe_checker.blood.in',r/'blood/checker/private_probe.blood')
+ # Stage 1 contains checker but neither apps nor network. Later stages bring
+ # network helpers; add a dependency to the root proof app when available.
+ # Never count deferred network cases as successful comparisons.
+ network_present=(root/'blood/network/package.blood').is_file()
+ if a.require_network and not network_present:
+  raise SystemExit('Network project helper proof requires the later network package')
+ entry=(here/'project_probe_entry.blood.in').read_text(encoding='utf-8')
+ if network_present:
+  entry=entry.replace(
+   'let item=hopper.checker.private_query(q,dir)',
+   'let item=if q.op=="in-jar"{std.json.encode(hopper.network.in_jar(q.classes,q.path))}else if q.op=="source-game"{std.json.encode(hopper.network.source_game(q.games,q.target_game))}else{hopper.checker.private_query(q,dir)}')
+ entrypoint=install_probe(r/'blood',entry,with_network=network_present)
  rng=random.Random(441917);qs=[];jars={};tags={}
  def add(op,**x):qs.append(dict(op=op,**x))
  def archive(n,entries):jars[n]=makezip(entries);(case/n).write_bytes(jars[n])
@@ -52,12 +65,18 @@ with tempfile.TemporaryDirectory(prefix='hopper-project-helper-proof-') as temp:
    assert commit,b
    for games in [[],[b['game']],*[[d] for d in dates],*[rng.choices(dates,k=rng.randint(1,7)) for _ in range(65)]]:
     add('source-game',target=target,build=commit,games=games,target_game=b['game'])
- qpath=case/'queries.json';qpath.write_text(json.dumps(qs));expect=case/'rust.json'
+ deferred=collections.Counter(q['op'] for q in qs if not network_present and q['op'] in ('in-jar','source-game'))
+ if deferred:
+  qs=[q for q in qs if q['op'] not in deferred]
+  print(f'Checker-only proof: deferred network cases (not tested): {dict(deferred)}')
+ qpath=case/'queries.json';qpath.write_text(json.dumps(qs));expect=case/'rust.json';expect.unlink(missing_ok=True)
  ok(['cargo','test','--offline','--locked','-p','hopper-core','--features','modrinth,convert','port_project_original_private_functions','--','--test-threads=1'],cwd=r,env=os.environ|{'HOPPER_HELPER_INPUT':str(qpath),'HOPPER_HELPER_OUTPUT':str(expect)})
- binary=w/'blood-private-probe';ok(['blood','--frozen','build','hopper.apps.project_probe.main','--release','-o',binary],cwd=r/'blood')
- actual=json.loads(ok([binary,qpath,case]));gold=json.loads(expect.read_text());assert len(actual)==len(gold)==len(qs)
+ binary=w/'blood-private-probe';ok(['blood','--frozen','build',entrypoint,'--release','-o',binary],cwd=r/'blood')
+ actual=json.loads(ok([binary,qpath,case]));gold=json.loads(expect.read_text())
+ if not isinstance(actual,list) or not isinstance(gold,list) or len(actual)!=len(qs) or len(gold)!=len(qs):
+  raise SystemExit('Each oracle must return exactly one row per executed query')
  counts={};diffs=[];known_diagnostics=[]
- for i,(q,g,v) in enumerate(zip(qs,gold,actual)):
+ for i,(q,g,v) in enumerate(zip(qs,gold,actual,strict=True)):
   c=counts.setdefault(q['op'],dict(cases=0,exact=0));c['cases']+=1
   if v==g:c['exact']+=1
   elif q['op'] in ['metadata','closed-owned'] and q.get('file') in ['invalid-fabric.jar','invalid-primary.jar'] and isinstance(g,dict) and isinstance(v,dict) and g.get('error','').startswith('fabric.mod.json:') and v.get('error','').startswith('fabric.mod.json:'):
@@ -66,12 +85,12 @@ with tempfile.TemporaryDirectory(prefix='hopper-project-helper-proof-') as temp:
  production=[]
  if a.inspector:
   for n,x,st in [('complex.jar','MIT',0),('root-closed.jar','MIT',0),('missing-should-not-exist.jar','ARR',0),('neo.jar','MIT',0)]:
-   p=run([a.inspector,'--project-inputs',case/n,x]);row={'file':n,'spdx':x,'exit':p.returncode}
+   p=run([a.inspector.resolve(),'--project-inputs',case/n,x]);row={'file':n,'spdx':x,'exit':p.returncode}
    if p.returncode==0 and p.stdout:
     result=json.loads(p.stdout);row['refused']=result['refused'];row['no_copy']=not result['copied'];is_blocked=n in ['root-closed.jar','missing-should-not-exist.jar'];row['pass']=p.returncode==st and result['refused']==is_blocked and row['no_copy']
     if not is_blocked:row['pass'] &= result['meta']['id'] in ['real_mod','neo_demo']
    else:row['pass']=False;row['why']=p.stderr
    production.append(row)
- result={'pass':not diffs and all(x['pass'] for x in production),'comparisons':len(qs),'counts':counts,'inspector':production,'matching_refusals_different_diagnostics':known_diagnostics,'unexpected':len(diffs),'differences':diffs[:16]}
+ result={'pass':not diffs and all(x['pass'] for x in production),'scope_complete':not deferred,'deferred_network_cases':dict(deferred),'comparisons':len(qs),'counts':counts,'inspector':production,'matching_refusals_different_diagnostics':known_diagnostics,'unexpected':len(diffs),'differences':diffs[:16]}
  a.out.write_text(json.dumps(result,indent=2,ensure_ascii=True)+'\n');print(result['pass'],counts,'diffs',len(diffs),production)
  if not result['pass']:raise SystemExit(1)

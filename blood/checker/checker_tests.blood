@@ -252,3 +252,20 @@ test "Rust JSON library positional structs require all non-default slots" {
     let d=Library.from_json(duplicate)?
     assert d.entries[0].id=="last" && d.entries[0].from.class=="B"
 }
+
+test "Sunrise mixin rows preserve source and use last duplicate ID projection" {
+    let first = entry("same", "net.minecraft.A", .Some("m"), [], .Direct)
+    let last = entry("same", "net.minecraft.Z", .Some("x"), [], .Missing)
+    last.info.notes = "Last mapping"
+    let l = Library.new([first,last])
+    let c = classify(l, Input { mixin_targets: ["net.minecraft.A#m"] })
+    assert c.mapped.len() == 1u64
+    assert c.mapped[0].status is .Direct
+    assert c.sunrise_unknown_mixins.is_empty()
+    assert c.sunrise_mapped.len() == 1u64
+    let row = c.sunrise_mapped[0]
+    assert row.entry == "same" && row.fabric == "net.minecraft.A#m" && row.via == "mixin"
+    assert row.status is .Missing
+    assert row.notes == "Last mapping"
+    assert c.sunrise_verdict.overall is .NeedsAPerson
+}

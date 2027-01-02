@@ -58,9 +58,10 @@ pub fn folder(name: str) -> Option<str> {
 pub fn resource_folders(names: Vec<str>) -> Vec<str> {
     let out: Vec<str> = []
     for name in names {
-        if folder(name) is .Some(f) && !out.contains(f) { out.push(f) }
+        if folder(name) is .Some(f) { out.push(f) }
     }
     out.sort()
+    out.dedup()
     out
 }
 pub fn for_others(names: Vec<str>) -> Vec<str> {
@@ -86,7 +87,7 @@ fn other_folders(folders:Vec<str>)->Vec<str>{
         let copy = false
         if parts[0] == "data" {
             for pair in pairs {
-                if pair.0 == kind && folders.contains("data/${parts[1]}/${pair.1}") { copy = true; break }
+                if pair.0 == kind && (try folders.binary_search("data/${parts[1]}/${pair.1}")) is .Ok { copy = true; break }
             }
         }
         if !copy { out.push(f.clone()) }
@@ -523,10 +524,11 @@ fn scan_indexed_inputs<L:HorizonLookup>(library:L,ar:zip.IndexedArchive,data:[u8
     if !read.works&&read.bundled.len()==0u64{
         for entry in ar.entries(){
             if input is .AlreadySlimmed||!entry.path.ends_with("/"){
-                if folder(entry.path) is .Some(f)&&!folders.contains(f){folders.push(f)}
+                if folder(entry.path) is .Some(f){folders.push(f)}
             }
         }
         folders.sort()
+        folders.dedup()
     }
     let only_files=folders.len()>0u64
     let extra=if only_files{other_folders(folders)}else{[]}

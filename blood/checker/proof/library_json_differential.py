@@ -9,11 +9,13 @@ import copy
 import hashlib
 import itertools
 import json
+import os
 import re
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from probe_workspace import install_probe
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--repo', type=Path, required=True, help='Blood port repository')
@@ -36,23 +38,27 @@ with tempfile.TemporaryDirectory(prefix='hopper-library-json-') as temp:
     tmp = Path(temp)
     blood = tmp/'blood'
     blood.mkdir()
-    for name in ('checker','metadata','classfile','modrinth'):
+    for name in ('checker','metadata','classfile','modrinth','vendor/zip'):
         shutil.copytree(repo/'blood'/name,blood/name,ignore=shutil.ignore_patterns('.blood','target','__pycache__'))
-    (blood/'workspace.blood').write_text('Workspace { members: ["checker", "metadata", "classfile", "modrinth"], toolchain: "0.0.29" }\n')
+    (blood/'workspace.blood').write_text('Workspace { members: ["checker", "metadata", "classfile", "modrinth", "vendor/zip"], toolchain: "0.0.29" }\n')
     locks = re.findall(r'    LockedDep \{.*?\n    \}', (repo/'blood/package.lock').read_text(), re.S)
-    selected = [block for block in locks if re.search(r'name: "(?:toml|zip)"', block)]
-    assert len(selected)==2
+    selected = [block for block in locks if re.search(r'name: "toml"', block)]
+    if len(selected)!=1:
+        raise SystemExit("The checked-in lockfile must include the single required remote TOML package")
     (blood/'package.lock').write_text('Lock {\n  deps: [\n'+'\n'.join(selected)+'\n  ]\n}\n')
     shutil.copy2(here/'library_json_probe.blood.in',blood/'checker/probe.blood')
-    (blood/'checker/probe_main.blood').write_text('namespace hopper.checker.library_probe\npub fn main()->u8 needs {std.sys.Env,std.sys.Stdio,std.sys.Fs} {hopper.checker.library_probe_main()}\n')
+    entry = install_probe(blood, 'namespace hopper.checker_proof\npub fn main()->u8 needs {std.sys.Env,std.sys.Stdio,std.sys.Fs} {hopper.checker.library_probe_main()}\n')
     native = tmp/'blood-library-probe'
-    run([a.blood,'build','hopper.checker.library_probe.main','--offline','-o',native],cwd=blood)
+    run([a.blood,'--frozen','build',entry,'--offline','-o',native],cwd=blood)
     rust = tmp/'rust'
     (rust/'src').mkdir(parents=True)
-    (rust/'Cargo.toml').write_text('[package]\nname="library-proof"\nversion="0.1.0"\nedition="2024"\n[workspace]\n[dependencies]\nhopper-core={path='+json.dumps(str(upstream/'core'))+'}\nserde_json="1"\n')
+    (rust/'Cargo.toml').write_text('[package]\nname="library-proof"\nversion="0.1.0"\nedition="2024"\n[workspace]\n[dependencies]\nhopper-core={path='+json.dumps(str(upstream/'core'),ensure_ascii=False)+'}\nserde_json="1"\n')
     shutil.copy2(here/'library_json_oracle.rs.in',rust/'src/main.rs')
-    run([a.cargo,'build','--offline','--quiet'],cwd=rust)
-    oracle = rust/'target/debug/library-proof'
+    target_dir = Path(os.environ.get("CARGO_TARGET_DIR", rust/'target'))
+    if not target_dir.is_absolute():
+        target_dir = (rust/target_dir).resolve()
+    run([a.cargo,'build','--offline','--quiet','--target-dir',target_dir],cwd=rust)
+    oracle = target_dir/'debug/library-proof'
     queries=[];names=[]
     def add(name, value):
         names.append(name);queries.append(json.dumps(value,ensure_ascii=False))
@@ -95,18 +101,27 @@ with tempfile.TemporaryDirectory(prefix='hopper-library-json-') as temp:
     raw('trailing comma','[{},]')
     raw('numeric overflow','[1e999]')
     raw('duplicate valid override invalid','[{"id":"a","from":{"loader":"fabric","class":null,"class":"last"},"to":{},"info":{"status":"direct","notes":"x","since_api":"1"}}]')
-    cases=tmp/'cases.json';cases.write_text(json.dumps(queries,ensure_ascii=True));left=json.loads(run([oracle,cases]));right=json.loads(run([native,cases]));assert len(left)==len(right)==len(names)
+    cases=tmp/'cases.json';cases.write_text(json.dumps(queries,ensure_ascii=True));left=json.loads(run([oracle,cases]));right=json.loads(run([native,cases]));
+    if not isinstance(left,list) or not isinstance(right,list) or len(left)!=len(names) or len(right)!=len(names):
+        raise SystemExit('Each oracle must return exactly one row per case')
     exact=0;refused=0;diagnostic_differences=[];differences=[]
-    for label,x,y in zip(names,left,right):
+    for label,x,y in zip(names,left,right,strict=True):
         if x==y:exact+=1
         elif x.get('ok') is False and y.get('ok') is False:
             refused+=1;diagnostic_differences.append({'case':label,'rust':x['error'],'blood':y['error']})
         else:differences.append({'case':label,'rust':x,'blood':y})
     # Compare the original checked-in mapping corpus from production TOML and JSON paths.
     lib=upstream/'library';rust_load=json.loads(run([oracle,'--load',lib]));blood_load=json.loads(run([native,'--load',lib]));
+    if not isinstance(rust_load,dict) or rust_load.get('ok') is not True or not rust_load.get('entries'):
+        raise SystemExit('The Rust TOML corpus must load successfully and be nonempty')
     if rust_load!=blood_load:differences.append({'case':'full-toml-corpus','rust_entries':len(rust_load.get('entries',[])),'blood_entries':len(blood_load.get('entries',[]))})
     corpus=tmp/'full.json';corpus.write_text(json.dumps([json.dumps(rust_load['entries'],ensure_ascii=False)],ensure_ascii=True))
     rust_json=json.loads(run([oracle,corpus]));blood_json=json.loads(run([native,corpus]));
+    if not isinstance(rust_json,list) or not isinstance(blood_json,list) or len(rust_json)!=1 or len(blood_json)!=1:
+        raise SystemExit('Each JSON corpus probe must return one row')
+    if rust_json[0]!=rust_load:
+        raise SystemExit('The Rust JSON corpus must reproduce the TOML result')
     if rust_json!=blood_json:differences.append({'case':'full-json-corpus','rust_entries':len(rust_json[0].get('entries',[])),'blood_entries':len(blood_json[0].get('entries',[]))})
     result={'pass':not differences,'upstream_revision':run(['git','rev-parse','HEAD'],cwd=upstream).strip(),'synthetic_cases':len(names),'exact_complete_results':exact,'same_refusal_different_diagnostic':refused,'diagnostic_differences':diagnostic_differences,'full_corpus':{'entries':len(rust_load['entries']),'known_classes':len(rust_load['known_classes']),'toml_exact':rust_load==blood_load,'json_exact':rust_json==blood_json},'differences':differences,'scope':'All parsed Entry wire fields, ordered entries and sorted known classes; errors compared by refusal when parser messages differ. No claim of exact malformed diagnostic prose or sparse I/O.'}
-    a.out.write_text(json.dumps(result,indent=2,ensure_ascii=False)+'\n'); print(json.dumps({k:v for k,v in result.items() if k not in ('diagnostic_differences','differences')},indent=2));assert not differences,differences[:4]
+    a.out.write_text(json.dumps(result,indent=2,ensure_ascii=False)+'\n'); print(json.dumps({k:v for k,v in result.items() if k not in ('diagnostic_differences','differences')},indent=2));
+    if differences:raise SystemExit(repr(differences[:4]))

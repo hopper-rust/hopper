@@ -146,20 +146,26 @@ fn run() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env,std.tasks.Tasks } 
         }
         return run_jar(root, path, spdx, requested, opts)?
     }
-    let l = load_library_parallel(root)?
     if class == "--known-classes" {
+        let l = load_library_parallel(root)?
         std.sys.Stdio.write_out("${std.json.encode(l.known_classes())}\n")?
         return 0u8
     }
     if class == "--classify" {
         let .Some(path) = std.sys.Env.arg(2u64) else { usage(); return 2u8 }
+        let l = load_library_parallel(root)?
         let input: Input = std.json.decode<Input>(std.sys.Fs.read_text(path)?)?
         let result = classify(l, input)
         std.sys.Stdio.write_out("${classification_json(result)}\n")?
         return 0u8
     }
     let member = std.sys.Env.arg(2u64)
-    let target = parse_target(std.sys.Env.arg(3u64) ?? "") ?? .Horizon
+    let target:Target = if std.sys.Env.arg(3u64) is .Some(name) {
+        let .Some(parsed) = parse_target(name) else { usage(); return 2u8 }
+        parsed
+    } else { .Horizon }
+    if std.sys.Env.arg(4u64) is .Some { usage(); return 2u8 }
+    let l = load_library_parallel(root)?
     let rows: Vec<RowJson> = []
     let r = Ref { class: class.clone(), member }
     for e in l.find(r.class, r.member) { rows.push(row_json(row(e, r, "call", target))) }

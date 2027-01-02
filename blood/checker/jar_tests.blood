@@ -158,3 +158,27 @@ test "scanner: ordered name sets deduplicate repeat JVM references and preserve 
     assert r.refs.contains(Ref {class:"net.minecraft.Sample255",member:.Some("tick")})
     assert r.other.contains("example.External255")
 }
+
+test "resource folders are sorted and deduplicated, including counterpart matching" {
+    let names: Vec<str> = []
+    for i in 0u64..4096u64 {
+        names.push("assets/n${i}/lang/en_us.json")
+        names.push("assets/n${i}/lang/de_de.json")
+    }
+    names.push("data/demo/recipes/a.json")
+    names.push("data/demo/recipe/b.json")
+    names.push("data/demo/recipes/c.json")
+    names.push("data/unpaired/recipes/a.json")
+    let folders = resource_folders(names)
+    assert folders.len() == 4099u64
+    assert folders[0] == "assets/n0/lang"
+    assert (try folders.binary_search("assets/n4095/lang")) is .Ok
+    assert for_others(names) == ["data/unpaired/recipes"]
+    let ar = zip.Archive.new()
+    ar.put("fabric.mod.json",r#"{"id":"demo","version":"1.0","license":"MIT"}"#,.Stored)?
+    for name in ["data/demo/recipes/a.json","data/demo/recipe/b.json","data/demo/recipes/c.json","data/unpaired/recipes/a.json"] {
+        ar.put(name,"{}",.Stored)?
+    }
+    let scan = scan_jar(Library.new([]),ar.to_bytes())?
+    assert scan.info.only_files && scan.info.other_files == ["data/unpaired/recipes"]
+}
